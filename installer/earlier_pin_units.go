@@ -426,8 +426,8 @@ func (s *contentStage) promote() error {
 }
 
 // Must match SH_MB_RULES in src/backend/modbundle.h. Inline builds recorded under an earlier rule
-// number are rebuilt instead of loaded with load=1 so Support vs. Map Rules edits classify cleanly.
-const modBuildRules = 39
+// number are rebuilt so the slicer uses the current support and map roots.
+const modBuildRules = 40
 
 func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierBundle, names []string, usesMap bool) (earlierObject, map[string]string, []earlierGlobalName, error) {
 	if err := p.ready(); err != nil {
@@ -793,9 +793,6 @@ func (p *earlierPins) locateUnitManifest(hash string) ([]byte, bool) {
 
 func (p *earlierPins) allSelectedUnitsZeroFiles(units map[string]string) bool {
 	for root, hash := range units {
-		if strings.HasPrefix(root, ruleRootPrefix) {
-			return false
-		}
 		raw, ok := p.locateUnitManifest(hash)
 		if !ok {
 			return false
@@ -1386,10 +1383,9 @@ func copyEarlierPinTree(src, dst string) error {
 	})
 }
 
-// Pin a built mod's units for the names a map places, matching modpin.c: each placed object/rule root,
-// the mod's support unit (always requested; included when non-empty or when nothing else is selected),
-// and the default map rule unit only when the row opted into it (usesMap) or is a legacy whole-mod row
-// placing no individual objects and no named rules. A name no unit has is recorded as unavailable.
+// Slice the selected objects and their support, or the whole-map unit.
+// Legacy rows without individual roots can represent a whole mod.
+// Keep unavailable object names so the editor can identify missing content.
 func (p *earlierPins) slice(work, salt, display string, names []string, usesMap bool, expected string) (earlierObject, error) {
 	var roots []string
 	var badRoots []string
@@ -1399,7 +1395,7 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 			usesMap = true
 			continue
 		}
-		if name == "" || seen[name] {
+		if name == "" || seen[name] || retiredRoot(name) {
 			continue
 		}
 		if strings.ContainsAny(name, "\r\n\t\x00") {
@@ -1432,6 +1428,11 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 	built := false
 	for _, line := range strings.Split(output, "\n") {
 		line = strings.TrimSuffix(line, "\r")
+		if line == "placeable" {
+			// An earlier attachment cannot persist beside a placement.
+			usesMap, wantMap = false, false
+			continue
+		}
 		columns := strings.Split(line, "\t")
 		if strings.HasPrefix(line, "build ") && len(columns) >= 2 {
 			built = columns[0] == "build "+salt && pinHash(columns[1]) && (expected == "" || expected == columns[1])
@@ -1461,7 +1462,7 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 			if runErr == nil {
 				runErr = fmt.Errorf("no map unit")
 			}
-			return nil, fmt.Errorf("the earlier build cannot supply its map rule unit: %s (%w)", strings.TrimSpace(output), runErr)
+			return nil, fmt.Errorf("the earlier build cannot supply its whole-map unit: %s (%w)", strings.TrimSpace(output), runErr)
 		}
 	}
 	var selected []madeUnit
@@ -1537,7 +1538,7 @@ func (p *earlierPins) slice(work, salt, display string, names []string, usesMap 
 			row["unavailable"] = quoteDocumentStrings(filtered)
 		}
 	}
-	// Under Support vs. Map Rules, "map" in "units" itself turns the default map rule on (modmanifest.c:169).
+	// A map unit already records the whole-map selection.
 	if usesMap && units[mapRoot] == "" && len(roots) > 0 {
 		row["roots"] = pinJSON([]string{mapRoot})
 	}

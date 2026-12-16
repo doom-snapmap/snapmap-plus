@@ -451,6 +451,51 @@ static void set_ops(void)
     sh_mb_set_stock_ops(&ops);
 }
 
+static void test_rule_only_view(void)
+{
+    static const fx files[] = {
+        { REQ_CONDUCTOR, "entityDef", "ai/conductor/coop/snapmap_default",
+          BOSS_CONDUCTOR("4", CITEM(2, "2097152", "mods/localhel/a") CITEM(3, "4194304", "mods/localhel/b")) },
+        { "generated/decls/entitydef/mods/localhel/a.decl", "entityDef", "mods/localhel/a", "{ }" },
+        { "generated/decls/entitydef/mods/localhel/b.decl", "entityDef", "mods/localhel/b", "{ }" },
+        ENC("localhel", "single_a", "2097152"), ENC("localhel", "single_b", "4194304")
+    };
+    char root[MAX_PATH], hash[65], text[4096];
+    const char *list[] = {hash}, *salts[] = {"localhel"}, *rules[] = {"map\n"};
+    const char *off[] = {files[2].request, files[4].request, files[1].request, files[3].request};
+    sh_modserve_view view = {0};
+    printf("-- registry membership follows the local view even when the build stays active\n");
+    set_ops();
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\rules\\mods", g_top);
+    make_mod(root, "pack", "localhel", '1', NULL, files, 5, 0);
+    hash_of('1', hash);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 1);
+    sh_modserve_scope_set_rules(salts, rules, 1, 0);
+    CHECK(sh_modserve_scope_set(list, 1, 1) >= 0);
+    CHECK(open_text(REQ_CONDUCTOR, text, sizeof text) == 1 && strstr(text, "mods/localhel/b"));
+    view.hash = hash;
+    view.off = off;
+    view.play = 1;
+    for (int pass = 0; pass < 3; pass++) {
+        view.noff = pass == 1 ? 4 : 2;
+        sh_modserve_scope_views(&view, 1);
+        (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+        CHECK(sh_modserve_level_hides("mods/localhel/b"));
+        CHECK(sh_modserve_level_hides("mods/localhel/a") == (pass == 1));
+        int got = open_text(REQ_CONDUCTOR, text, sizeof text);
+        CHECK(got <= 0 || !strstr(text, "mods/localhel/b"));
+        if (pass == 1) CHECK(got <= 0 || !strstr(text, "mods/localhel/"));
+        else CHECK(got == 1 && strstr(text, "mods/localhel/a"));
+        (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+        CHECK(open_text(REQ_CONDUCTOR, text, sizeof text) == 1 && strstr(text, "mods/localhel/b"));
+    }
+    sh_modserve_scope_views(NULL, 0);
+    CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
+    sh_modserve_scope_enable(0);
+    sh_mb_set_stock_ops(NULL);
+}
+
 static void test_generation(void)
 {
     static char text[65536], rep[32768], rows1[1024], rows2[1024];
@@ -1245,7 +1290,7 @@ static void test_weapon_inspectors_and_families(void)
     CHECK(sh_modregistry_weapon_family_stock("2147418112", 10) == 0);
     CHECK(sh_modregistry_weapon_family_stock("custom_rifle", 12) == 0);
 
-    /* A family introduced by a map rule alone is assigned to that source. With the rule off,
+    /* Only a selected whole-map edit supplies its new family. With the mod off,
      * its editor inspector still uses the same ID, while the stock weapon keeps its bytes. */
     {
         const char *weapon = "generated/decls/weapon/player/stock.decl";
@@ -1741,6 +1786,7 @@ int main(int argc, char **argv)
     test_pins_and_flags();
     test_body_clip_count();
     test_generation();
+    test_rule_only_view();
     test_large_pack();
     test_pins_kept_absent();
     test_spawn_choices();

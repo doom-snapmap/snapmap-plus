@@ -1036,10 +1036,10 @@ These backend files share the work:
   root, and the composition hash of the units is the row's build. A local row
   is `{"mod":"<salt>","name","size","local":true,"roots":[...],"choices"?,
   "build"?, "labels"?}` and follows its installed folder. **Use in this map** is the root `map` in a
-  local row's `roots`; a pinned row says it with nothing but the map root among
-  its units, or with `"roots":["map"]` beside them when it also places
-  something (a pin gives every row of a mod its map unit, so that unit alone
-  does not say the map chose the mod map-wide). This is the one row shape: a
+  local row's `roots` and a `map` unit in a pin. Placeable mods derive membership from object and
+  asset names. On local resolution an installed placeable build clears a stale map flag. Readers
+  discard obsolete `rule/` selections from roots, units and unavailable names, including rows left
+  with only shared support by that cleanup. Other legacy shapes still require migration. A
   row with a member only an unreleased build wrote (`"names"`, `"attached"`,
   `"objects"`, `"whole"`: `SH_MODMANIFEST_RETIRED_MEMBERS`) does not parse,
   since reading it without that member would read another row than the one
@@ -1337,7 +1337,7 @@ property sheets before checking bindings. The reflected class fields identify
 spawner-only controls and the shared pickup-style enum at its direct-prop path.
 Weapon family allocation also covers changes to stock weapon declarations and the
 editor's weapon component inspectors. The registry resolves tokens per contributing
-mod before merging edits so that map rule selection still governs the weapon change.
+mod before merging edits so that only active changes reach the map.
 An editor filter containing stock and custom families compiles to one numeric value.
 The current registry holds its stock bits and exact custom IDs for the palette predicate.
 The Loadout picker compares the inventory declarations in the other occupied slots.
@@ -1746,8 +1746,8 @@ and the sections after it), which a build holds as pointers into the product's
 container. One rule says which files are shader files (`sh_ma_shader_request`,
 `sh_ma_shader_file` in `modauthor.c`): a request under `decls/renderprogs/`,
 `generated/decls/renderprog/`, `generated/renderprogs/` or `generated/spirv/`, and in
-a folder that request under `native/`, the `programs/` folder and `decls/renderprog/`,
-also inside a map rule. It is applied in two places and nowhere else:
+a folder that request under `native/`, the `programs/` folder and `decls/renderprog/`.
+It is applied in two places and nowhere else.
 
 - The build of an author's folder (`sh_mb_build`, `mb_walk.authored`) does not read
   them: `mb_walk_file` returns before the file is opened, so a leftover or broken
@@ -6414,7 +6414,7 @@ by their UTF-8 bytes, no whitespace), so it never changes, and the same root
 from two builds whose closure did not change is the same unit. Nothing in it
 names the mod's salt, name, author or description, so one unit serves under any
 namespace. Roots are derived from what a map uses, never declared by the
-author, and there are three kinds:
+author. There are four kinds.
 
 - An object: an entityDef the mod adds, a Toybox row or a module the map
   places. Its root is the author name of the file that provides it
@@ -6425,12 +6425,16 @@ author, and there are three kinds:
   entity's `edit` sets). Its root is
   `asset/` and the file's author name (`asset/materials/rust`), and the unit
   is the closure from that file.
-- The default map rule, `map`, carries replacements, edits that only
-  change stock values and entry scripts that belong to the whole map.
-  Add Mod To Map requests this root even when the map places no object.
+- `support` belongs to a mod with Toybox cards, modules or encounter demons. Its
+  native edits, replacements, CVars, commands, unowned entry scripts, shared HUD,
+  scenes, player definitions and strings follow any placed object or referenced asset.
+- `map` carries those changes for a mod with nothing to place. **Use in this map**
+  is the only manual selection. Editor-only mods have no map unit.
 
-An edited stock declaration with a support operation travels in support,
-even when other operations on that declaration require the map rule.
+The editor keeps palette resources available without activating global changes.
+The Play view and publication select the same roots. Registration filters withdrawn
+definitions before assigning conductor entries and invalidates the memo when the
+view changes. Registry choices compare the rows the current map would save.
 Gameplay edits follow their helper entityDefs. Only catalogs such as
 pickers, inspectors and the conductor's `edit/aiTypeList` leave their listed
 objects to the placement roots. When a model inherits an MD6 declaration
@@ -6438,14 +6442,11 @@ already present in SnapMap, the first trace reads its dependencies from the
 installed archives and keeps only the derived campaign pointers in the
 build. The graph caches those edges for both Play and Publish.
 
-The support unit (`support`, composed whenever a map uses anything of the
-mod) also carries the strings no text of the mod writes: every string edit,
-and every own string that no decl, module or script of the mod names and
-that is no editor label (`uw_support_strings`). Those are the strings a map's
-own text names, and the support unit is where a received map finds them; a
-local row serves them from the installed build under the same rule.
+The active shared unit (`support` or `map`) also carries string edits and strings
+a map can reference directly. Editor labels stay local. Objects retain the keys
+they use (`uw_support_strings`).
 
-No author folder is named `asset` or `map`, so the three never collide.
+The shared root names and `asset/` prefix are reserved.
 Nothing enumerates a mod's roots ahead of time: `sh_unit_of` computes the unit
 of a root, or of a name a map spells, when the map leaves the machine. Pure
 file and text work, no engine calls, any thread.

@@ -9,18 +9,14 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           39
+#define SH_MB_RULES           40
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
-/* The build's Map Rules report (docs/authoring.md, "Map rules"): what travels with what a map places, and what a
- * mapper turns on per map. Each is one sentence of the build's report and of the Mods tab. */
-#define SH_MB_SCOPE_SUPPORT_TEXT "Travels with what a map places: %u addition%s to DOOM's files."
-#define SH_MB_SCOPE_RULE_TEXT "Applies only when a mapper turns it on: %u edit%s (%s)."
-#define SH_MB_SCOPE_REPLACE_TEXT "Applies only when a mapper turns it on: %s replaces DOOM's %s."
-/* 1 when the console setting `name` (n bytes) is one the build sets for the mod's campaign content (the resource and
- * image blacklists): a requirement that travels with whatever a map places of the mod. */
-int sh_mb_campaign_cvar(const char *name, size_t n);
+/* Build notes about shared content and whole-map overrides. */
+#define SH_MB_SCOPE_SUPPORT_TEXT "Travels with placed objects and assets. Includes %u edit%s to DOOM's files."
+#define SH_MB_SCOPE_RULE_TEXT "Use in this map applies %u edit%s (%s)."
+#define SH_MB_SCOPE_REPLACE_TEXT "%s replaces DOOM's %s when the map uses this mod."
 /* 1 when DOOM 13954591's SnapMap resource or image blacklist excludes `name` (or `<type>/<name>` when `type`
  * is given) while g_useResourceBlackList / g_useImageBlackList is 1. */
 int sh_mb_snapmap_resource_blacklisted(const char *type, const char *name);
@@ -156,11 +152,7 @@ typedef struct sh_mb_bundle {
      * with other bytes (decl_tree.h), or NULL; edit_files elements. */
     char *edits;
     unsigned edit_files;
-    /* Map rules (docs/authoring.md, "Map rules"): the block's "map_rules", a JSON array with one
-     * {"description","id","name"} per rules/<id>/ folder that holds files, by id; NULL for none. */
-    char *map_rules;
-    /* builder: the derived edits' operations by scope (decl_tree.h sh_dt_classify): those that travel with what a
-     * map places, and those that apply only when a mapper turns their rule on, said once each in scope_edits. */
+    /* Counts of automatic and whole-map edits for build diagnostics. */
     unsigned scope_support, scope_rule;
     char *scope_edits;
     char **notes;          /* builder: report lines (replacements, closure, edits) */
@@ -359,6 +351,8 @@ int  sh_mb_load(const char *mod_json_path, sh_mb_bundle *out);
 int  sh_mb_load_text(const char *text, size_t len, sh_mb_bundle *out);
 /* `<folder>\mod.json`. */
 int  sh_mb_load_folder(const char *folder, sh_mb_bundle *out);
+/* Match the Mods tab's placeable test for Toybox rows, new modules and encounters. */
+int sh_mb_placeable(const sh_mb_bundle *bundle);
 
 /* Tree hash of a mod folder, the rebuild rule's key (the block's "tree"): SHA-256 over the author's bytes of
  * mod.json, then every file under assets/ sorted by path with its size and last-write time; no file is read.
@@ -537,7 +531,7 @@ void sh_mb_set_extra_check(sh_mb_extra_check_fn fn);
 #define SH_MB_SCRIPT_HOOK     7
 /* on.map_start / on.map_end: map-lifecycle hooks reported for closure classification; not listed in scripts.hooks. */
 #define SH_MB_SCRIPT_MAP      8
-/* owns("<name>"): the script belongs to the object of that name (modunit.h, "Map rules"); `event` is "owns". */
+/* owns("<name>"): the script belongs to the object of that name (modunit.h); `event` is "owns". */
 #define SH_MB_SCRIPT_OWNS     9
 #define SH_MB_SCRIPT_DYNAMIC  0x100
 #define SH_MB_SCRIPT_NATIVE   0x200

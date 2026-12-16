@@ -361,8 +361,7 @@ function answer(h, data) {
 }
 function shown(h, data) { h.ui.show(); if (!h.ui.state().loaded) answer(h, data || v4); }
 function live(data, kept) { const h = harness({store: standIn(data || v4, null, kept)}); h.ui.show(); return h; }
-/* One entry of the open map's mods as the backend writes it: by default a row an earlier save left (nothing placed,
-   not used by the whole map, no map rule on). */
+/* A saved row defaults to no placements or whole-map selection. */
 function mapRow(o) {
   return Object.assign({key: '', salt: '', name: '', state: 'installed', placedEntities: [], placedCount: 0, placedModules: 0,
                         references: [], size: 1000, inManifest: true, usesMap: false, nothingPlaced: false,
@@ -945,7 +944,7 @@ test('In this map: every mod in the map can be removed, also a row an earlier sa
   assert.equal(rowOf(h, 'Arena Gates').title, 'Ready to use. In this map: listed, with nothing of it placed.');
   /* no state of a mod in the open map is without the action, and no text says another mod needs it */
   for (const row of [mapRow({}), mapRow({placedCount: 2, objects: ['Gate', 'Lift']}), mapRow({usesMap: true, nothingPlaced: true}),
-                     mapRow({placedModules: 1}), mapRow({rules: [{id: 'hard', name: 'Hard', root: 'rules/hard', on: true}]})]) {
+                     mapRow({placedModules: 1})]) {
     const x = live(withMapMods([Object.assign(row, {key: 'Arena Gates', salt: 'gatesk2m', name: 'Arena Gates'})]));
     x.ui.select('Arena Gates');
     assert.deepEqual(inMap(x).buttons.map(b => b.textContent), ['Remove from map'], JSON.stringify(row));
@@ -1066,33 +1065,20 @@ test('In this map: a copy of the mod the map holds as published says so; another
   assert.deepEqual(inMap(u).buttons, []);
   assert.ok(!inMap(u).box.textContent.includes('published copy'));
 });
-test('Map rules: one switch per rule with its name and description; a switch turns only its rule on or off', () => {
+test('placed mods expose no second switch or manual opt-in', () => {
   const d = clone(v4);
-  const rules = [{root: 'map', name: '', description: 'Changes for the whole map: sets g_gravity to 300.'},
-                 {root: 'rule/double-jump', name: 'Double jump', description: 'Players jump again in the air.'},
-                 {root: 'rule/BAD', name: 'refused'}];
-  d.mods.filter(b => b.salt === 'alexrimp').forEach(b => { b.rules = rules; });
-  d.map.mods[0].rules = [{root: 'map', on: false}, {root: 'rule/double-jump', on: true}];
+  d.mods.filter(b => b.salt === 'alexrimp').forEach(b => { b.rules = [{root: 'map'}]; });
   const h = live(d);
   h.ui.select('alex.r2-imp');
   const box = inMap(h).box;
   const sw = box.all('mods-switch');
-  assert.equal(sw.length, 2, 'an id the grammar refuses is no rule');
-  assert.deepEqual(sw.map(n => n.getAttribute('aria-checked')), ['false', 'true']);
-  assert.deepEqual(sw.map(n => n.getAttribute('role')), ['switch', 'switch']);
-  assert.deepEqual(box.all('mods-rule-name').map(n => n.textContent), ['Changes for the whole map', 'Double jump']);
-  assert.ok(box.textContent.includes('Players jump again in the air.') && box.textContent.includes('sets g_gravity to 300'));
-  assert.ok(box.textContent.includes('Placing its objects never turns a rule on'));
-  assert.equal(sw[1].title, 'Turn off Double jump in this map');
-  sw[1].click();
-  const key = modsTab.normalize(d).mods.filter(b => b.salt === 'alexrimp')[0].key;
-  assert.deepEqual(h.sent.filter(m => m.cmd === 'modsAction').slice(-1)[0],
-                   {cmd: 'modsAction', action: 'mapRule', arg: key + '\trule/double-jump\t0'});
-  /* a mod without rules shows no block */
-  h.ui.select('Arena Gates');
-  assert.equal(inMap(h).box.all('mods-switch').length, 0);
-  assert.equal(modsTab.normRules([{root: 'rule/x-1', on: 1}, {root: 'support'}, null])[0].root, 'rule/x-1');
-  assert.equal(modsTab.normRules([{root: 'support'}]).length, 0);
+  assert.equal(sw.length, 0);
+  for (const b of [{editorRows: 1}, {modules: 1}, {facts: {conductor: ['One']}}]) {
+    const state = modsTab.mapState({open: true, mods: []}, b);
+    assert.equal(state.state, 'out');
+    assert.equal(state.action, '');
+  }
+  assert.doesNotMatch(box.textContent, /Use in this map|Map rules|Changes for the whole map/);
 });
 test('the open map follows the document: placing, deleting and undoing move every glyph and block at once', () => {
   const h = live();
@@ -2031,11 +2017,9 @@ test('the Files view: why a file is included, the files that lead to it, and a f
   assert.equal(host.all('mf-why').length, 0, 'a file that is no part of a build says nothing');
   /* the model: what every map gets, and a document that says nothing */
   assert.equal(modsTab.whyIncluded({path: 'scripts/all.lua', why: {root: 'map', roots: 1, via: []}}).text,
-               "A map gets this file when it turns on the mod's changes for the whole map.");
+               'Use in this map includes this file for the whole map.');
   assert.equal(modsTab.whyIncluded({path: 'decls/a.decl', why: {root: 'support', roots: 1, via: []}}).text,
-               "A map gets this file when it places any of the mod's objects.");
-  assert.equal(modsTab.whyIncluded({path: 'rules/double-jump/scripts/j.lua', why: {root: 'rule/double-jump', roots: 1, via: []}}).text,
-               'A map gets this file when it turns on the rule double-jump.');
+               "A map gets this file whenever it uses an object or asset from this mod.");
   assert.equal(modsTab.whyIncluded({path: 'a.decl', why: null}), null);
   assert.equal(modsTab.normFiles({files: [{path: 'a.decl'}]}).files[0].why, null);
 });
@@ -2059,22 +2043,6 @@ test('Who can play it: SnapMap without a mod or a Snapmap+ feature, else Snapmap
                                   audience: 'snapmapplus', uses: ['navigation'], notice: 'Needs Snapmap+: snapmapplus.com'});
   assert.ok(modsTab.audienceText(modded).line.startsWith('It uses 2 mods and a Blocking Box marked for AI navigation. '));
 });
-test('In this map: a named map rule turned on with nothing placed shows the rule state and offers Remove from map', () => {
-  const map = modsTab.normMap({
-    entities: 1,
-    mods: [{
-      key: 'rules-mod', salt: 'rulemod1', name: 'Rules', state: 'installed',
-      placedCount: 0, placedModules: 0, objects: [], usesMap: false,
-      rules: [{root: 'rule/double-jump', name: 'Double jump', description: 'Jump twice.', on: true}]
-    }]
-  });
-  const mod = {key: 'rules-mod', salt: 'rulemod1', editorRows: 0, modules: 0, facts: null};
-  const s = modsTab.mapState(map, mod);
-  assert.equal(s.state, 'map');
-  assert.equal(s.head, 'In this map: 1 map rule on');
-  assert.equal(s.action, 'remove');
-});
-
 test('the Workshop: Publish in the details pane, Get <name> from the Workshop on a missing mod of the open map', () => {
   const calls = [];
   const workshop = {

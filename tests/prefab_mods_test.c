@@ -1470,6 +1470,20 @@ static void resolving(const sh_modmanifest_row *door)
     CHECK(F.prints == 0 && F.pinned_calls == 0);   /* the Mods tab shows the new row: no console note */
     r = HO(msg, sh_prefab_mods_resolve_main(OBJECT_PREFAB, sizeof OBJECT_PREFAB - 1, &rows, "Door", &seq, HO_P(0)));
     CHECK(r == SH_PREFAB_MODS_PLACE && F.attaches == 1 && F.prints == 0);   /* the map lists it */
+    reset_fakes();
+    rows.rows[0].uses_map = 1;
+    {
+        sh_modmanifest_list back = {0};
+        size_t len = 0;
+        char *view = sh_prefab_mods_view_set(NULL, 0, &rows, &len);
+        CHECK(view && sh_prefab_mods_view_rows(view, len, &back) == 1 && back.rows[0].uses_map);
+        free(view);
+        sh_modmanifest_list_free(&back);
+    }
+    r = HO(msg, sh_prefab_mods_resolve_main(STOCK_PREFAB, sizeof STOCK_PREFAB - 1, &rows, "Rules", &seq, HO_P(0)));
+    CHECK(r == SH_PREFAB_MODS_PLACE && F.attaches == 1 && rows.rows[0].uses_map);
+    r = HO(msg, sh_prefab_mods_resolve_main(STOCK_PREFAB, sizeof STOCK_PREFAB - 1, &rows, "Rules", &seq, HO_P(0)));
+    CHECK(r == SH_PREFAB_MODS_PLACE && F.attaches == 1 && F.activations == 2);
     sh_modmanifest_list_free(&rows);
     /* No rows: placed as before, nothing asked. */
     memset(&rows, 0, sizeof rows);
@@ -2622,6 +2636,73 @@ static void campaign_content(const char *tmp, const char *lib, const char *store
     sh_modstock_reset();
 }
 
+static int script_ok(const char *file, int entry, const char *text, size_t len, int *line, char **what, char **todo)
+{
+    (void)file; (void)entry; (void)text; (void)len; (void)line; (void)what; (void)todo;
+    return 1;
+}
+
+static void whole_mod_zip(const char *tmp, const char *store)
+{
+    char src[MAX_PATH * 2], path[MAX_PATH * 2], zipfile[MAX_PATH * 2], dest[MAX_PATH * 2], empty[MAX_PATH * 2];
+    sh_modmanifest_row row = {0};
+    sh_modmanifest_list rows = {0};
+    char *file, *msg = NULL, *name = NULL;
+    size_t len = 0;
+    printf("-- whole-map prefab to an empty store preserves the switch without a placement\n");
+    reset_fakes();
+    use_store(store);
+    _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\src\\rules", tmp);
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\Jump.json", tmp);
+    _snprintf_s(zipfile, sizeof zipfile, _TRUNCATE, "%s\\Jump.zip", tmp);
+    _snprintf_s(dest, sizeof dest, _TRUNCATE, "%s\\jump_import", tmp);
+    _snprintf_s(empty, sizeof empty, _TRUNCATE, "%s\\jump_empty", tmp);
+    CreateDirectoryA(dest, NULL);
+    sh_mb_set_script_check(script_ok);
+    CHECK(install_mod(src, "rulepack", "Jump", "scripts\\jump.lua", "api = 1\nlocal jump = 2\n", &row));
+    CHECK(sh_modserve_index_build(store) >= 1);
+    row.uses_map = 1;
+    CHECK(sh_modmanifest_list_add(&rows, &row));
+    file = sh_prefab_mods_embed(STOCK_PREFAB, sizeof STOCK_PREFAB - 1, NULL, 0, &rows, &len);
+    CHECK(file && sh_prefab_mods_write_file(path, file, len));
+    free(file);
+    sh_modmanifest_list_free(&rows);
+    CHECK(sh_prefab_mods_export(path, "Jump", zipfile, &msg) == 1);
+    free(msg); msg = NULL;
+    CHECK(zip_count(zipfile, "units/") == 1);
+    use_store(empty);
+    CHECK(sh_prefab_mods_import(zipfile, dest, &name, &msg) == 1);
+    free(msg); free(name); msg = NULL;
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\Jump.json", dest);
+    file = slurp(path, &len);
+    CHECK(file && sh_prefab_mods_rows_of(file, len, path, &rows) == 1);
+    if (rows.count) {
+        const sh_modmanifest_row *pin = &rows.rows[0];
+        CHECK(pin->pinned && !pin->name_count && pin->uses_map && pin->unit_count == 1);
+        sh_modmanifest_reset();
+        sh_prefab_mods_bind(&PM_OPS_NO_PINNED);
+        sh_cache_set_rescan(sh_modserve_index_rescan);
+        CHECK(sh_prefab_mods_resolve_main(file, len, &rows, "Jump", NULL, &msg) == SH_PREFAB_MODS_PLACE);
+        free(msg); msg = NULL;
+        sh_modmanifest_list current = {0};
+        CHECK(sh_modmanifest_current(&current) == 1 && current.rows[0].uses_map);
+        sh_modmanifest_list_free(&current);
+        sh_modmanifest_reset();
+        sh_cache_set_rescan(NULL);
+        /* A different version that has no whole-map selection cannot satisfy this prefab. */
+        row.uses_map = 0;
+        CHECK(sh_modmanifest_current_add_row(&row) == 1);
+        CHECK(sh_prefab_mods_resolve_main(file, len, &rows, "Jump", NULL, &msg) == SH_PREFAB_MODS_REFUSED &&
+              msg && strstr(msg, "another version"));
+        free(msg);
+        sh_modmanifest_reset();
+    }
+    free(file);
+    sh_mb_set_script_check(NULL);
+    sh_modmanifest_list_free(&rows);
+    sh_modmanifest_row_free(&row);
+}
+
 static void pinned_row_provides_and_conflict(void)
 {
     static const char PINNED_MODULE[] =
@@ -2670,10 +2751,11 @@ static void installed_policy(const sh_modmanifest_row *door)
     CHECK(edit && n == strlen(edit) && strstr(edit, "snapmaps/unknown") && strstr(edit, "mods/testdoor/door"));
     CHECK(notice && !strcmp(notice, "Placed Kit using the installed version of test.door (1 retired object converted to Unknown)."));
     free(edit); free(notice);
-    CHECK(sh_modmanifest_row_add_rule(&l.rows[0], "rule/retired"));
     CHECK(sh_modlocal_prepare(mat, strlen(mat), &l, NULL, &edit, &n, &notice, err, sizeof err));
-    CHECK(edit && strstr(edit, "\"customMaterial\":\"\"") && !l.rows[0].rule_count && notice && strstr(notice, "2 retired items reset"));
+    CHECK(edit && strstr(edit, "\"customMaterial\":\"\"") && notice && strstr(notice, "1 retired item reset"));
     free(edit); free(notice);
+    sh_modmanifest_list_free(&l);
+    CHECK(sh_modmanifest_list_add(&l, door));
     CHECK(!sh_modlocal_prepare(room, strlen(room), &l, "Rooms", &edit, &n, &notice, err, sizeof err));
     CHECK(!notice && !edit && strstr(err, "test.door") && strstr(err, "retired"));
     strcpy_s(l.rows[0].salt, sizeof l.rows[0].salt, "absent01");
@@ -2725,6 +2807,7 @@ int main(int argc, char **argv)
     rebuilt_folder_unit_is_here(tmp, storeA);
     copy_a_demon_whose_binary_spells(tmp, storeA);
     campaign_content(tmp, libA, storeA);
+    whole_mod_zip(tmp, storeA);
 
     sh_modserve_set_blob_source(NULL, NULL);
     sh_cache_set_mods_root(NULL);

@@ -89,14 +89,27 @@ func TestCurrentRowShape(t *testing.T) {
 		`{"mod":"a1234567","whole":"` + b + `","attached":true,"size":1}`: `{"mod":"a1234567","size":1,"units":{"map":"` + b + `"}}`,
 		// Attached, its only placed name unavailable.
 		`{"mod":"a1234567","objects":{},"unavailable":["entities/a"],"attached":true,"size":0}`: `{"mod":"a1234567","size":0,"units":{},"unavailable":["entities/a"],"roots":["map"]}`,
-		// Already current: "map" in units carries uses_map without needing "roots":["map"], while named rules without units stay in "roots".
+		// Already current units retain their selections except retired roots.
 		`{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","map":"` + b + `"},"roots":["map"],"labels":{}}`:           `{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","map":"` + b + `"},"labels":{}}`,
-		`{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","support":"` + b + `"},"roots":["rule/fast"],"labels":{}}`: `{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","support":"` + b + `"},"roots":["rule/fast"],"labels":{}}`,
+		`{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","support":"` + b + `"},"roots":["rule/fast"],"labels":{}}`: `{"mod":"a1234567","size":1,"units":{"entities/a":"` + a + `","support":"` + b + `"},"labels":{}}`,
 	} {
 		row, err := currentRowShape(rowOf(t, in))
 		if err != nil || string(orderedRowJSON(row)) != want {
 			t.Errorf("%s: got %s, want %s (%v)", in, orderedRowJSON(row), want, err)
 		}
+	}
+}
+func TestRetiredSelections(t *testing.T) {
+	b := rowOf(t, `{"mods":[{"mod":"abc12345","local":true,"roots":["rule/x"]},{"mod":"xyz12345","units":{"support":"a","rule/x":"b"}},{"mod":"mod12345","units":{"obj":"a","rule/x":"b"},"unavailable":["rule/y","missing"]},{"mod":"mod56789","roots":["rule/old","crate"],"local":true}]}`)
+	if !retiredRows(b["mods"]) {
+		t.Fatal("retired selections missed")
+	}
+	if err := currentBlockRowsMode(b, false); err != nil {
+		t.Fatal(err)
+	}
+	var rows []earlierObject
+	if err := json.Unmarshal(b["mods"], &rows); err != nil || len(rows) != 2 || strings.Contains(string(b["mods"]), "rule/") || string(rows[0]["unavailable"]) != `["missing"]` || string(rows[1]["roots"]) != `["crate"]` {
+		t.Fatalf("unexpected surviving rows %s", b["mods"])
 	}
 }
 

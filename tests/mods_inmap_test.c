@@ -597,6 +597,8 @@ int main(int argc, char **argv)
     _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\authoring\\imp-escort", tmp);
     put_mod(src, "{\"name\":\"Imp Escort\",\"snapmap-plus\":{\"format\":2,\"salt\":\"impescrt\"}}", "entities\\escort.decl",
             "{\r\n\tinherit = \"prop/prop_base\";\r\n}\r\n");
+    mt_write(src, "decls\\snapeditorentitydef\\escort_row.decl",
+             "{ edit = { entityDef = \"entities/escort\"; } }");
     CHECK(install(src));
     _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\authoring\\bare-hands", tmp);
     put_mod(src, "{\"name\":\"Bare Hands\",\"requirements\":{\"cvars\":{\"g_weaponDoomMPUseDoomHands\":\"1\"}},"
@@ -612,6 +614,8 @@ int main(int argc, char **argv)
     put_mod(src, "{\"name\":\"Crates\",\"requirements\":{\"cvars\":{\"g_useImageBlackList\":\"0\","
                  "\"g_useResourceBlackList\":\"0\"}},\"snapmap-plus\":{\"format\":2,\"salt\":\"cratebox\"}}", "entities\\crate.decl",
             "{\r\n\tinherit = \"prop/prop_base\";\r\n}\r\n");
+    mt_write(src, "decls\\snapeditorentitydef\\crate_row.decl",
+             "{ edit = { entityDef = \"entities/crate\"; } }");
     CHECK(install(src));
     free(run_doc(SH_MODS_ACT_RESCAN, NULL));
     doc = list_doc();
@@ -682,9 +686,11 @@ int main(int argc, char **argv)
     snapshot_slot = 1;
     CHECK(poll_moved() && g_image == 0 && g_resource == 0);
     snapshot_slot = -1;    /* Without either hook the same tests keep sampling. */
-    free(run_doc(SH_MODS_ACT_MAP_ADD, "crates"));
+    doc = run_doc(SH_MODS_ACT_MAP_ADD, "crates");
+    CHECK(has(doc, "\"ok\":false") && has(doc, "Place an object"));
+    free(doc);
     g_ents[2].alive = 0;
-    CHECK(poll_moved() && g_image == 0 && g_resource == 0);    /* still attached */
+    CHECK(poll_moved() && g_image == 1 && g_resource == 1);    /* no sticky selection */
     g_map_on = 0;
     (void)sh_modui_poll_main(NULL);
     CHECK(g_image == 1 && g_resource == 1);

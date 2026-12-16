@@ -17,6 +17,7 @@
 
 #include "snapmap_plus_iface.h"
 #include "modui.h"
+#include "modscope.h"
 #include "saved_maps.h"
 #include "modlibrary.h"
 #include "modserve.h"
@@ -280,8 +281,151 @@ static int body_container(void *ctx, const char *request, const char *sha, char 
     return SH_MB_STOCK_OK;
 }
 
-/* Add Mod To Map, no placements. A gameplay edit owns its helper even though the helper could
- * also be an object root. An unrelated object in the folder must stay out. */
+/* Exercise the same shared files with a card and without one. */
+static void test_membership(int placeable)
+{
+    static const char empty[] = "{\"entities\":[]}";
+    static const char placed[] = "{\"entities\":[{\"entityDef\":{\"className\":\"idSnapEntity\",\"inherit\":\"mods/ruleonly/piece\"}}]}";
+    static const char legacy[] = "{\"entities\":[],\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"ruleonly\","
+        "\"local\":true,\"name\":\"Shared\",\"size\":5,\"roots\":[\"rule/lost\",\"map\",\"mods/ruleonly/piece\"]}]}}";
+    static const char piece[] = "generated/decls/entitydef/mods/ruleonly/piece.decl";
+    static const char card[] = "generated/decls/snapeditorentitydef/mods/ruleonly/piece_row.decl";
+    static const char script[] = "mods/ruleonly/scripts/global.lua";
+    int mixed = 0, complete = 0;
+    sh_mb_stock_ops stock = { &mixed, NULL, body_identify, NULL, body_read, body_container };
+    char folder[MAX_PATH * 2], content[MAX_PATH * 2], *why = NULL;
+    sh_mb_bundle b = {0};
+    sh_modmanifest_row row = {0};
+    sh_modmanifest_list pin = {0};
+    sh_modpin_result pr = {0};
+    const char *map = placeable ? placed : empty;
+    size_t len = 0;
+    unsigned rejected = 0;
+    printf("-- Editor, Play, save and cached Play for %s\n", placeable ? "a placed mod" : "a whole-map mod");
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\ruleset", g_root);
+    _snprintf_s(content, sizeof content, _TRUNCATE, "%s\\content", mt_cache_dir(g_root));
+    mt_write(folder, "mod.json", "{\"name\":\"Shared\",\"requirements\":{\"cvars\":{\"g_gravity\":\"300\"}},"
+             "\"strings\":{\"en\":{\"piece_name\":\"Piece\"}}}");
+    if (placeable) {
+        mt_write(folder, "entities\\piece.decl", "{ edit = {} }");
+        mt_write(folder, "materials\\tint.decl", "{\n}\n");
+        mt_write(folder, "decls\\snapeditorentitydef\\piece_row.decl",
+                 "{ edit = { entityDef = \"mods/ruleonly/piece\"; name = \"#str_piece_name\"; } }");
+    }
+    mt_write(folder, "native\\generated\\decls\\entitydef\\player\\coop.decl",
+             "{ edit = { thirdPersonBodyMPUseDoomHands = \"player/new\"; } }");
+    mt_write(folder, "scripts\\global.lua", "api = 1\nlocal height = 1\n");
+    sh_mb_set_stock_ops(&stock);
+    CHECK(sh_mb_build(folder, "ruleonly", &g_game, &b) && !b.errors);
+    if (b.errors) { fprintf(stderr, "shared: %s\n", sh_mb_first_cause(&b)); goto done; }
+    CHECK(sh_mb_placeable(&b) == placeable);
+    CHECK(sh_mb_write(&b, folder, &why));
+    CHECK(sh_modserve_index_build(g_root) >= 0);
+    sh_modscope_set_rule_view_source(sh_modpin_row_rule_view);
+    sh_modmanifest_set_carries(sh_modserve_root_carries);
+    strcpy_s(row.salt, sizeof row.salt, "ruleonly");
+    strcpy_s(row.build, sizeof row.build, b.hash);
+    CHECK(sh_modmanifest_row_set_name(&row, "Shared"));
+    CHECK(sh_modserve_root_carries(row.salt, "map") == !placeable);
+    CHECK(sh_modserve_root_carries("absent01", "map") == -1);
+    g_placed[0] = "mods/ruleonly/piece";
+    g_map_on = 1;
+    sh_modmanifest_reset();
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    {
+        char **off = NULL;
+        size_t count = 0;
+        int held_script = 0, held_player = 0;
+        CHECK(sh_modpin_row_rule_view(&row, b.hash, &off, &count, &why));
+        for (size_t i = 0; i < count; i++) {
+            held_script |= !_stricmp(off[i], script);
+            held_player |= !_stricmp(off[i], SH_MB_REGISTRY_PLAYER);
+        }
+        CHECK(held_script == !placeable && held_player == !placeable);
+        sh_modpin_view_free(off, count);
+    }
+    if (placeable) {
+        static const char tint[] = "generated/decls/material/mods/ruleonly/tint.decl";
+        sh_modmanifest_list assets = {0};
+        g_placed[0] = "mods/ruleonly/tint";
+        g_placed_n = 1;
+        (void)sh_modscope_now_declared("material referenced");
+        CHECK(sh_modmanifest_rows_for(g_placed, 1, &assets) == 1 && !assets.rows[0].uses_map);
+        sh_modmanifest_list_free(&assets);
+        (void)sh_modserve_scope_source(SH_MODSERVE_AT_PLAY);
+        CHECK(served(tint, b.hash) && !served(piece, b.hash) && served(script, b.hash));
+        CHECK(sh_modserve_requirements() > 0 && opens(SH_MB_REGISTRY_PLAYER));
+        (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+        g_placed[0] = "mods/ruleonly/piece";
+    }
+    for (int step = 0; step < 4; step++) {
+        sh_modmanifest_list active = {0};
+        int on = step & 1;
+        g_placed_n = placeable && on;
+        if (placeable && step == 1) sh_modmanifest_prepare_load(legacy, sizeof legacy - 1);
+        if (!placeable && on) CHECK(sh_modmanifest_current_use_map(&row) == 1);
+        if (!placeable && step == 2) CHECK(sh_modmanifest_current_remove_mod(row.salt) == 1);
+        (void)sh_modscope_now_declared("membership changed");
+        CHECK(sh_modmanifest_rows_for(g_placed, g_placed_n, &active) == on && active.count == (size_t)on);
+        if (active.count) CHECK(active.rows[0].name_count == (size_t)g_placed_n && active.rows[0].uses_map == !placeable);
+        sh_modmanifest_list_free(&active);
+        if (placeable) CHECK(served(piece, b.hash) && served(card, b.hash));
+        CHECK(served(script, b.hash) == on);
+        CHECK(sh_modserve_rule_withdrawn(b.hash, script) == !on);
+        CHECK((sh_modserve_requirements() > 0) == on);
+        CHECK(opens(SH_MB_REGISTRY_PLAYER) == on);
+        (void)sh_modserve_scope_source(SH_MODSERVE_AT_PLAY);
+        CHECK(served(piece, b.hash) == g_placed_n);
+        CHECK(sh_modserve_script_files(row.salt, NULL, NULL) == on && served(script, b.hash) == on);
+        CHECK((sh_modserve_requirements() > 0) == on);
+        CHECK(opens(SH_MB_REGISTRY_PLAYER) == on);
+        (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+        (void)sh_modscope_now_declared("back in editor");
+        if (!on) {
+            char *saved = sh_modmanifest_on_save(empty, sizeof empty - 1, &len);
+            CHECK(!saved && !sh_modmanifest_current(NULL));
+            if (saved) HeapFree(GetProcessHeap(), 0, saved);
+        }
+    }
+    char *saved = sh_modmanifest_on_save(map, strlen(map), &len);
+    CHECK(saved && !strstr(saved, "rule/") && sh_modmanifest_read(saved, len, &pin, &rejected) == 1 && !rejected);
+    if (saved) HeapFree(GetProcessHeap(), 0, saved);
+    CHECK(sh_modpin_rows(&pin, map, strlen(map), content, &pr) == 1 && pin.count == 1);
+    if (pin.count == 1) {
+        sh_modmanifest_row *r = &pin.rows[0];
+        int shared = 0;
+        CHECK(r->pinned && !r->missing_count && r->uses_map == !placeable);
+        for (size_t i = 0; i < r->unit_count; i++)
+            if (!strcmp(r->roots[i], placeable ? "support" : "map")) shared++;
+        CHECK(shared == 1 && r->unit_count == (size_t)(1 + placeable));
+        char *names[] = { "mods/ruleonly/piece" };
+        sh_cache_on_load(&pin, names, g_placed_n);
+        CHECK(sh_cache_composed(r->build, &complete) && complete);
+        CHECK(sh_modserve_index_build(g_root) >= 0);
+        const char *hashes[] = {r->build};
+        sh_modserve_scope_views(NULL, 0);
+        (void)sh_modserve_scope_set(hashes, 1, 1);
+        (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+        CHECK(served(piece, r->build) == placeable && served(script, r->build));
+        CHECK(sh_modserve_requirements() > 0 && opens(SH_MB_REGISTRY_PLAYER));
+    }
+done:
+    g_placed_n = 0;
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    sh_modmanifest_reset();
+    (void)sh_modscope_now_declared("removed");
+    sh_modpin_result_free(&pr);
+    sh_modmanifest_list_free(&pin);
+    sh_modmanifest_row_free(&row);
+    sh_modmanifest_set_carries(NULL);
+    sh_modscope_set_rule_view_source(NULL);
+    sh_mb_free(&b);
+    sh_mb_set_stock_ops(NULL);
+    free(why);
+}
+
+/* A whole-map player edit keeps its referenced helper. */
+
 static void test_body_edit(int mixed)
 {
     sh_mb_stock_ops stock = { &mixed, NULL, body_identify, NULL, body_read, body_container };
@@ -293,7 +437,7 @@ static void test_body_edit(int mixed)
     sh_unit_env env = { game_where, NULL };
     sh_unit map = {0}, support = {0};
     size_t n = 0;
-    sh_unit *owner = mixed ? &support : &map, *other = mixed ? &map : &support;
+    sh_unit *owner = &map, *other = &support;
     int pinned = 0;
     printf("-- player edit keeps its helper and %s campaign files in Play and Publish\n", mixed ? "inherited" : "direct");
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\hands", g_root);
@@ -311,7 +455,7 @@ static void test_body_edit(int mixed)
     sh_mb_set_stock_ops(&stock);
     CHECK(sh_mb_build(folder, BODY_SALT, &g_game, &b) && !b.errors);
     if (b.errors) { fprintf(stderr, "body: %s\n", sh_mb_first_cause(&b)); goto done; }
-    CHECK(b.file_count == 7 && b.scope_rule == 1 && b.scope_support == (unsigned)mixed);
+    CHECK(b.file_count == 7 && b.scope_rule == 1 + (unsigned)mixed && !b.scope_support);
     CHECK(sh_mb_write(&b, folder, &why));
     CHECK(sh_modserve_index_build(g_root) >= 0);
     strcpy_s(row.salt, sizeof row.salt, BODY_SALT);
@@ -332,7 +476,7 @@ static void test_body_edit(int mixed)
     _snprintf_s(content, sizeof content, _TRUNCATE, "%s\\content", mt_cache_dir(g_root));
     CHECK(sh_modpin_rows(&pin, "{}", 2, content, &result) >= 0 && pin.count == 1 && pin.rows[0].pinned);
     for (size_t i = 0; pin.count && i < pin.rows[0].unit_count; i++)
-        if (!strcmp(pin.rows[0].roots[i], mixed ? SH_UNIT_ROOT_SUPPORT : SH_UNIT_ROOT_MAP))
+        if (!strcmp(pin.rows[0].roots[i], SH_UNIT_ROOT_MAP))
             pinned = !strcmp(pin.rows[0].units[i], owner->hash);
     CHECK(pinned);
 done:
@@ -594,6 +738,8 @@ int main(void)
     free(in_pinned);
     sh_modmanifest_list_free(&rows);
     sh_mb_free(&b);
+    test_membership(0);
+    test_membership(1);
     test_body_edit(0);
     test_body_edit(1);
     sh_unit_forget();

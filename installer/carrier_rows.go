@@ -11,7 +11,7 @@ import (
 
 // The "snapmap-plus" member a map or prefab carries. The product reads and writes format 3 only, whose rows name
 // units by root: an object or asset root, supportRoot for what travels with placed objects, mapRoot for the
-// default map rule, or rule/<id> for a named map rule. The installer brings a file of format 1 (releases), of
+// whole mod. The installer brings a file of format 1 (releases), of
 // format 2 (unreleased builds) or with a prefab's "snapmapPlus" block to format 3; a format 2 member is earlier
 // by its format alone, whatever its rows say.
 const (
@@ -20,11 +20,59 @@ const (
 	carrierFormat     = 3
 	mapRoot           = "map"
 	supportRoot       = "support"
-	ruleRootPrefix    = "rule/"
 )
 
-func isRuleRoot(root string) bool {
-	return root == mapRoot || strings.HasPrefix(root, ruleRootPrefix)
+func retiredRoot(root string) bool {
+	return strings.HasPrefix(strings.ToLower(root), "rule/")
+}
+
+func isRuleRoot(root string) bool { return root == mapRoot || retiredRoot(root) }
+
+// Remove obsolete selections before shape conversion. A support unit left
+// alone by this operation must never turn into a whole-map selection.
+func stripRetiredRoots(row earlierObject) (changed, keep bool) {
+	for _, key := range []string{"roots", "names", "unavailable"} {
+		if row[key] == nil {
+			continue
+		}
+		roots, err := documentStrings(row[key])
+		if err != nil {
+			continue
+		}
+		filtered := slices.DeleteFunc(roots, retiredRoot)
+		if len(filtered) != len(roots) {
+			changed = true
+			row[key] = quoteDocumentStrings(filtered)
+			if key == "unavailable" && len(filtered) == 0 {
+				delete(row, key)
+			}
+		}
+		for _, s := range filtered {
+			keep = keep || s != supportRoot
+		}
+	}
+	for _, key := range []string{"units", "objects"} {
+		if row[key] == nil {
+			continue
+		}
+		units, err := readDocumentUnits(row[key])
+		if err != nil {
+			continue
+		}
+		before := len(units)
+		for root := range units {
+			if retiredRoot(root) {
+				delete(units, root)
+			} else if root != supportRoot {
+				keep = true
+			}
+		}
+		if len(units) != before {
+			changed = true
+			row[key] = quoteDocumentUnits(units)
+		}
+	}
+	return changed, keep || string(row["attached"]) == "true" || row["whole"] != nil
 }
 
 func isNonObjectRoot(root string) bool {
@@ -36,13 +84,16 @@ func currentCarrierFormat(format int) bool { return format == 2 || format == car
 // The row members only format 2 wrote. The product reads no row that has one.
 var retiredRowMembers = []string{"names", "attached", "objects", "whole"}
 
-// Whether a "mods" list has a row in the shape format 2 wrote.
+// A carrier can contain retired selections even at format 3.
 func retiredRows(raw json.RawMessage) bool {
 	var rows []earlierObject
 	if json.Unmarshal(raw, &rows) != nil {
 		return false
 	}
 	for _, row := range rows {
+		if changed, _ := stripRetiredRoots(row); changed {
+			return true
+		}
 		for _, k := range retiredRowMembers {
 			if row[k] != nil {
 				return true
@@ -76,7 +127,7 @@ func rowRoots(row earlierObject) ([]string, bool, error) {
 	for _, s := range listed {
 		if s == mapRoot {
 			usesMap = true
-		} else {
+		} else if !retiredRoot(s) {
 			names = append(names, s)
 		}
 	}
@@ -132,13 +183,17 @@ func rowUnits(row earlierObject) (map[string]string, error) {
 			}
 		}
 	}
+	for root := range units {
+		if retiredRoot(root) {
+			delete(units, root)
+		}
+	}
 	if raw := row["whole"]; raw != nil && row["units"] == nil {
 		var h string
 		if json.Unmarshal(raw, &h) != nil {
 			return nil, fmt.Errorf("invalid saved whole-mod unit")
 		}
-		// A legacy "whole" beside placed objects without "attached":true carried shared support content
-		// without opting into the map rule; mapping it to "map" would activate uses_map=1 in the backend.
+		// A legacy whole unit next to an object carries its shared support unless attached.
 		attached := false
 		if ar := row["attached"]; ar != nil {
 			_ = json.Unmarshal(ar, &attached)
@@ -154,12 +209,11 @@ func rowUnits(row earlierObject) (map[string]string, error) {
 	return units, nil
 }
 
-// The row in the format 3 shape. A local row lists its placed names and rules in "roots", "map" first when the map
-// uses the default map rule (format 2 said "names" and "attached"). A pinned row names its units by root in "units"
-// (format 2 said "objects", and "whole" for the shared/map unit), with "map" for the whole mod's "*" in
-// "unavailable". Under Support vs. Map Rules, "map" or "rule/<id>" in "units" turns that rule on; "roots" lists
-// only rules turned on without a unit of their own (matching modmanifest.c).
+// Format 3 lists local selections in roots and pinned content in units.
 func currentRowShape(row earlierObject) (earlierObject, error) {
+	if changed, keep := stripRetiredRoots(row); changed && !keep {
+		return nil, nil
+	}
 	names, usesMap, err := rowRoots(row)
 	if err != nil {
 		return nil, err
@@ -224,20 +278,13 @@ func currentRowShape(row earlierObject) (earlierObject, error) {
 		for _, s := range missing {
 			places = places || !isNonObjectRoot(s)
 		}
-		var extraRules []string
-		for _, s := range names {
-			if strings.HasPrefix(s, ruleRootPrefix) && units[s] == "" && !slices.Contains(extraRules, s) {
-				extraRules = append(extraRules, s)
-			}
-		}
 		delete(row, "names")
 		delete(row, "attached")
 		delete(row, "roots")
 		var outRoots []string
-		if usesMap && units[mapRoot] == "" && (places || len(extraRules) > 0) {
+		if usesMap && units[mapRoot] == "" && places {
 			outRoots = append(outRoots, mapRoot)
 		}
-		outRoots = append(outRoots, extraRules...)
 		if len(outRoots) > 0 {
 			row["roots"] = quoteDocumentStrings(outRoots)
 		}
@@ -309,6 +356,9 @@ func currentBlockRowsMode(block earlierObject, recoverable bool) error {
 				continue
 			}
 			return err
+		}
+		if next == nil {
+			continue
 		}
 		out = append(out, orderedRowJSON(next))
 	}

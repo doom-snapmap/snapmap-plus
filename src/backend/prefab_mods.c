@@ -142,10 +142,10 @@ static void pm_sort(sh_modmanifest_list *list)
             qsort(list->rows[i].names, list->rows[i].name_count, sizeof(char *), pm_cstr_cmp);
 }
 
-/* 1 when `root` names a placed object or asset (not a map rule or support unit). */
+/* 1 when `root` names a placed object or asset (excluding the map and support units). */
 static int pm_root_places(const char *root)
 {
-    return root && root[0] && !sh_unit_root_is_rule(root) && strcmp(root, SH_UNIT_ROOT_SUPPORT);
+    return root && root[0] && strcmp(root, SH_UNIT_ROOT_MAP) && strcmp(root, SH_UNIT_ROOT_SUPPORT);
 }
 
 /* 1 when a placed name `name` matches a pinned unit root `root` of `salt` (either directly or after
@@ -211,7 +211,7 @@ static int pm_preserve_pins(sh_modmanifest_list *list)
             if (!matched_placed && c->unit_count) {
                 n = 0;
                 for (u = 0; u < c->unit_count; u++)
-                    if (!sh_unit_root_is_rule(c->roots[u])) { roots[n] = c->roots[u]; units[n++] = c->units[u]; }
+                    if (strcmp(c->roots[u], SH_UNIT_ROOT_MAP)) { roots[n] = c->roots[u]; units[n++] = c->units[u]; }
             }
             if (n && !sh_modmanifest_row_pin(r, roots, units, n)) ok = 0;
             free((void *)roots);
@@ -559,6 +559,7 @@ static mpj *pm_rows_current(const mpj *mods)
         mpj *node = NULL;
         memset(&row, 0, sizeof row);
         if (dump && sh_modmanifest_parse_value(dump, dl, &row, NULL, 0)) {
+            if (row.retired_only) { sh_modmanifest_row_free(&row); free(dump); continue; }
             value = sh_modmanifest_format_value(&row, &vl);
             node = value ? mpj_parse(value, vl) : NULL;
             sh_modmanifest_row_free(&row);
@@ -1061,8 +1062,9 @@ static int pm_join_pinned(const char *text, size_t len, const sh_modmanifest_lis
         }
         if (other && !same) {
             /* one version per map: the map's version takes the prefab's objects only when it carries them all */
-            int carries = 1;
-            size_t checked = 0;
+            /* Reusing another version must not silently discard a prefab's whole-map selection. */
+            int carries = !p->uses_map || cur.rows[other_idx].uses_map;
+            size_t checked = p->uses_map;
             for (k = 0; k < p->name_count && carries; k++) {
                 checked++;
                 carries = cur_pinned ? pm_row_carries_root(&cur.rows[other_idx], p->names[k])
@@ -1992,21 +1994,14 @@ static int eng_row_state(const sh_modmanifest_row *row, char **cause)
  * listing, which adds the placed entities)? */
 static int eng_listed(const sh_modmanifest_row *row)
 {
-    sh_modserve_scope_info info;
-    sh_modserve_bundle_ref want;
-    sh_modmanifest_list cur;
-    size_t i;
-    int listed = 0, scoped;
-    /* The build that serves the row in the open map's context. */
-    memset(&want, 0, sizeof want);
-    if (!sh_modserve_row_build(row, &want)) { sh_modserve_bundle_ref_free(&want); memset(&want, 0, sizeof want); }
-    scoped = sh_modserve_scope_enabled() && sh_modserve_bundle_scope(want.hash[0] ? want.hash : row->build, &info) &&
-             info.listed;
-    sh_modserve_bundle_ref_free(&want);
-    if (scoped) return 1;
+    sh_modmanifest_list cur = {0};
+    int listed = 0;
+    /* Placing a tile can already list the build without selecting any rules. */
     (void)sh_modmanifest_current(&cur);
-    for (i = 0; i < cur.count && !listed; i++)
-        if (!strcmp(cur.rows[i].salt, row->salt)) listed = 1;   /* one build per salt serves a map */
+    for (size_t i = 0; i < cur.count && !listed; i++) {
+        const sh_modmanifest_row *have = &cur.rows[i];
+        if (!strcmp(have->salt, row->salt)) listed = have->uses_map;
+    }
     sh_modmanifest_list_free(&cur);
     return listed;
 }
@@ -2019,7 +2014,7 @@ static int eng_use_map(const sh_modmanifest_row *row, char **note)
     const char *key = row->salt;
     memset(&ref, 0, sizeof ref);
     if (sh_modserve_row_build(row, &ref) && !ref.workshop && ref.folder && ref.folder[0]) key = ref.folder;
-    (void)sh_modscope_run_action(SH_MODS_ACT_MAP_ADD, key);
+    if (row->uses_map) (void)sh_modscope_run_action(SH_MODS_ACT_MAP_ADD, key);
     sh_modserve_bundle_ref_free(&ref);
     if (eng_listed(row)) return 1;
     pm_msg(note, "select it in the Mods tab and choose Use in this map");

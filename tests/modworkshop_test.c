@@ -1480,6 +1480,20 @@ static void test_regressions_and_progress(void)
         }
         sh_ws_impacts_free(&oim);
         sh_modmanifest_reset();
+        {
+            sh_modmanifest_row only = {0};
+            strcpy_s(only.salt, sizeof only.salt, SALT);
+            strcpy_s(only.build, sizeof only.build, SH_MODMANIFEST_LOCAL_BUILD);
+            CHECK(sh_modmanifest_current_use_map(&only) == 1);
+            CHECK(sh_ws_maps_placing(SALT, &oim) >= 1);
+            int found = 0;
+            for (size_t i = 0; i < oim.count; ++i)
+                if (!strcmp(oim.maps[i].map, "Current open map") && oim.maps[i].nobjects == 1 &&
+                    !strcmp(oim.maps[i].objects[0], "Use in this map")) found++;
+            CHECK(found == 1);
+            sh_ws_impacts_free(&oim);
+            sh_modmanifest_reset();
+        }
     }
 
     CHECK(sh_ws_unsubscribe(SALT) >= 0);

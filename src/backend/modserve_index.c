@@ -923,10 +923,15 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
             }
         }
         b->file_count = x->nfiles - b->first_file;
+        b->editor_only = (b->file_count > 0 || editor_member) && !b->req_text;
         for (i = b->first_file; i < b->first_file + b->file_count; ++i) {
             const ms_file *f = &x->files[i];
             b->total += f->size;   /* a pointer's is 0 */
             if (f->is_sedef && !f->is_shadow) b->has_rows = 1;
+            if ((f->is_sedef && !f->is_shadow) ||
+                (f->ptype && ((!_stricmp(f->ptype, "snapAIEncounter") && f->pname) ||
+                              (!_stricmp(f->ptype, "snapModule") && !f->stock && !f->is_shadow)))) b->placeable = 1;
+            if (!ms_editor_time(f->request) || strstr(f->request, "/mods/")) b->editor_only = 0;
             if (f->is_shadow && !f->is_restore) {
                 b->has_shadows = 1;
                 if (!b->scope_editor && ms_editor_time(f->request)) b->scope_editor = f->request;

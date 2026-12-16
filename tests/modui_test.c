@@ -143,6 +143,7 @@ static const char *const STOCK[] = {
     "cooked/anim/md6/characters/monsters/imp/base/motion/combat/meleeforward02.bmd6anim",
     "cooked/anim/md6/characters/monsters/imp/base/motion/combat/idle.bmd6anim",
     "generated/decls/entitydef/monster/imp.decl",
+    "generated/image/textures/test_clash.bimage",
     /* what New mod's example crate names: the game's SnapMap crate */
     "cooked/model/models/snapmaps/props/new/crate01.bmodel",
     "generated/decls/material/textures/guis/snapmaps/entity_icons/prop/crate01.decl",
@@ -216,7 +217,7 @@ static int fake_refresh(sh_modserve_refresh *out)
  * native Delete Selection does (their wires and references go with them). */
 typedef struct fake_ent { int uid; const char *inherit, *cls, *label; int alive; } fake_ent;
 static fake_ent g_ents[8];
-static int g_ent_n, g_map_on;
+static int g_ent_n, g_map_on, g_map_unreadable;
 static int g_wire_src[8], g_wire_dst[8], g_wire_n;
 static int g_tl_uid = -1, g_tl_ref = -1;      /* the Timeline and the entity it references */
 static int g_module_mod;                      /* 1: an instance whose moduleName the imp mod provides */
@@ -263,7 +264,7 @@ static char *map_text(size_t *len)
 static int fake_map_json(char **out, size_t *len)
 {
     char *t, *copy;
-    if (!g_map_on) return -1;   /* not bound for this map: the tab falls back to the placed names */
+    if (!g_map_on || g_map_unreadable) return -1;   /* the tab falls back to the placed names */
     t = map_text(len);
     copy = (char *)HeapAlloc(GetProcessHeap(), 0, *len + 1);
     if (!copy) return -1;
@@ -795,33 +796,6 @@ static void load_map_naming(const char *salt, const char *build, const char *nam
     sh_modmanifest_list_free(&rows);
 }
 
-/* A source of a mod's map rules (modunit.h sh_unit_rules): the default rule and one rules/<id>/ rule, for every mod. */
-static int fake_rules(const struct sh_mb_bundle *bundle, const char *folder, struct sh_unit_rule **out, size_t *count,
-                      char **why)
-{
-    sh_unit_rule *r = (sh_unit_rule *)calloc(2, sizeof *r);
-    (void)bundle;
-    (void)folder;
-    *why = NULL;
-    if (!r) return 0;
-    r[0].root = _strdup("map");
-    r[0].name = _strdup("");
-    r[0].description = _strdup("Changes for the whole map: sets g_gravity to 300.");
-    r[1].root = _strdup("rule/double-jump");
-    r[1].name = _strdup("Double jump");
-    r[1].description = _strdup("Players jump again in the air.");
-    *out = r;
-    *count = 2;
-    return 1;
-}
-
-static void fake_rules_free(struct sh_unit_rule *r, size_t count)
-{
-    size_t i;
-    for (i = 0; r && i < count; i++) { free(r[i].root); free(r[i].name); free(r[i].description); }
-    free(r);
-}
-
 /* A source for why each file travels (modunit.h sh_unit_reasons): entities/twin.decl is its own root, and nothing
  * reaches any other file. */
 static int fake_reasons(const struct sh_mb_bundle *bundle, const char *folder, struct sh_unit_reason **out, char **why)
@@ -874,7 +848,8 @@ static const char IMP_STOCK[] = "{\r\n\tinherit = \"ai/demon/imp\";\r\n}";
 static int imp_identify(void *c, const char *source, char sha[SH_MB_HASH_HEX + 1], unsigned long long *size)
 {
     (void)c;
-    if (_stricmp(source, "generated/decls/entitydef/monster/imp.decl")) return SH_MB_STOCK_ABSENT;
+    if (_stricmp(source, "generated/decls/entitydef/monster/imp.decl") &&
+        _stricmp(source, "generated/image/textures/test_clash.bimage")) return SH_MB_STOCK_ABSENT;
     sh_mb_sha256_hex(IMP_STOCK, strlen(IMP_STOCK), sha);
     *size = strlen(IMP_STOCK);
     return SH_MB_STOCK_OK;
@@ -882,7 +857,8 @@ static int imp_identify(void *c, const char *source, char sha[SH_MB_HASH_HEX + 1
 static int imp_read(void *c, const char *source, const char *sha, unsigned char **bytes, size_t *len)
 {
     (void)c; (void)sha;
-    if (_stricmp(source, "generated/decls/entitydef/monster/imp.decl")) return SH_MB_STOCK_ABSENT;
+    if (_stricmp(source, "generated/decls/entitydef/monster/imp.decl") &&
+        _stricmp(source, "generated/image/textures/test_clash.bimage")) return SH_MB_STOCK_ABSENT;
     *len = strlen(IMP_STOCK);
     *bytes = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, *len);
     if (!*bytes) return SH_MB_STOCK_UNAVAILABLE;
@@ -896,7 +872,8 @@ static int files_verify(void *c, const char *source, const char *sha, unsigned l
 {
     char want[SH_MB_HASH_HEX + 1];
     (void)c;
-    if (_stricmp(source, "generated/decls/entitydef/monster/imp.decl")) return SH_MB_STOCK_ABSENT;
+    if (_stricmp(source, "generated/decls/entitydef/monster/imp.decl") &&
+        _stricmp(source, "generated/image/textures/test_clash.bimage")) return SH_MB_STOCK_ABSENT;
     sh_mb_sha256_hex(IMP_STOCK, strlen(IMP_STOCK), want);
     if (_stricmp(sha, want)) return SH_MB_STOCK_MISMATCH;
     if (size) *size = strlen(IMP_STOCK);
@@ -905,7 +882,8 @@ static int files_verify(void *c, const char *source, const char *sha, unsigned l
 static int files_container(void *c, const char *source, const char *sha, char *out, size_t cap)
 {
     (void)c; (void)sha;
-    if (_stricmp(source, "generated/decls/entitydef/monster/imp.decl")) return SH_MB_STOCK_ABSENT;
+    if (_stricmp(source, "generated/decls/entitydef/monster/imp.decl") &&
+        _stricmp(source, "generated/image/textures/test_clash.bimage")) return SH_MB_STOCK_ABSENT;
     strcpy_s(out, cap, "gameresources");
     return SH_MB_STOCK_OK;
 }
@@ -1798,41 +1776,12 @@ int main(int argc, char **argv)
     doc = run_doc(SH_MODS_ACT_MAP_REMOVE, "twin_a");
     CHECK(has(doc, "\"ok\":true,\"message\":\"Removed Twin A from Imp Arena; nothing placed used it.\""));
     free(doc);
-    /* Map rules: each of a mod's rules is one switch; turning one on adds the mod's row with that rule only, turning
-     * the last off drops a row that places nothing. Unbound, no rule is shown. */
     doc = list_doc();
-    CHECK(row_has(doc, "twin_a", "\"rules\":[]"));
+    CHECK(!has(doc, "\"rules\":") && !has(doc, "\"namedRules\":"));
     free(doc);
-    sh_modui_set_rules_source(fake_rules, fake_rules_free);
-    doc = list_doc();
-    CHECK(row_has(doc, "twin_a", "\"rules\":[{\"root\":\"map\",\"name\":\"\",\"description\":\"Changes for the whole map: sets "
-                                 "g_gravity to 300.\"},{\"root\":\"rule/double-jump\",\"name\":\"Double jump\","));
+    doc = run_doc(SH_MODS_ACT_MAP_ADD, "alex.r2-imp");
+    CHECK(has(doc, "\"ok\":false") && has(doc, "Place an object"));
     free(doc);
-    doc = run_doc(SH_MODS_ACT_MAP_RULE, "twin_a\trule/double-jump\t1");
-    CHECK(has(doc, "\"action\":\"mapRule\",\"ok\":true,\"message\":\"Twin A: Double jump is on in Imp Arena; save the map to keep it.\""));
-    CHECK(doc_prose_ok(doc));
-    free(doc);
-    doc = run_doc(SH_MODS_ACT_MAP_RULE, "twin_a\trule/double-jump\t1");
-    CHECK(has(doc, "\"ok\":true,\"message\":\"Twin A: Double jump is already on in Imp Arena.\""));
-    free(doc);
-    doc = list_doc();
-    CHECK(has(doc, "\"key\":\"twin_a\",\"salt\":\"") && has(doc, "\"usesMap\":false") &&
-          has(doc, "{\"root\":\"map\",\"name\":\"\",\"description\":\"Changes for the whole map: sets g_gravity to 300.\",\"on\":false}") &&
-          has(doc, "\"name\":\"Double jump\",\"description\":\"Players jump again in the air.\",\"on\":true}"));
-    free(doc);
-    doc = run_doc(SH_MODS_ACT_MAP_RULE, "twin_a\trule/nope\t1");
-    CHECK(has(doc, "\"ok\":false,\"message\":\"Twin A has no rule rule/nope; press Refresh.\""));
-    free(doc);
-    doc = run_doc(SH_MODS_ACT_MAP_RULE, "twin_a\trule/double-jump");
-    CHECK(has(doc, "\"ok\":false,\"message\":\"Select a mod's rule first.\""));
-    free(doc);
-    doc = run_doc(SH_MODS_ACT_MAP_RULE, "twin_a\trule/double-jump\t0");
-    CHECK(has(doc, "\"ok\":true,\"message\":\"Twin A: Double jump is off in Imp Arena; save the map to keep it.\""));
-    free(doc);
-    doc = list_doc();
-    CHECK(!has(doc, "\"key\":\"twin_a\",\"salt\":\"") || !has(doc, "\"on\":true}"));
-    free(doc);
-    sh_modui_set_rules_source(NULL, NULL);
     /* Remove from map never leaves objects without a row: the row goes once the delete has committed and
      * the map holds none of the mod's objects; objects still there keep it. */
     g_delete_keeps = 1;
@@ -1844,6 +1793,9 @@ int main(int argc, char **argv)
     CHECK(sh_modui_poll_due() == 1);
     (void)sh_modui_poll_main(NULL);
     CHECK(current_has("alexrimp"));                 /* not committed yet: nothing dropped */
+    doc = run_doc(SH_MODS_ACT_MAP_REMOVE, "alex.r2-imp");
+    CHECK(has(doc, "\"ok\":false") && has(doc, "finishing a delete"));
+    free(doc);
     g_undo_pending = 0;
     (void)sh_modui_poll_main(NULL);
     CHECK(current_has("alexrimp") && has(g_logbuf, "of its objects are still in the map, so its row stays"));
@@ -1853,6 +1805,7 @@ int main(int argc, char **argv)
     /* The imp mod: the dry run of Remove from map and of Uninstall. */
     doc = run_doc(SH_MODS_ACT_MAP_REMOVE_PREVIEW, "alex.r2-imp");
     CHECK(has(doc, "\"entityCount\":2,") && has(doc, "\"tagRemoved\":true,\"vanillaAfter\":true"));
+    CHECK(!has(doc, "\"usesMap\":true"));
     free(doc);
     doc = run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "alex.r2-imp");
     CHECK(has(doc, "\"install\":{\"folder\":\"alex.r2-imp\",\"disposition\":\"recycle\",\"savedMaps\":4,"));
@@ -1921,8 +1874,32 @@ int main(int argc, char **argv)
         g_undo_clears = 0;
         g_undo_pending = 0;
         CHECK(sh_modui_poll_due() == 1);
+        g_map_unreadable = 1;
+        (void)sh_modui_poll_main(NULL);
+        CHECK(current_has("alexrimp") && g_tagged == 1 && sh_modui_poll_due());
+        g_map_unreadable = 0;
         (void)sh_modui_poll_main(NULL);
         CHECK(g_undo_clears == 1 && !current_has("alexrimp") && g_tagged == 0);
+    }
+    {
+        /* Missing whole-map mods have neither a folder nor a saved name. */
+        sh_modmanifest_row missing = {0};
+        strcpy_s(missing.salt, sizeof missing.salt, "absent01");
+        missing.uses_map = 1;
+        CHECK(sh_modmanifest_current_add_row(&missing) == 1);
+        strcpy_s(missing.salt, sizeof missing.salt, "absent02");
+        CHECK(sh_modmanifest_current_add_row(&missing) == 1);
+        doc = list_doc();
+        CHECK(has(doc, "\"key\":\"\",\"salt\":\"absent01\"") && has(doc, "\"key\":\"\",\"salt\":\"absent02\""));
+        CHECK(has(doc, "\"usesMap\":true,\"nothingPlaced\":true"));
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_MAP_REMOVE_PREVIEW, "absent01");
+        CHECK(has(doc, "\"ok\":true") && has(doc, "\"vanillaAfter\":false"));
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_MAP_REMOVE, "absent01");
+        CHECK(has(doc, "\"ok\":true") && !current_has("absent01") && current_has("absent02"));
+        free(doc);
+        sh_modmanifest_row_free(&missing);
     }
     g_map_on = 0;
     sh_modmanifest_reset();
@@ -2241,9 +2218,11 @@ int main(int argc, char **argv)
         free(run_doc(SH_MODS_ACT_RESCAN, NULL));
     }
 
-    printf("-- choices between mods: a console setting two mods ask differently and a hook two scripts answer\n");
+    printf("-- choices between a placed mod and a whole-map mod\n");
     {
         char a[MAX_PATH * 2], b[MAX_PATH * 2], sa[16] = "", sb[16] = "", want[600], arg[200];
+        static const char *const files[] = { "entitydef/monster/imp/inherit", "binary/generated/image/textures/test_clash.bimage" };
+        char placed[96];
         static const char BODY[] = "{\r\n\tinherit = \"ai/demon/imp_coop\";\r\n}\r\n";
         _snprintf_s(a, sizeof a, _TRUNCATE, "%s\\clash_a", g_root);
         _snprintf_s(b, sizeof b, _TRUNCATE, "%s\\clash_b", g_root);
@@ -2253,6 +2232,13 @@ int main(int argc, char **argv)
         mt_write(b, "mod.json", "{\"name\":\"Clash B\",\"requirements\":{\"cvars\":{\"com_showFPS\":\"30\",\"g_same\":\"1\"}}}");
         mt_write(a, "scripts\\cam.lua", "api = 1\non.camera('a', function() end)\non.hud_paint('a', function() end)\n");
         mt_write(b, "scripts\\cam.lua", "api = 1\non.camera('b', function() end)\non.hud_paint('b', function() end)\n");
+        sh_mb_set_stock_ops(&g_files_ops);
+        mt_write(a, "decls\\snapeditorentitydef\\twin_row.decl",
+                 "{ edit = { entityDef = \"entities/twin\"; } }");
+        mt_write(a, "native\\generated\\decls\\entitydef\\monster\\imp.decl", BODY);
+        mt_write(b, "native\\generated\\decls\\entitydef\\monster\\imp.decl", "{ inherit = \"ai/demon/imp_alt\"; }");
+        mt_write(a, "native\\generated\\image\\textures\\test_clash.bimage", "image A");
+        mt_write(b, "native\\generated\\image\\textures\\test_clash.bimage", "image B");
         free(run_doc(SH_MODS_ACT_RESCAN, NULL));
         doc = list_doc();
         row_salt(doc, "clash_a", sa, sizeof sa);
@@ -2260,16 +2246,33 @@ int main(int argc, char **argv)
         note_salt(sa);
         note_salt(sb);
         CHECK(bundle_has(doc, "clash_a", "\"state\":\"ready\"") && bundle_has(doc, "clash_b", "\"state\":\"ready\""));
+        if (!bundle_has(doc, "clash_a", "\"state\":\"ready\"") || !bundle_has(doc, "clash_b", "\"state\":\"ready\""))
+            printf("clash build: %.600s\n", strstr(doc, "\"key\":\"clash_a\"") ? strstr(doc, "\"key\":\"clash_a\"") : "-");
         free(doc);
         open_test_map();
         sh_modserve_scope_enable(1);   /* a choice names a mod the open map lists */
-        free(run_doc(SH_MODS_ACT_MAP_ADD, "clash_a"));
+        _snprintf_s(placed, sizeof placed, _TRUNCATE, "mods/%s/twin", sa);
+        g_ents[1].inherit = placed;
+        g_ents[2].alive = 0;
+        g_placed[0] = placed;
+        g_placed_count = 1;
+        doc = run_doc(SH_MODS_ACT_MAP_ADD, "clash_a");
+        CHECK(has(doc, "\"ok\":false") && has(doc, "Place an object"));
+        free(doc);
+        /* The existing placed row has priority over the newly enabled mod. */
+        {
+            sh_modmanifest_list prior;
+            CHECK(sh_modmanifest_rows_for(g_placed, 1, &prior) == 1);
+            if (prior.count == 1) CHECK(sh_modmanifest_current_add_row(&prior.rows[0]) == 1);
+            sh_modmanifest_list_free(&prior);
+        }
         free(run_doc(SH_MODS_ACT_MAP_ADD, "clash_b"));
         {
             /* the serving index lists the map's two rows, as a map's load sets them */
             sh_modmanifest_list now;
             const char *list[2];
-            CHECK(sh_modmanifest_current(&now) == 2);
+            CHECK(sh_modmanifest_rows_for(g_placed, 1, &now) == 2);
+            CHECK(now.count == 2 && !now.rows[0].uses_map && now.rows[1].uses_map);
             if (now.count == 2) {
                 list[0] = now.rows[0].build;
                 list[1] = now.rows[1].build;
@@ -2291,6 +2294,17 @@ int main(int argc, char **argv)
         CHECK(has(doc, want));
         if (!has(doc, want)) printf("    want %s\n", want);
         CHECK(!has(doc, "cvar/g_same") && !has(doc, "hook/hud_paint"));
+        if (!has(doc, files[0]) || !has(doc, files[1])) {
+            const char *s = strstr(doc, "\"registryClashes\"");
+            printf("clashes: %.1100s\n", s ? s : "-");
+        }
+        for (int i = 0; i < 2; i++) {
+            CHECK(has(doc, files[i]));
+            _snprintf_s(arg, sizeof arg, _TRUNCATE, "%s\t%s", files[i], sb);
+            char *choice = run_doc(SH_MODS_ACT_CHOOSE, arg);
+            CHECK(has(choice, "\"ok\":true"));
+            free(choice);
+        }
         free(doc);
         /* the map chooses, by the same action a field's choice takes, and each kind says what changed */
         _snprintf_s(arg, sizeof arg, _TRUNCATE, "cvar/com_showFPS\t%s", sb);
@@ -2311,13 +2325,23 @@ int main(int argc, char **argv)
             const char *cve = cv ? strchr(strstr(cv, "\"chosen\""), '}') : NULL, *hke = hk ? strchr(strstr(hk, "\"chosen\""), '}') : NULL;
             CHECK(cv && cve && strstr(cv, want) && strstr(cv, want) < cve + 1);
             CHECK(hk && hke && strstr(hk, want) && strstr(hk, want) < hke + 1);
+            for (int i = 0; i < 2; i++) {
+                const char *file = strstr(doc, files[i]), *chosen = file ? strstr(file, "\"chosen\"") : NULL;
+                CHECK(chosen && !strncmp(chosen, want, strlen(want)));
+            }
         }
         free(doc);
         doc = run_doc(SH_MODS_ACT_CHOOSE, "hook/camera\t");
         CHECK(has(doc, "\"ok\":true,\"message\":\"The choice for camera is cleared; the first mod the map lists decides it.\""));
         free(doc);
         free(run_doc(SH_MODS_ACT_CHOOSE, "cvar/com_showFPS\t"));
-        free(run_doc(SH_MODS_ACT_MAP_REMOVE, "clash_a"));
+        g_placed_count = 0;
+        g_ents[1].alive = 0;
+        doc = list_doc();
+        CHECK(has(doc, "\"registryClashes\":[]"));
+        free(doc);
+        g_placed_count = -1;
+        sh_mb_set_stock_ops(NULL);
         free(run_doc(SH_MODS_ACT_MAP_REMOVE, "clash_b"));
         g_map_on = 0;
         sh_modmanifest_reset();

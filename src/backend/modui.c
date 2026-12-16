@@ -938,7 +938,6 @@ static void mu_put_edit_file(void *context, const char *file, const sh_dt_counts
     mu_putn(e->b, "}", 1);
 }
 
-static void mu_put_rules_of(mu_buf *b, const sh_ms_entry *e, const sh_modmanifest_row *row, int with_on);
 
 static void mu_put_facts(mu_buf *b, const sh_mb_bundle *bd)
 {
@@ -1062,8 +1061,6 @@ static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, const
     if (e->loaded) {
         mu_put_facts(b, bd);
         mu_put_borrows(b, bd);
-        /* its map rules (docs/authoring.md, "Map rules"): what a mapper can turn on in a map */
-        mu_put_rules_of(b, e, NULL, 0);
     }
     /* The builder's warnings, in plain words: what the page shows beside the row. */
     mu_key(b, "warnings", 0);
@@ -1363,7 +1360,8 @@ typedef struct mu_map {
 static int mu_mapmod_add(mu_map *mp, const char *hash, const char *id, unsigned long long size)
 {
     size_t i;
-    for (i = 0; i < mp->mod_count; i++) if (!strcmp(mp->mods[i].hash, hash)) return (int)i;
+    for (i = 0; i < mp->mod_count; i++)
+        if (!strcmp(mp->mods[i].hash, hash) && !strcmp(mp->mods[i].id, id ? id : "")) return (int)i;
     if (mp->mod_count == mp->mod_cap) {
         size_t nc = mp->mod_cap ? mp->mod_cap * 2 : 8;
         mu_mapmod *nm = (mu_mapmod *)realloc(mp->mods, nc * sizeof *nm);
@@ -1634,7 +1632,7 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
             memset(&ref, 0, sizeof ref);
             /* A row of a build the closure reached is that mod. */
             for (k = 0; k < mp->mod_count && mod < 0; k++)
-                if (mu_same_bundle(m, mp->mods[k].hash, row->build)) mod = (int)k;
+                if (!strcmp(mp->mods[k].id, row->salt) && mu_same_bundle(m, mp->mods[k].hash, row->build)) mod = (int)k;
             /* The asset rule: a row is its mod by salt, whatever build serves it. */
             for (k = 0; k < mp->mod_count && mod < 0; k++)
                 if (mp->mods[k].in_closure && !_stricmp(mp->mods[k].id, row->salt)) mod = (int)k;
@@ -1649,7 +1647,7 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
             sh_modserve_bundle_ref_free(&ref);
             if (sub_ok[0]) {
                 for (k = 0; k < mp->mod_count && mod < 0; k++)
-                    if (mu_same_bundle(m, mp->mods[k].hash, sub_ok)) mod = (int)k;
+                    if (!strcmp(mp->mods[k].id, row->salt) && mu_same_bundle(m, mp->mods[k].hash, sub_ok)) mod = (int)k;
                 if (mod < 0) mod = mu_mapmod_add(mp, sub_ok, row->salt, row->size);
             }
             if (mod < 0) mod = mu_mapmod_add(mp, row->build, row->salt, row->size);
@@ -1720,13 +1718,6 @@ static void mu_map_free(mu_map *mp)
     memset(mp, 0, sizeof *mp);
 }
 
-/* Whether the manifest row is the map entry's: its build, or a build of its
- * salt (the asset rule: a row another build serves is that mod's row). */
-static int mu_row_is_mod(const mu_model *m, const sh_modmanifest_row *row, const mu_mapmod *x)
-{
-    return mu_same_bundle(m, row->build, x->hash) || (x->id[0] && !_stricmp(row->salt, x->id));
-}
-
 /* The installed folder (entry index) a mod of the map is, or -1 when it is not installed: the folder whose build
  * serves it, else the folder of the build its save row names, else the installed folder of its namespace (a
  * composition is no folder, so the last step finds the copy installed here). */
@@ -1778,8 +1769,6 @@ typedef struct mu_slot_ctx {
     int ns, cap, oom;
     const char *key;
     const sh_mb_bundle *bd;
-    const sh_modmanifest_row *row;
-    const char *rules;
 } mu_slot_ctx;
 
 static void mu_slots_free(mu_slot_ctx *c)
@@ -1850,17 +1839,8 @@ static void mu_slots_other(mu_slot_ctx *c)
     mpj *root;
     for (i = 0; i < bd->file_count && !c->oom; i++) {
         const sh_mb_file *f = &bd->files[i];
-        char *slot, head[17], rid[SH_MA_RULE_MAX + 1];
+        char *slot, head[17];
         if (f->cls != SH_MB_CLASS_REPLACE || f->edited || f->edit || f->is_decl || f->stock || !f->request) continue;
-        if (c->row) {
-            if (f->path && sh_ma_rule_of(f->path, rid, sizeof rid)) {
-                char rroot[SH_MA_RULE_MAX + 8];
-                _snprintf_s(rroot, sizeof rroot, _TRUNCATE, SH_UNIT_ROOT_RULE "%s", rid);
-                if (!sh_modmanifest_row_has_rule(c->row, rroot)) continue;
-            } else if (!c->row->uses_map) {
-                continue;
-            }
-        }
         if (!(slot = sh_textf(SH_MR_SLOT_BINARY "%s", f->request))) { c->oom = 1; break; }
         memcpy(head, f->blob, 16);
         head[16] = 0;
@@ -1874,7 +1854,6 @@ static void mu_slots_other(mu_slot_ctx *c)
         for (k = 0; cvars && cvars->type == MPJ_OBJ && k < cvars->n && !c->oom; k++) {
             char *slot;
             if (cvars->items[k]->type != MPJ_STR) continue;
-            if (c->row && !c->row->uses_map && !sh_mb_campaign_cvar(cvars->keys[k], strlen(cvars->keys[k]))) continue;
             if (!(slot = sh_textf(SH_MR_SLOT_CVAR "%s", cvars->keys[k]))) { c->oom = 1; break; }
             mu_slot_add_value(c, slot, 0, cvars->items[k]->text);
             free(slot);
@@ -1916,7 +1895,7 @@ static void mu_slot_file(void *context, const char *file, const sh_dt_counts *co
 {
     mu_slot_ctx *c = (mu_slot_ctx *)context;
     (void)counts;
-    (void)sh_dt_edits_slots_rules(file, c->bd->edits, strlen(c->bd->edits), c->rules ? c->rules : "", mu_slot_add, c);
+    (void)sh_dt_edits_slots(file, c->bd->edits, strlen(c->bd->edits), mu_slot_add, c);
 }
 
 /* The entry that serves a declared row's edits, as serving resolves it
@@ -1936,104 +1915,6 @@ static int mu_row_serving_entry(const mu_model *m, const sh_modmanifest_row *row
     return -1;
 }
 
-/* ---- Map rules (docs/authoring.md, "Map rules") */
-
-/* The map rules of recent builds by hash (a build's files never change under its hash), so a list costs no trace. */
-#define MU_RULES_CACHE 16
-typedef struct mu_rules_memo {
-    char hash[SH_MODSERVE_HASH_HEX + 1];
-    sh_unit_rule *rules;
-    size_t count;
-} mu_rules_memo;
-static mu_rules_memo g_mu_rules[MU_RULES_CACHE];
-static unsigned g_mu_rules_next;
-static SRWLOCK g_mu_rules_lock = SRWLOCK_INIT;
-
-/* The memo of `e`'s build, filled when absent (under g_mu_rules_lock, held exclusive); NULL when it cannot be read. */
-static const mu_rules_memo *mu_rules_of(const sh_ms_entry *e)
-{
-    mu_rules_memo *slot;
-    sh_unit_rule *r = NULL;
-    size_t n = 0, i;
-    char *why = NULL;
-    sh_modscope_rules_fn source = NULL;
-    void (*release)(struct sh_unit_rule *, size_t) = NULL;
-    sh_modscope_get_rules_source(&source, &release);
-    if (!source || !release) return NULL;
-    if (!e || !e->loaded || !e->folder || strlen(e->bundle.hash) != SH_MODSERVE_HASH_HEX) return NULL;
-    for (i = 0; i < MU_RULES_CACHE; i++)
-        if (!strcmp(g_mu_rules[i].hash, e->bundle.hash)) return &g_mu_rules[i];
-    if (!source(&e->bundle, e->folder, &r, &n, &why)) {
-        mu_log("map rules of %s: %s", e->salt, why ? why : "not read");
-        free(why);
-        return NULL;
-    }
-    slot = &g_mu_rules[g_mu_rules_next++ % MU_RULES_CACHE];
-    if (slot->rules) release(slot->rules, slot->count);
-    strcpy_s(slot->hash, sizeof slot->hash, e->bundle.hash);
-    slot->rules = r;
-    slot->count = n;
-    return slot;
-}
-
-/* The row the open map has for the mod of `x`, or NULL. */
-static const sh_modmanifest_row *mu_rules_row(const mu_map *mp, const mu_mapmod *x)
-{
-    size_t k;
-    if (x->row) return x->row;
-    for (k = 0; k < mp->rows.count; k++)
-        if (!_stricmp(mp->rows.rows[k].salt, x->id)) return &mp->rows.rows[k];
-    return NULL;
-}
-
-/* "rules": each map rule of the mod's build, with whether the open map turns it on: one toggle each in the tab. */
-static void mu_put_rules(mu_buf *b, const mu_map *mp, const mu_mapmod *x, const sh_ms_entry *e)
-{
-    mu_put_rules_of(b, e, mu_rules_row(mp, x), 1);
-}
-
-static void mu_put_rules_of(mu_buf *b, const sh_ms_entry *e, const sh_modmanifest_row *row, int with_on)
-{
-    const mu_rules_memo *memo;
-    size_t i;
-    mu_key(b, "rules", 0);
-    mu_putn(b, "[", 1);
-    AcquireSRWLockExclusive(&g_mu_rules_lock);
-    memo = mu_rules_of(e);
-    for (i = 0; memo && i < memo->count; i++) {
-        const sh_unit_rule *r = &memo->rules[i];
-        if (i) mu_putn(b, ",", 1);
-        mu_putn(b, "{", 1);
-        mu_kstr(b, "root", r->root, 1);
-        mu_kstr(b, "name", r->name, 0);
-        mu_kstr(b, "description", r->description, 0);
-        if (with_on) mu_kbool(b, "on", row && sh_modmanifest_row_has_rule(row, r->root), 0);
-        mu_putn(b, "}", 1);
-    }
-    ReleaseSRWLockExclusive(&g_mu_rules_lock);
-    mu_putn(b, "]", 1);
-}
-
-/* The name a rule of `e` shows ("the map's changes" for the default rule), malloc'd; NULL when the build has no such
- * rule. */
-static char *mu_rule_title(const sh_ms_entry *e, const char *root)
-{
-    const mu_rules_memo *memo;
-    char *out = NULL;
-    size_t i;
-    AcquireSRWLockExclusive(&g_mu_rules_lock);
-    memo = mu_rules_of(e);
-    for (i = 0; memo && i < memo->count && !out; i++) {
-        const sh_unit_rule *r = &memo->rules[i];
-        if (_stricmp(r->root, root)) continue;
-        if (r->name && r->name[0]) out = sh_text(r->name);
-        else if (!_stricmp(root, SH_UNIT_ROOT_MAP)) out = sh_text("its changes for the whole map");
-        else out = sh_text(root + strlen(SH_UNIT_ROOT_RULE));
-    }
-    ReleaseSRWLockExclusive(&g_mu_rules_lock);
-    return out;
-}
-
 static void mu_put_clashes(mu_buf *b, const mu_model *m, const mu_map *mp)
 {
     mu_slot_ctx c;
@@ -2041,28 +1922,18 @@ static void mu_put_clashes(mu_buf *b, const mu_model *m, const mu_map *mp)
     size_t r;
     memset(&c, 0, sizeof c);
     mu_puts(b, ",\"registryClashes\":[");
-    for (r = 0; r < mp->rows.count; r++) {
-        const sh_modmanifest_row *row = &mp->rows.rows[r];
+    const sh_modmanifest_list *active = mp->have_save ? &mp->save : &mp->rows;
+    for (r = 0; r < active->count; r++) {
+        const sh_modmanifest_row *row = &active->rows[r];
         int at = mu_row_serving_entry(m, row);
         const sh_mb_bundle *bd;
-        sh_text_buf rt = { NULL, 0, 0, 0 };
-        size_t rk;
         if (at < 0) continue;
         bd = &m->list.items[at].bundle;
-        if (row->uses_map) sh_text_append_str(&rt, SH_UNIT_ROOT_MAP "\n");
-        for (rk = 0; rk < row->rule_count; rk++) {
-            sh_text_append_str(&rt, row->rules[rk]);
-            sh_text_append_str(&rt, "\n");
-        }
         c.key = bd->id;
         c.bd = bd;
-        c.row = row;
-        c.rules = rt.p && !rt.oom ? rt.p : "";
+        if (!row->uses_map && !row->pinned && !sh_mb_placeable(bd)) continue;
         if (bd->edits) (void)sh_dt_edits_files(bd->edits, strlen(bd->edits), mu_slot_file, &c);
         mu_slots_other(&c);
-        free(rt.p);
-        c.row = NULL;
-        c.rules = NULL;
     }
     for (i = 0; c.slots && i < c.ns; i++) {
         char chosen[SH_MB_ID_MAX + 1] = "";
@@ -2134,7 +2005,7 @@ static const char *mu_mapmod_state(const mu_model *m, const mu_map *mp, const mu
     int at = mu_mapmod_entry(m, x);
     if (x->in_closure) return "installed";
     for (i = 0; i < mp->rows.count; i++)
-        if (!strcmp(mp->rows.rows[i].build, x->hash) || !_stricmp(mp->rows.rows[i].salt, x->id)) {
+        if (!_stricmp(mp->rows.rows[i].salt, x->id)) {
             const char *s = mu_row_state(m, &mp->rows.rows[i], NULL, NULL);
             return !strcmp(s, "active") ? "installed" : s;
         }
@@ -2313,7 +2184,7 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
                 char *name = at >= 0 ? mu_folder_name(&m->list.items[at]) : NULL;
                 const char *row_name = "";
                 for (k = 0; !name && k < mp->rows.count && !row_name[0]; k++)
-                    if (!_stricmp(mp->rows.rows[k].salt, x->id)) row_name = mp->rows.rows[k].name;
+                    if (!_stricmp(mp->rows.rows[k].salt, x->id)) row_name = sh_modmanifest_row_name(&mp->rows.rows[k]);
                 mu_kstr(b, "name", name ? name : row_name, 0);
                 free(name);
             }
@@ -2327,7 +2198,6 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
             mu_knum(b, "size", x->size, 0);
             mu_kbool(b, "inManifest", x->in_rows, 0);
             mu_kbool(b, "usesMap", x->uses_map, 0);
-            /* The map uses the mod map-wide and places nothing of it: "declared, nothing placed". */
             mu_kbool(b, "nothingPlaced", x->uses_map && !x->uid_count && !x->modules, 0);
             mu_kbool(b, "pinned", x->pinned, 0);
             {
@@ -2352,7 +2222,6 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
                 mu_putn(b, "]", 1);
             }
             mu_kstr(b, "build", x->hash, 0);
-            if (at >= 0) mu_put_rules(b, mp, x, &m->list.items[at]);
             mu_putn(b, "}", 1);
         }
         mu_putn(b, "]", 1);
@@ -2451,7 +2320,6 @@ static const char *mu_action_name(int action)
     case SH_MODS_ACT_MAP_REMOVE: return "mapRemoveMod";
     case SH_MODS_ACT_MAP_REMOVE_PREVIEW: return "mapRemoveModPreview";
     case SH_MODS_ACT_MAP_ADD: return "mapAddMod";
-    case SH_MODS_ACT_MAP_RULE: return "mapRule";
     case SH_MODS_ACT_CHOOSE: return "chooseRegistry";
     case SH_MODS_ACT_FILES: return "modFiles";
     case SH_MODS_ACT_FILE_TEXT: return "modFileText";
@@ -2707,34 +2575,12 @@ static int mu_file_result(int action, int ok, const char *msg, mu_buf *extra, in
 static sh_modui_workshop_fn g_ws_ui;
 void sh_modui_set_workshop(sh_modui_workshop_fn fn) { g_ws_ui = fn; }
 
-/* Pin any unpinned rule roots on a pinned row of `salt` in g_current (after mu_map_add or
- * mu_map_rule turns a rule on for a pinned row) so the new composition hash carries the rule unit. */
-static int mu_pin_current_rule(const char *salt)
+static int mu_enable_map(const sh_modmanifest_row *selection)
 {
-#ifdef SH_MODUI_PURE
-    (void)salt;
-    return 0;
-#else
-    sh_modmanifest_list cur;
-    size_t i;
-    int r = 0;
-    memset(&cur, 0, sizeof cur);
-    (void)sh_modmanifest_current(&cur);
-    for (i = 0; i < cur.count; i++) {
-        sh_modmanifest_row *row = &cur.rows[i];
-        sh_modpin_row_result res;
-        int st;
-        if (!row->pinned || strcmp(row->salt, salt)) continue;
-        memset(&res, 0, sizeof res);
-        st = sh_modpin_row(row, NULL, 0, NULL, &res);
-        free(res.why);
-        if (st != SH_MODPIN_PINNED) { r = -1; break; }
-        r = sh_modmanifest_current_replace_pinned(salt, row) > 0 ? 1 : -1;
-        break;
-    }
-    sh_modmanifest_list_free(&cur);
-    return r;
+#ifndef SH_MODUI_PURE
+    if (selection->pinned) return sh_modpin_enable_map(selection->salt);
 #endif
+    return sh_modmanifest_current_use_map(selection);
 }
 
 static int mu_workshop(int action, const char *arg)
@@ -3495,9 +3341,9 @@ static char *g_undo_owed_key;   /* malloc'd, or NULL */
 static volatile LONG g_drop_owed;
 static ULONGLONG g_drop_owed_at;
 static char *g_drop_key;        /* malloc'd, or NULL */
-static char g_drop_hash[SH_MODSERVE_HASH_HEX + 1], g_drop_salt[SH_MB_ID_MAX + 1];
-static char (*g_drop_builds)[SH_MODMANIFEST_HASH_CAP];   /* malloc'd: every row the remove drops */
-static int g_drop_n, g_drop_tag;
+static char g_drop_salt[SH_MB_ID_MAX + 1];
+static unsigned g_drop_session;
+static int g_drop_tag;
 static void mu_drop_tick(void);
 
 /* Clear now. 1 cleared, 0 no editor map (nothing to clear), -1 failed. */
@@ -3736,42 +3582,59 @@ static const char *mu_delete_cause(int status)
 
 /* Drop the noted rows, with the last mod the search tag, and bring the
  * change into the game. */
-static void mu_drop_rows(const char *key, char builds[][SH_MODMANIFEST_HASH_CAP], int n, int untag)
+static void mu_drop_rows(const char *key, const char *salt, int untag)
 {
     const sh_modui_engine *e = mu_engine();
-    size_t rows = 0;
-    int i, tag = 0;
-    for (i = 0; i < n; i++) rows += sh_modmanifest_current_remove(builds[i]);
+    size_t rows = sh_modmanifest_current_remove_mod(salt);
+    int tag = 0;
     if (untag && e->remove_tag) tag = e->remove_tag(SH_MODPUBLISH_TAG);
-    (void)sh_modscope_now("map remove");
+    (void)sh_modscope_now_declared("map remove");
     sh_modscope_note_changed();
     mu_log("map remove %s: %zu row(s) of the map's list of mods dropped%s", key, rows,
            !untag ? "" : tag > 0 ? ", search tag 'mods' removed" : tag == 0 ? ", the search tag was already absent"
                                                                    : ", the search tag could not be removed");
 }
 
-/* The tick's part: once the delete has committed (or MU_UNDO_WAIT_MS went
- * by), the owed drop happens when the map holds none of the mod's objects. */
+/* Confirm the native commit and the last placement in the same map. A transient
+ * failure to read the map can be retried within the delete's wait window. */
 static void mu_drop_tick(void)
 {
     const sh_modui_engine *e = mu_engine();
     mu_model m;
     mu_map mp;
     size_t i;
-    int left = 0;
+    int left = 0, other = 0, waiting;
     if (!InterlockedCompareExchange(&g_drop_owed, 0, 0)) return;
-    if (e->undo_pending && e->undo_pending() > 0 && GetTickCount64() - g_drop_owed_at < MU_UNDO_WAIT_MS) return;
+    if (g_drop_session != sh_modscope_map_session()) { InterlockedExchange(&g_drop_owed, 0); return; }
+    waiting = GetTickCount64() - g_drop_owed_at < MU_UNDO_WAIT_MS;
+    if (e->undo_pending && e->undo_pending() > 0) {
+        if (!waiting) {
+            InterlockedExchange(&g_drop_owed, 0);
+            mu_log("map remove %s: the delete did not commit in time, so its row stays", g_drop_salt);
+        }
+        return;
+    }
+    memset(&mp, 0, sizeof mp);
+    if (mu_model_build(&m)) mu_map_build(&mp, &m, NULL);
+    if (!mp.have_mm || mp.oom || !mp.have_save) {
+        if (!waiting) {
+            InterlockedExchange(&g_drop_owed, 0);
+            mu_log("map remove %s: the map could not be read, so its row stays", g_drop_salt);
+        }
+        mu_map_free(&mp);
+        mu_model_free(&m);
+        return;
+    }
     InterlockedExchange(&g_drop_owed, 0);
-    if (!mu_model_build(&m)) { mu_model_free(&m); return; }
-    mu_map_build(&mp, &m, NULL);
     for (i = 0; i < mp.mod_count; i++) {
         const mu_mapmod *x = &mp.mods[i];
-        if ((g_drop_hash[0] && mu_same_bundle(&m, x->hash, g_drop_hash)) || (g_drop_salt[0] && !_stricmp(x->id, g_drop_salt)))
+        if (!_stricmp(x->id, g_drop_salt))
             left += (int)x->uid_count + x->modules;
+        else other = 1;
     }
-    if (mp.entities < 0 || left)
+    if (left)
         mu_log("map remove %s: %d of its objects are still in the map, so its row stays", g_drop_key ? g_drop_key : "", left);
-    else mu_drop_rows(g_drop_key ? g_drop_key : "", g_drop_builds, g_drop_n, g_drop_tag);
+    else mu_drop_rows(g_drop_key ? g_drop_key : "", g_drop_salt, g_drop_tag && !other && !mp.uses && !mp.stock);
     mu_map_free(&mp);
     mu_model_free(&m);
 }
@@ -3779,22 +3642,19 @@ static void mu_drop_tick(void)
 /* Remove the planned mod from the open map: its entities in one native Delete Selection (one undo step), then its
  * manifest row and, for the last mod, the search tag, at once or once the delete commits (mu_drop_tick). 1 done,
  * 0 refused (msg says why; nothing changed). */
-static int mu_map_apply(const mu_model *m, mu_map *mp, const mu_plan *p, const char *key, char *msg, size_t cap)
+static int mu_map_apply(mu_map *mp, const mu_plan *p, const char *key, char *msg, size_t cap)
 {
     const sh_modui_engine *e = mu_engine();
     const mu_mapmod *x = &mp->mods[p->mod];
-    char (*builds)[SH_MODMANIFEST_HASH_CAP];
-    size_t i;
-    int n = 0;
     if (p->refusal[0]) { _snprintf_s(msg, cap, _TRUNCATE, "%s", p->refusal); return 0; }
-    /* Every row the remove drops, however many the map has. */
-    builds = (char (*)[SH_MODMANIFEST_HASH_CAP])calloc(mp->rows.count ? mp->rows.count : 1, sizeof *builds);
-    if (!builds) { strncpy_s(msg, cap, "Snapmap+ ran out of memory; nothing was changed. Restart DOOM and try again.", _TRUNCATE); return 0; }
+    if (InterlockedCompareExchange(&g_drop_owed, 0, 0)) {
+        strncpy_s(msg, cap, "the editor is finishing a delete. Try again in a moment", _TRUNCATE);
+        return 0;
+    }
     if (x->uid_count) {
         int st;
         if (!e->delete_entities) {
             strncpy_s(msg, cap, mu_delete_cause(SH_EDITOR_DELETE_UNAVAILABLE), _TRUNCATE);
-            free(builds);
             return 0;
         }
         st = e->delete_entities(x->uids, (int)x->uid_count);
@@ -3802,35 +3662,19 @@ static int mu_map_apply(const mu_model *m, mu_map *mp, const mu_plan *p, const c
             mu_log("map remove %s: the delete of %zu entit%s was refused (status %d)", key, x->uid_count,
                    x->uid_count == 1 ? "y" : "ies", st);
             strncpy_s(msg, cap, mu_delete_cause(st), _TRUNCATE);
-            free(builds);
             return 0;
         }
     }
-    /* Its row goes; with the last mod, so do the rows of mods only it needed. */
-    for (i = 0; i < mp->rows.count; i++) {
-        const sh_modmanifest_row *row = &mp->rows.rows[i];
-        size_t k;
-        int drop = 0;
-        /* By salt: a row another build serves is the mod's row too. */
-        for (k = 0; k < mp->mod_count && !drop; k++)
-            if (mu_row_is_mod(m, row, &mp->mods[k]))
-                drop = (int)k == p->mod;
-        if (drop) strcpy_s(builds[n++], SH_MODMANIFEST_HASH_CAP, row->build);
-    }
     if (!x->uid_count) {
         mu_log("map remove %s: nothing of it is placed", key);
-        mu_drop_rows(key, builds, n, p->tag_removed);
-        free(builds);
+        mu_drop_rows(key, x->id, p->tag_removed);
     } else {
         mu_log("map remove %s: %zu entit%s deleted in one undo step; the row goes once the delete has committed", key,
                x->uid_count, x->uid_count == 1 ? "y" : "ies");
         free(g_drop_key);
         g_drop_key = _strdup(key);
-        strncpy_s(g_drop_hash, sizeof g_drop_hash, x->hash, _TRUNCATE);
         strncpy_s(g_drop_salt, sizeof g_drop_salt, x->id, _TRUNCATE);
-        free(g_drop_builds);
-        g_drop_builds = builds;   /* owned until the next remove */
-        g_drop_n = n;
+        g_drop_session = sh_modscope_map_session();
         g_drop_tag = p->tag_removed;
         sh_modui_attach();
         g_drop_owed_at = GetTickCount64();
@@ -4097,7 +3941,7 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
         char mapmsg[400] = "";
         int removed_from_map = 0;
         if (p.mod >= 0) {
-            ok = mu_map_apply(&m, &mp, &p, key, mapmsg, sizeof mapmsg);
+            ok = mu_map_apply(&mp, &p, key, mapmsg, sizeof mapmsg);
             removed_from_map = ok;
         }
         if (!ok) {
@@ -4119,6 +3963,7 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
             unsigned char *removing = (unsigned char *)calloc(m.list.count ? m.list.count : 1, 1);
             mu_removal rm;
             int deleted_entities = removed_from_map && mp.mods[p.mod].uid_count > 0, undo = 0;
+            if (removed_from_map && !deleted_entities) mu_mark_modified("Remove Mod From Map");
             /* A folder that serves nothing (a mod that is not built, an empty folder) is removed, not uninstalled:
              * nothing of it was installed. */
             int folder_only = entry >= 0 && !m.list.items[entry].loaded;
@@ -4221,6 +4066,8 @@ static int mu_map_add(const char *key, const mu_out *o)
         mu_msg(&msg, "%s changes only this computer's editor (%u editor tweak%s); every "
                     "map you open here already has them, and a map never lists them.", title,
                     m.list.items[entry].bundle.classes.editor, m.list.items[entry].bundle.classes.editor == 1 ? "" : "s");
+    else if (sh_mb_placeable(&m.list.items[entry].bundle))
+        mu_msg(&msg, "Place an object or use an asset from %s to add it to this map.", title);
     else if (st <= 0 || m.entries[entry].cause)
         mu_msg(&msg, "%s cannot be used yet. %s", title,
                     m.entries[entry].cause ? m.entries[entry].cause : "Snapmap+ has not read it yet; press Refresh.");
@@ -4246,8 +4093,7 @@ static int mu_map_add(const char *key, const mu_out *o)
         row.name_count = 0;
         row.choices = NULL;
         for (i = 0; i < mp.mod_count && !x; i++) if (mu_same_bundle(&m, mp.mods[i].hash, e->bundle.hash)) x = &mp.mods[i];
-        r = sh_modmanifest_current_use_map(&row);
-        if (r > 0 && row.pinned && mu_pin_current_rule(row.salt) < 0) r = -1;
+        r = mu_enable_map(&row);
         if (r < 0) mu_msg(&msg, "%s could not be added to %s; press Refresh and try again.", title, where);
         else if (r == 0) {
             ok = 1;
@@ -4269,114 +4115,6 @@ static int mu_map_add(const char *key, const mu_out *o)
     mu_record_free(&rec);
     mu_model_free(&m);
     return mu_result_tail(&b);
-}
-
-/* ---- map rule: one toggle of the Mods tab */
-
-/* Turn the map rule `root` ("map" or "rule/<id>") of the mod `key` (a folder or a salt) on or off in the open map
- * (docs/authoring.md, "Map rules"): its row records it, the serving layer applies it at once, the next save writes
- * it, and a published map pins the rule's unit. A row that places nothing and turns no rule on goes. */
-static int mu_map_rule(const char *key, const char *root, int on, const mu_out *o)
-{
-    const int action = SH_MODS_ACT_MAP_RULE;
-    mu_model m;
-    mu_map mp;
-    mu_record rec;
-    mu_buf b;
-    char *msg = NULL, cause[300], *rule = NULL;
-    const char *where, *title;
-    int entry = -1, ok = 0, r;
-    size_t i;
-    memset(&b, 0, sizeof b);
-    if (!key || !key[0] || !root || !root[0]) {
-        mu_line(o, "map rule: no mod or rule named");
-        return mu_simple_result(action, 0, "Select a mod's rule first.");
-    }
-    if (mu_busy(cause, sizeof cause)) {
-        mu_msg(&msg, "Not now: %s.", cause);
-        mu_line(o, "map rule %s %s: refused: %s", key, root, cause);
-        r = mu_simple_result(action, 0, msg ? msg : "Not now.");
-        free(msg);
-        return r;
-    }
-    if (!mu_model_build(&m)) { mu_model_free(&m); return -1; }
-    mu_record_load(&m, &rec);
-    mu_map_build(&mp, &m, &rec);
-    for (i = 0; i < m.list.count && entry < 0; i++)
-        if (!strcmp(m.list.items[i].name, key) && m.list.items[i].loaded) entry = (int)i;
-    for (i = 0; i < m.list.count && entry < 0; i++)
-        if (sh_ms_entry_matches(&m.list.items[i], key) && m.list.items[i].loaded) entry = (int)i;
-    title = entry >= 0 ? mu_entry_title(&m.list.items[entry]) : key;
-    where = mu_where(&mp);
-    if (entry >= 0) rule = mu_rule_title(&m.list.items[entry], root);
-    if (mp.entities < 0)
-        mu_msg(&msg, mp.entities == -1 ? "No map is open in the editor."
-                                       : "Snapmap+ cannot read this map in this game version; use Send feedback.");
-    else if (entry < 0) mu_msg(&msg, "%s is no longer installed; press Refresh.", mu_leaf(key));
-    else if (on && !rule) mu_msg(&msg, "%s has no rule %s; press Refresh.", title, root);
-    else {
-        const sh_ms_entry *e = &m.list.items[entry];
-        sh_modmanifest_row row;
-        int found = 0;
-        memset(&row, 0, sizeof row);
-        /* The row the map already has for this mod (another build of it) is the one changed. */
-        for (i = 0; i < mp.rows.count && !found; i++)
-            if (mu_same_bundle(&m, mp.rows.rows[i].build, e->bundle.hash) || !_stricmp(mp.rows.rows[i].salt, e->salt)) {
-                row = mp.rows.rows[i];
-                found = 1;
-            }
-        if (!found) {
-            strncpy_s(row.salt, sizeof row.salt, e->salt, _TRUNCATE);
-            strncpy_s(row.build, sizeof row.build, e->bundle.hash, _TRUNCATE);
-            row.name = e->bundle.name;   /* borrowed: the row added copies it */
-            row.size = e->bundle.total_size;
-        }
-        row.names = NULL;
-        row.name_count = 0;
-        row.choices = NULL;
-        row.rules = NULL;
-        row.rule_count = 0;
-        r = sh_modmanifest_current_set_rule(&row, root, on);
-        if (r > 0 && on && row.pinned && mu_pin_current_rule(row.salt) < 0) r = -1;
-        if (r < 0) mu_msg(&msg, "%s could not be changed in %s; press Refresh and try again.", title, where);
-        else if (r == 0) {
-            ok = 1;
-            mu_msg(&msg, on ? "%s: %s is already on in %s." : "%s: %s is already off in %s.", title, rule ? rule : root, where);
-        } else {
-            ok = 1;
-            (void)(row.pinned ? sh_modscope_apply_current(on ? "map rule on" : "map rule off")
-                              : sh_modscope_now_declared(on ? "map rule on" : "map rule off"));
-            sh_modscope_note_changed();
-            mu_mark_modified(on ? "Turn On Map Rule" : "Turn Off Map Rule");
-            mu_log("map rule %s %s %s: %s (%.16s) in %s", on ? "on" : "off", key, root, row.salt, row.build, where);
-            mu_msg(&msg, on ? "%s: %s is on in %s; save the map to keep it." : "%s: %s is off in %s; save the map to keep it.",
-                   title, rule ? rule : root, where);
-        }
-    }
-    mu_line(o, "map rule %s %s: %s", key, root, msg ? msg : "");
-    mu_result_head(&b, action, ok, msg ? msg : "");
-    free(msg);
-    free(rule);
-    mu_map_free(&mp);
-    mu_record_free(&rec);
-    mu_model_free(&m);
-    return mu_result_tail(&b);
-}
-
-/* The page's argument "<mod>\t<rule root>\t<1|0>". */
-static int mu_map_rule_arg(const char *arg)
-{
-    const char *t1 = arg ? strchr(arg, '\t') : NULL, *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
-    char *key, *root;
-    int r;
-    if (!t1 || !t2 || (t2[1] != '0' && t2[1] != '1') || t2[2])
-        return mu_simple_result(SH_MODS_ACT_MAP_RULE, 0, "Select a mod's rule first.");
-    key = sh_textn(arg, (size_t)(t1 - arg));
-    root = sh_textn(t1 + 1, (size_t)(t2 - t1 - 1));
-    r = key && root ? mu_map_rule(key, root, t2[1] == '1', NULL) : -1;
-    free(key);
-    free(root);
-    return r;
 }
 
 /* ---- update: the version rule by hand */
@@ -5183,22 +4921,14 @@ int sh_modui_command(int argc, const char *const *argv, sh_modui_line_fn line, v
     }
     if (!_stricmp(verb, "map") && argc == 1) { mu_say_map(&o); return 1; }
     first = !_stricmp(verb, "map") ? 2 : 1;
-    if (!_stricmp(verb, "map") && !_stricmp(argv[1], "rule")) {
-        if (argc != 5 || !argv[2][0] || !argv[3][0] || (_stricmp(argv[4], "on") && _stricmp(argv[4], "off"))) {
-            mu_line(&o, "map: usage: sh_mods map rule \"<mod folder>\" \"<map | rule/<id>>\" on|off");
-            return 1;
-        }
-        (void)mu_map_rule(argv[2], argv[3], !_stricmp(argv[4], "on"), &o);
-        return 1;
-    }
     if (!_stricmp(verb, "map") && !_stricmp(argv[1], "add")) {
         if (argc != 3 || !argv[2][0]) { mu_line(&o, "map: usage: sh_mods map add \"<mod folder>\""); return 1; }
         (void)mu_map_add(argv[2], &o);
         return 1;
     }
     if (!_stricmp(verb, "map") && _stricmp(argv[1], "remove")) {
-        mu_line(&o, "map: usage: sh_mods map, sh_mods map add \"<mod folder>\", sh_mods map rule \"<mod folder>\" "
-                    "\"<rule>\" on|off, or sh_mods map remove \"<mod folder>\" [--yes]");
+        mu_line(&o, "map: usage: sh_mods map, sh_mods map add \"<mod folder>\", "
+                    "or sh_mods map remove \"<mod folder>\" [--yes]");
         return 1;
     }
     for (i = first; i < argc; i++) {
@@ -5339,8 +5069,6 @@ int sh_modui_run(int action, const char *arg)
         return mu_map_action(action, arg, NULL, 0);
     case SH_MODS_ACT_MAP_ADD:
         return mu_map_add(arg, NULL);
-    case SH_MODS_ACT_MAP_RULE:
-        return mu_map_rule_arg(arg);
     case SH_MODS_ACT_CHOOSE: {
         const char *tab = arg ? strchr(arg, '\t') : NULL;
         char *slot;

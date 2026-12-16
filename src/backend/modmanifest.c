@@ -13,7 +13,6 @@
 #include "modserve.h"
 #include "modunit.h"     /* SH_UNIT_ROOT_MAP: the root naming a mod's map unit */
 #include "modsalt.h"
-#include "modauthor.h"   /* sh_ma_rule_slug: a map rule's id */
 #include "map_carrier.h"
 #include "config_json.h"
 #include "backend_log.h"
@@ -41,10 +40,6 @@ void sh_modmanifest_row_free(sh_modmanifest_row *row)
     free(row->missing);
     row->missing = NULL;
     row->missing_count = 0;
-    for (i = 0; i < row->rule_count; i++) free(row->rules[i]);
-    free(row->rules);
-    row->rules = NULL;
-    row->rule_count = 0;
     free(row->name);
     free(row->choices);
     free(row->labels);
@@ -93,37 +88,8 @@ int sh_modmanifest_composition_hash(const char *salt, const char *const *units, 
 
 static int mm_add_name(char ***names, size_t *count, const char *name);
 
-int sh_modmanifest_row_has_rule(const sh_modmanifest_row *row, const char *root)
-{
-    size_t i;
-    if (!row || !root) return 0;
-    if (!strcmp(root, SH_UNIT_ROOT_MAP)) return row->uses_map;
-    for (i = 0; i < row->rule_count; i++) if (!strcmp(row->rules[i], root)) return 1;
-    return 0;
-}
-
-int sh_modmanifest_row_rules_on(const sh_modmanifest_row *row)
-{
-    return row && (row->uses_map || row->rule_count);
-}
-
-int sh_modmanifest_row_add_rule(sh_modmanifest_row *row, const char *root)
-{
-    if (!row || !sh_unit_root_is_rule(root)) return 0;
-    if (!strcmp(root, SH_UNIT_ROOT_MAP)) { row->uses_map = 1; return 1; }
-    if (!sh_ma_rule_slug(root + sizeof SH_UNIT_ROOT_RULE - 1, strlen(root + sizeof SH_UNIT_ROOT_RULE - 1))) return 0;
-    if (sh_modmanifest_row_has_rule(row, root)) return 1;
-    return mm_add_name(&row->rules, &row->rule_count, root);
-}
-
-/* The rules `from` turns on, turned on in `to` too. */
-static int mm_rules_merge(sh_modmanifest_row *to, const sh_modmanifest_row *from)
-{
-    size_t i;
-    if (from->uses_map) to->uses_map = 1;
-    for (i = 0; i < from->rule_count; i++) if (!sh_modmanifest_row_add_rule(to, from->rules[i])) return 0;
-    return 1;
-}
+/* Retired sub-rules never become object names or implicit whole-map use. */
+static int mm_retired_root(const char *root) { return root && !_strnicmp(root, "rule/", 5); }
 
 int sh_modmanifest_row_pin(sh_modmanifest_row *row, const char *const *roots, const char *const *units, size_t n)
 {
@@ -166,10 +132,9 @@ int sh_modmanifest_row_pin(sh_modmanifest_row *row, const char *const *roots, co
     row->unit_count = n;
     row->pinned = 1;
     strcpy_s(row->build, sizeof row->build, chash);
-    /* a pinned rule's unit, or a rule publication froze without one, says the map turns it on */
-    for (i = 0; i < n; i++) if (sh_unit_root_is_rule(r[i]) && !sh_modmanifest_row_add_rule(row, r[i])) return 0;
+    for (i = 0; i < n; i++) if (!strcmp(r[i], SH_UNIT_ROOT_MAP)) row->uses_map = 1;
     for (i = 0; i < row->missing_count; i++)
-        if (sh_unit_root_is_rule(row->missing[i]) && !sh_modmanifest_row_add_rule(row, row->missing[i])) return 0;
+        if (!strcmp(row->missing[i], SH_UNIT_ROOT_MAP)) row->uses_map = 1;
     return 1;
 }
 
@@ -186,6 +151,14 @@ int sh_modmanifest_row_set_name(sh_modmanifest_row *row, const char *name)
     free(row->name);
     row->name = copy;
     return 1;
+}
+
+void sh_modmanifest_list_remove_at(sh_modmanifest_list *list, size_t index)
+{
+    if (!list || index >= list->count) return;
+    sh_modmanifest_row_free(&list->rows[index]);
+    memmove(list->rows + index, list->rows + index + 1, (list->count - index - 1) * sizeof *list->rows);
+    list->count--;
 }
 
 void sh_modmanifest_list_free(sh_modmanifest_list *list)
@@ -231,8 +204,6 @@ int sh_modmanifest_freeze_local(sh_modmanifest_row *row)
 {
     if (row->pinned) return 1;
     if (row->uses_map && !sh_modmanifest_row_add_missing(row, SH_UNIT_ROOT_MAP)) return 0;
-    for (size_t i = 0; i < row->rule_count; i++)
-        if (!sh_modmanifest_row_add_missing(row, row->rules[i])) return 0;
     for (size_t i = 0; i < row->name_count; i++)
         if (!sh_modmanifest_row_add_missing(row, row->names[i])) return 0;
     row->unavailable = 1;
@@ -257,8 +228,6 @@ int sh_modmanifest_list_add(sh_modmanifest_list *list, const sh_modmanifest_row 
     slot->names = NULL;
     slot->missing = NULL;
     slot->missing_count = 0;
-    slot->rules = NULL;
-    slot->rule_count = 0;
     slot->name_count = 0;
     slot->name = NULL;
     slot->choices = NULL;
@@ -275,7 +244,6 @@ int sh_modmanifest_list_add(sh_modmanifest_list *list, const sh_modmanifest_row 
     }
     for (i = 0; i < row->missing_count; i++)
         if (!sh_modmanifest_row_add_missing(slot, row->missing[i])) { sh_modmanifest_row_free(slot); return 0; }
-    if (!mm_rules_merge(slot, row)) { sh_modmanifest_row_free(slot); return 0; }
     if (row->pinned) {
         const char **units = row->unit_count ? (const char **)calloc(row->unit_count, sizeof *units) : NULL;
         int ok = !row->unit_count || units;
@@ -617,10 +585,10 @@ static int mm_has_root(const sh_modmanifest_row *row, const char *root)
     return 0;
 }
 
-/* A root that places nothing: a map rule's, or the mod's support. */
+/* The support and map roots have no object of their own. */
 static int mm_root_places_nothing(const char *root)
 {
-    return sh_unit_root_is_rule(root) || !strcmp(root, SH_UNIT_ROOT_SUPPORT);
+    return !strcmp(root, SH_UNIT_ROOT_MAP) || !strcmp(root, SH_UNIT_ROOT_SUPPORT);
 }
 
 static int mm_places_nothing(const sh_modmanifest_row *row)
@@ -631,12 +599,10 @@ static int mm_places_nothing(const sh_modmanifest_row *row)
     return row->unit_count + row->missing_count > 0;
 }
 
-/* A support-only pin from an earlier save implies map-wide use. Its support unit already
- * represents the whole selection unless the author added another rule. */
+/* An old support-only pin already contains its whole selection. */
 int sh_modmanifest_row_needs_map_unit(const sh_modmanifest_row *row)
 {
-    return row->uses_map && !mm_has_root(row, SH_UNIT_ROOT_MAP) &&
-           (!mm_places_nothing(row) || row->rule_count > 0);
+    return row->uses_map && !mm_has_root(row, SH_UNIT_ROOT_MAP) && !mm_places_nothing(row);
 }
 
 int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_row *out,
@@ -644,7 +610,7 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
 {
     sh_json_object object = {0};
     const char *names;
-    int ok = 0;
+    int ok = 0, retired = 0;
     if (err && err_cap) err[0] = 0;
     if (!out) return 0;
     memset(out, 0, sizeof *out);
@@ -705,6 +671,7 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
                 for (c = 0; good && c < oo.count; c++) {
                     char *root = sh_textn(oo.members[c].key, oo.members[c].key_length);
                     char *unit = mm_decode(oo.members[c].value_json, strlen(oo.members[c].value_json));
+                    if (mm_retired_root(root)) { retired = 1; free(root); free(unit); continue; }
                     owned[2 * n] = root;
                     owned[2 * n + 1] = unit;
                     if (!root || !unit || !root[0] || !sh_modmanifest_valid_hash(unit, strlen(unit))) { good = 0; break; }
@@ -720,13 +687,15 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
                     out->unavailable = 1;
                     while ((next = mm_array_next(&cursor, end, &elem, &len)) == 1) {
                         char *name = *elem == '"' ? mm_decode(elem, len) : NULL;
-                        good = name && sh_modmanifest_row_add_missing(out, name);
+                        if (mm_retired_root(name)) retired = 1;
+                        else good = name && sh_modmanifest_row_add_missing(out, name);
                         free(name);
                         if (!good) break;
                     }
                     if (*missing != '[' || next < 0) good = 0;
                 }
-                if (good && !n && !(objects && out->unavailable)) good = 0;
+                if (good && retired && !out->missing_count) out->unavailable = 0;
+                if (good && !n && !retired && !(objects && out->unavailable)) good = 0;
                 if (good && !sh_modmanifest_row_pin(out, roots, units, n)) good = 0;
                 for (k = 0; owned && k < oo.count * 2; k++) free(owned[k]);
                 free(owned);
@@ -746,9 +715,6 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
     if (!mm_member_uint(&object, "size", &out->size)) {
         MM_ERR("row '%s' has no valid size", out->salt); goto done;
     }
-    /* An earlier pin gave a row its map unit whether the map chose it or not: such a row placing nothing used the
-     * mod map-wide. A pin now gives the map unit only to a row that turns it on (sh_modmanifest_row_pin). */
-    if (out->pinned && mm_places_nothing(out) && !sh_modmanifest_row_rules_on(out)) out->uses_map = 1;
     {
         /* Registry choices: entries that do not read are skipped (the row stays). */
         const char *choices = sh_json_object_get(&object, "choices");
@@ -791,11 +757,16 @@ int sh_modmanifest_parse_value(const char *json, size_t length, sh_modmanifest_r
             char *name;
             if (*elem != '"') continue;
             name = mm_decode(elem, elem_len);
-            if (name && sh_unit_root_is_rule(name)) (void)sh_modmanifest_row_add_rule(out, name);   /* a bad id: dropped */
+            if (mm_retired_root(name)) retired = 1;
+            else if (name && !strcmp(name, SH_UNIT_ROOT_MAP)) out->uses_map = 1;
             else if (name) sh_modmanifest_row_add_name(out, name);
             free(name);
         }
         if (r < 0) { MM_ERR("row '%s' has a malformed roots list", out->salt); goto done; }
+    }
+    if (!out->name_count && !out->uses_map && (!out->pinned || !out->unit_count || mm_places_nothing(out))) {
+        if (retired && (!out->missing_count || mm_places_nothing(out))) out->retired_only = 1;
+        else if (!retired && out->pinned && mm_places_nothing(out)) out->uses_map = 1;
     }
     ok = 1;
 done:
@@ -838,24 +809,8 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
             }
             mm_put(&t, "]", 1);
         }
-        /* A rule unit among the units says the map turned it on; any rule turned on without a unit of its own
-         * (none was made) is listed in "roots". */
-        {
-            size_t nr = 0;
-            int need_map = sh_modmanifest_row_needs_map_unit(row);
-            for (i = 0; i < row->rule_count; i++) if (!mm_has_root(row, row->rules[i])) nr++;
-            if (need_map || nr) {
-                size_t out = 0;
-                mm_put(&t, ",\"roots\":[", 10);
-                if (need_map) { mm_put_quoted(&t, SH_UNIT_ROOT_MAP); out++; }
-                for (i = 0; i < row->rule_count; i++) {
-                    if (mm_has_root(row, row->rules[i])) continue;
-                    if (out++) mm_put(&t, ",", 1);
-                    mm_put_quoted(&t, row->rules[i]);
-                }
-                mm_put(&t, "]", 1);
-            }
-        }
+        if (sh_modmanifest_row_needs_map_unit(row))
+            mm_put(&t, ",\"roots\":[\"map\"]", sizeof ",\"roots\":[\"map\"]" - 1);
     } else {
         size_t n = 0;
         mm_put(&t, ",\"local\":true", 13);
@@ -865,10 +820,6 @@ char *sh_modmanifest_format_value(const sh_modmanifest_row *row, size_t *out_len
         }
         mm_put(&t, ",\"roots\":[", 10);
         if (row->uses_map) { mm_put_quoted(&t, SH_UNIT_ROOT_MAP); n++; }
-        for (i = 0; i < row->rule_count; i++) {
-            if (n++) mm_put(&t, ",", 1);
-            mm_put_quoted(&t, row->rules[i]);
-        }
         for (i = 0; i < row->name_count; i++) {
             if (n++) mm_put(&t, ",", 1);
             mm_put_quoted(&t, row->names[i]);
@@ -915,7 +866,7 @@ static int mm_merge_row(sh_modmanifest_list *out, sh_modmanifest_row *row)
     int ok = 1;
     if (existing) {
         size_t i;
-        if (!mm_rules_merge(existing, row)) ok = 0;
+        if (row->uses_map) existing->uses_map = 1;
         for (i = 0; i < row->name_count; i++) sh_modmanifest_row_add_name(existing, row->names[i]);
     } else ok = sh_modmanifest_list_add(out, row);
     sh_modmanifest_row_free(row);
@@ -1058,6 +1009,7 @@ static size_t mm_read_member(const char *from, const char *to, sh_modmanifest_li
             if (*elem == '{' && mm_earlier_row(elem, elem_len)) out->earlier++;
             continue;
         }
+        if (row.retired_only) { sh_modmanifest_row_free(&row); continue; }
         if (!mm_merge_row(out, &row)) (*bad)++;
         read++;
     }
@@ -1712,21 +1664,29 @@ void sh_modmanifest_current_close(void)
 
 static void mm_subst_drop(const char *from);
 
-size_t sh_modmanifest_current_remove(const char *bundle)
+static size_t mm_current_remove(const char *key, int by_salt)
 {
     size_t i, w, dropped = 0;
-    if (!bundle || !bundle[0]) return 0;
+    if (!key || !key[0]) return 0;
     AcquireSRWLockExclusive(&g_current_lock);
     for (i = 0, w = 0; i < g_current.count; i++) {
-        if (!strcmp(g_current.rows[i].build, bundle)) { sh_modmanifest_row_free(&g_current.rows[i]); dropped++; continue; }
+        sh_modmanifest_row *row = &g_current.rows[i];
+        if (!strcmp(by_salt ? row->salt : row->build, key)) {
+            mm_subst_drop(row->build);
+            sh_modmanifest_row_free(row);
+            dropped++;
+            continue;
+        }
         if (w != i) g_current.rows[w] = g_current.rows[i];
         w++;
     }
     g_current.count = w;
     ReleaseSRWLockExclusive(&g_current_lock);
-    if (dropped) mm_subst_drop(bundle);   /* its substitute goes with the row */
     return dropped;
 }
+
+size_t sh_modmanifest_current_remove(const char *build) { return mm_current_remove(build, 0); }
+size_t sh_modmanifest_current_remove_mod(const char *salt) { return mm_current_remove(salt, 1); }
 
 int sh_modmanifest_current_use_map(const sh_modmanifest_row *row)
 {
@@ -1759,6 +1719,7 @@ int sh_modmanifest_current_add_row(const sh_modmanifest_row *row)
     AcquireSRWLockExclusive(&g_current_lock);
     have = mm_list_find(&g_current, row->salt, row->build);
     if (have) {
+        if (row->uses_map) have->uses_map = 1;
         for (k = 0; k < row->name_count && r > 0; k++) if (!sh_modmanifest_row_add_name(have, row->names[k])) r = -1;
     } else if (!sh_modmanifest_list_add(&g_current, row)) r = -1;
     ReleaseSRWLockExclusive(&g_current_lock);
@@ -1848,84 +1809,6 @@ int sh_modmanifest_current_make_local(const char *salt, const char *build, const
     return r;
 }
 
-int sh_modmanifest_current_set_rule(const sh_modmanifest_row *row, const char *root, int on)
-{
-    sh_modmanifest_row *have = NULL;
-    size_t i, k;
-    int r = 0;
-    if (!row || !mm_salt_ok(row->salt) || !sh_unit_root_is_rule(root)) return -1;
-    if (on) {
-        sh_modmanifest_row probe;
-        if (!strcmp(root, SH_UNIT_ROOT_MAP)) return sh_modmanifest_current_use_map(row);
-        if (!sh_modmanifest_valid_hash(row->build, strlen(row->build))) return -1;
-        memset(&probe, 0, sizeof probe);
-        if (!sh_modmanifest_row_add_rule(&probe, root)) { sh_modmanifest_row_free(&probe); return -1; }
-        sh_modmanifest_row_free(&probe);
-        AcquireSRWLockExclusive(&g_current_lock);
-        have = mm_list_find(&g_current, row->salt, row->build);
-        if (have) r = sh_modmanifest_row_has_rule(have, root) ? 0 : sh_modmanifest_row_add_rule(have, root) ? 1 : -1;
-        else {
-            sh_modmanifest_row fresh = *row;
-            fresh.names = NULL;
-            fresh.name_count = 0;
-            fresh.rules = NULL;
-            fresh.rule_count = 0;
-            fresh.uses_map = 0;
-            r = sh_modmanifest_list_add(&g_current, &fresh) ? 1 : -1;
-            if (r > 0 && !sh_modmanifest_row_add_rule(&g_current.rows[g_current.count - 1], root)) r = -1;
-        }
-        ReleaseSRWLockExclusive(&g_current_lock);
-        return r;
-    }
-    AcquireSRWLockExclusive(&g_current_lock);
-    for (i = 0; i < g_current.count; i++) {
-        sh_modmanifest_row *x = &g_current.rows[i];
-        if (strcmp(x->salt, row->salt) || !sh_modmanifest_row_has_rule(x, root)) continue;
-        if (!strcmp(root, SH_UNIT_ROOT_MAP)) x->uses_map = 0;
-        else {
-            for (k = 0; k < x->rule_count; k++) if (!strcmp(x->rules[k], root)) break;
-            free(x->rules[k]);
-            memmove(x->rules + k, x->rules + k + 1, (x->rule_count - k - 1) * sizeof *x->rules);
-            x->rule_count--;
-        }
-        if (x->pinned) {
-            /* the rule's unit leaves the pin with it; what remains is pinned again */
-            const char **roots = (const char **)calloc(x->unit_count + 1, sizeof *roots);
-            const char **units = (const char **)calloc(x->unit_count + 1, sizeof *units);
-            size_t n = 0;
-            if (!roots || !units) { free((void *)roots); free((void *)units); r = -1; break; }
-            for (k = 0; k < x->unit_count; k++) {
-                if (!strcmp(x->roots[k], root)) continue;
-                roots[n] = x->roots[k];
-                units[n++] = x->units[k];
-            }
-            for (k = 0; k < x->missing_count; k++)
-                if (!strcmp(x->missing[k], root)) {
-                    free(x->missing[k]);
-                    memmove(x->missing + k, x->missing + k + 1, (x->missing_count - k - 1) * sizeof *x->missing);
-                    x->missing_count--;
-                    break;
-                }
-            if (!x->missing_count) x->unavailable = 0;
-            /* the pin copies the roots it keeps before it lets the old ones go */
-            k = (size_t)sh_modmanifest_row_pin(x, roots, units, n);
-            free((void *)roots);
-            free((void *)units);
-            if (!k) { r = -1; break; }
-        }
-        r = 1;
-        if (!x->name_count && !sh_modmanifest_row_rules_on(x) &&
-            (!x->pinned || mm_places_nothing(x) || (!x->unit_count && !x->missing_count))) {
-            sh_modmanifest_row_free(x);
-            memmove(x, x + 1, (g_current.count - i - 1) * sizeof *x);
-            g_current.count--;
-        }
-        break;
-    }
-    ReleaseSRWLockExclusive(&g_current_lock);
-    return r;
-}
-
 size_t sh_modmanifest_current_map_rows(sh_modmanifest_list *out)
 {
     size_t i;
@@ -1933,7 +1816,7 @@ size_t sh_modmanifest_current_map_rows(sh_modmanifest_list *out)
     memset(out, 0, sizeof *out);
     AcquireSRWLockShared(&g_current_lock);
     for (i = 0; i < g_current.count; i++)
-        if (sh_modmanifest_row_rules_on(&g_current.rows[i]) && !sh_modmanifest_list_add(out, &g_current.rows[i])) break;
+        if (g_current.rows[i].uses_map && !sh_modmanifest_list_add(out, &g_current.rows[i])) break;
     ReleaseSRWLockShared(&g_current_lock);
     return out->count;
 }
@@ -1994,13 +1877,12 @@ int sh_modmanifest_substituted(const char *declared, char *out, size_t cap)
     return hit;
 }
 
+/* Caller holds g_current_lock exclusively. */
 static void mm_subst_drop(const char *from)
 {
     int i;
-    AcquireSRWLockExclusive(&g_current_lock);
     for (i = 0; i < g_nsubst; i++)
         if (!strcmp(g_subst[i].from, from)) { g_subst[i] = g_subst[--g_nsubst]; break; }
-    ReleaseSRWLockExclusive(&g_current_lock);
 }
 
 /* The held cause sentences of the last editor load (sh_modmanifest_load_notes_flush):
@@ -2818,13 +2700,32 @@ static void mm_save_names(mm_save_ctx *ctx)
     }
 }
 
+static int (*g_carries)(const char *salt, const char *name);
+
+/* A local build can gain a Toybox row on Refresh. Clear old map flags only
+ * when the installed version proves they no longer apply. */
+static void mm_normalize_local(sh_modmanifest_row *row)
+{
+    if (!row->uses_map || row->pinned || !g_carries || g_carries(row->salt, SH_UNIT_ROOT_MAP) != 0) return;
+    row->uses_map = 0;
+    AcquireSRWLockExclusive(&g_current_lock);
+    sh_modmanifest_row *have = mm_list_find(&g_current, row->salt, row->build);
+    if (have && !have->pinned) {
+        have->uses_map = 0;
+        if (!have->name_count) sh_modmanifest_list_remove_at(&g_current, (size_t)(have - g_current.rows));
+    }
+    ReleaseSRWLockExclusive(&g_current_lock);
+}
+
 /* Add the rows that use their mod map-wide to the save's rows: a build the placed closure already names gets the
  * map root, any other is added, renamed to the build that serves it when the resolver knows one. */
-static int mm_save_map_rows(mm_save_ctx *ctx, const sh_modmanifest_list *map_rows)
+static int mm_save_map_rows(mm_save_ctx *ctx, sh_modmanifest_list *map_rows)
 {
     sh_modmanifest_resolve_fn resolve = g_resolve;
     size_t i;
     for (i = 0; i < map_rows->count; i++) {
+        mm_normalize_local(&map_rows->rows[i]);
+        if (!map_rows->rows[i].uses_map) continue;
         /* A view of the row (its strings borrowed, not owned): sh_modmanifest_list_add copies what it keeps. */
         sh_modmanifest_row row = map_rows->rows[i], served;
         sh_modmanifest_row *have;
@@ -2840,7 +2741,14 @@ static int mm_save_map_rows(mm_save_ctx *ctx, const sh_modmanifest_list *map_row
             row.size = served.size;
         }
         have = mm_list_find(&ctx->list, row.salt, row.build);
-        if (have) ok = mm_rules_merge(have, &row);
+        if (!have && !row.pinned && ctx->list.count) {
+            /* A stand-in may have contributed the placements. Keep one local
+             * row and restore its authoring identity in mm_save_keep_absent. */
+            char none[SH_MODMANIFEST_HASH_CAP];
+            if (sh_modmanifest_composition_hash(row.salt, NULL, 0, none))
+                have = mm_list_find(&ctx->list, row.salt, none);
+        }
+        if (have) have->uses_map = 1;
         else ok = sh_modmanifest_list_add(&ctx->list, &row);
         sh_modmanifest_row_free(&served);
         if (!ok) return 0;
@@ -2860,9 +2768,16 @@ static int mm_save_keep_unserved(mm_save_ctx *ctx, char **names, size_t count)
     if (!sh_modmanifest_current(&cur)) { sh_modmanifest_list_free(&cur); return 1; }
     for (i = 0; ok && i < cur.count; i++) {
         const sh_modmanifest_row *r = &cur.rows[i];
-        int named = 0;
-        for (k = 0; k < ctx->list.count && !named; k++) named = !strcmp(ctx->list.rows[k].salt, r->salt);
-        if (named || !mm_row_placed(r, names, count)) continue;
+        for (k = 0; k < ctx->list.count; k++) if (!strcmp(ctx->list.rows[k].salt, r->salt)) break;
+        if (k < ctx->list.count) {
+            sh_modmanifest_row *have = &ctx->list.rows[k];
+            /* An unserved local rule contributed a row but no placed closure. */
+            if (!have->pinned && !have->name_count && have->uses_map)
+                for (size_t j = 0; ok && j < count; j++)
+                    if (mm_row_placed(have, names + j, 1)) ok = sh_modmanifest_row_add_name(have, names[j]);
+            continue;
+        }
+        if (!mm_row_placed(r, names, count)) continue;
         ok = sh_modmanifest_list_add(&ctx->list, r);
         if (ok) {
             char *line = sh_textf("MODS: save manifest: %s is placed but no installed build serves it; its row is kept as it was", r->salt);
@@ -2895,7 +2810,6 @@ void sh_modmanifest_set_version_notices(sh_modmanifest_say_fn moved, sh_modmanif
 
 /* Whether the installed version of a salt carries a placed name (modserve.h sh_modserve_root_carries), bound by the
  * product; without it the version rule never moves a mod (tests that do not bind it). */
-static int (*g_carries)(const char *salt, const char *name);
 void sh_modmanifest_set_carries(int (*fn)(const char *salt, const char *name)) { g_carries = fn; }
 
 /* The version rule: a map holds one version of each mod. When a mod is in both a pinned row (names its units serve)
@@ -2933,7 +2847,8 @@ static int mm_save_version(mm_save_ctx *ctx, int say)
             size_t moved;
             for (k = 0; k < p->name_count; k++)
                 if (!sh_modmanifest_row_add_name(l, p->names[k])) return 0;
-            if (!mm_rules_merge(l, p)) return 0;
+            if (p->uses_map) l->uses_map = 1;
+            mm_normalize_local(l);
             if (!sh_modmanifest_row_name(l)[0] && p->name && !sh_modmanifest_row_set_name(l, p->name)) return 0;
             moved = l->name_count;
             if (say)
@@ -2986,7 +2901,7 @@ static int mm_save_pins(mm_save_ctx *ctx)
             /* The module records travel with the units: a save keeps them as the load read them. */
             if (ok && c->modules && !r->modules) ok = (r->modules = sh_text(c->modules)) != NULL;
             if (ok && c->size) r->size = c->size;
-            if (ok) ok = mm_rules_merge(r, c);
+            if (c->uses_map) r->uses_map = 1;
             break;
         }
     }

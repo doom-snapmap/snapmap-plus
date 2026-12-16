@@ -80,11 +80,11 @@ char *sh_dt_diff(const char *request, const char *stock, size_t stock_len, const
  * kept), its counts recomputed (malloc'd; NULL when it does not read). *dropped: the operations left out. */
 char *sh_dt_edits_keep(const char *element, size_t len, int (*keep)(void *context, const char *entry), void *context,
                        sh_dt_counts *counts, int *dropped);
+/* A catalog edit can outlive the object it names in a sliced build or a local Play view. */
+int sh_dt_entry_kept(const char *entry, const char *const *absent, size_t count);
 
-/* Map Rules scope of one edits element (docs/authoring.md, "Map rules"). An added entry or field is support
- * if it names only the mod's own content under ns ("mods/<salt>/"). A nameless entry is also support, but a
- * nameless new field (OP_SET) overrides a stock default and has rule scope. Changes, removals and additions
- * naming other content have rule scope. A named rule ("rule/<id>") puts the whole element in rule scope. */
+/* A placeable mod carries the entire edit in support. The map root gates
+ * every operation for mods that have nothing to place. */
 typedef struct sh_dt_scope {
     int support, rule;                 /* operations of each scope */
     char *edits;                       /* malloc'd "startingInventory removed, item added (names art/x)": the rule
@@ -103,11 +103,12 @@ typedef struct sh_dt_source {
     const char *who;                   /* key@version (hash16), for lines */
     const char *edits;                 /* its product block's "edits" array (JSON), or NULL */
     size_t edits_len;
-    /* The map's rules of this source: with rule_filter 1, an operation marked rule scope (sh_dt_classify) applies
-     * only when its element's rule root is a line of `rules` (one root a line: "map", "rule/<id>"); support operations always
-     * apply. rule_filter 0 applies every operation (an editor tweak, an unclassified text). */
+    /* With filtering enabled, "map" must be selected to apply operations
+     * marked as whole-map edits. Automatic support is always available. */
     int rule_filter;
     const char *rules;
+    const char *const *absent;
+    size_t absent_count;
 } sh_dt_source;
 
 /* 1 when the newline-separated root list `rules` holds `root` (any case). */

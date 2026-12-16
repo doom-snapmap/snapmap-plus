@@ -377,14 +377,14 @@ static void test_closure(const char *top)
     }
     sh_mb_free(&b);
 
-    /* A script registering map-wide hooks (on.map_start / on.hud_paint) belongs to the map unit even when it
+    /* A script registering map-wide hooks belongs to shared support even when it
      * also spawns a mod entityDef, while per-entity scripts stay scoped to their own entityDefs. */
     mt_write(folder, "entities\\beacon.decl", "{\n  class = \"idProp_Coop\";\n}\n");
     mt_write(folder, "scripts\\director.lua",
              "api = 1\n"
              "on.map_start(function() entity.spawn(\"beacon\", { x = 0, y = 0, z = 0 }) audio.play_speech(\"lines/bye\") end)\n");
     if (build(folder, &b)) {
-        if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
+        if (unit(&b, folder, SH_UNIT_ROOT_SUPPORT, &u)) {
             CHECK(kept(&b, &u, "scripts/director.lua") == 1);
             CHECK(kept(&b, &u, "entities/beacon.decl") == 1);
             CHECK(kept(&b, &u, "audio/lines/bye.wav") == 1);
@@ -528,8 +528,8 @@ static void test_reasons(const char *top)
         CHECK(image->roots == 2);                              /* the row's unit and the entity's own */
         /* the bank came for the sound the crate's script plays */
         CHECK(bank->root && bank->via_count >= 1 && !strcmp(b.files[bank->via[bank->via_count - 1]].path, "sounds/crate/creak.decl"));
-        /* what a script of no one object names is the mod's as a whole */
-        CHECK(loose->root && !strcmp(loose->root, SH_UNIT_ROOT_MAP) && loose->via_count == 1 &&
+        /* an unowned script travels with shared support */
+        CHECK(loose->root && !strcmp(loose->root, SH_UNIT_ROOT_SUPPORT) && loose->via_count == 1 &&
               !strcmp(b.files[loose->via[0]].path, "scripts/everywhere.lua"));
         CHECK(!none->root && !none->roots && !none->via_count);  /* nothing reaches it: no published map carries it */
     }

@@ -661,6 +661,16 @@ static void declare(const sh_modmanifest_list *rows, const char *const *placed, 
         p = end + 1;
     }
     (void)sh_modserve_scope_set_choices(slots, keys, nc, 0);
+    {
+        const char *salts[256], *selected[256];
+        int count = 0;
+        for (size_t j = 0; rows && j < rows->count && count < 256; j++) {
+            if (!rows->rows[j].uses_map) continue;
+            salts[count] = rows->rows[j].salt;
+            selected[count++] = "map\n";
+        }
+        (void)sh_modserve_scope_set_rules(salts, selected, count, 0);
+    }
     (void)sh_modserve_scope_set(list, n > 256 ? 256 : (n < 0 ? 0 : n), 1);
     (void)sh_modserve_scope_mode(mode);
     free(hashes);
@@ -1219,7 +1229,7 @@ static void kinds_world(const char *author)
     put_bin(author, "props", "meshes\\models\\rock.bmodel", "mods/" SP "/rock_skin", 11);
     put_text(author, "props", "materials\\rock_skin.decl", "{\ndiffusemap\t\"models/rock_kit_d.tga\"\n}\n");
     put_text(author, "props", "native\\generated\\image\\models\\rock_kit_d.bimage", k_rock_img);
-    /* a DOOM image it changes: the mod's default map rule, wherever the map turns it on */
+    /* This replacement travels with every placed prop. */
     put_text(author, "props", "native\\generated\\image\\guis\\hud\\ammo.bimage", "HUDIMAGE-PROPS-CHANGED");
     /* interactable */
     write_mod(author, "panel", SI, "Panel");
@@ -1249,6 +1259,8 @@ static void kinds_world(const char *author)
     write_mod(author, "demons", SD, "Demons");
     crate(author, "demons", SD, "imp_red", 51);
     crate(author, "demons", SD, "imp_blue", 61);
+    put_text(author, "demons", "decls\\snapeditorentitydef\\imp_row.decl",
+             "{\n\tinherit = \"action/door/open\";\n\tedit = {\n\t\tentityDef = \"entities/imp_red\";\n\t}\n}\n");
     put_text(author, "demons", "native\\generated\\decls\\entitydef\\ai\\conductor\\coop\\snapmap_default.decl",
              "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\taiTypeList = {\n\t\t\tnum = 3;\n"
              "\t\t\titem[0] = {\n\t\t\t\taiType = \"1\";\n\t\t\t\tentityDef = \"ai/demon/imp\";\n\t\t\t}\n"
@@ -1277,18 +1289,17 @@ static void forget_current_rows(void)
 
 static void case_kinds(void)
 {
-    /* Own play here serves the whole local build; the props mod's DOOM image change is its default map rule, so a
-     * map that places its props turns that rule on (attach) to have it in every mode. */
+    /* The props carry shared overrides without any whole-map selection. */
     static const struct { const char *label, *json, *attach; } placed[] = {
-        { "an entityDef placed alone", "{\"entities\":[{\"inherit\":\"mods/" SP "/crate\"}],\"instances\":[]}", SP },
-        { "a Toybox row placed alone", "{\"entities\":[{\"inherit\":\"mods/" SP "/crate_row\"}],\"instances\":[]}", SP },
-        { "a prop drawn with a DOOM image the mod surfaces", "{\"entities\":[{\"inherit\":\"mods/" SP "/rock\"}],\"instances\":[]}", SP },
+        { "an entityDef placed alone", "{\"entities\":[{\"inherit\":\"mods/" SP "/crate\"}],\"instances\":[]}", NULL },
+        { "a Toybox row placed alone", "{\"entities\":[{\"inherit\":\"mods/" SP "/crate_row\"}],\"instances\":[]}", NULL },
+        { "a prop drawn with a DOOM image the mod surfaces", "{\"entities\":[{\"inherit\":\"mods/" SP "/rock\"}],\"instances\":[]}", NULL },
         { "the interactable's row and the script that binds its entity",
           "{\"entities\":[{\"inherit\":\"mods/" SI "/panel_row\"}],\"instances\":[]}", NULL },
         { "a module placed alone", "{\"entities\":[],\"instances\":[{\"moduleName\":\"maps/modules/mods/" SM "/room.decl\"}]}", NULL },
         { "the props placed together, the interactable and the module",
           "{\"entities\":[{\"inherit\":\"mods/" SP "/crate\"},{\"inherit\":\"mods/" SP "/lamp\"},{\"inherit\":\"mods/" SP "/rock\"},"
-          "{\"inherit\":\"mods/" SI "/panel\"}],\"instances\":[{\"moduleName\":\"maps/modules/mods/" SM "/room.decl\"}]}", SP },
+          "{\"inherit\":\"mods/" SI "/panel\"}],\"instances\":[{\"moduleName\":\"maps/modules/mods/" SM "/room.decl\"}]}", NULL },
     };
     char work[MAX_PATH], author[MAX_PATH * 2], player[MAX_PATH * 2];
     size_t i;

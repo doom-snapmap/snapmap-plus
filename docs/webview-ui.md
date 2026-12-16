@@ -643,11 +643,11 @@ a downloaded map's content beside the installed folder of its mod, Remove from m
 | "Not in this map" | the save writes no row of it | "Place its objects from the Toybox; the map then carries their pieces." for a mod with Toybox rows, modules or demons it lists for encounters; else "It has nothing to place, so a map uses it as a whole." | Use in this map (`mapAddMod`) only for a mod with nothing to place; disabled, with the cause as its hover, while the mod needs attention |
 | "In this map: 2 objects placed (Tyrant and Arachnotron)" | its row names placed objects (`objects`, as the Toybox names them) | "The map carries these objects' pieces." | Remove from map |
 | "In this map: the whole map uses it" (", and 2 objects placed (...)" when some are placed too) | its row names the map root (`usesMap`) | "The map carries what the mod changes in the whole map." | Remove from map |
-| "In this map: listed, with nothing of it placed" | a row an earlier save left: the map places nothing of it, does not use it as a whole and has none of its map rules on | "An earlier save listed it. The next save drops it, or remove it now." | Remove from map |
+| "In this map: listed, with nothing of it placed" | a leftover local row without any content in use | "An earlier save listed it. The next save drops it, or remove it now." | Remove from map |
 
-A mod is in a map for what the map places of it, for **Use in this map** or for a map rule, and for nothing else:
-a mod's files need only its own files and DOOM's, so no mod is in a map because of another mod, and every mod in
-the map has **Remove from map**.
+The block follows the rows a save would write. A placeable mod joins through an object or asset
+reference. Removing the last reference removes the row and undo restores it. Only a gameplay mod
+with nothing to place offers **Use in this map**. Editor tweaks stay local.
 
 A pinned row adds "The map holds its own published copy of this mod."; a row whose installed version is
 another adds the backend's "This map uses another version of X than the one you have." with **Update**
@@ -655,14 +655,10 @@ another adds the backend's "This map uses another version of X than the one you 
 in the same place for every mod: right under the hero card. Use in this map is the primary button; Remove from map
 is a danger button. The button never moves to the hero and never comes and goes there.
 
-**Map rules.** A mod whose build has map rules (the installed entry's `rules`: `[{root, name, description}]`,
-`root` being `map` for its changes for the whole map or `rule/<id>` for a `rules/<id>/` folder) adds a "Map rules"
-part to the block: "Placing its objects never turns a rule on; a rule travels with the map only while it is on."
-(with no map open, "Open a map in the editor to turn its rules on or off."), then one switch per rule
-(`button.mods-switch`, `role="switch"`, `aria-checked`), its name ("Changes for the whole map" for `map` without
-one, else the id) and its description. Whether a switch is on comes from the map's entry of the mod (`rules`, each
-with `on`). A click sends `mapRule` with `"<key>\t<root>\t1"` or `"...\t0"`. A switch is disabled while the tab is
-busy, with no map open, or while the mod needs attention. A folder of editor tweaks only shows no rules.
+**Why included** identifies the object or asset and the path to the file. `support` follows any
+placement or asset reference. `map` follows **Use in this map**. **Choices between mods** lists
+conflicts between current rows for declaration fields, binary replacements, CVars and exclusive
+script hooks. Removing a row takes its entries out of this list.
 
 **Details pane.** The panel head is the title alone. A selection starts at the top. The hero card
 (`data-section="identity"`) holds the mod's glyph, name and pills (its state: Ready, Needs attention or
@@ -883,8 +879,7 @@ offer answered.
 | `rescan` | Refresh: the scan (new folders get their salt, copies a salt of their own, changed folders are built), the serving index, and what changed brought into the running game. Its message is only the sentence a change still needs ("Some of the changes take effect only after you restart DOOM.", "... when you next open the map.", "... when you are back in the editor."), shown even though Refresh is otherwise quiet. |
 | `install` | Install mod ZIPs and mod folders (the host's one Open dialog; a picked `mod.json` stands for its folder); a ZIP is unpacked and every mod folder in it installed. File work off the game's thread. |
 | `openFolder` | The host's own: opens the mods folder, or with `arg` that folder under it. |
-| `mapAddMod` | Use the mod in the whole open map without placing anything: turns on its changes for the whole map, the default map rule (the row for the build of its folder at the root names the map root); the next save writes it, and a publish carries the mod's map unit. The tab offers it only for a mod with nothing to place; `sh_mods map add` takes any. |
-| `mapRule` | `"<key>\t<root>\t<1|0>"`: turn the mod's map rule `root` (`map` or `rule/<id>`) on or off in the open map. On adds the mod's row with that rule when the map has none; off drops the rule, and the row goes when it then places nothing and turns no rule on. Applies at once; the next save writes it and a publish pins each rule that is on as its own unit. A malformed `arg` is answered "Select a mod's rule first.". |
+| `mapAddMod` | Enable a gameplay mod with nothing to place. The backend checks the same eligibility for `sh_mods map add`. The next save records `map` and publishing pins that unit. |
 | `chooseRegistry` | `"<slot>\t<salt>"` (an empty salt clears): the open map's choice of the mod that decides that slot, of any kind (a field, `binary/<path>`, `cvar/<name>`, `hook/<name>`). |
 | `mapRemoveModPreview`, `mapRemoveMod` | The dry run and the removal of a mod from the open map: its placed entities in one undo step, the wires and timeline references to them, then its row, and with the last mod the search tag. With placed entities the row goes only once the editor's delete has committed and the map holds none of the mod's objects; objects still there keep their row. |
 | `uninstallPreview`, `uninstall` | The dry run and the uninstall of the one folder `arg` names: the open map cleaned of the mod, its undo history cleared, the folder moved to the Recycle Bin, the rescan. Another folder of the same mod stays. Any folder the list shows can be named: a mod that is not built, and an empty folder that is no mod (the tab words both as Remove from computer). |
@@ -935,7 +930,6 @@ savedMapNames: string[], rawmaps: string[], prefabs: string[], incomplete?, kept
 |---|---|
 | `sh_mods map` | **Map > Installed Mods** modal |
 | `sh_mods map add "<mod folder>"` | Use in this map (`mapAddMod`) |
-| `sh_mods map rule "<mod folder>" "<map \| rule/<id>>" on\|off` | a Map rules switch (`mapRule`) |
 | `sh_mods map remove "<mod folder>" [--yes]` | Remove from map |
 | `sh_mods uninstall "<mod folder>" [--yes]` | Uninstall (the one folder it names, the player's own first, as the tab does) |
 | `sh_mods choose "<slot>" "<mod name>"` (its name or its folder) | Choices between mods (`chooseRegistry`) |

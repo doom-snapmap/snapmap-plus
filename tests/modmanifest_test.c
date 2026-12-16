@@ -1783,18 +1783,9 @@ static void sound_scope(void)
     row.uses_map = 1;
     CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
     CHECK(banks[0].wanted && banks[1].wanted && banks[2].wanted && !banks[3].wanted && bank_queries == 3);
-    /* Toggling a named map rule also changes the row and re-selects banks. */
-    {
-        char *rule_names[] = {"rule/hardcore"};
-        row.uses_map = 0;
-        row.rules = rule_names;
-        row.rule_count = 1;
-        CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
-        CHECK(bank_queries == 4);
-        CHECK(!sh_modsound_note_rows(&wanted));
-        row.rules = NULL;
-        row.rule_count = 0;
-    }
+    row.uses_map = 0;
+    CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
+    CHECK(bank_queries == 4 && !sh_modsound_note_rows(&wanted));
     /* A pinned row is a composition: every bank it holds is one of its units'. */
     row.uses_map = 0; row.pinned = 1;
     CHECK(sh_modsound_note_rows(&wanted)); sh_modsound_select_banks(&t);
@@ -1897,97 +1888,64 @@ static void unavailable_wire(void)
     sh_modmanifest_list_free(&list);
 }
 
-/* Map rules a row turns on (docs/authoring.md, "Map rules"): a local row lists them among its roots, a pinned row
- * names their units, and the Mods tab turns each on and off. */
-static void map_rules(void)
+static void retired_selections(void)
 {
     static const char local_text[] =
         "{\"mod\":\"rulemod1\",\"name\":\"Rules\",\"size\":5,\"local\":true,"
         "\"roots\":[\"map\",\"rule/double-jump\",\"rule/Bad_Id\",\"mods/rulemod1/crate\"]}";
-    const char *roots[] = { "mods/rulemod1/crate", "support", "rule/double-jump" };
-    const char *units[] = { HASH_A, HASH_B, HASH_C };
-    sh_modmanifest_row r, back;
-    sh_modmanifest_list cur;
+    static const char pinned[] =
+        "{\"mod\":\"rulemod1\",\"name\":\"Rules\",\"size\":5,\"units\":{\"support\":\"" HASH_B "\","
+        "\"rule/old\":\"" HASH_C "\",\"entities/crate\":\"" HASH_A "\"},\"unavailable\":[\"rule/lost\"]}";
+    sh_modmanifest_row r;
+    sh_modmanifest_list cur = {0};
     char err[160], *v;
     size_t len = 0;
-    printf("-- map rules: turned on per row, listed by a local row, pinned by unit\n");
+    {
+        static const char support[] =
+            "{\"mod\":\"rulemod1\",\"name\":\"Rules\",\"size\":5,\"units\":{\"support\":\"" HASH_A "\"},"
+            "\"roots\":[\"rule/double-jump\"]}";
+        memset(&r, 0, sizeof r);
+        CHECK(sh_modmanifest_parse_value(support, sizeof support - 1, &r, err, sizeof err));
+        CHECK(r.retired_only && !r.uses_map);
+        sh_modmanifest_row_free(&r);
+    }
     memset(&r, 0, sizeof r);
     CHECK(sh_modmanifest_parse_value(local_text, sizeof local_text - 1, &r, err, sizeof err));
-    CHECK(r.uses_map && r.rule_count == 1 && !strcmp(r.rules[0], "rule/double-jump") && r.name_count == 1);
-    CHECK(sh_modmanifest_row_has_rule(&r, "map") && sh_modmanifest_row_has_rule(&r, "rule/double-jump") &&
-          !sh_modmanifest_row_has_rule(&r, "rule/other") && sh_modmanifest_row_rules_on(&r));
+    CHECK(r.uses_map && r.name_count == 1);
     v = sh_modmanifest_format_value(&r, &len);
-    CHECK(v && strstr(v, "\"roots\":[\"map\",\"rule/double-jump\",\"mods/rulemod1/crate\"]"));
-    free(v);
-    CHECK(!sh_modmanifest_row_add_rule(&r, "rule/../x") && !sh_modmanifest_row_add_rule(&r, "support") &&
-          sh_modmanifest_row_add_rule(&r, "rule/double-jump") && r.rule_count == 1);
-    sh_modmanifest_row_free(&r);
-
-    /* a pinned row: its rule's unit says the map turns it on; the support unit says nothing of rules */
-    memset(&r, 0, sizeof r);
-    strcpy_s(r.salt, sizeof r.salt, "rulemod1");
-    CHECK(sh_modmanifest_row_pin(&r, roots, units, 3));
-    CHECK(!r.uses_map && r.rule_count == 1 && !strcmp(r.rules[0], "rule/double-jump"));
-    v = sh_modmanifest_format_value(&r, &len);
-    CHECK(v && strstr(v, "\"rule/double-jump\":\"" HASH_C "\"") && !strstr(v, "\"roots\""));
-    memset(&back, 0, sizeof back);
-    CHECK(v && sh_modmanifest_parse_value(v, len, &back, err, sizeof err) && back.pinned && !back.uses_map &&
-          back.rule_count == 1 && back.unit_count == 3);
-    sh_modmanifest_row_free(&back);
+    CHECK(v && strstr(v, "\"roots\":[\"map\",\"mods/rulemod1/crate\"]"));
     free(v);
     sh_modmanifest_row_free(&r);
-
-    /* the Mods tab's toggles on the open map */
-    sh_modmanifest_reset();
-    make_row(&r, "rulemod1", "1", HASH_D, 7);
-    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 1) == 1);
-    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 1) == 0);
-    CHECK(sh_modmanifest_current_set_rule(&r, "map", 1) == 1);
-    CHECK(sh_modmanifest_current_set_rule(&r, "rule/BAD", 1) == -1 && sh_modmanifest_current_set_rule(&r, "support", 1) == -1);
-    CHECK(sh_modmanifest_current_map_rows(&cur) == 1 && cur.rows[0].uses_map && cur.rows[0].rule_count == 1);
-    sh_modmanifest_list_free(&cur);
-    CHECK(sh_modmanifest_current_set_rule(&r, "map", 0) == 1);
-    CHECK(sh_modmanifest_current_map_rows(&cur) == 1 && !cur.rows[0].uses_map && cur.rows[0].rule_count == 1);
-    sh_modmanifest_list_free(&cur);
-    /* the last rule off, and nothing placed: the row goes */
-    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 0) == 1);
-    CHECK(sh_modmanifest_current(&cur) == 0);
-    sh_modmanifest_list_free(&cur);
-    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 0) == 0);
-    /* a placing row keeps its names when its rule goes */
-    sh_modmanifest_row_add_name(&r, "mods/rulemod1/crate");
-    CHECK(sh_modmanifest_current_add_row(&r) == 1);
-    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 1) == 1);
-    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 0) == 1);
-    CHECK(sh_modmanifest_current(&cur) == 1 && cur.rows[0].name_count == 1 && !sh_modmanifest_row_rules_on(&cur.rows[0]));
-    sh_modmanifest_list_free(&cur);
+    memset(&r, 0, sizeof r);
+    CHECK(sh_modmanifest_parse_value(pinned, sizeof pinned - 1, &r, err, sizeof err));
+    CHECK(!r.uses_map && !r.retired_only && r.unit_count == 2 && !r.missing_count);
+    v = sh_modmanifest_format_value(&r, &len);
+    CHECK(v && !strstr(v, "rule/") && strstr(v, "entities/crate"));
+    free(v);
     sh_modmanifest_row_free(&r);
-
-    /* a pinned row drops the rule's unit and re-pins what remains */
     sh_modmanifest_reset();
+    {
+        static const char carrier[] =
+            "{\"entities\":[],\"snapmap-plus\":{\"format\":3,\"mods\":["
+            "{\"mod\":\"rulemod1\",\"name\":\"Old\",\"size\":5,\"units\":{\"rule/old\":\"" HASH_B "\"}},"
+            "{\"mod\":\"rulemod2\",\"name\":\"Keep\",\"size\":5,\"local\":true,\"roots\":[\"rule/old\",\"map\"]}]}}";
+        unsigned rejected = 0;
+        CHECK(sh_modmanifest_read(carrier, sizeof carrier - 1, &cur, &rejected) == 1 && !rejected);
+        CHECK(cur.count == 1 && !strcmp(cur.rows[0].salt, "rulemod2") && cur.rows[0].uses_map);
+        sh_modmanifest_list_free(&cur);
+    }
+    /* Missing mods may share an unknown build. Remove only the selected salt. */
     memset(&r, 0, sizeof r);
     strcpy_s(r.salt, sizeof r.salt, "rulemod1");
-    CHECK(sh_modmanifest_row_pin(&r, roots, units, 3) && sh_modmanifest_row_set_name(&r, "Rules"));
+    r.uses_map = 1;
     CHECK(sh_modmanifest_current_add_row(&r) == 1);
-    CHECK(sh_modmanifest_current_set_rule(&r, "rule/double-jump", 0) == 1);
-    CHECK(sh_modmanifest_current(&cur) == 1 && cur.rows[0].pinned && cur.rows[0].unit_count == 2 &&
-          cur.rows[0].rule_count == 0 && strcmp(cur.rows[0].build, r.build));
+    strcpy_s(r.salt, sizeof r.salt, "rulemod2");
+    CHECK(sh_modmanifest_current_add_row(&r) == 1);
+    CHECK(sh_modmanifest_current(&cur) == 2 && cur.rows[0].uses_map);
     sh_modmanifest_list_free(&cur);
-    sh_modmanifest_row_free(&r);
-    /* making a pinned row local keeps only object roots from missing[], never "rule/<id>" or "support" */
-    sh_modmanifest_reset();
-    memset(&r, 0, sizeof r);
-    strcpy_s(r.salt, sizeof r.salt, "rulemod1");
-    CHECK(sh_modmanifest_row_set_name(&r, "Rules") &&
-          sh_modmanifest_row_add_missing(&r, "entities/crate") &&
-          sh_modmanifest_row_add_missing(&r, "rule/double-jump") &&
-          sh_modmanifest_row_add_missing(&r, "support") &&
-          sh_modmanifest_row_pin(&r, roots, units, 1));
-    CHECK(sh_modmanifest_current_add_row(&r) == 1);
-    CHECK(sh_modmanifest_current_make_local("rulemod1", HASH_D, NULL, 0) == 1);
-    CHECK(sh_modmanifest_current(&cur) == 1 && !cur.rows[0].pinned && cur.rows[0].name_count == 1 &&
-          !strcmp(cur.rows[0].names[0], "entities/crate") &&
-          sh_modmanifest_row_has_rule(&cur.rows[0], "rule/double-jump"));
+    CHECK(sh_modmanifest_current_remove_mod("rulemod1") == 1);
+    CHECK(sh_modmanifest_current(&cur) == 1 && !strcmp(cur.rows[0].salt, "rulemod2") &&
+          cur.rows[0].uses_map);
     sh_modmanifest_list_free(&cur);
     sh_modmanifest_row_free(&r);
     sh_modmanifest_reset();
@@ -2037,13 +1995,26 @@ static void save_keeps_unserved_when_nothing_served(void)
           back.count == 1 && !strcmp(back.rows[0].salt, "alexpink"));
     if (saved) HeapFree(GetProcessHeap(), 0, saved);
     sh_modmanifest_list_free(&back);
+    CHECK(sh_modmanifest_current_use_map(&r) == 1);
+    g_modserve_active = 0;
+    saved = sh_modmanifest_on_save(ENGINE_MAP, sizeof ENGINE_MAP - 1, &out_len);
+    CHECK(saved && sh_modmanifest_read(saved, out_len, &back, NULL) == 1 &&
+          back.rows[0].name_count == 1 && back.rows[0].uses_map);
+    if (saved) HeapFree(GetProcessHeap(), 0, saved);
+    sh_modmanifest_list_free(&back);
+    saved = sh_modmanifest_on_save("{\"entities\":[]}", 15, &out_len);
+    CHECK(saved && sh_modmanifest_read(saved, out_len, &back, NULL) == 1 &&
+          !back.rows[0].name_count && back.rows[0].uses_map);
+    if (saved) HeapFree(GetProcessHeap(), 0, saved);
+    sh_modmanifest_list_free(&back);
+    g_modserve_active = 1;
     sh_modmanifest_row_free(&r);
     sh_modmanifest_reset();
 }
 
 static void regressions_audit_108(void)
 {
-    printf("-- audit #108 regressions: malformed mods array, last-mod save clear, missing rule off, module-only, version rule\n");
+    printf("-- audit #108 regressions: malformed mods array, last-mod save clear, remove unavailable pin, module-only, version rule\n");
     /* #108 #12: malformed "mods" array syntax after a valid row increments rejected. */
     {
         static const char BAD_ARR[] =
@@ -2078,7 +2049,7 @@ static void regressions_audit_108(void)
         sh_modmanifest_reset();
     }
 
-    /* #108 #9: turning off "map" rule on a pinned row with unit_count==0 && missing_count>0 keeps the row. */
+    /* Removing a whole mod also removes its unavailable selections. */
     {
         sh_modmanifest_row r;
         sh_modmanifest_list cur = {0};
@@ -2091,9 +2062,8 @@ static void regressions_audit_108(void)
               sh_modmanifest_row_add_missing(&r, "mods/rulemod2/demon") &&
               sh_modmanifest_row_pin(&r, roots, units, 1));
         CHECK(sh_modmanifest_current_add_row(&r) == 1);
-        CHECK(sh_modmanifest_current_set_rule(&r, "map", 0) == 1);
-        CHECK(sh_modmanifest_current(&cur) == 1 && cur.rows[0].pinned &&
-              cur.rows[0].unit_count == 0 && cur.rows[0].missing_count == 1 && cur.rows[0].unavailable == 1);
+        CHECK(sh_modmanifest_current_remove_mod("rulemod2") == 1);
+        CHECK(sh_modmanifest_current(&cur) == 0);
         sh_modmanifest_list_free(&cur);
         sh_modmanifest_row_free(&r);
         sh_modmanifest_reset();
@@ -2177,7 +2147,7 @@ int main(void)
     standin_pins();
     attached_pin_keeps_one_row();
     version_rule();
-    map_rules();
+    retired_selections();
     delete_last_placement_drops_support();
     save_keeps_unserved_when_nothing_served();
     regressions_audit_108();

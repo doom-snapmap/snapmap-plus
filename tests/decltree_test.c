@@ -562,7 +562,7 @@ static void test_real(const char *const *mods, int nmods)
     printf("   %d real edited copies diffed and applied\n", copies_seen);
 }
 
-/* ------------------------------------------------------------------ Map Rules scope */
+/* ------------------------------------------------------------------ Automatic support and whole-map edits */
 
 #define SC_REQ "generated/decls/entitydef/ai/conductor/coop/snapmap_default.decl"
 static const char sc_stock[] =
@@ -613,10 +613,10 @@ static void test_scope(void)
         "\t\t}\n\t}\n}\n";
     sh_dt_scope sc;
     char *e;
-    printf("-- Map Rules: what adds the mod's own names travels with a placement; every other change is a rule's\n");
-    e = sc_element(own, "map", &sc);
+    printf("-- declarations follow the mod's support or whole-map selection\n");
+    e = sc_element(own, "support", &sc);
     CHECK(e && sc.support >= 1 && sc.rule == 0 && !sc.edits);
-    CHECK(e && strstr(e, "\"rule\":\"map\"") && !strstr(e, "\"rule\":1"));
+    CHECK(e && strstr(e, "\"rule\":\"support\"") && !strstr(e, "\"rule\":1"));
     free(e);
     sh_dt_scope_free(&sc);
     e = sc_element(rule, "map", &sc);
@@ -641,15 +641,15 @@ static void test_scope(void)
             "\t\t\titem[0] = {\n\t\t\t\taiType = \"SPAWN_AI_TYPE_IMP\";\n\t\t\t}\n"
             "\t\t\titem[1] = {\n\t\t\t\thealthMod = 1;\n\t\t\t\tdamageMod = 1;\n\t\t\t\taiType = \"524288\";\n\t\t\t}\n"
             "\t\t}\n\t}\n}\n";
-        char *el = sc_element_from(mask_stock, mask_mod, "map", &sc);
+        char *el = sc_element_from(mask_stock, mask_mod, "support", &sc);
         CHECK(el && sc.support >= 1 && sc.rule == 0 && !sc.edits);
         if (sc.edits) printf("   unexpected rule edits: %s\n", sc.edits);
         free(el);
         sh_dt_scope_free(&sc);
     }
-    /* a rules/<id>/ copy is that rule's whole: even its own-name additions */
-    e = sc_element(own, "rule/tyrant-swap", &sc);
-    CHECK(e && sc.support == 0 && sc.rule >= 1 && strstr(e, "\"rule\":\"rule/tyrant-swap\""));
+    /* Even a new entry is gated when the mod has nothing to place. */
+    e = sc_element(own, "map", &sc);
+    CHECK(e && sc.support == 0 && sc.rule >= 1 && strstr(e, "\"rule\":1"));
     free(e);
     sh_dt_scope_free(&sc);
     /* an element already classified is classified again, never twice marked */
@@ -663,8 +663,8 @@ static void test_scope(void)
         free(once);
         free(twice);
     }
-    CHECK(sh_dt_rules_has("map\nrule/double-jump\n", "rule/double-jump") && sh_dt_rules_has("map\n", "MAP") &&
-          !sh_dt_rules_has("map\nrule/double-jump\n", "rule/double") && !sh_dt_rules_has("", "map") &&
+    CHECK(sh_dt_rules_has("map\n", "MAP") &&
+          !sh_dt_rules_has("map\n", "ma") && !sh_dt_rules_has("", "map") &&
           !sh_dt_rules_has(NULL, "map"));
 }
 
@@ -683,7 +683,7 @@ static void test_scope_apply(void)
     sh_dt *t;
     char *e = sc_element(copy, "map", &sc), *arr = NULL, *text;
     size_t el = e ? strlen(e) : 0;
-    printf("-- Map Rules at apply: a rule's operations wait for the map to turn the rule on\n");
+    printf("-- whole-map edits wait for selection\n");
     sh_dt_scope_free(&sc);
     if (!e) { CHECK(0); return; }
     arr = (char *)malloc(el + 3);
@@ -702,11 +702,11 @@ static void test_scope_apply(void)
     memset(&rep, 0, sizeof rep);
     t = sh_dt_apply(SC_REQ, sc_stock, strlen(sc_stock), &src, 1, NULL, 0, &rep);
     text = t ? sh_dt_text(t, NULL) : NULL;
-    CHECK(text && strstr(text, "mods/kscope00/tyrant") && strstr(text, "speed = 10") && !strstr(text, "speed = 99"));
+    CHECK(!t && !text);   /* no active operations, use the unchanged game file */
     CHECK(rep.held >= 1 && rep.stale == 0);
     free(text);
     sh_dt_free(t);
-    src.rules = "rule/other\nmap\n";
+    src.rules = "map\n";
     memset(&rep, 0, sizeof rep);
     t = sh_dt_apply(SC_REQ, sc_stock, strlen(sc_stock), &src, 1, NULL, 0, &rep);
     text = t ? sh_dt_text(t, NULL) : NULL;

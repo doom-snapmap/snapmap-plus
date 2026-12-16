@@ -16,7 +16,8 @@ typedef struct local_mod {
     sh_mb_bundle bundle;
     mpj *descriptor;
     int changed;
-    size_t objects, materials, rules;
+    size_t objects, materials;
+    int removed_map;
 } local_mod;
 
 typedef struct local_load {
@@ -102,14 +103,6 @@ static int local_lookup(void *context, int kind, const char *name, char **replac
     return SH_UPGRADE_KEEP;
 }
 
-static int local_has_rule(const sh_mb_bundle *b, const char *id)
-{
-    char slug[SH_MA_RULE_MAX + 1];
-    for (size_t i = 0; i < b->file_count; ++i)
-        if (b->files[i].path && sh_ma_rule_of(b->files[i].path, slug, sizeof slug) && !_stricmp(slug, id)) return 1;
-    return 0;
-}
-
 static int local_install(local_mod *m, sh_modmanifest_row *row, const sh_modserve_bundle_ref *ref)
 {
     sh_modmanifest_row next = {0};
@@ -134,16 +127,9 @@ static int local_install(local_mod *m, sh_modmanifest_row *row, const sh_modserv
     next.size = ref->size;
     next.uses_map = row->uses_map;
     if (!sh_modmanifest_row_set_name(&next, ref->name[0] ? ref->name : sh_modmanifest_row_name(row))) return 0;
-    for (size_t i = 0; i < row->rule_count; i++) {
-        const char *id = row->rules[i] + sizeof SH_UNIT_ROOT_RULE - 1;
-        const char *to = local_rename(m, "rule/", id);
-        if (!to) to = local_rename(m, "rules/", id);
-        if (to && local_has_rule(&m->bundle, to)) id = to;
-        if (local_has_rule(&m->bundle, id)) {
-            char root[sizeof SH_UNIT_ROOT_RULE + SH_MA_RULE_MAX];
-            _snprintf_s(root, sizeof root, _TRUNCATE, "rule/%s", id);
-            if (!sh_modmanifest_row_add_rule(&next, root)) { sh_modmanifest_row_free(&next); return 0; }
-        } else m->rules++;
+    if (next.uses_map && (sh_mb_placeable(&m->bundle) || sh_mb_editor_only(&m->bundle))) {
+        next.uses_map = 0;
+        m->removed_map = 1;
     }
     next.choices = row->choices;
     row->choices = NULL;
@@ -159,13 +145,13 @@ static char *local_notice(const local_load *load, const char *prefab)
     size_t objects = 0, other = 0;
     for (size_t i = 0; i < load->count; ++i) {
         const local_mod *m = &load->mods[i];
-        if (!m->changed && !m->objects && !m->rules && !m->materials) continue;
+        if (!m->changed && !m->objects && !m->materials) continue;
         const char *name = sh_modmanifest_row_name(m->row);
         char *joined = sh_textf("%s%s%s", names ? names : "", names ? ", " : "", *name ? name : "a mod");
         free(names);
         if (!(names = joined)) return NULL;
         objects += m->objects;
-        other += m->materials + m->rules;
+        other += m->materials;
     }
     if (!names) return NULL;
     char detail[144] = "";
@@ -215,6 +201,12 @@ int sh_modlocal_prepare(const char *text, size_t len, sh_modmanifest_list *rows,
             if (local_suffix(placed[k], r->salt) && !sh_modmanifest_row_add_name(r, placed[k])) goto done;
     }
     *notice = local_notice(&load, prefab);
+    /* Work backwards so earlier row pointers stay valid through compaction. */
+    for (size_t i = load.count; i--;) {
+        const local_mod *m = &load.mods[i];
+        if (m->removed_map && !m->row->name_count)
+            sh_modmanifest_list_remove_at(rows, (size_t)(m->row - rows->rows));
+    }
     ok = 1;
 done:
     sh_modmanifest_names_free(placed, count);

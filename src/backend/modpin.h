@@ -27,13 +27,12 @@ void sh_modpin_set_game(sh_unit_game_fn fn, void *context);
  * manifest. Zero means a unit could not be proved and the caller must use every bank of the build. */
 typedef void (*sh_modpin_bank_fn)(void *context, const char *path);
 int sh_modpin_row_banks(const struct sh_modmanifest_row *row, const char *build, sh_modpin_bank_fn visit, void *context);
-/* The rule view of a local row (modserve.h sh_modserve_view rule_off): the requests of the files of the row's build
- * `build` that only map rules the row does not turn on carry (modunit.h sh_unit_rules_off), withdrawn in the editor
+/* Whole-map requests withdrawn in the editor for a local row without explicit map use
  * and in Play alike. 1 with *off and *count (sh_modpin_view_free); 0 with *why (malloc'd). */
 int  sh_modpin_row_rule_view(const struct sh_modmanifest_row *row, const char *build, char ***off, size_t *count,
                              char **why);
 /* The Play view of a local row (modserve.h sh_modserve_view): the requests of the files of the row's build `build`
- * that the units of what the row names, its mod's support unit and the map rules it turns on do not carry
+ * outside the placed objects, automatic support and any whole-map selection
  * (sh_unit_view; no unit is made and no
  * file read that a walk of the build has read). 1 with *off and *count (sh_modpin_view_free); 0 with *why (malloc'd)
  * when no built folder of that build serves the row here or a file the closure reads is no longer the build's: the
@@ -48,6 +47,7 @@ int  sh_modpin_game_installed(void *context, const char *request, char sha256[SH
 #define SH_MODPIN_UNPROVED 2   /* the folder is here and a root's unit did not prove (a file changed since the mod
                                 * was built): an export's row stays local; a publish names the root unavailable */
 #define SH_MODPIN_ABSENT   3   /* no built folder here serves the row: it stays local */
+#define SH_MODPIN_UNUSED   4   /* obsolete map selection without any placement */
 
 typedef struct sh_modpin_row_result {
     char salt[16];
@@ -75,6 +75,9 @@ int  sh_modpin_rows(struct sh_modmanifest_list *rows, const char *map_json, size
  * and a map unit the row does not name; 0 when all are the same; -1 when no built folder of the salt is here or
  * the row is not pinned. Units are remembered by build and root. Any thread. */
 int  sh_modpin_row_differs(const struct sh_modmanifest_row *row);
+
+/* Add the map unit to a pin after proof. 1 changed, 0 already on, -1 failed. */
+int sh_modpin_enable_map(const char *salt);
 
 /* One row (the same rules): an export, which carries every root the mod has or nothing. Returns SH_MODPIN_* or -1. */
 int  sh_modpin_row(struct sh_modmanifest_row *row, const char *map_json, size_t len, const char *content_root,

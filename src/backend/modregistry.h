@@ -124,6 +124,8 @@ typedef struct sh_mr_source {
     int (*entity_unavailable)(void *context, const char *name);
     void (*single_actor)(void *context, int encounter, const char *actor);
     void *context;
+    const char **absent;       /* entityDefs outside this local view, as in a composition */
+    size_t absent_count;
 } sh_mr_source;
 
 /* One game file the sources edit, with the game's text (NULL when it cannot

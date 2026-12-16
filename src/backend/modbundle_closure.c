@@ -1239,23 +1239,14 @@ void mb_names_free(mb_names *s)
 static int mb_edit_entry_keep(void *context, const char *entry)
 {
     const mb_names *absent = (const mb_names *)context;
-    const char *p;
-    size_t i;
-    if (!absent || !absent->n) return 1;
-    for (p = entry; (p = strchr(p, '"')) != NULL; ) {
-        const char *name = p + 1, *end = strchr(name, '"');
-        if (!end) break;
-        for (i = 0; i < absent->n; i++)
-            if (strlen(absent->v[i]) == (size_t)(end - name) && !_strnicmp(absent->v[i], name, (size_t)(end - name))) return 0;
-        p = end + 1;
-    }
-    return 1;
+    return sh_dt_entry_kept(entry, (const char *const *)absent->v, absent->n);
 }
 
 void mb_derive_edits(sh_mb_bundle *b, const wchar_t *root, const mb_names *absent_own)
 {
     mb_buf o = {0};
     size_t i;
+    const char *unit_root = sh_mb_placeable(b) ? "support" : "map";
     free(b->edits);
     b->edits = NULL;
     b->edit_files = 0;
@@ -1322,14 +1313,12 @@ void mb_derive_edits(sh_mb_bundle *b, const wchar_t *root, const mb_names *absen
             } else free(kept);
         }
         {
-            /* Map Rules scope (decl_tree.h sh_dt_classify): an addition naming the mod's own things travels with what
-             * a map places; every other operation applies only when a mapper turns its rule on */
-            char ns[SH_MB_ID_MAX + 16], rule[SH_MA_RULE_MAX + 8] = "map", id[SH_MA_RULE_MAX + 1];
+            /* A placeable mod brings all its operations with its first placement. */
+            char ns[SH_MB_ID_MAX + 16];
             sh_dt_scope scope;
             char *scoped;
             _snprintf_s(ns, sizeof ns, _TRUNCATE, "mods/%s/", b->id);
-            if (sh_ma_rule_of(f->path, id, sizeof id)) _snprintf_s(rule, sizeof rule, _TRUNCATE, "rule/%s", id);
-            scoped = sh_dt_classify(json, strlen(json), (const char *)stock, slen, ns, rule, &scope);
+            scoped = sh_dt_classify(json, strlen(json), (const char *)stock, slen, ns, unit_root, &scope);
             if (!scoped) { mb_error(b, "out of memory"); sh_dt_scope_free(&scope); }
             else {
                 free(json);
@@ -3440,14 +3429,6 @@ done:
 }
 
 const char *const mb_campaign_cvars[] = { "g_useResourceBlackList", "g_useImageBlackList" };
-
-int sh_mb_campaign_cvar(const char *name, size_t n)
-{
-    size_t k;
-    for (k = 0; name && k < sizeof mb_campaign_cvars / sizeof *mb_campaign_cvars; k++)
-        if (strlen(mb_campaign_cvars[k]) == n && !_strnicmp(mb_campaign_cvars[k], name, n)) return 1;
-    return 0;
-}
 
 size_t mb_cvar_index(const mpj *obj, const char *name)
 {

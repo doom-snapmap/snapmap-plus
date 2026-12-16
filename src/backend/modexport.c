@@ -243,7 +243,7 @@ static int me_write(const me_payload *pl, const char *zip_path, modexport_stats 
         text = pl->text_for ? pl->text_for(pl->ctx, &rows, 1, &len) : NULL;
         if (pl->text_for && (!text || !len)) { me_cause(cause, "the prefab's export could not be written. Export it again"); goto done; }
         if (!text) { text = sh_textn(pl->text, pl->len); len = pl->len; }
-    } else if (rows.count) {
+    } else if (st->bundles) {
         char err[160] = "";
         size_t n = 0;
         char *written = sh_modmanifest_write(pl->text, pl->len, &rows, &n, err, sizeof err);
@@ -254,6 +254,7 @@ static int me_write(const me_payload *pl, const char *zip_path, modexport_stats 
     } else { text = sh_textn(pl->text, pl->len); len = pl->len; }
     if (!text) { me_cause(cause, "out of memory"); goto done; }
     st->map_bytes = len;
+    st->bundles = (unsigned)rows.count;
 
     tmp = sh_textf("%s.smp-%lu.tmp", zip_path, GetCurrentProcessId());
     wfinal = sh_mb_wpath(zip_path);

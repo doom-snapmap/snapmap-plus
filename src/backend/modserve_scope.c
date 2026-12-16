@@ -393,6 +393,7 @@ static int g_scope_n, g_scope_cap;
 static char (*g_prefab_hashes)[SH_MODSERVE_HASH_HEX + 1];
 static volatile LONG g_prefab_count;
 static volatile LONG g_scope_open;
+static int g_scope_rules_set;
 static volatile LONG g_scope_play;     /* SH_MODSERVE_MODE_PLAY: Play, or a map launched outside the editor */
 static sh_modserve_scope_source_fn volatile g_scope_source;
 
@@ -493,9 +494,8 @@ static int ms_sv_allows(const ms_index *x, int file)
     return (sv & ms_sv_class(f)) != 0;
 }
 
-/* Apply the views to the listing (g_scope_lock held, the bundles' ranks set): a declared root build with a view
- * withdraws each file of rule content the map does not turn on (2), and while the map is played each other file the
- * view names (1). 1 when a file changed sides. */
+/* Apply the local views under g_scope_lock after assigning bundle ranks.
+ * Return 1 when a file crosses the view boundary. */
 static int ms_views_apply(ms_index *x, int play)
 {
     int i, k, moved = 0;
@@ -504,10 +504,19 @@ static int ms_views_apply(ms_index *x, int play)
         const ms_bundle *b = &x->bundles[i];
         const ms_view *v = b->admitted && !b->place && InterlockedCompareExchange((volatile LONG *)&b->rank, 0, 0) >= 0
                            ? ms_view_of(b->hash) : NULL;
+        int inactive = g_scope_rules_set && g_scope_on && g_scope_open && !b->place && b->admitted && b->rank < 0;
+        int whole = !b->placeable && !b->editor_only && (b->has_shadows || b->req_text);
         for (k = b->first_file; k < b->first_file + b->file_count && k < x->nfiles; ++k) {
             ms_file *f = &x->files[k];
             LONG off = !v || ms_sv_class(f) == MS_SV_EDITOR ? 0 : ms_view_rule_withdraws(v, f->request) ? 2
                        : play && ms_view_withdraws(v, f->request) ? 1 : 0;
+            /* Hide inactive scripts and stock changes, including the private
+             * assets of whole-map overrides. Keep loose assets, palette
+             * content and editor dependencies available for previews. */
+            if (inactive && ms_sv_class(f) != MS_SV_EDITOR) {
+                int script = f->ptype && !_stricmp(f->ptype, "script");
+                if (script || (!f->editor_dependency && (whole || (f->is_shadow && !f->is_restore)))) off = 2;
+            }
             if (InterlockedExchange(&f->view_off, off) != off) moved = 1;
             live |= off == 1;
         }
@@ -518,17 +527,22 @@ static int ms_views_apply(ms_index *x, int play)
 
 int sh_modserve_rule_withdrawn(const char *hash, const char *request)
 {
-    const ms_view *v;
-    char low[MAX_PATH * 2];
-    int r;
-    if (!hash || !request || strlen(request) >= sizeof low) return 0;
-    strcpy_s(low, sizeof low, request);
-    ms_lower(low);
-    AcquireSRWLockShared(&g_scope_lock);
-    v = ms_view_of(hash);
-    r = ms_view_rule_withdraws(v, low);
-    ReleaseSRWLockShared(&g_scope_lock);
-    return r;
+    const ms_index *x;
+    int at, held = 0;
+    if (!hash || !request) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    at = x ? ms_bundle_by_hash(x, hash, 1) : -1;
+    if (at >= 0) {
+        const ms_bundle *b = &x->bundles[at];
+        for (int k = b->first_file; k < b->first_file + b->file_count; k++) {
+            const ms_file *f = &x->files[k];
+            if (InterlockedCompareExchange((volatile LONG *)&f->view_off, 0, 0) == 2 &&
+                !_stricmp(f->request, request)) { held = 1; break; }
+        }
+    }
+    sh_modserve_read_end();
+    return held;
 }
 
 /* The bytes a pick serves: two picks serve the same bytes when both are the
@@ -552,7 +566,8 @@ static int ms_avail_declared(ms_index *x, ms_avail *av)
     if (!av->keys) return 0;
     for (i = 0; i < x->nfiles; ++i) {
         const ms_file *f = &x->files[i];
-        if (!x->bundles[f->bundle].admitted || InterlockedCompareExchange(&x->bundles[f->bundle].rank, 0, 0) < 0) continue;
+        if (!x->bundles[f->bundle].admitted || InterlockedCompareExchange(&x->bundles[f->bundle].rank, 0, 0) < 0 ||
+            f->view_off) continue;
         av->keys[n] = ms_pkey(x, f->ptype, f->pname);
         if (av->keys[n]) n++;
         av->keys[n++] = (char *)f->request;
@@ -664,14 +679,12 @@ int sh_modserve_scope_choice(const char *slot, char *key, size_t cap)
 
 long sh_modserve_scope_choice_revision(void) { return InterlockedCompareExchange(&g_scope_choice_rev, 0, 0); }
 
-/* The map rules the open map turns on, per mod (docs/authoring.md, "Map rules"; g_scope_lock): a declared bundle's
- * derived edits of rule scope apply only for a rule its salt's entry lists. */
+/* The open map selects a single whole-map unit per salt (g_scope_lock). */
 typedef struct ms_scope_rules { char salt[64]; char *rules; } ms_scope_rules;
 static ms_scope_rules *g_scope_rules;
 static int g_scope_nrules;
-static int g_scope_rules_set;   /* 1 once sh_modserve_scope_set_rules set the open map's rules */
 
-/* The rules (one root a line) the open map turns on of the mod `salt`; "" for none (under g_scope_lock). */
+/* The selected map root, or an empty string (under g_scope_lock). */
 static const char *ms_scope_rules_of(const char *salt)
 {
     int i;
@@ -1224,17 +1237,26 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
         if (declared) {
             s->edits = b->edits;
             s->edits_len = b->edits_len;
-            /* rule-scope operations apply only for the rules the map turns on (support operations always) */
-            s->rule_filter = 1;
-            s->rules = ms_strdup(x, ms_scope_rules_of(b->id));
+            /* Published units already contain the selected changes. Local
+             * placeables carry their full edits with any placement. */
+            s->rule_filter = !b->placeable && !b->place;
+            if (s->rule_filter) s->rules = ms_strdup(x, ms_scope_rules_of(b->id));
         }
-        /* A shadow at a registry's name: its diff against the game's text is its edits (declared bundles only). The
-         * file is a whole copy the build did not derive edits from, so its scope is the file's: a map rule's file the
-         * map does not turn on is withdrawn by the row's rule view and never reaches here. */
+        /* A full shadow copy contributes its diff. Skip withdrawn files before composing it. */
         for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *f = &x->files[k];
             int inspector = f->is_shadow && ms_is_type(f->ptype, "snapPropertyInspector_WeaponComponentFromEntity");
             int provider = inspector && f->alt_of >= 0 ? f->alt_of : k;
+            /* A local view keeps the whole catalog file, just as a support unit does. Filter
+             * its entries before assigning types and before emitting the registry. The previous
+             * scope's provider choices are still installed here, so use this view's bits. */
+            if (f->view_off) {
+                if (!f->is_shadow && !f->is_restore && f->pname && ms_is_type(f->ptype, "entityDef")) {
+                    if (!s->absent && !(s->absent = calloc((size_t)b->file_count, sizeof *s->absent))) goto done;
+                    s->absent[s->absent_count++] = f->pname;
+                }
+                continue;
+            }
             if (inspector ? (!grow || b->place || f->is_restore) : !declared) continue;
             if (!x->files[provider].served || f->edit || !x->files[provider].registry_of) continue;
             int q = x->files[provider].registry_of - 1 - x->reg_first;
@@ -1288,6 +1310,7 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
                 int kind = -1;
                 size_t len = 0;
                 char *t;
+                if (f->view_off) continue;
                 if (grow && b->has_spawn_choices && ms_spawn_picker(f)) kind = SH_MR_DECL_SPAWN_INSP;
                 else if (want_decls && ms_is_type(f->ptype, "snapAiScore")) kind = SH_MR_DECL_SCORE;
                 else if (want_decls && ms_is_type(f->ptype, "snapAiEncounter")) kind = SH_MR_DECL_ENCOUNTER;
@@ -1490,8 +1513,9 @@ done:
     for (i = 0; i < n; ++i) {
         if (decls) free(decls[i]);
         if (derived) free(derived[i]);
+        if (src) free(src[i].absent);
     }
-    free(src); free(decls); free(derived); free(tg);
+    free(src); free(decls); free(derived); free(tg); free(choices);
     return m;
 }
 
@@ -1629,14 +1653,9 @@ static int ms_registry_compute(ms_index *x, int on)
             for (; *h; ++h) sig = (sig ^ (unsigned char)*h) * 1099511628211ull;
             sig = (sig ^ (uint64_t)(set[i]->rank >= 0 ? 'D' : 'E')) * 1099511628211ull;
             sig = (sig ^ '|') * 1099511628211ull;
-            if (ms_bundle_has_hands_subwebs(set[i])) {
-                for (fi = set[i]->first_file; fi < set[i]->first_file + set[i]->file_count && fi < x->nfiles; ++fi) {
-                    if (x->files[fi].ptype && !_stricmp(x->files[fi].ptype, "handsSubweb")) {
-                        LONG off = InterlockedCompareExchange((volatile LONG *)&x->files[fi].view_off, 0, 0);
-                        sig = (sig ^ (uint64_t)(off ? 1u : 2u)) * 1099511628211ull;
-                    }
-                }
-            }
+            /* One build and rule set can have many different placement closures. */
+            for (fi = set[i]->first_file; fi < set[i]->first_file + set[i]->file_count && fi < x->nfiles; ++fi)
+                if (x->files[fi].view_off) sig = (sig ^ (uint64_t)(fi + 1)) * 1099511628211ull;
         }
         for (i = 0; i < g_scope_nchoice; ++i) {
             const char *p;
@@ -1645,7 +1664,7 @@ static int ms_registry_compute(ms_index *x, int on)
             for (p = g_scope_choice[i].key; *p; ++p) sig = (sig ^ (unsigned char)*p) * 1099511628211ull;
             sig = (sig ^ ';') * 1099511628211ull;
         }
-        /* the map rules turned on choose which rule-scope edits apply */
+        /* Whole-map selections change the set of active edits. */
         for (i = 0; i < g_scope_nrules; ++i) {
             const char *p;
             for (p = g_scope_rules[i].salt; *p; ++p) sig = (sig ^ (unsigned char)*p) * 1099511628211ull;
@@ -1752,11 +1771,10 @@ int ms_scope_compute(ms_index *x, int mark)
             else sv = (ms_scope_always(b) ? MS_SV_EDITOR : 0) | MS_SV_NEW | MS_SV_RESTORE;
             /* Only a declared bundle's requirements apply: an undeclared mod's Toybox rows register without
              * them, and once a placement declares the mod they apply and what was read without them is read
-             * again (ms_stale). For a local root build under an open map with rule state, non-campaign cvars
-             * and commands apply only when the map turns on its default map rule. */
+             * again (ms_stale). Placeables carry all requirements automatically. */
             roff = on && rank[i] < 0;
             {
-                LONG rmoff = on && open && g_scope_rules_set && rank[i] >= 0 && !b->place &&
+                LONG rmoff = on && open && g_scope_rules_set && rank[i] >= 0 && !b->place && !b->placeable &&
                              !sh_dt_rules_has(ms_scope_rules_of(b->id), "map");
                 LONG was_rm = InterlockedExchange(&b->req_rules_off, rmoff);
                 if (was_rm != rmoff) changed++;

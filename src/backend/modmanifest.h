@@ -38,11 +38,7 @@ typedef struct sh_modmanifest_row {
      * the mod. A pin gives every row of a mod its map unit, chosen or not, when the mod changes something for the
      * whole map; that unit alone does not set this. */
     int uses_map;
-    /* The mod's named map rules the map turns on (docs/authoring.md, "Map rules"): "rule/<id>" each, malloc'd, owned
-     * by the row. A local row lists them among its roots; a pinned row names each one's unit. Like uses_map, they
-     * keep the row when the map places nothing of the mod. */
-    char **rules;
-    size_t rule_count;
+    int retired_only;      /* read-only compatibility marker, omit this obsolete row from carriers */
     char *choices;         /* its "choices": "<slot>\t<salt>\n" per entry, in text order; malloc'd, NULL for none */
     /* "labels": "<placed name>\t<label>\n" per entry, each placed object's name as its Toybox row shows it; malloc'd,
      * NULL for none. Display only: a notice names an object by it. */
@@ -146,19 +142,13 @@ const char *sh_modmanifest_row_name(const sh_modmanifest_row *row);
  * unchanged. */
 int  sh_modmanifest_row_set_name(sh_modmanifest_row *row, const char *name);
 void sh_modmanifest_list_free(sh_modmanifest_list *list);
+void sh_modmanifest_list_remove_at(sh_modmanifest_list *list, size_t index);
 /* Append a copy of `row` (its strings copied). Returns 0 on allocation failure. */
 int  sh_modmanifest_list_add(sh_modmanifest_list *list, const sh_modmanifest_row *row);
 /* Add `name` to the row's list unless an equal name (case-insensitive) is there. */
 int  sh_modmanifest_row_add_name(sh_modmanifest_row *row, const char *name);
 /* Make `row` a pinned row of `n` units (roots[i] -> units[i]), and its build their composition hash. 1 on success. */
 int  sh_modmanifest_row_pin(sh_modmanifest_row *row, const char *const *roots, const char *const *units, size_t n);
-/* Turn a map rule of the row on: "map" (the default rule, uses_map) or "rule/<id>". 1 on success, 0 when the root is
- * no rule's or memory ran out. */
-int  sh_modmanifest_row_add_rule(sh_modmanifest_row *row, const char *root);
-/* 1 when the row turns on `root` ("map" or "rule/<id>"). */
-int  sh_modmanifest_row_has_rule(const sh_modmanifest_row *row, const char *root);
-/* 1 when the row turns on any map rule of its mod (the default one or a named one). */
-int  sh_modmanifest_row_rules_on(const sh_modmanifest_row *row);
 /* The composition hash of `units` under `salt` (modcache.h): SHA-256 of "snapmap-plus/composition/1\n1\n", the salt
  * and "\n", then each distinct unit hash in byte order followed by "\n". 1 on success. */
 int  sh_modmanifest_composition_hash(const char *salt, const char *const *units, size_t count,
@@ -300,29 +290,24 @@ int  sh_modmanifest_substituted(const char *declared, char *out, size_t cap);
 /* A copy of the manifest of the map last parsed (rows from its text). Free
  * with sh_modmanifest_list_free. Returns the row count. */
 size_t sh_modmanifest_current(sh_modmanifest_list *out);
-/* Drop the current manifest's rows naming `build` (exact hash), as the Mods tab does when it removes that mod from
- * the open map. Returns the number of rows dropped. */
+/* Drop a specific build, or every row of a mod (including a local row without a build hash). */
 size_t sh_modmanifest_current_remove(const char *build);
+size_t sh_modmanifest_current_remove_mod(const char *salt);
 /* Use a mod in the whole open map: give the current row of `row->salt` at `row->build` the map root, or add `row`
  * with that root alone (names dropped); the next save writes it. Returns 1 now used, 0 already, -1 invalid or out of
  * memory. */
 int    sh_modmanifest_current_use_map(const sh_modmanifest_row *row);
-/* Turn a map rule of the mod on or off in the open map: `root` is "map" (the default rule) or "rule/<id>". On: as
- * sh_modmanifest_current_use_map, for that rule. Off: the current row of `row->salt` drops the rule, and the row
- * goes when it then places nothing and turns no rule on. Returns 1 changed, 0 already so, -1 invalid or out of
- * memory. The next save writes it. */
-int    sh_modmanifest_current_set_rule(const sh_modmanifest_row *row, const char *root, int on);
-/* Add `row` (its names kept) to the current manifest, or merge its names into the row of the same salt and build.
+/* Add a row to the current manifest, or merge its names and map selection into the row of the same salt and build.
  * 1 added or merged, -1 invalid or out of memory. The next save writes it (a placed prefab's pinned row). */
 int    sh_modmanifest_current_add_row(const sh_modmanifest_row *row);
 /* Replace the open map's local (unpinned) row of `salt` with `pinned` in place, keeping every other mod's local
  * row untouched (Workshop Keep the open map on release N). 1 replaced, 0 no local row of `salt`, -1 invalid or out
  * of memory. */
 int    sh_modmanifest_current_replace_local(const char *salt, const sh_modmanifest_row *pinned);
-/* Replace the open map's pinned row of `salt` with `pinned` in place (after pinning an added rule onto a pinned
+/* Replace the open map's pinned row of `salt` with `pinned` in place (after adding the map unit to a pinned
  * row). 1 replaced, 0 no pinned row of `salt`, -1 invalid or out of memory. */
 int    sh_modmanifest_current_replace_pinned(const char *salt, const sh_modmanifest_row *pinned);
-/* A copy of the current manifest's rows that turn on a map rule of their mod (sh_modmanifest_row_rules_on). Returns
+/* A copy of the current manifest rows enabled by Use in this map. Returns
  * the row count. */
 size_t sh_modmanifest_current_map_rows(sh_modmanifest_list *out);
 /* The open map's pinned row of `salt` becomes a local row of the installed build `build` naming `names` (the Mods tab's
@@ -369,7 +354,8 @@ void sh_modmanifest_set_pin(sh_modmanifest_pin_fn pin);
  * (modpublished.h sh_modpublished_notice) and a console line. NULL: the log only. */
 typedef void (*sh_modmanifest_say_fn)(const char *text);
 void sh_modmanifest_set_version_notices(sh_modmanifest_say_fn moved, sh_modmanifest_say_fn kept);
-/* Whether the installed version of `salt` carries the placed name `name` (modserve.h sh_modserve_root_carries): 1 yes.
+/* Whether the installed version carries a placed name or accepts "map" (sh_modserve_root_carries).
+ * 1 yes, 0 absent from a known build, -1 unknown (preserve the selection).
  * NULL (unbound): the version rule never moves a mod. */
 void sh_modmanifest_set_carries(int (*fn)(const char *salt, const char *name));
 /* Whether a pinned row's composition `build` is here whole (every unit present): 1 yes. A save keeps the recorded

@@ -93,6 +93,14 @@ Checks native helpers, engine-interface contracts, frontend JavaScript and optio
   sentence and the engine's buffer left as it was, lookalike names stay, and a
   save keeps the engine's own bytes.
 - `modlook_mod_test.c` runs the Graphics SDK look compiler where it is hooked in: a fixture mod folder (`fixtures/mods/looks-good`, and `looks-bad` with one misspelled field) built into a bundle with the look compiler set, then served through the provider's material filter. With `doom=<install>` and `tyrant=<folder>` it also copies that converted Tyrant folder and builds it (as `tyrant-pg1-after`); without both it says the folder is absent and skips.
+- `play_view_test.c` runs a placed mod and a whole-map mod through Editor, Play,
+  save, pinning and cached Play. It checks a stock edit, CVar, entry script,
+  card visibility, legacy selection cleanup, deletion and undo. `modunit_test.c`
+  checks the support and map closures. `modui_test.c` checks eligibility and choices
+  for declaration fields, binary files, CVars and script hooks across the two kinds.
+  Run `node tests/mods_tab_test.js`, `node tests/mods_inmap_test.js` and
+  `node tests/prefab_mods_test.js` for the corresponding page flows. The installer
+  tests cover obsolete roots in map and prefab carriers and the native slicer.
 - `modmanifest_test.c` checks the map manifest's rows: grammar, the value
   round trip, the rows in the map's `snapmap-plus` member (the author's variables
   and `allocCount` left as the engine wrote them), rows in an earlier shape

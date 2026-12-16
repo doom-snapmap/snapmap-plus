@@ -27,7 +27,6 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `editor/` | Toybox tiles and tabs, property sheets, settings and translated labels | SnapMap editor |
 | `decls/<kind>/` | other declarations in a folder named for their type, such as `decls/damage/` or `decls/breakable/` | |
 | `native/` | DOOM's own files your mod changes, at DOOM's own path: `native/generated/decls/entitydef/ai/conductor.decl` | |
-| `rules/<rule>/` | a [map rule](#map-rules): the mod's folders again (`native/`, `scripts/`, `decls/` and the rest) and a `rule.json`, for changes a mapper turns on | |
 
 ### Static props
 
@@ -117,7 +116,7 @@ one value wins, and which one depends on where the change lives:
 - **A change in `native/`, in a map.** The mod listed first in the map's list of mods supplies the value. The Mods tab
   shows the clash under the map's mods, and the mapper can pick the other mod's value there, or with
   `sh_mods choose "<setting>" "<mod name>"`; the choice is saved with the map. Clearing the choice returns to the
-  first mod in the list. Only the changes the map uses can clash: a map rule that is off changes nothing.
+  first mod in the list. Only active mods can compete for the same setting.
 - **A change in `editor/`, on this computer.** The mod whose identity (its salt) sorts first supplies the value.
   Editor tweaks belong to this computer's editor, not to a map, so there is no map list to order them. Removing that
   mod reveals the remaining mod's value.
@@ -376,7 +375,7 @@ inline reference names.
 **For Each AI** visits both named and inline demons. Its iterated actor can receive **Set Point of Interest**,
 **Clear Point of Interest** or **Kill** through an **AI Proxy**.
 
-## Map rules
+## Pickup properties
 
 For a pickup, point the entity's `useableComponentDecl` at the component that handles
 the pickup. For example, `decls/propitem/<name>` selects an item in your mod.
@@ -394,58 +393,27 @@ spawner sheet, the builder moves the matching control there and names each
 spawner-only setting it omits. To expose respawn delays or a user filter,
 place the spawner that owns those settings.
 
-Everything a mod holds belongs to one of four scopes. The build sorts it; you choose only where a change lives.
+## How a map uses a mod
 
-| Scope | What it is | When a map gets it |
+Put your files in the top-level folders for their types. Snapmap+ decides how the map uses the mod from what it offers.
+
+| What the mod offers | How to include it | What travels with the map |
 |---|---|---|
-| **Object** | an object you place (a Toybox row, a module) and every file it reaches | when the map places it |
-| **Support** | what the mod's objects need from DOOM's own files: an addition naming the mod's own things, such as a new entry in DOOM's encounter list for the mod's demon, or a new entry that names nothing, such as the conductor's row for the mod's demon type | when the map places any of the mod's objects |
-| **Rule** | a change to the game itself: a DOOM file's value changed or removed, a value set that DOOM's file leaves at its default, an addition naming DOOM's own content, a script that belongs to no object, a console setting | only when the mapper turns the rule on |
-| **Editor** | `editor/`: Toybox tiles, property sheets, settings | always, in this computer's editor; a map never records it |
+| Toybox objects, modules or encounter demons | Place an object or room, use a demon, or reference an asset in an entity edit. | Each object or asset the map uses, its dependencies and the mod's shared support. |
+| Changes to the game with nothing to place | Select **Use in this map** in the Mods tab or enter `sh_mods map add "<mod folder>"`. | The mod's whole-map changes. Choose **Remove from map** to turn them off. |
+| Only editor tweaks | Install the mod on your computer. | Nothing. The Mods tab says **Not used by maps**. |
 
-**Placing an object never changes the game for the whole map.** It brings the object and the mod's support, nothing
-more. A change to the whole map is a map rule, and a map has it only while the mapper turns it on.
+Shared support can change gameplay. It includes edits and replacements under `native/`, console settings and commands,
+unowned scripts, shared HUD and scene content, player models and strings. If you want mappers to choose a gameplay
+change independently of an object pack, put the change in a separate mod with nothing to place.
 
-A mod has two kinds of map rule:
+The editor keeps the installed cards and previews available. Removing the last object or asset reference removes
+its mod from the map, including shared changes. Undo brings it back. An installed whole-map mod stays inactive
+until you choose it for this map. Save to keep your selection. Published maps carry the same selection.
 
-- **Its changes for the whole map.** Every rule-scope change outside `rules/` is this one rule, the default: the edited
-  DOOM files in `native/`, the scripts no object owns, the console settings and commands of `mod.json`. It has no
-  name; the Mods tab calls it "Changes for the whole map" and describes it from what it holds.
-- **A named rule.** A folder `rules/<rule>/` holds one rule: the mod's folders again, below it
-  (`rules/double-jump/scripts/jump.lua`, `rules/hardcore-ammo/native/generated/decls/...`), and a `rule.json` that
-  names and describes it. `<rule>` is lower-case letters, digits and dashes, at most 40 characters, starting and
-  ending with a letter or a digit. Everything in the folder is the rule's, even an addition naming the mod's own
-  things, and a file in it keeps the name it would have outside `rules/<rule>/`.
-
-```json
-{ "name": "Double jump", "description": "Players jump again in the air." }
-```
-
-`name` is at most 80 characters and `description` at most 400; both are optional, and any other key is a mistake the
-build names. A rule's file may not stand for the same name as another file of the mod: one name, one file.
-
-The build says where every change went:
-
-```
-Travels with what a map places: 2 additions to DOOM's files.
-Applies only when a mapper turns it on: 3 edits (startingInventory removed, speed changed, item added (names DOOM's ai/demon/baron)).
-```
-
-and, for each entry script that no object owns, `scripts/director.lua runs only when a mapper turns on a rule; to make
-it travel with an object, write owns("<object>") in it.`
-
-**Turning rules on.** With a map open in the editor, select the mod in the Mods tab. Its **This map** block lists its
-rules, one switch each, with the rule's name and description. Turn a rule on and the map uses it at once, in the
-editor and in its Play; save the map to keep it. Turn it off and the game's own files serve again. A rule that is off
-changes nothing, so it never clashes with another mod. **Use in this map** turns on the mod's changes for the whole map;
-`sh_mods map rule "<mod folder>" "<map | rule/<rule>>" on|off` does the same from the console. When you publish the
-map, each rule that is on goes with it, and a player who opens the map gets it with the map, in that map only. A rule
-that is off is not published.
-
-Some mods change the game and give the author nothing to place: no Toybox row, no module. A player-side change is one
-(different hands, a console setting, a change to a DOOM file), and so is a set of scripts that run when the map starts.
-Such a mod is all map rules: turn on what you want. **Remove from map** in the same block takes the mod and its rules
-out again.
+Use **Files** and **Why included** to see which object or asset needs a file, or whether the mod shares it.
+When two active mods set the same field, replace a file, request different values for a console setting or
+answer an exclusive script hook, **Choices between mods** lets you choose which one the map uses.
 
 **Which script belongs to which object.** A script belongs to an object when it binds to the object
 (`enemy.bind("<name>", brain)` and the other binds, through a required library too), when it names one of the mod's own
@@ -456,13 +424,9 @@ api = 1
 owns("entities/crate")          -- this script travels with every map that places the crate
 ```
 
-A script that belongs to an object travels with it. A script that belongs to none is the mod's changes for the whole
-map. A script that answers the whole map (`on.map_start`, `on.tick`, `on.hud_paint` and the other map-wide hooks) also
-belongs to the default rule, so it runs when that rule is on even if no owner is placed. A name that merely appears
-in a script's text no longer makes the script an object's. Use `owns("entities/crate")` to declare the owner.
-
-A mod that has something to place rarely needs a rule: place its objects from the Toybox, and the map carries the
-pieces of the objects you placed, the mod's support, and nothing else.
+A script that belongs to an object travels with it. An unowned entry script or a script with a map-wide hook
+such as `on.map_start` travels in shared support for a placeable mod or with **Use in this map** for a whole-map mod.
+Mentioning a name in a string can pull in a dependency. Use `owns("entities/crate")` to declare the owner.
 
 The editor's Play shows you the map as a player will get it. While you play, your mod serves only the pieces the map
 carries: what the placed objects reach, and what the mod gives the whole map. If the game asks for another file of
@@ -607,7 +571,7 @@ You do not need Lua to add new world objects or wire them into SnapMap.
 
 ### Watching a volume
 
-This map rule gives each player a brief glow on entering a box. Its floor is at z = 0 and its ceiling at z = 64.
+This script gives each player a brief glow on entering a box. Its floor is at z = 0 and its ceiling at z = 64.
 The watcher checks for players already inside when it starts. Only the host needs to watch the box.
 
 ```lua

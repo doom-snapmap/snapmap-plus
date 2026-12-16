@@ -142,7 +142,7 @@ typedef struct sh_prefab_mods_ops {
     /* The asset rule (modserve.h sh_modserve_row_served_for, subject
      * "prefab"): SH_MODPUB_ROW_*, the refusal sentence in `cause`. */
     int  (*row_state)(const sh_modmanifest_row *row, char **cause);   /* *cause malloc'd (cause may be NULL) */
-    int  (*listed)(const sh_modmanifest_row *row);                 /* 1 the open map lists the build serving it */
+    int  (*listed)(const sh_modmanifest_row *row);                 /* 1 the open map already selects all its rules */
     int  (*use_map)(const sh_modmanifest_row *row, char **note);  /* the open map uses the row's mod map-wide: 1 now, 0 already, -1 failed (*note malloc'd) */
     int  (*activate)(const sh_modmanifest_list *rows);             /* register the rows' decls for the open map */
     int  (*module_known)(const char *module_name);                 /* the module guard: 1, 0, -1 */

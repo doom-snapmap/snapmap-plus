@@ -361,6 +361,7 @@ static int run_cli(slice_call *call, int argc, char **argv)
     }
     fprintf(call->messages, "build %s\t%s\t%zu files\t%llu bytes\tspelled %s\n", b.id, b.hash, b.file_count, b.total_size,
            b.spelled[0] ? b.spelled : "-");
+    if (sh_mb_placeable(&b)) fprintf(call->messages, "placeable\n");
     memset(&env, 0, sizeof env);
     loaded_sdk sdk = { mod, &b, 0 };
     env.game = game;

@@ -1509,9 +1509,21 @@ int sh_dt_rules_has(const char *rules, const char *root)
     return 0;
 }
 
-/* A source's operations for `request`. 1 with ops (possibly none). With `stock`, an element derived from another
- * text of the game's file (its "stock" digest differs) gives none, and the report says which file changed; with the
- * source's rule filter, a rule operation whose rule the map does not turn on is left out. */
+int sh_dt_entry_kept(const char *entry, const char *const *absent, size_t count)
+{
+    if (!entry || !count) return 1;
+    for (const char *p = entry; (p = strchr(p, '"')) != NULL; ) {
+        const char *name = p + 1, *end = strchr(name, '"');
+        if (!end) break;
+        for (size_t i = 0; i < count; i++)
+            if (strlen(absent[i]) == (size_t)(end - name) && !_strnicmp(absent[i], name, (size_t)(end - name))) return 0;
+        p = end + 1;
+    }
+    return 1;
+}
+
+/* An element based on another version of the game's text contributes no operations.
+ * Filter by the source's active rules and available definitions before resolving slots. */
 static int dt_src_load(const sh_dt_source *s, const char *request, const char *game, const char *stock,
                        size_t stock_len, dt_src_ops *out, sh_dt_report *report)
 {
@@ -1548,6 +1560,7 @@ static int dt_src_load(const sh_dt_source *s, const char *request, const char *g
             dt_op *op = &out->ops[out->n];
             int p;
             if (held && dj_int(o, "rule")) { if (report) report->held++; continue; }
+            if (s->absent_count && !sh_dt_entry_kept(dj_str(o, "entry"), s->absent, s->absent_count)) continue;
             op->kind = dt_op_kind(dj_str(o, "op"));
             if (op->kind == OP_BAD || !path || path->t != DJ_ARR || path->count > DT_PATH) continue;
             for (p = 0; p < path->count; ++p) {
@@ -2282,7 +2295,7 @@ int sh_dt_edits_slots_rules(const char *request, const char *edits, size_t len, 
     return dt_edits_slots_in(request, edits, len, 1, rules, fn, context);
 }
 
-/* ---------------------------------------------------------------- Map Rules scope (sh_dt_classify) ---- */
+/* ---------------------------------------------------------------- Edit scope (sh_dt_classify) ---- */
 
 /* The names an entry spells (a quoted string or a bare word with a '/' in it): *own counts those under `ns`,
  * *other the rest, the first of which goes to `first` (cap bytes). */
@@ -2335,8 +2348,8 @@ static void dt_scope_say(sh_text_buf *said, int *nsaid, const char *what)
     sh_text_append_str(said, what);
 }
 
-/* 1 when the op is rule scope; `what` (cap bytes) says what it does, for the report. */
-static int dt_scope_op(sh_dt *st, const dj *o, const char *ns, char *what, size_t cap)
+/* Describe a whole-map operation for the build report. */
+static void dt_scope_op(sh_dt *st, const dj *o, const char *ns, char *what, size_t cap)
 {
     const dj *path = dj_get(o, "path");
     const char *segs[DT_PATH], *entry = dj_str(o, "entry"), *why = NULL;
@@ -2347,16 +2360,16 @@ static int dt_scope_op(sh_dt *st, const dj *o, const char *ns, char *what, size_
         if (path->items[i]->t == DJ_STR) segs[npath++] = path->items[i]->s;
     dt_scope_word(word, sizeof word, npath ? segs[npath - 1] : NULL);
     switch (kind) {
-    case OP_REMOVE: _snprintf_s(what, cap, _TRUNCATE, "%s removed", word); return 1;
-    case OP_UNLIST: case OP_UNBAG: _snprintf_s(what, cap, _TRUNCATE, "%s entry removed", word); return 1;
+    case OP_REMOVE: _snprintf_s(what, cap, _TRUNCATE, "%s removed", word); return;
+    case OP_UNLIST: case OP_UNBAG: _snprintf_s(what, cap, _TRUNCATE, "%s entry removed", word); return;
     case OP_UNKEY:
         _snprintf_s(what, cap, _TRUNCATE, "%s %s removed", dj_str(o, "word") ? dj_str(o, "word") : word,
                     dj_str(o, "name") ? dj_str(o, "name") : "");
-        return 1;
+        return;
     case OP_SET:
         box = st && npath ? dt_nav(st->root, segs, npath - 1, &why) : NULL;
         exists = box && dt_find_seg(box, segs[npath - 1]) != -1;
-        if (exists) { _snprintf_s(what, cap, _TRUNCATE, "%s changed", word); return 1; }
+        if (exists) { _snprintf_s(what, cap, _TRUNCATE, "%s changed", word); return; }
         break;
     case OP_KEYED:
         box = st ? dt_nav(st->root, segs, npath, &why) : NULL;
@@ -2369,7 +2382,7 @@ static int dt_scope_op(sh_dt *st, const dj *o, const char *ns, char *what, size_
         }
         if (exists) {
             _snprintf_s(what, cap, _TRUNCATE, "%s %s changed", dj_str(o, "word"), dj_str(o, "name"));
-            return 1;
+            return;
         }
         if (dj_str(o, "word")) _snprintf_s(word, sizeof word, _TRUNCATE, "%s", dj_str(o, "word"));
         break;
@@ -2380,21 +2393,17 @@ static int dt_scope_op(sh_dt *st, const dj *o, const char *ns, char *what, size_
             exists = dt_word_eq(box->kids[i], e) && box->kids[i]->name &&
                      dt_ieq(box->kids[i]->name, box->kids[i]->name_n, e->name, e->name_n);
         if (e) _snprintf_s(word, sizeof word, _TRUNCATE, "%.*s", (int)e->key_n, e->key);
-        if (exists) { _snprintf_s(what, cap, _TRUNCATE, "%s changed", word); return 1; }
+        if (exists) { _snprintf_s(what, cap, _TRUNCATE, "%s changed", word); return; }
         break;
     }
     case OP_LIST: break;
-    default: _snprintf_s(what, cap, _TRUNCATE, "%s changed", word); return 1;
+    default: _snprintf_s(what, cap, _TRUNCATE, "%s changed", word); return;
     }
-    /* An addition is support when every name it spells is the mod's own (TARGET-ARCHITECTURE 8.2). An added entry
-     * that spells no name at all (a conductor row of the mod's aiType mask, a flag in a list) is support too: it
-     * registers the mod's objects and leaves DOOM's own entries as they were. A new field that spells no name
-     * gives a stock decl a value it otherwise leaves at its default, a change to the whole map: a rule's. */
+    /* Additions can refer to the mod itself, to stock entries or to no named object. */
     dt_scope_names(entry, ns, &own, &others, other, sizeof other);
-    if (!others && (own || kind != OP_SET)) { what[0] = 0; return 0; }
-    if (others) _snprintf_s(what, cap, _TRUNCATE, "%s added (names DOOM's %s)", word, other);
+    if (!others && (own || kind != OP_SET)) _snprintf_s(what, cap, _TRUNCATE, "%s added", word);
+    else if (others) _snprintf_s(what, cap, _TRUNCATE, "%s added (names DOOM's %s)", word, other);
     else _snprintf_s(what, cap, _TRUNCATE, "%s set (DOOM's decl leaves it at its default)", word);
-    return 1;
 }
 
 void sh_dt_scope_free(sh_dt_scope *scope)
@@ -2412,7 +2421,7 @@ char *sh_dt_classify(const char *element, size_t len, const char *stock, size_t 
     sh_dt *st = stock ? sh_dt_parse(stock, stock_len, NULL, 0) : NULL;
     sh_text_buf o = { NULL, 0, 0, 0 }, said = { NULL, 0, 0, 0 };
     const char *root = rule_root && rule_root[0] ? rule_root : "map";
-    int whole = !_strnicmp(root, "rule/", 5), i, k, nsaid = 0, support = 0, rule = 0;
+    int automatic = !strcmp(root, "support"), i, k, nsaid = 0, support = 0, rule = 0;
     if (scope) memset(scope, 0, sizeof *scope);
     if (!e || e->t != DJ_OBJ || !ops || ops->t != DJ_ARR) { dj_free(e); sh_dt_free(st); return NULL; }
     sh_text_append_str(&o, "{");
@@ -2428,8 +2437,8 @@ char *sh_dt_classify(const char *element, size_t len, const char *stock, size_t 
             char what[320];
             int r, m, first = 1;
             what[0] = 0;
-            r = dt_scope_op(st, op, ns, what, sizeof what) || whole;
-            if (whole && !what[0]) _snprintf_s(what, sizeof what, _TRUNCATE, "an addition");
+            r = !automatic;
+            if (r) dt_scope_op(st, op, ns, what, sizeof what);
             if (k) sh_text_append_str(&o, ",");
             sh_text_append_str(&o, "{");
             for (m = 0; op->t == DJ_OBJ && m < op->count; ++m) {

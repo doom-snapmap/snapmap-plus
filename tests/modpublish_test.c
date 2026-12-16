@@ -249,7 +249,6 @@ static void rows_pinned(int with_marauder)
     sh_modmanifest_row_free(&row);
 }
 
-/* A pinned row of a mod's map unit alone (the map root): the mod itself is what the map uses. */
 static void rows_whole(void)
 {
     sh_modmanifest_row row;
@@ -259,8 +258,8 @@ static void rows_whole(void)
     memset(&row, 0, sizeof row);
     strcpy_s(row.salt, sizeof row.salt, "eterndem");
     sh_modmanifest_row_set_name(&row, "Eternal Demons");
-    sh_modmanifest_row_add_name(&row, "mods/eterndem/entities/ai/demon/tyrant");
     CHECK(sh_modmanifest_row_pin(&row, roots, units, 1));
+    CHECK(!row.name_count && row.uses_map);
     CHECK(sh_modmanifest_list_add(&g_rows, &row));
     sh_modmanifest_row_free(&row);
 }

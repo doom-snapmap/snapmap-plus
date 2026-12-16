@@ -559,6 +559,10 @@ func earlierRowsMode(block earlierObject, resolve earlierRowResolver, check earl
 			}
 			return false, err
 		}
+		if next == nil {
+			changed = true
+			continue
+		}
 		if next["roots"] == nil {
 			next["roots"] = json.RawMessage("[]")
 		}

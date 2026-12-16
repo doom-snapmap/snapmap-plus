@@ -1128,12 +1128,8 @@ static void ws_scan_rows(ws_scan *sc, const sh_modmanifest_list *rows, const cha
                 free(root);
             }
         }
-        /* Named map rules ("rule/<id>") map to release roots "rules/<id>". */
-        for (k = 0; k < row->rule_count && !sc->oom; k++) {
-            const char *rn = row->rules[k];
-            char *root = NULL;
-            if (!rn || strncmp(rn, "rule/", 5) || !rn[5]) continue;
-            root = sh_textf("rules/%s", rn + 5);
+        if (row->uses_map && !sc->oom) {
+            char *root = sh_text("Use in this map");
             if (!root) { sc->oom = 1; break; }
             {
                 char **grown = (char **)realloc(im.objects, (im.nobjects + 1) * sizeof *grown);

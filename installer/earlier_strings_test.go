@@ -128,27 +128,26 @@ func TestLooseStringsFollowTheMapsThatNameThem(t *testing.T) {
 	}
 	named[savedCopy] = ""
 
-	// Each document that names one of them uses the mod for the whole map: its map rule's unit, and the support
-	// unit, which carries the strings nothing of the mod shows.
+	// The whole-map unit owns all of this strings-only mod.
 	after := map[string]string{}
 	for file := range named {
 		text := readF(t, file)
 		row, format := stringRow(t, text)
 		var units map[string]string
-		if row == nil || format != 3 || json.Unmarshal(row["units"], &units) != nil || !pinHash(units["map"]) || !pinHash(units["support"]) || len(units) != 2 || row["unavailable"] != nil {
+		if row == nil || format != 3 || json.Unmarshal(row["units"], &units) != nil || !pinHash(units["map"]) || len(units) != 1 || row["unavailable"] != nil {
 			t.Fatalf("%s has no row for the strings it names: %s", filepath.Base(file), text)
 		}
-		manifest, err := os.ReadFile(filepath.Join(r.data, "cache", "content", "units", units["support"]+".json"))
+		manifest, err := os.ReadFile(filepath.Join(r.data, "cache", "content", "units", units["map"]+".json"))
 		if err != nil {
-			t.Fatalf("%s: the support unit is not stored: %v", filepath.Base(file), err)
+			t.Fatalf("%s: the map unit is not stored: %v", filepath.Base(file), err)
 		}
 		for _, key := range []string{`"custom_hello":"Hello"`, `"#swf_guis_bfgmarq3":"Sign"`, `"snapentity_demon_baron":"Big"`, `"legacy_line":"From strids"`} {
 			if !strings.Contains(string(manifest), key) {
-				t.Fatalf("the support unit lacks %s: %s", key, manifest)
+				t.Fatalf("the map unit lacks %s: %s", key, manifest)
 			}
 		}
 		if strings.Contains(string(manifest), "Bonjour") {
-			t.Fatal("lower priority text in support unit")
+			t.Fatal("lower priority text in map unit")
 		}
 		if !strings.Contains(text, `"subtitleText":`) || strings.Contains(text, earlierSalt("my-overrides")+"_") {
 			t.Fatalf("%s: the map's own text changed: %s", filepath.Base(file), text)
@@ -268,7 +267,7 @@ func TestInstalledOverrideStringsRepairUpdatedMaps(t *testing.T) {
 		for _, file := range []string{subtitle, marquee} {
 			row, format := stringRow(t, readF(t, file))
 			var units map[string]string
-			if row == nil || format != 3 || json.Unmarshal(row["units"], &units) != nil || !pinHash(units["map"]) || !pinHash(units["support"]) {
+			if row == nil || format != 3 || json.Unmarshal(row["units"], &units) != nil || !pinHash(units["map"]) || len(units) != 1 {
 				t.Fatalf("%s was not repaired: %s", filepath.Base(file), readF(t, file))
 			}
 		}

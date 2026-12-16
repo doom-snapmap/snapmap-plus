@@ -384,7 +384,7 @@ static void test_rows(void)
                           "2222222222222222222222222222222222222222222222222222222222222222\",\"support\":\""
                           "4444444444444444444444444444444444444444444444444444444444444444\"}}"));
     CHECK(v && sh_modmanifest_parse_value(v, len, &back, err, sizeof err));
-    /* It places an object: the mod's support unit came with the pin, and the map did not turn its rule on. */
+    /* It places an object: the mod's support unit came with the pin. */
     CHECK(back.pinned && back.unit_count == 3 && !strcmp(back.build, r.build) && !back.uses_map);
     free(v);
     sh_modmanifest_row_free(&back);
@@ -3782,7 +3782,7 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
     char saved[MAX_PATH * 2], played[MAX_PATH * 2], saves[MAX_PATH * 2];
     char path[MAX_PATH * 3], zip_path[MAX_PATH * 3], err[128];
     sh_mb_bundle b;
-    sh_unit u_crate = {0}, u_barrel = {0}, u_support = {0}, u_map = {0}, u_rule = {0}, u_orphan = {0};
+    sh_unit u_crate = {0}, u_barrel = {0}, u_support = {0}, u_orphan = {0};
     sh_modmanifest_row r_crate = {0}, r_barrel = {0}, r_support = {0};
     sh_modmanifest_list list = {0};
     sh_cache_sweep_stats st;
@@ -3805,15 +3805,11 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
              "  \"requirements\": { \"cvars\": { \"g_fov\": \"95\" } },\n"
              "  \"strings\": { \"en\": { \"crate_name\": \"Crate\", \"barrel_name\": \"Barrel\" } }\n}\n");
     mt_write(pack, "scripts\\global.lua", "return {}\n");
-    mt_write(pack, "rules\\hard\\rule.json", "{\"name\":\"Hard Mode\",\"description\":\"Tougher\"}\n");
-    mt_write(pack, "rules\\hard\\scripts\\hard.lua", "return {}\n");
     if (!build(pack, &b)) return;
 
     CHECK(unit(&b, pack, "entities/crate", &u_crate));
     CHECK(unit(&b, pack, "entities/barrel", &u_barrel));
     CHECK(unit(&b, pack, "support", &u_support));
-    CHECK(unit(&b, pack, "map", &u_map));
-    CHECK(unit(&b, pack, "rule/hard", &u_rule));
 
     /* Build an extra unreferenced unit to prove sweep still prunes genuine orphans. */
     {
@@ -3836,15 +3832,13 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
     download(&u_crate, &b, pack, 1);
     download(&u_barrel, &b, pack, 1);
     download(&u_support, &b, pack, 1);
-    download(&u_map, &b, pack, 1);
-    download(&u_rule, &b, pack, 1);
 
     /* Create 3 distinct pinned rows referenced ONLY via migrated rawmaps / .local JSON files. */
     {
         const char *rc_roots[1] = { u_crate.root }, *rc_hashes[1] = { u_crate.hash };
         const char *rb_roots[1] = { u_barrel.root }, *rb_hashes[1] = { u_barrel.hash };
-        const char *rs_roots[3] = { u_support.root, u_map.root, u_rule.root };
-        const char *rs_hashes[3] = { u_support.hash, u_map.hash, u_rule.hash };
+        const char *rs_roots[] = { u_support.root, u_crate.root };
+        const char *rs_hashes[] = { u_support.hash, u_crate.hash };
         const char *placed_crate[1] = { "mods/" SALT "/crate" };
         const char *placed_barrel[1] = { "mods/" SALT "/barrel" };
 
@@ -3857,12 +3851,12 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
         CHECK(sh_modmanifest_row_set_name(&r_barrel, "Pack Beta"));
 
         strcpy_s(r_support.salt, sizeof r_support.salt, SALT);
-        CHECK(sh_modmanifest_row_pin(&r_support, rs_roots, rs_hashes, 3));
+        CHECK(sh_modmanifest_row_pin(&r_support, rs_roots, rs_hashes, 2));
         CHECK(sh_modmanifest_row_set_name(&r_support, "Pack Support"));
 
         load_rows(&r_crate, 1, placed_crate, 1);
         load_rows(&r_barrel, 1, placed_barrel, 1);
-        load_rows(&r_support, 1, NULL, 0);
+        load_rows(&r_support, 1, placed_crate, 1);
         CHECK(sh_cache_composed(r_crate.build, &complete) && complete);
         CHECK(sh_cache_composed(r_barrel.build, &complete) && complete);
         CHECK(sh_cache_composed(r_support.build, &complete) && complete);
@@ -3926,14 +3920,14 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
     }
     sh_modmanifest_list_free(&list);
 
-    /* 1d. Write companion rawmaps/Updated saves/Migrated Alpha.zip carrying all 5 units and their blobs */
+    /* 1d. Write companion rawmaps/Updated saves/Migrated Alpha.zip carrying all 3 units and their blobs */
     _snprintf_s(zip_path, sizeof zip_path, _TRUNCATE, "%s\\rawmaps\\Updated saves\\Migrated Alpha.zip", user_root);
     {
         wchar_t *wz = sh_mb_wpath(zip_path);
         sh_zip_writer zw = {0};
-        const sh_unit *all_u[5] = { &u_crate, &u_barrel, &u_support, &u_map, &u_rule };
+        const sh_unit *all_u[3] = { &u_crate, &u_barrel, &u_support };
         int zok = wz && sh_zip_writer_open(&zw, wz);
-        for (i = 0; zok && i < 5; i++) {
+        for (i = 0; zok && i < 3; i++) {
             char entry[128];
             size_t k;
             int dup = 0;
@@ -3968,12 +3962,10 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
     CHECK(sh_cache_sweep_kept(0, &st));
     CHECK(st.unreadable == 0);
     CHECK(st.units_removed == 1 && !sh_cache_manifest_exists(u_orphan.hash));
-    CHECK(st.units_kept == 5 && st.served_removed == 0 && st.blobs_removed > 0);
+    CHECK(st.units_kept == 3 && st.served_removed == 0 && st.blobs_removed > 0);
     CHECK(sh_cache_unit_state(u_crate.hash, NULL, NULL, NULL) == 1);
     CHECK(sh_cache_unit_state(u_barrel.hash, NULL, NULL, NULL) == 1);
     CHECK(sh_cache_unit_state(u_support.hash, NULL, NULL, NULL) == 1);
-    CHECK(sh_cache_unit_state(u_map.hash, NULL, NULL, NULL) == 1);
-    CHECK(sh_cache_unit_state(u_rule.hash, NULL, NULL, NULL) == 1);
     CHECK(sh_cache_composed(r_crate.build, &complete) && complete);
     CHECK(sh_cache_composed(r_barrel.build, &complete) && complete);
     CHECK(sh_cache_composed(r_support.build, &complete) && complete);
@@ -3988,7 +3980,7 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
         CHECK(strstr(rc.storage, "for 3 maps.") != NULL);
     }
 
-    /* 2a. Tier 0B derives support + map + rule/hard + object manifests offline from built mods\ folder (0 HTTP). */
+    /* 2a. Tier 0B derives support + object manifests offline from built mods\ folder (0 HTTP). */
     {
         char t0b_user[MAX_PATH * 2], t0b_mods[MAX_PATH * 2], t0b_mod_dir[MAX_PATH * 2];
         sh_mb_bundle lb = {0};
@@ -4007,16 +3999,12 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
         sh_cache_set_mods_root(t0b_mods);
         sh_cache_local_changed();
         CHECK(sh_cache_unit_state(u_support.hash, NULL, NULL, NULL) == -1);
-        CHECK(sh_cache_unit_state(u_map.hash, NULL, NULL, NULL) == -1);
-        CHECK(sh_cache_unit_state(u_rule.hash, NULL, NULL, NULL) == -1);
         memset(&list, 0, sizeof list);
         CHECK(sh_modmanifest_list_add(&list, &r_support));
         sh_cache_note_rows(&list, NULL, 0);
         CHECK(sh_cache_prepare(r_support.build, &io) == 0);
         CHECK(sh_cache_composed(r_support.build, &complete) && complete == 1);
         CHECK(sh_cache_unit_state(u_support.hash, NULL, NULL, NULL) == 1);
-        CHECK(sh_cache_unit_state(u_map.hash, NULL, NULL, NULL) == 1);
-        CHECK(sh_cache_unit_state(u_rule.hash, NULL, NULL, NULL) == 1);
         sh_modmanifest_list_free(&list);
     }
 
@@ -4042,8 +4030,6 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
         CHECK(sh_cache_composed(r_support.build, &complete) && complete == 1);
         CHECK(sh_cache_unit_state(u_crate.hash, NULL, NULL, NULL) == 1);
         CHECK(sh_cache_unit_state(u_support.hash, NULL, NULL, NULL) == 1);
-        CHECK(sh_cache_unit_state(u_map.hash, NULL, NULL, NULL) == 1);
-        CHECK(sh_cache_unit_state(u_rule.hash, NULL, NULL, NULL) == 1);
         sh_modmanifest_list_free(&list);
         CHECK(modnet_set_base_url(NULL));
     }
@@ -4118,8 +4104,6 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
     sh_unit_free(&u_crate);
     sh_unit_free(&u_barrel);
     sh_unit_free(&u_support);
-    sh_unit_free(&u_map);
-    sh_unit_free(&u_rule);
     sh_unit_free(&u_orphan);
     sh_mb_free(&b);
 }

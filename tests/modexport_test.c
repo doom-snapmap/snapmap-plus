@@ -501,7 +501,7 @@ static int prefab_rows_of(void *ctx, const char *prefab, size_t len, sh_modmanif
 }
 
 /* An author's installed update and an earlier, pinned snapshot of the same roots. */
-static int export_fixture_build(const char *folder, int revision, sh_mb_bundle *build)
+static int export_fixture_build(const char *folder, int revision, int placeable, sh_mb_bundle *build)
 {
     mt_write(folder, "mod.json", revision == 1
              ? "{\"name\":\"Props\",\"requirements\":{\"cvars\":{\"g_infiniteAmmo\":\"0\"}}}"
@@ -512,12 +512,14 @@ static int export_fixture_build(const char *folder, int revision, sh_mb_bundle *
              ? "{\n inherit = \"snapmaps/props/crate\";\n}\n"
              : "{\n inherit = \"snapmaps/props/barrel\";\n}\n");
     if (revision == 1) mt_write(folder, "entities\\old_crate.decl", "{ inherit = \"snapmaps/props/crate\"; }");
+    if (placeable) mt_write(folder, "decls\\snapeditorentitydef\\crate_row.decl",
+                            "{ edit = { entityDef = \"mods/" SA "/crate\"; } }");
     return build_mod(folder, SA) && sh_mb_load_folder(folder, build) && build->validated;
 }
 
 static int recorded_complete(const char *build) { (void)build; return 1; }
 
-static void pinned_export_cases(const char *tmp)
+static void pinned_export_cases(const char *tmp, int placeable)
 {
     const char *roots[] = { SH_UNIT_ROOT_SUPPORT, SH_UNIT_ROOT_MAP, "entities/crate", "entities/old_crate" };
     const char empty[] = "{\"~type\":\"idSnapMap\",\"entities\":[]}";
@@ -525,11 +527,12 @@ static void pinned_export_cases(const char *tmp)
     char old_dir[MAX_PATH], root[MAX_PATH], folder[MAX_PATH], player[MAX_PATH], zip[MAX_PATH], cause[HO_TEXT];
     sh_mb_bundle old = {0}, current = {0};
     size_t i;
-    _snprintf_s(old_dir, sizeof old_dir, _TRUNCATE, "%s\\earlier-props", tmp);
-    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\updated-mods", tmp);
+    _snprintf_s(old_dir, sizeof old_dir, _TRUNCATE, "%s\\earlier-props-%d", tmp, placeable);
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\updated-mods-%d", tmp, placeable);
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\props", root);
     _snprintf_s(zip, sizeof zip, _TRUNCATE, "%s\\repair.zip", tmp);
-    CHECK(export_fixture_build(old_dir, 1, &old) && export_fixture_build(folder, 2, &current));
+    CHECK(export_fixture_build(old_dir, 1, placeable, &old) && export_fixture_build(folder, 2, placeable, &current));
+    CHECK(sh_mb_placeable(&old) == placeable && sh_mb_placeable(&current) == placeable);
     if (!old.validated || !current.validated) goto done;
     g_serve[0].salt = SA;
     strcpy_s(g_serve[0].folder, sizeof g_serve[0].folder, folder);
@@ -545,6 +548,7 @@ static void pinned_export_cases(const char *tmp)
         char *map = NULL, *read = NULL, *name = NULL;
         size_t len = 0, k;
 
+        if (placeable == !strcmp(roots[i], SH_UNIT_ROOT_MAP)) continue;
         use_root(root);
         g_nserve = 1;
         CHECK(sh_unit_of(&old, old_dir, roots[i], &env, &prior, NULL));
@@ -573,7 +577,7 @@ static void pinned_export_cases(const char *tmp)
             CHECK(HO(cause, modexport_write_prefab("Repair", PREFAB, sizeof PREFAB - 1, &input,
                                                   prefab_text_for, NULL, zip, &st, HO_P(0))));
         } else {
-            /* Neither support nor the whole-map rule needs a placed entity. */
+            /* Legacy support-only pins and whole-map pins need no placed entity. */
             CHECK(sh_cache_unit_state(prior.hash, NULL, NULL, NULL) == -1);
             CHECK(HO(cause, modexport_write(map, strlen(map), zip, &st, HO_P(0))));
         }
@@ -1380,7 +1384,8 @@ int main(int argc, char **argv)
     }
 
     printf("-- a pinned export recovers its roots from the compatible installed version\n");
-    pinned_export_cases(tmp);
+    pinned_export_cases(tmp, 0);
+    pinned_export_cases(tmp, 1);
     free(z1);
     free(map);
     sh_cache_set_mods_root(NULL);

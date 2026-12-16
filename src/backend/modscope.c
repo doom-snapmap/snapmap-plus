@@ -9,7 +9,7 @@
 #include "modscope.h"
 #include "modmanifest.h"
 #include "modserve.h"
-#include "modunit.h"     /* SH_UNIT_ROOT_MAP: the default map rule's root */
+#include "modunit.h"
 #include "backend_log.h"
 #if !defined(SH_MODSCOPE_PURE) && !defined(SH_MODUI_PURE)
 #include "overrides.h"
@@ -353,21 +353,6 @@ void sh_modscope_get_reason_source(sh_modscope_reasons_fn *source,
     if (release) *release = g_reason_release;
 }
 
-static sh_modscope_rules_fn g_rules_source;
-static void (*g_rules_release)(struct sh_unit_rule *rules, size_t count);
-
-void sh_modscope_set_rules_source(sh_modscope_rules_fn source, void (*release)(struct sh_unit_rule *rules, size_t count))
-{
-    g_rules_source = source;
-    g_rules_release = release;
-}
-
-void sh_modscope_get_rules_source(sh_modscope_rules_fn *source, void (**release)(struct sh_unit_rule *rules, size_t count))
-{
-    if (source) *source = g_rules_source;
-    if (release) *release = g_rules_release;
-}
-
 void sh_modscope_set_tick_hooks(const sh_modscope_tick_hooks *hooks)
 {
     if (hooks) g_tick_hooks = *hooks;
@@ -595,9 +580,9 @@ static void ms_views_set(const sh_modmanifest_list *rows)
             if (rules(row, ref.hash, &roffs[n], &rcounts[n], &why)) {
                 have = 1;
                 if (rcounts[n])
-                    ms_scope_log("scope: %s: %s: %zu of its files belong to map rules this map does not turn on and stay out",
+                    ms_scope_log("scope: %s: %s: %zu whole-map files held until selected",
                                  g_views_play ? "play" : "editor", label, rcounts[n]);
-            } else ms_scope_log("scope: %s: the map rules of %s could not be traced (%s); its rule content serves",
+            } else ms_scope_log("scope: %s: whole-map files of %s could not be traced (%s); serving the full build",
                                 g_views_play ? "play" : "editor", label, why ? why : "out of memory");
             free(why);
             why = NULL;
@@ -639,35 +624,25 @@ static void ms_views_set(const sh_modmanifest_list *rows)
     free(hashes);
 }
 
-/* The map rules each row turns on (docs/authoring.md, "Map rules"), set on the serving layer before its listing:
- * a mod's derived edits of rule scope apply only for these. */
+/* Only non-placeable mods have a map switch. */
 static void ms_rules_set(const sh_modmanifest_list *rows)
 {
     const char **salts = NULL, **rules = NULL;
-    char **texts = NULL;
-    size_t i, k;
+    size_t i;
     int n = 0;
     if (rows && rows->count) {
         salts = (const char **)calloc(rows->count, sizeof *salts);
         rules = (const char **)calloc(rows->count, sizeof *rules);
-        texts = (char **)calloc(rows->count, sizeof *texts);
     }
-    for (i = 0; salts && rules && texts && i < rows->count; i++) {
+    for (i = 0; salts && rules && i < rows->count; i++) {
         const sh_modmanifest_row *row = &rows->rows[i];
-        sh_text_buf t = { NULL, 0, 0, 0 };
-        if (!sh_modmanifest_row_rules_on(row)) continue;
-        if (row->uses_map) sh_text_append_str(&t, SH_UNIT_ROOT_MAP "\n");
-        for (k = 0; k < row->rule_count; k++) { sh_text_append_str(&t, row->rules[k]); sh_text_append_str(&t, "\n"); }
-        if (t.oom || !t.p) { free(t.p); continue; }
-        texts[n] = t.p;
+        if (!row->uses_map) continue;
         salts[n] = row->salt;
-        rules[n++] = t.p;
+        rules[n++] = SH_UNIT_ROOT_MAP "\n";
     }
     (void)sh_modserve_scope_set_rules(salts, rules, n, 0);
-    for (i = 0; texts && i < (size_t)n; i++) free(texts[i]);
     free((void *)salts);
     free((void *)rules);
-    free(texts);
 }
 
 /* The listing from manifest rows and placed names (modmanifest.h sh_modmanifest_listing, the one rule every mode
@@ -803,7 +778,7 @@ int sh_modscope_now_declared(const char *phase)
     return changed;
 }
 
-/* After changing a pinned row in g_current (Workshop Keep or toggling a map rule on a pinned row):
+/* After changing a pinned row in g_current (Workshop Keep or Use in this map):
  * compose the updated composition, switch the active scope to g_current so placed-name attribution
  * resolves to the new composition hash, then re-declare live rows and activate. */
 int sh_modscope_apply_current(const char *phase)
@@ -1089,7 +1064,8 @@ static int ms_resolve_row(const char *build, const char *salt, sh_modmanifest_ro
     memset(&ref, 0, sizeof ref);
     strcpy_s(probe.salt, sizeof probe.salt, salt);
     strcpy_s(probe.build, sizeof probe.build, build);
-    ok = sh_modserve_row_build(&probe, &ref) && strlen(ref.id) < sizeof out->salt && strlen(ref.hash) < sizeof out->build;
+    ok = sh_modserve_row_build(&probe, &ref) && !ref.place[0] &&
+         strlen(ref.id) < sizeof out->salt && strlen(ref.hash) < sizeof out->build;
     if (ok) {
         strcpy_s(out->salt, sizeof out->salt, ref.id);
         strcpy_s(out->build, sizeof out->build, ref.hash);

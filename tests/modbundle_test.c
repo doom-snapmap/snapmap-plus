@@ -187,6 +187,17 @@ static void test_editor_time(void)
     b.file_count = 3;
     CHECK(!sh_mb_editor_only(&b));            /* one gameplay decl */
     CHECK(!sh_mb_editor_only(NULL));
+    CHECK(!sh_mb_placeable(&b));
+    files[0].ptype = "snapEditorEntityDef";
+    files[0].cls = SH_MB_CLASS_EDITOR;
+    CHECK(!sh_mb_placeable(&b));
+    files[1].is_module = 1;
+    CHECK(sh_mb_placeable(&b));
+    files[1].shadowed = 1;
+    CHECK(!sh_mb_placeable(&b));
+    files[2].ptype = "snapAIEncounter";
+    files[2].pname = "encounter/one";
+    CHECK(sh_mb_placeable(&b));
 }
 
 static void test_logical_names(void)
@@ -1852,7 +1863,7 @@ static void rp_case(const char *tmp, int which, const char *needle)
 }
 
 /* A mod carries no shader files: every one an author's folder holds, right or wrong, in programs/, decls/renderprog/,
- * under native/ at DOOM's shader paths or inside a map rule, is left out of the build without a word, and the rest
+ * under native/ at DOOM's shader paths, is left out of the build without a word, and the rest
  * of the folder builds as if they were not there. */
 static void test_shader_files_ignored(const char *tmp)
 {
@@ -1865,12 +1876,11 @@ static void test_shader_files_ignored(const char *tmp)
         "native/generated/renderprogs/permutations/newwater_0000000000000001.decl",
         "native/generated/spirv/newwater.fspv",
         "native/generated/spirv/generated/renderprogs/permutations/newwater_0000000000000001.vspv",
-        "rules/hard-mode/native/generated/renderprogs/newwater_pc_vulkan.bin", "rules/hard-mode/programs/tint.decl",
     };
     char folder[MAX_PATH];
     sh_mb_bundle b;
     size_t i;
-    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\shaders-ignored", tmp);
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\shaders-ignored", tmp);
     CreateDirectoryA(folder, NULL);
     mt_write(folder, "mod.json", "{\"name\":\"shader baggage\",\"snapmap-plus\":{\"format\":2,\"salt\":\"tshaders\"}}");
     /* not one of them is a valid program file: a build that read them would refuse the folder */
@@ -1890,7 +1900,11 @@ static void test_shader_files_ignored(const char *tmp)
           sh_ma_shader_file("decls/renderprogs/water.inc"));
     CHECK(!sh_ma_shader_file("materials/plain.decl") && !sh_ma_shader_file("native/generated/decls/material/x.decl") &&
           !sh_ma_shader_file("programs") && !sh_ma_shader_file("programs/") && !sh_ma_shader_file("decls/renderparm/x.decl") &&
-          !sh_ma_shader_file("native/generated/image/spirv/x.bimage") && !sh_ma_shader_file("rules/hard-mode/rule.json"));
+          !sh_ma_shader_file("native/generated/image/spirv/x.bimage"));
+    mt_write(folder, "rules\\old\\rule.json", "{}");
+    CHECK(!sh_mb_build(folder, NULL, &RESOLVER, &b) && b.errors);
+    CHECK(sh_mb_first_cause(&b) && strstr(sh_mb_first_cause(&b), "Use in this map"));
+    sh_mb_free(&b);
     CHECK(sh_ma_shader_request("generated/renderprogs/newwater_pc_vulkan.bin") && sh_ma_shader_request("decls/renderprogs/a.inc") &&
           sh_ma_shader_request("GENERATED/DECLS/RENDERPROG/x.decl") && !sh_ma_shader_request("generated/decls/renderparm/x.decl") &&
           !sh_ma_shader_request("generated/renderprogs/") && !sh_ma_shader_request(NULL));

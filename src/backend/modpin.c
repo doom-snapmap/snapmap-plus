@@ -240,18 +240,17 @@ static int mpn_visit_banks(const char *build, const char *name, sh_modpin_bank_f
 }
 
 /* What a row asks of its mod's build (modunit.h): each placed root, the mod's support unit, which every row of the
- * mod carries, then the default map rule when the row turns it on and each named rule it turns on. A borrowed list
+ * mod carries, and the map root for whole-map use. A borrowed list
  * (malloc'd array of the row's strings); *n its length. NULL when memory ran out. */
 static const char **mpn_row_roots(const sh_modmanifest_row *row, size_t *n)
 {
-    const char **r = (const char **)calloc(row->name_count + row->rule_count + 3, sizeof *r);
+    const char **r = (const char **)calloc(row->name_count + 3, sizeof *r);
     size_t i, k = 0;
     *n = 0;
     if (!r) return NULL;
     for (i = 0; i < row->name_count; i++) r[k++] = row->names[i];
-    r[k++] = SH_UNIT_ROOT_SUPPORT;
+    if (row->name_count) r[k++] = SH_UNIT_ROOT_SUPPORT;
     if (row->uses_map) r[k++] = SH_UNIT_ROOT_MAP;
-    for (i = 0; i < row->rule_count; i++) r[k++] = row->rules[i];
     *n = k;
     return r;
 }
@@ -293,7 +292,7 @@ static sh_mb_bundle g_view_bundle;
 static char *g_view_folder;
 static SRWLOCK g_view_lock = SRWLOCK_INIT;
 
-/* The view of the row's roots and the rules it turns on (the support unit is always in a view). */
+/* The view of the row's roots (support follows a placement). */
 static int mpn_view_of(const sh_modmanifest_row *row, const char *folder, unsigned char **keep, char **why)
 {
     size_t n = 0;
@@ -316,17 +315,12 @@ int sh_modpin_row_rule_view(const sh_modmanifest_row *row, const char *build, ch
 {
     char *folder = NULL, **list = NULL;
     unsigned char *withdraw = NULL;
-    const char **on = NULL;
-    size_t i, n = 0, non = 0;
+    size_t i, n = 0;
     int ok = 0;
     if (why) *why = NULL;
     if (off) *off = NULL;
     if (count) *count = 0;
     if (!row || !build || !off || !count) return 0;
-    on = (const char **)calloc(row->rule_count + 2, sizeof *on);
-    if (!on) { if (why) *why = sh_text("out of memory"); return 0; }
-    if (row->uses_map) on[non++] = SH_UNIT_ROOT_MAP;
-    for (i = 0; i < row->rule_count; i++) on[non++] = row->rules[i];
     AcquireSRWLockExclusive(&g_view_lock);
     folder = mpn_folder(row);
     if (folder && (!g_view_folder || _stricmp(g_view_folder, folder) || strcmp(g_view_bundle.hash, build))) {
@@ -338,7 +332,7 @@ int sh_modpin_row_rule_view(const sh_modmanifest_row *row, const char *build, ch
     }
     if (!folder || !g_view_folder || strcmp(g_view_bundle.hash, build) || _stricmp(g_view_bundle.id, row->salt)) {
         if (why) *why = sh_text("no built folder of that build serves the row here");
-    } else if (sh_unit_rules_off(&g_view_bundle, folder, on, non, &withdraw, why)) {
+    } else if (sh_unit_rules_off(&g_view_bundle, folder, row->uses_map, &withdraw, why)) {
         const sh_mb_bundle *b = &g_view_bundle;
         list = (char **)calloc(b->file_count + 1, sizeof *list);
         ok = list != NULL;
@@ -356,7 +350,6 @@ int sh_modpin_row_rule_view(const sh_modmanifest_row *row, const char *build, ch
     ReleaseSRWLockExclusive(&g_view_lock);
     free(withdraw);
     free(folder);
-    free((void *)on);
     if (ok) { *off = list; *count = n; }
     return ok;
 }
@@ -522,15 +515,6 @@ static int mpn_row_has_unit_root(const sh_modmanifest_row *row, const char *root
     return 0;
 }
 
-static int mpn_pinned_needs_rules(const sh_modmanifest_row *row)
-{
-    size_t i;
-    if (!row || !row->pinned) return 0;
-    if (sh_modmanifest_row_needs_map_unit(row)) return 1;
-    for (i = 0; i < row->rule_count; i++)
-        if (row->rules[i] && !mpn_row_has_unit_root(row, row->rules[i])) return 1;
-    return 0;
-}
 
 /* A pin can outlive the unit files on this machine. Prepare a replacement from one
  * installed build only if it proves every original root and all the bytes are here.
@@ -583,8 +567,8 @@ done:
 }
 
 /* Pin `row` from the built folder that serves it: the unit of each root it names, then the mod's support unit,
- * which a row carries when it holds anything, then the unit of each map rule the row turns on (the default "map"
- * and "rule/<id>"). A root no file of the build has is frozen as unavailable. A root whose unit does not prove is
+ * then the map unit when selected. A root no file of the build has is frozen as unavailable.
+ * A root whose unit does not prove is
  * frozen the same on a publish; an export stops there and the row stays local. */
 static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len, const char *content_root,
                        sh_modpin_row_result *out, int publish)
@@ -594,18 +578,18 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
     const char **roots = NULL, **hashes = NULL, **all = NULL, **staged_missing = NULL;
     char *folder = NULL, *why = NULL, *display = NULL;
     size_t n = 0, cap = 0, i, keep = 0, nstaged_missing = 0;
-    int state = -1, append_rules = 0;
+    int state = -1, append_map = 0;
     if (!row) return -1;
-    if (!_stricmp(row->salt, SH_MODMANIFEST_PRODUCT) || (row->pinned && !mpn_pinned_needs_rules(row))) {
+    if (!_stricmp(row->salt, SH_MODMANIFEST_PRODUCT) || (row->pinned && !sh_modmanifest_row_needs_map_unit(row))) {
         mpn_result(out, row, SH_MODPIN_PINNED, row->unit_count, row->size, NULL);
         return SH_MODPIN_PINNED;
     }
-    append_rules = row->pinned != 0;
+    append_map = row->pinned != 0;
     memset(&b, 0, sizeof b);
     sh_modmanifest_row local = {0};
     strcpy_s(local.salt, sizeof local.salt, row->salt);
     strcpy_s(local.build, sizeof local.build, SH_MODMANIFEST_LOCAL_BUILD);
-    folder = mpn_folder(append_rules ? &local : row);
+    folder = mpn_folder(append_map ? &local : row);
     if (!folder || !sh_mb_load_folder(folder, &b) || !b.validated || _stricmp(b.id, row->salt)) {
         char *reason = sh_textf("%s is not on this computer as a built mod", sh_modmanifest_row_name(row)[0] ?
                                 sh_modmanifest_row_name(row) : row->salt);
@@ -614,18 +598,24 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
         free(reason);
         sh_mb_free(&b);
         free(folder);
-        if (publish && !append_rules && !sh_modmanifest_freeze_local(row)) return -1;
+        if (publish && !append_map && !sh_modmanifest_freeze_local(row)) return -1;
         return SH_MODPIN_ABSENT;
     }
-    if (append_rules) {
-        all = (const char **)calloc(row->rule_count + 2, sizeof *all);
-        if (all) {
-            if (sh_modmanifest_row_needs_map_unit(row)) all[cap++] = SH_UNIT_ROOT_MAP;
-            for (i = 0; i < row->rule_count; i++)
-                if (row->rules[i] && !mpn_row_has_unit_root(row, row->rules[i])) all[cap++] = row->rules[i];
-        }
+    if (append_map) {
+        if (sh_mb_placeable(&b) || sh_mb_editor_only(&b)) goto done;
+        all = (const char **)calloc(1, sizeof *all);
+        if (all) all[cap++] = SH_UNIT_ROOT_MAP;
         keep = row->unit_count;
     } else {
+        /* Direct exports can bypass local editor migration. */
+        if (row->uses_map && (sh_mb_placeable(&b) || sh_mb_editor_only(&b))) {
+            row->uses_map = 0;
+            if (!row->name_count) {
+                state = SH_MODPIN_UNUSED;
+                mpn_result(out, row, state, 0, 0, NULL);
+                goto done;
+            }
+        }
         all = mpn_row_roots(row, &cap);
     }
     units = (sh_unit *)calloc(cap + 1, sizeof *units);
@@ -724,7 +714,7 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
                 why = NULL;
                 continue;
             }
-            /* An empty support unit stays out of a row that names something else; a rule the map turned on is named
+            /* An empty support unit stays out of a row that names something else; an explicit map selection stays
              * even when it gives the map nothing, so the row keeps saying it. */
             if (!strcmp(name, SH_UNIT_ROOT_SUPPORT) && units[n].empty &&
                 (n || row->missing_count || nstaged_missing || i + 1 < cap))
@@ -747,7 +737,7 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
         hashes[keep + i] = units[i].hash;
     }
     /* Commit missing/unavailable changes only after all units are proved and stored, before row_pin hashes them. */
-    if (append_rules && n && row->missing_count) {
+    if (append_map && n && row->missing_count) {
         size_t k;
         for (i = 0; i < n; i++) {
             for (k = 0; k < row->missing_count; k++) {
@@ -767,7 +757,7 @@ static int mpn_pin_row(sh_modmanifest_row *row, const char *map_json, size_t len
     display = sh_text(sh_modmanifest_row_name(row)[0] ? sh_modmanifest_row_name(row) : (b.name ? b.name : ""));
     if (!sh_modmanifest_row_pin(row, roots, hashes, keep + n)) goto done;
     if (display && display[0]) (void)sh_modmanifest_row_set_name(row, display);
-    if (!append_rules) row->size = mpn_bytes(units, n);
+    if (!append_map) row->size = mpn_bytes(units, n);
     else row->size += mpn_bytes(units, n);
     if (map_json && len) (void)sh_cache_row_record_modules(row, map_json, len, mpn_read, NULL);
     state = SH_MODPIN_PINNED;
@@ -792,6 +782,26 @@ int sh_modpin_row(sh_modmanifest_row *row, const char *map_json, size_t len, con
 {
     if (!content_root) (void)sh_modpin_restore_installed(row);
     return mpn_pin_row(row, map_json, len, content_root, out, 0);
+}
+
+/* Stage the whole-map unit on a copy before changing the active composition. */
+int sh_modpin_enable_map(const char *salt)
+{
+    sh_modmanifest_list cur = {0};
+    int r = -1;
+    if (!salt) return -1;
+    (void)sh_modmanifest_current(&cur);
+    for (size_t i = 0; i < cur.count; i++) {
+        sh_modmanifest_row *row = &cur.rows[i];
+        if (!row->pinned || strcmp(row->salt, salt)) continue;
+        if (row->uses_map) { r = 0; break; }
+        row->uses_map = 1;
+        if (sh_modpin_row(row, NULL, 0, NULL, NULL) == SH_MODPIN_PINNED && mpn_row_has_unit_root(row, SH_UNIT_ROOT_MAP))
+            r = sh_modmanifest_current_replace_pinned(salt, row) > 0 ? 1 : -1;
+        break;
+    }
+    sh_modmanifest_list_free(&cur);
+    return r;
 }
 
 int sh_modpin_publish_row(sh_modmanifest_row *row, sh_modpin_row_result *out)
@@ -917,7 +927,7 @@ int sh_modpin_rows(sh_modmanifest_list *rows, const char *map_json, size_t len, 
         sh_modpin_row_result r;
         int s;
         if (!_stricmp(rows->rows[i].salt, SH_MODMANIFEST_PRODUCT)) continue;
-        if (rows->rows[i].pinned && !mpn_pinned_needs_rules(&rows->rows[i])) {
+        if (rows->rows[i].pinned && !sh_modmanifest_row_needs_map_unit(&rows->rows[i])) {
             if (!content_root && sh_modpin_restore_installed(&rows->rows[i])) pinned++;
             continue;
         }
@@ -933,6 +943,7 @@ int sh_modpin_rows(sh_modmanifest_list *rows, const char *map_json, size_t len, 
             if (out) sh_modpin_result_free(out);
             return -1;
         }
+        if (s == SH_MODPIN_UNUSED) sh_modmanifest_list_remove_at(rows, i--);
         if (s == SH_MODPIN_PINNED) pinned++;
         if (out) out->rows[out->count++] = r;
         else free(r.why);

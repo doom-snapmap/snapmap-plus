@@ -1334,7 +1334,7 @@ static void uw_defs_named(uw *w, const char *name, size_t n, uw_script *s)
 }
 
 /* An entry script's on.<event> bind, or an owns() name, that names one of the mod's entityDefs attaches the script to
- * it. A string that only happens to spell a name attaches nothing (docs/authoring.md, "Map rules"). */
+ * it. A string that only happens to spell a name attaches nothing (docs/authoring.md, "Use in this map"). */
 static void uw_script_names(uw *w, const char *s, size_t n, uw_script *sc)
 {
     char *cand[UW_LITERAL_NAMES];
@@ -1404,7 +1404,7 @@ static void uw_literal_module(uw *w, const char *s, size_t n)
 }
 
 /* A kept object (an entityDef, a Toybox row, a module, a weapon decl) keeps the entry scripts that belong to it and
- * the enumerated decls that name it. A script that belongs to no object is the default map rule's (uw_seed_map). */
+ * the enumerated decls that name it. A script that belongs to no object is shared (uw_seed_shared). */
 static void uw_def(uw *w, size_t i)
 {
     size_t s, k;
@@ -2073,38 +2073,6 @@ static void uw_setting_defaults(uw *w, mpj *share, const mpj *root)
     else mpj_free(map);
 }
 
-/* The requirements object `v` split by scope: support takes the console settings the mod's campaign content needs
- * (sh_mb_campaign_cvar), the default map rule every other setting and the commands. NULL when its part is empty. */
-static mpj *uw_requirements_part(const mpj *v, int support, int *oom)
-{
-    mpj *part;
-    const mpj *cvars;
-    int i;
-    if (!v || v->type != MPJ_OBJ) return NULL;
-    if (!(part = mpj_new(MPJ_OBJ))) { *oom = 1; return NULL; }
-    cvars = mpj_get(v, "cvars");
-    if (cvars && cvars->type == MPJ_OBJ) {
-        mpj *kept = mpj_new(MPJ_OBJ);
-        for (i = 0; kept && i < cvars->n; i++) {
-            size_t n = 0;
-            char *raw = ub_unescape(cvars->keys[i], &n);
-            int campaign = raw && sh_mb_campaign_cvar(raw, n);
-            if (!raw) *oom = 1;
-            free(raw);
-            if (campaign == support && !mpj_set(kept, cvars->keys[i], mpj_clone(cvars->items[i]))) *oom = 1;
-        }
-        if (!kept) *oom = 1;
-        else if (kept->n) { if (!mpj_set(part, "cvars", kept)) *oom = 1; }
-        else mpj_free(kept);
-    }
-    for (i = 0; !support && i < v->n; i++) {
-        if (!strcmp(v->keys[i], "cvars")) continue;
-        if (!mpj_set(part, v->keys[i], mpj_clone(v->items[i]))) *oom = 1;
-    }
-    if (!part->n) { mpj_free(part); return NULL; }
-    return part;
-}
-
 /* Every string an editor document of the mod holds (mod.json's "editor": its tiles, tabs and panels name a label by
  * its strings key), each without a leading "#str_". */
 static void uw_editor_words(uw *w, const mpj *v, uw_list *out)
@@ -2170,9 +2138,7 @@ static void uw_support_strings(uw *w, const mpj *root, uw_list *out)
 /* The unit's share of the author's mod.json (modunit.h): only the keys the player's build and serving read. Every
  * unit takes the strings its kept texts write and the hud, companions, scenes, animation_events and
  * attachment_tags entries that name a kept file. The support unit also takes the strings nothing of the mod shows
- * (uw_support_strings), the requirements the mod's campaign content needs and its map setting defaults; the map
- * unit (the default rule) the mod's other requirements. Any other key changes nothing served, so it is left out
- * and never moves the unit's hash. *empty is 1 when the share holds nothing. */
+ * (uw_support_strings), settings and all console requirements travel in the same shared unit. */
 static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
 {
     static const char *const presentation[] = { "name", "description", "author", "homepage", SH_MB_BLOCK_KEY, NULL };
@@ -2182,6 +2148,8 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
     const mpj *root = w->mod_root;
     uw_list travel = {0};
     int i, k, j;
+    int shared = (kind == SH_UNIT_SUPPORT && sh_mb_placeable(w->b)) ||
+                 (kind == SH_UNIT_MAP && !sh_mb_placeable(w->b) && !sh_mb_editor_only(w->b));
     if (!root) {
         text = sh_mb_read_unit_source(w->b, w->folder, &len);
         if (!text) { uw_fail(w, "mod.json could not be read", NULL); return; }
@@ -2190,9 +2158,9 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
         if (!parsed || parsed->type != MPJ_OBJ) { mpj_free(parsed); uw_fail(w, "mod.json is not a JSON object", NULL); return; }
         root = parsed;
     }
-    if (kind == SH_UNIT_SUPPORT) uw_support_strings(w, root, &travel);
+    if (shared) uw_support_strings(w, root, &travel);
     share = mpj_new(MPJ_OBJ);
-    if (share && kind == SH_UNIT_SUPPORT) uw_setting_defaults(w, share, root);
+    if (share && shared) uw_setting_defaults(w, share, root);
     /* A release carries the whole mod.json but the block Snapmap+ writes: its name, description, an author's
      * "renamed" map and every key that serves, so a materialized release rebuilds as the author's folder does. */
     for (i = 0; share && kind == SH_UNIT_RELEASE && i < root->n; i++)
@@ -2244,10 +2212,8 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
                     !mpj_push(kept, mpj_clone(v->items[k])))
                     w->oom = 1;
             if (kept && !kept->n) { mpj_free(kept); continue; }
-        } else if (!strcmp(key, "requirements") && (kind == SH_UNIT_SUPPORT || kind == SH_UNIT_MAP)) {
-            /* the mod's as a whole, by scope */
-            int oom = 0;
-            if (!(kept = uw_requirements_part(v, kind == SH_UNIT_SUPPORT, &oom))) { if (oom) w->oom = 1; continue; }
+        } else if (!strcmp(key, "requirements") && shared) {
+            kept = mpj_clone(v);
         } else {
             continue;   /* a key nothing serves ("version", a note): never part of the unit's identity */
         }
@@ -2273,7 +2239,7 @@ static int uw_ptr_cmp(const void *a, const void *b)
 static const char *uw_kind_word(int kind)
 {
     return kind == SH_UNIT_TOYBOX ? "toybox" : kind == SH_UNIT_MODULE ? "module" : kind == SH_UNIT_ASSET ? "asset" :
-           kind == SH_UNIT_MAP ? "map" : kind == SH_UNIT_SUPPORT ? "support" : kind == SH_UNIT_RULE ? "rule" :
+           kind == SH_UNIT_MAP ? "map" : kind == SH_UNIT_SUPPORT ? "support" :
            kind == SH_UNIT_STOCK ? "stock" : kind == SH_UNIT_RELEASE ? "release" : "entity";
 }
 
@@ -2333,7 +2299,7 @@ static void uw_manifest(uw *w, sh_unit *u)
     u->pointers = w->nptrs;
     ub_puts(&o, "],\"mod\":");
     uw_mod_share(w, &o, u->kind, &no_share);
-    u->empty = (u->kind == SH_UNIT_MAP || u->kind == SH_UNIT_SUPPORT || u->kind == SH_UNIT_RULE) && !u->files &&
+    u->empty = (u->kind == SH_UNIT_MAP || u->kind == SH_UNIT_SUPPORT) && !u->files &&
                !u->pointers && no_share;
     ub_puts(&o, ",\"root\":{\"kind\":");
     ub_cstr(&o, uw_kind_word(u->kind));
@@ -2965,48 +2931,21 @@ static void uw_seed_unclaimed(uw *w)
     mpj_free(parsed);
 }
 
-/* 1 when the edited copy at `request` (one of the build's "edits") makes an operation that travels with what a map
- * places (decl_tree.h sh_dt_classify: an operation not marked rule scope). */
-static int uw_edit_supports(const mpj *edits, const char *request)
-{
-    int i, k;
-    for (i = 0; edits && edits->type == MPJ_ARR && i < edits->n; i++) {
-        const mpj *e = edits->items[i], *file = mpj_get(e, "file"), *ops = mpj_get(e, "ops");
-        if (!file || file->type != MPJ_STR || _stricmp(file->text, request)) continue;
-        for (k = 0; ops && ops->type == MPJ_ARR && k < ops->n; k++) {
-            const mpj *rule = mpj_get(ops->items[k], "rule");
-            if (!rule || mpj_int(rule) == 0) return 1;
-        }
-    }
-    return 0;
-}
-
-/* 1 when the file belongs to a map rule's folder (rules/<id>/), with its name in id. */
-static int uw_rule_file(const sh_mb_file *f, char *id, size_t cap)
-{
-    return f->path && sh_ma_rule_of(f->path, id, cap);
-}
-
-/* The support unit's seeds: what travels with whatever a map places of the mod. The DOOM files its folder holds
- * unchanged (a surface, kept as a pointer); its edited copies of DOOM decls that add the mod's own names; the
- * enumerated decls naming none of its defs (the game finds them by enumeration); the md6Defs mod.json gives DOOM's
- * player body events and tags from; and the files mod.json's hud, scenes and companions name that no object's unit
- * carries. A file of a map rule's folder is that rule's. */
-static void uw_seed_support(uw *w)
+/* The common closure belongs to one root only. Object-owned scripts, catalog
+ * members and their assets still follow their individual roots. */
+static void uw_seed_shared(uw *w)
 {
     const sh_mb_bundle *b = w->b;
-    mpj *edits = b->edits ? mpj_parse(b->edits, strlen(b->edits)) : NULL;
     size_t i;
-    if (b->edits && !edits) { w->oom = 1; return; }
     for (i = 0; i < b->file_count; i++) {
         const sh_mb_file *f = &b->files[i];
-        if (f->absent || f->cls == SH_MB_CLASS_EDITOR || uw_rule_file(f, NULL, 0)) continue;
-        if (f->cls == SH_MB_CLASS_SURFACE) uw_reach(w, i);
-        else if (f->cls == SH_MB_CLASS_REPLACE && f->edited && uw_edit_supports(edits, f->request)) uw_reach(w, i);
+        if (!f->absent && (f->cls == SH_MB_CLASS_SURFACE || f->cls == SH_MB_CLASS_REPLACE))
+            uw_reach(w, i);
     }
-    mpj_free(edits);
+    for (i = 0; i < w->nscripts; i++)
+        if (!w->scripts[i].ndefs || w->scripts[i].dynamic) uw_reach(w, w->scripts[i].file);
     for (i = 0; i < w->nenums; i++)
-        if (!w->enums[i].ndefs && !uw_rule_file(&b->files[w->enums[i].file], NULL, 0)) uw_reach(w, w->enums[i].file);
+        if (!w->enums[i].ndefs) uw_reach(w, w->enums[i].file);
     if (b->extra) {
         static const char *const lists[] = { "animation_events", "attachment_tags", NULL };
         mpj *extra = mpj_parse(b->extra, strlen(b->extra));
@@ -3023,42 +2962,6 @@ static void uw_seed_support(uw *w)
     uw_seed_unclaimed(w);
 }
 
-/* The map unit's seeds, the default map rule: the DOOM files the mod replaces, its edited copies that only change
- * DOOM's values (no operation travels with what a map places), the entry scripts that own no object, and those that
- * hook the whole map (on.map_start, on.tick, on.hud_paint and the like), which also travel with what they own. */
-static void uw_seed_map(uw *w)
-{
-    const sh_mb_bundle *b = w->b;
-    mpj *edits = b->edits ? mpj_parse(b->edits, strlen(b->edits)) : NULL;
-    size_t i;
-    if (b->edits && !edits) { w->oom = 1; return; }
-    for (i = 0; i < b->file_count; i++) {
-        const sh_mb_file *f = &b->files[i];
-        if (f->absent || f->cls != SH_MB_CLASS_REPLACE || uw_rule_file(f, NULL, 0)) continue;
-        if (!(f->edited && uw_edit_supports(edits, f->request))) uw_reach(w, i);
-    }
-    mpj_free(edits);
-    for (i = 0; i < w->nscripts; i++)
-        if ((!w->scripts[i].ndefs || w->scripts[i].dynamic) && !uw_rule_file(&b->files[w->scripts[i].file], NULL, 0))
-            uw_reach(w, w->scripts[i].file);
-}
-
-/* A named rule's seeds: every file of its folder, rules/<id>/. 0 when the folder holds none. */
-static int uw_seed_rule(uw *w, const char *id)
-{
-    const sh_mb_bundle *b = w->b;
-    char have[SH_MA_RULE_MAX + 1];
-    size_t i;
-    int any = 0;
-    for (i = 0; i < b->file_count; i++) {
-        const sh_mb_file *f = &b->files[i];
-        if (f->absent || f->cls == SH_MB_CLASS_EDITOR || !uw_rule_file(f, have, sizeof have) || _stricmp(have, id)) continue;
-        uw_reach(w, i);
-        any = 1;
-    }
-    return any;
-}
-
 /* Seed the walk from the root `name` names and set the unit's kind and root name. 0 with w->fail when no file of
  * the mod has the name (*absent 1). */
 static int uw_seed(uw *w, const char *name, sh_unit *out, int *absent)
@@ -3069,24 +2972,13 @@ static int uw_seed(uw *w, const char *name, sh_unit *out, int *absent)
     if (!strcmp(name, SH_UNIT_ROOT_MAP)) {
         out->kind = SH_UNIT_MAP;
         out->root = sh_text(SH_UNIT_ROOT_MAP);
-        uw_seed_map(w);
+        if (!sh_mb_placeable(w->b) && !sh_mb_editor_only(w->b)) uw_seed_shared(w);
         return 1;
     }
     if (!strcmp(name, SH_UNIT_ROOT_SUPPORT)) {
         out->kind = SH_UNIT_SUPPORT;
         out->root = sh_text(SH_UNIT_ROOT_SUPPORT);
-        uw_seed_support(w);
-        return 1;
-    }
-    if (!strncmp(name, SH_UNIT_ROOT_RULE, sizeof SH_UNIT_ROOT_RULE - 1)) {
-        const char *id = name + sizeof SH_UNIT_ROOT_RULE - 1;
-        if (!sh_ma_rule_slug(id, strlen(id)) || !uw_seed_rule(w, id)) {
-            *absent = 1;
-            w->fail = sh_textf("%s is not in this mod", name);
-            return 0;
-        }
-        out->kind = SH_UNIT_RULE;
-        out->root = sh_text(name);
+        if (sh_mb_placeable(w->b)) uw_seed_shared(w);
         return 1;
     }
     if (strncmp(name, SH_UNIT_ROOT_ASSET, al) && (root = uw_object_file(w, name, &out->kind)) >= 0) {
@@ -3188,7 +3080,7 @@ int sh_unit_of_many(const sh_mb_bundle *b, const char *folder, const char *const
         }
         w.full = 1;
         w.verified = verified;
-        if (!mod_loaded && !strcmp(roots[i], SH_UNIT_ROOT_SUPPORT)) {
+        if (!mod_loaded && (!strcmp(roots[i], SH_UNIT_ROOT_SUPPORT) || !strcmp(roots[i], SH_UNIT_ROOT_MAP))) {
             size_t mlen = 0;
             char *mtext = sh_mb_read_unit_source(b, folder, &mlen);
             if (mtext) {
@@ -3317,7 +3209,7 @@ int sh_unit_view(const sh_mb_bundle *b, const char *folder, const char *const *r
     unsigned char *out = NULL;
     char *fail = NULL;
     size_t r, i;
-    int ok = 0, oom = 0;
+    int ok = 0, oom = 0, placed = 0;
     if (why) *why = NULL;
     if (keep) *keep = NULL;
     if (!b || !folder || !keep || (count && !roots) || !sh_salt_valid(b->id, strlen(b->id))) {
@@ -3327,16 +3219,19 @@ int sh_unit_view(const sh_mb_bundle *b, const char *folder, const char *const *r
     if (!uw_open(&base, b, folder, NULL, NULL)) { fail = base.fail; base.fail = NULL; oom = !fail; goto done; }
     if (!(out = (unsigned char *)calloc(b->file_count + 1, 1))) { oom = 1; goto done; }
     /* each root's own closure, as its unit carries it, and the support unit's: a union of units, never one walk from
-     * every root (a unit takes a sound bank by what it alone keeps). A rule ("map", "rule/<id>") serves only when the
-     * map turned it on, as a root the caller names. */
+     * every root. Only the explicit map selection includes a whole-map unit. */
     for (r = 0; r <= count; r++) {
         const char *name = r < count ? roots[r] : SH_UNIT_ROOT_SUPPORT;
         sh_unit u;
         int absent = 0, walked;
+        if (r == count && !placed) break;
         if (!name || (r < count && !strcmp(name, SH_UNIT_ROOT_SUPPORT))) continue;
         memset(&u, 0, sizeof u);
         walked = uw_open(&w, b, folder, NULL, &base) && uw_seed(&w, name, &u, &absent);
-        if (walked) uw_drain(&w);
+        if (walked) {
+            if (r < count && strcmp(name, SH_UNIT_ROOT_MAP)) placed = 1;
+            uw_drain(&w);
+        }
         free(u.root);
         if (w.oom || (w.fail && !absent)) {
             fail = w.fail;
@@ -3431,21 +3326,8 @@ int sh_unit_reasons(const sh_mb_bundle *b, const char *folder, sh_unit_reason **
             free(name);
             if (!walked) goto done;
         }
-    if (!uw_reason_root(&base, SH_UNIT_ROOT_SUPPORT, r, &oom, &fail)) goto done;
-    if (!uw_reason_root(&base, SH_UNIT_ROOT_MAP, r, &oom, &fail)) goto done;
-    {
-        /* the named rules, in the order the build lists them */
-        mpj *rules = b->map_rules ? mpj_parse(b->map_rules, strlen(b->map_rules)) : NULL;
-        int k;
-        for (k = 0; rules && rules->type == MPJ_ARR && k < rules->n; k++) {
-            const mpj *id = mpj_get(rules->items[k], "id");
-            char *name = id && id->type == MPJ_STR ? sh_textf(SH_UNIT_ROOT_RULE "%s", id->text) : NULL;
-            int walked = name && uw_reason_root(&base, name, r, &oom, &fail);
-            free(name);
-            if (!walked) { mpj_free(rules); if (!fail) oom = 1; goto done; }
-        }
-        mpj_free(rules);
-    }
+    if (!sh_mb_editor_only(b) &&
+        !uw_reason_root(&base, sh_mb_placeable(b) ? SH_UNIT_ROOT_SUPPORT : SH_UNIT_ROOT_MAP, r, &oom, &fail)) goto done;
     ok = 1;
 done:
     uw_close(&base);
@@ -4147,142 +4029,6 @@ done:
     return ok;
 }
 
-/* ------------------------------------------------------------ map rules ---- */
-
-void sh_unit_rules_free(sh_unit_rule *r, size_t count)
-{
-    size_t i;
-    for (i = 0; r && i < count; i++) { free(r[i].root); free(r[i].name); free(r[i].description); }
-    free(r);
-}
-
-static void uw_say(sh_text_buf *t, const char *fmt, const char *a, const char *b)
-{
-    char *one = sh_textf(fmt, a ? a : "", b ? b : "");
-    if (!one) { t->oom = 1; return; }
-    if (t->n) sh_text_append_str(t, "; ");
-    sh_text_append_str(t, one);
-    free(one);
-}
-
-/* What the default map rule changes, as the Mods tab says it (NULL when it changes nothing): the DOOM decls whose
- * values its edits change, the files it replaces, the scripts that own no object, its console settings. */
-static char *uw_map_rule_says(uw *w, const mpj *edits)
-{
-    const sh_mb_bundle *b = w->b;
-    sh_text_buf t = { NULL, 0, 0, 0 };
-    size_t i;
-    int k, m;
-    for (k = 0; edits && edits->type == MPJ_ARR && k < edits->n; k++) {
-        const mpj *e = edits->items[k], *file = mpj_get(e, "file"), *rule = mpj_get(e, "rule"), *ops = mpj_get(e, "ops");
-        int n = 0;
-        char num[32], *game;
-        if (!file || file->type != MPJ_STR || (rule && !mpj_str_is(rule, SH_UNIT_ROOT_MAP))) continue;
-        for (m = 0; ops && ops->type == MPJ_ARR && m < ops->n; m++) {
-            const mpj *r = mpj_get(ops->items[m], "rule");
-            if (r && mpj_int(r)) n++;
-        }
-        if (!n) continue;
-        game = sh_dt_game_name(file->text);
-        _snprintf_s(num, sizeof num, _TRUNCATE, "%d", n);
-        uw_say(&t, n == 1 ? "edits DOOM's %s (%s change)" : "edits DOOM's %s (%s changes)", game ? game : file->text, num);
-        free(game);
-    }
-    for (i = 0; i < b->file_count; i++) {
-        const sh_mb_file *f = &b->files[i];
-        if (!w->keep[i] || f->absent) continue;
-        if (f->cls == SH_MB_CLASS_REPLACE && !f->edited) uw_say(&t, "replaces DOOM's %s%s", f->request, NULL);
-        else if (sh_mb_script_request(f->request, NULL, NULL) == SH_MB_SCRIPT_ENTRY) uw_say(&t, "runs %s%s", f->path, NULL);
-    }
-    if (b->requirements) {
-        mpj *req = mpj_parse(b->requirements, strlen(b->requirements));
-        int oom = 0;
-        mpj *part = uw_requirements_part(req, 0, &oom);
-        const mpj *cvars = part ? mpj_get(part, "cvars") : NULL;
-        for (k = 0; cvars && cvars->type == MPJ_OBJ && k < cvars->n; k++) {
-            char *value = mpj_dump(cvars->items[k], NULL);
-            uw_say(&t, "sets %s to %s", cvars->keys[k], value ? value : "?");
-            free(value);
-        }
-        if (part && mpj_get(part, "commands")) uw_say(&t, "runs its console commands%s%s", NULL, NULL);
-        if (oom) t.oom = 1;
-        mpj_free(part);
-        mpj_free(req);
-    }
-    if (t.oom) { free(t.p); w->oom = 1; return NULL; }
-    if (!t.p) return NULL;
-    {
-        char *out = sh_textf(SH_UNIT_MAP_RULE_TEXT, t.p);
-        free(t.p);
-        if (!out) w->oom = 1;
-        return out;
-    }
-}
-
-int sh_unit_rules(const sh_mb_bundle *b, const char *folder, sh_unit_rule **out, size_t *count, char **why)
-{
-    sh_unit_rule *r = NULL;
-    mpj *edits = NULL, *named = NULL;
-    size_t n = 0, cap;
-    uw w;
-    int ok = 0, k;
-    if (why) *why = NULL;
-    if (out) *out = NULL;
-    if (count) *count = 0;
-    if (!b || !folder || !out || !count || !sh_salt_valid(b->id, strlen(b->id))) {
-        if (why) *why = sh_text("no mod was given");
-        return 0;
-    }
-    named = b->map_rules ? mpj_parse(b->map_rules, strlen(b->map_rules)) : NULL;
-    edits = b->edits ? mpj_parse(b->edits, strlen(b->edits)) : NULL;
-    cap = 1 + (size_t)(named && named->type == MPJ_ARR ? named->n : 0);
-    if (!(r = (sh_unit_rule *)calloc(cap, sizeof *r))) goto oom;
-    if (!uw_open(&w, b, folder, NULL, NULL)) {
-        if (why) *why = w.fail ? w.fail : sh_text("out of memory");
-        w.fail = NULL;
-        uw_close(&w);
-        goto done;
-    }
-    uw_seed_map(&w);
-    uw_drain(&w);
-    if (!w.fail && !w.oom) {
-        char *says = uw_map_rule_says(&w, edits);
-        if (says) {
-            r[n].root = sh_text(SH_UNIT_ROOT_MAP);
-            r[n].name = sh_text("");
-            r[n].description = says;
-            if (!r[n].root || !r[n].name) { n++; uw_close(&w); goto oom; }
-            n++;
-        }
-    }
-    if (w.fail || w.oom) {
-        if (why) *why = w.fail ? w.fail : sh_text("out of memory");
-        w.fail = NULL;
-        uw_close(&w);
-        goto done;
-    }
-    uw_close(&w);
-    for (k = 0; named && named->type == MPJ_ARR && k < named->n; k++) {
-        const mpj *e = named->items[k], *id = mpj_get(e, "id"), *name = mpj_get(e, "name"), *d = mpj_get(e, "description");
-        if (!id || id->type != MPJ_STR) continue;
-        r[n].root = sh_textf(SH_UNIT_ROOT_RULE "%s", id->text);
-        r[n].name = sh_text(name && name->type == MPJ_STR ? name->text : "");
-        r[n].description = sh_text(d && d->type == MPJ_STR ? d->text : "");
-        n++;
-        if (!r[n - 1].root || !r[n - 1].name || !r[n - 1].description) goto oom;
-    }
-    ok = 1;
-    goto done;
-oom:
-    if (why) { free(*why); *why = sh_text("out of memory"); }
-done:
-    mpj_free(edits);
-    mpj_free(named);
-    if (ok) { *out = r; *count = n; }
-    else sh_unit_rules_free(r, n);
-    return ok;
-}
-
 int sh_unit_unowned_scripts(const sh_mb_bundle *b, const char *folder, void (*fn)(void *context, const char *path),
                             void *context)
 {
@@ -4293,7 +4039,7 @@ int sh_unit_unowned_scripts(const sh_mb_bundle *b, const char *folder, void (*fn
     if (!uw_open(&w, b, folder, NULL, NULL)) { uw_close(&w); return -1; }
     for (i = 0; i < w.nscripts; i++) {
         const sh_mb_file *f = &b->files[w.scripts[i].file];
-        if (w.scripts[i].ndefs || uw_rule_file(f, NULL, 0)) continue;
+        if (w.scripts[i].ndefs) continue;
         fn(context, f->path);
         n++;
     }
@@ -4304,9 +4050,10 @@ int sh_unit_unowned_scripts(const sh_mb_bundle *b, const char *folder, void (*fn
 static void uw_log_unowned(void *context, const char *path)
 {
     const sh_mb_bundle *b = (const sh_mb_bundle *)context;
-    char *says = sh_textf(SH_UNIT_SCRIPT_RULE_TEXT, path);
+    char *says = sh_textf(sh_mb_placeable(b) ? "%s runs when the map uses an object or asset from this mod."
+                                            : "%s runs when you choose Use in this map.", path);
     char *line = says ? sh_textf("MODS: build: %s: %s", b->name && b->name[0] ? b->name : b->id, says) : NULL;
-    backend_log(line ? line : "MODS: build: a script runs only when a mapper turns on a rule");
+    backend_log(line ? line : "MODS: build: shared script");
     free(line);
     free(says);
 }
@@ -4318,7 +4065,7 @@ void sh_unit_built(const sh_mb_bundle *b, const char *folder)
     if (!b || !folder) return;
     /* the build's report, said once: what travels with what a map places and what a mapper turns on */
     for (i = 0; i < b->note_count; i++) {
-        if (strncmp(b->notes[i], "Travels with", 12) && strncmp(b->notes[i], "Applies only when", 17)) continue;
+        if (strncmp(b->notes[i], "Travels with", 12) && strncmp(b->notes[i], "Use in this map", 15)) continue;
         {
             char *line = sh_textf("MODS: build: %s: %s", b->name && b->name[0] ? b->name : b->id, b->notes[i]);
             if (line) backend_log(line);
@@ -4352,48 +4099,30 @@ static int uw_union_root(uw *base, const char *name, unsigned char *into, char *
     return 1;
 }
 
-int sh_unit_rules_off(const sh_mb_bundle *b, const char *folder, const char *const *on, size_t count,
-                      unsigned char **off, char **why)
+int sh_unit_rules_off(const sh_mb_bundle *b, const char *folder, int uses_map, unsigned char **off, char **why)
 {
     uw base;
-    unsigned char *serve = NULL, *rule = NULL, *out = NULL;
+    unsigned char *out = NULL;
     const unsigned char *claimed;
     char *fail = NULL;
-    mpj *named = NULL;
     size_t i;
-    int ok = 0, oom = 0, k;
+    int ok = 0, oom = 0;
     if (why) *why = NULL;
     if (off) *off = NULL;
-    if (!b || !folder || !off || (count && !on) || !sh_salt_valid(b->id, strlen(b->id))) {
+    if (!b || !folder || !off || !sh_salt_valid(b->id, strlen(b->id))) {
         if (why) *why = sh_text("no mod was given");
         return 0;
     }
-    if (!sh_unit_view(b, folder, on, count, &serve, why)) return 0;
-    if (!uw_open(&base, b, folder, NULL, NULL)) { fail = base.fail; base.fail = NULL; oom = !fail; goto done; }
-    rule = (unsigned char *)calloc(b->file_count + 1, 1);
     out = (unsigned char *)calloc(b->file_count + 1, 1);
-    if (!rule || !out) { oom = 1; goto done; }
+    if (!out) { if (why) *why = sh_text("out of memory"); return 0; }
+    if (uses_map || sh_mb_placeable(b) || sh_mb_editor_only(b)) { *off = out; return 1; }
+    if (!uw_open(&base, b, folder, NULL, NULL)) { fail = base.fail; base.fail = NULL; oom = !fail; goto done; }
     if (!(claimed = uw_claimed(&base))) { fail = base.fail; base.fail = NULL; oom = !fail; goto done; }
-    /* every rule the map does not turn on */
-    if (!sh_unit_rules_on_has(on, count, SH_UNIT_ROOT_MAP) && !uw_union_root(&base, SH_UNIT_ROOT_MAP, rule, &fail, &oom))
-        goto done;
-    named = b->map_rules ? mpj_parse(b->map_rules, strlen(b->map_rules)) : NULL;
-    for (k = 0; named && named->type == MPJ_ARR && k < named->n; k++) {
-        const mpj *id = mpj_get(named->items[k], "id");
-        char *root = id && id->type == MPJ_STR ? sh_textf(SH_UNIT_ROOT_RULE "%s", id->text) : NULL;
-        int walked;
-        if (!root) { oom = 1; goto done; }
-        walked = sh_unit_rules_on_has(on, count, root) || uw_union_root(&base, root, rule, &fail, &oom);
-        free(root);
-        if (!walked) goto done;
-    }
-    for (i = 0; i < b->file_count; i++) out[i] = rule[i] && !serve[i] && !claimed[i];
+    if (!uw_union_root(&base, SH_UNIT_ROOT_MAP, out, &fail, &oom)) goto done;
+    for (i = 0; i < b->file_count; i++) if (claimed[i]) out[i] = 0;
     ok = 1;
 done:
     uw_close(&base);
-    mpj_free(named);
-    free(serve);
-    free(rule);
     if (ok) *off = out;
     else {
         free(out);
@@ -4401,11 +4130,4 @@ done:
         else free(fail);
     }
     return ok;
-}
-
-int sh_unit_rules_on_has(const char *const *on, size_t count, const char *root)
-{
-    size_t i;
-    for (i = 0; on && root && i < count; i++) if (on[i] && !strcmp(on[i], root)) return 1;
-    return 0;
 }

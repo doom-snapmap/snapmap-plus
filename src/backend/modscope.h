@@ -225,13 +225,6 @@ void sh_modscope_set_reason_source(sh_modscope_reasons_fn source,
                                    void (*release)(struct sh_unit_reason *reasons, size_t count));
 void sh_modscope_get_reason_source(sh_modscope_reasons_fn *source,
                                    void (**release)(struct sh_unit_reason *reasons, size_t count));
-/* Where the Mods tab finds a mod's map rules (modunit.h sh_unit_rules): the product binds sh_unit_rules and
- * sh_unit_rules_free. Unbound, the tab shows no rule. */
-struct sh_unit_rule;
-typedef int (*sh_modscope_rules_fn)(const struct sh_mb_bundle *bundle, const char *folder, struct sh_unit_rule **out,
-                                    size_t *count, char **why);
-void sh_modscope_set_rules_source(sh_modscope_rules_fn source, void (*release)(struct sh_unit_rule *rules, size_t count));
-void sh_modscope_get_rules_source(sh_modscope_rules_fn *source, void (**release)(struct sh_unit_rule *rules, size_t count));
 
 /* The publishing key's Settings requests (SH_MODS_ACT_KEY) and its state in the list document ("publishingKey"),
  * modclaim.h modclaim_key_action and modclaim_key_status_json: each answer malloc'd. Unbound, neither is offered. */

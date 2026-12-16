@@ -42,6 +42,10 @@ cases.forEach(c => {
     }
     /* The action that state allows: Use in this map only for a mod with nothing to place, while it is not in it. */
     if (s.action === 'use') assert.ok(!modsTab.placeable(b) && s.state === 'out', c.name + ': ' + b.name + ' use');
+    if (modsTab.placeable(b)) {
+      assert.notEqual(s.action, 'use', c.name + ': no manual opt-in for ' + b.name);
+      assert.ok(!row || !row.usesMap, c.name + ': no map flag for ' + b.name);
+    }
     checked++;
   });
 

@@ -1576,20 +1576,9 @@ static void test_requirements_by_map(void)
         CHECK(sh_modserve_requirements_apply(&g_gates, "choice", &r) == 1 && !strcmp(g_text_val[0], "60"));
     }
 
-    /* Map rules gate non-campaign cvars on local root builds: when rules are set and "map" is off for bmine000,
-     * its com_showFPS=60 stays off (not applied and does not clash with cmine000 whose "map" rule is on); turning
-     * bmine000's "map" rule on restores row-order priority. */
-    {
-        const char *rsalts[1] = { "cmine000" }, *rrules[1] = { "map\n" };
-        const char *rsalts2[2] = { "bmine000", "cmine000" }, *rrules2[2] = { "map\n", "map\n" };
-        CHECK(sh_modserve_scope_set_rules(rsalts, rrules, 1, 1) >= 1);
-        CHECK(sh_modserve_requirements_apply(&g_gates, "rule off", &r) == 1 && !strcmp(g_text_val[0], "30"));
-        g_report[0] = 0;
-        (void)sh_modserve_requirements_report(report_line, NULL);
-        CHECK(strstr(g_report, "requirements: bmine000: cvar com_showFPS=60: not active for this map (its map rule is off") != NULL);
-        CHECK(sh_modserve_scope_set_rules(rsalts2, rrules2, 2, 1) >= 1);
-        CHECK(sh_modserve_requirements_apply(&g_gates, "rule on", &r) == 1 && !strcmp(g_text_val[0], "60"));
-    }
+    /* Placeables keep their requirements even when there is no whole-map selection. */
+    CHECK(sh_modserve_scope_set_rules(NULL, NULL, 0, 1) >= 0);
+    CHECK(sh_modserve_requirements_apply(&g_gates, "automatic", &r) == 1 && !strcmp(g_text_val[0], "60"));
 
     /* No map open: no undeclared mod's requirements apply, so none of the three asks the cvar. */
     (void)sh_modserve_scope_set(NULL, 0, 0);

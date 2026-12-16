@@ -391,7 +391,6 @@ static void install_features(const sig_result *results, size_t db)
     sh_modscope_set_rule_view_source(sh_modpin_row_rule_view);
     /* and the Files view says what each file of a mod travels with */
     sh_modscope_set_reason_source(sh_unit_reasons, sh_unit_reasons_free);
-    sh_modscope_set_rules_source(sh_unit_rules, sh_unit_rules_free);
     /* the mod a map chose for a hook only one handler answers is asked first */
     sh_script_set_hook_choice(script_hook_choice);
     sh_sdk_runtime_install();                         /* the script calls that play them */

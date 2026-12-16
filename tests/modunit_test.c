@@ -661,7 +661,7 @@ static void test_object_stability(const char *top)
             sh_unit_free(&u);
         }
         {
-            /* what the mod gives the whole map, support and the default rule together, is another pair each step */
+            /* the selected shared unit changes at every step */
             sh_unit s;
             if (unit(&b, folder, SH_UNIT_ROOT_SUPPORT, &s)) {
                 if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
@@ -727,18 +727,17 @@ static void test_map_root(const char *top)
         CHECK(strstr(u.manifest, "\"at\":\"native/" SURFACE_MAT "\"") != NULL);
         /* the enumerated decl naming none of the mod's defs, and not the one the list ties to the crate */
         CHECK(kept(&b, &u, "decls/snapaiscore/house_rules.decl") == 1 && kept(&b, &u, "decls/snapaiscore/crate_score.decl") == 0);
-        /* no script: one that owns no object is the default rule's */
-        CHECK(kept(&b, &u, "scripts/rules.lua") == 0 && kept(&b, &u, "scripts/guess.lua") == 0 && kept(&b, &u, "scripts/crate.lua") == 0);
+        /* Unowned scripts carry their dependencies. The crate's owner stays with the crate. */
+        CHECK(kept(&b, &u, "scripts/rules.lua") && kept(&b, &u, "scripts/guess.lua") && !kept(&b, &u, "scripts/crate.lua"));
+        CHECK(kept(&b, &u, "scripts/lib/rules_lib.lua") && kept(&b, &u, "materials/rules_board.decl"));
         /* what mod.json's hud names that no object carries, with its own closure */
         CHECK(kept(&b, &u, "materials/overlay.decl") == 1 && kept(&b, &u, "images/overlay_d.bimage") == 1);
-        /* nothing of an object, and nothing no root reaches */
-        CHECK(kept(&b, &u, "entities/crate.decl") == 0 && kept(&b, &u, "entities/barrel.decl") == 0 &&
+        /* The unowned script can spawn the barrel. Nothing needs the crate. */
+        CHECK(!kept(&b, &u, "entities/crate.decl") && kept(&b, &u, "entities/barrel.decl") &&
               kept(&b, &u, "meshes/models/crate.bmodel") == 0 && kept(&b, &u, "materials/crate_skin.decl") == 0 &&
               kept(&b, &u, "images/crate_d.bimage") == 0 && kept(&b, &u, "decls/snapeditorentitydef/crate_row.decl") == 0 &&
               kept(&b, &u, "materials/orphan.decl") == 0);
-        /* mod.json: the gates the build adds for DOOM files and the map setting defaults, the hud entry of the file it
-         * carries, the strings its texts write; not the author's own settings, which a mapper turns on */
-        CHECK(strstr(u.manifest, "\"requirements\":{\"cvars\":{\"g_use") != NULL && !strstr(u.manifest, "g_infiniteAmmo"));
+        CHECK(strstr(u.manifest, "\"g_infiniteAmmo\":\"1\"") && strstr(u.manifest, "g_use"));
         CHECK(strstr(u.manifest, "\"mapSettingDefaults\":{\"night\":true}") != NULL);
         CHECK(strstr(u.manifest, "\"materials/overlay\":{\"layer\":1}") && !strstr(u.manifest, "\"layer\":2") &&
               !strstr(u.manifest, "\"layer\":3"));
@@ -757,17 +756,9 @@ static void test_map_root(const char *top)
         sh_unit_free(&u);
     }
     if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
-        /* The default map rule: the entry scripts that own no object, and the author's settings. */
-        CHECK(u.kind == SH_UNIT_MAP && !strcmp(u.root, "map") && !u.empty);
+        CHECK(u.kind == SH_UNIT_MAP && !strcmp(u.root, "map") && u.empty);
         CHECK(strstr(u.manifest, "\"root\":{\"kind\":\"map\",\"name\":\"map\"}") != NULL);
-        CHECK(kept(&b, &u, "scripts/rules.lua") == 1 && kept(&b, &u, "scripts/lib/rules_lib.lua") == 1 &&
-              kept(&b, &u, "materials/rules_board.decl") == 1 && kept(&b, &u, "scripts/crate.lua") == 0);
-        CHECK(kept(&b, &u, "scripts/guess.lua") == 1);   /* a string that spells an object owns nothing */
-        CHECK(kept(&b, &u, "native/" CONDUCTOR) == 0);
-        CHECK(kept(&b, &u, "native/" SURFACE_MAT) == 0);
-        CHECK(kept(&b, &u, "materials/overlay.decl") == 0);
-        CHECK(kept(&b, &u, "entities/crate.decl") == 0);
-        CHECK(strstr(u.manifest, "\"requirements\":{\"cvars\":{\"g_infiniteAmmo\":\"1\"}}") != NULL);
+        CHECK(!strstr(u.manifest, "g_infiniteAmmo"));
         CHECK(!strstr(u.manifest, "mapSettingDefaults") && !strstr(u.manifest, "g_useResourceBlackList"));
         CHECK(!strstr(u.manifest, "subtitle_line") && !strstr(u.manifest, "bfgmarq3") && !strstr(u.manifest, "demon_baron"));
         sh_unit_free(&u);
@@ -1399,20 +1390,13 @@ static int view_keeps(const sh_mb_bundle *b, const unsigned char *keep, const ch
     return -1;
 }
 
-/* Map rules (docs/authoring.md, "Map rules"): a DOOM decl the mod changes is the default rule's, not support; a
- * rules/<id>/ folder is a rule of its own; a map that places an object is served support, and a rule only when it
- * turns the rule on. Script ownership: an asset call or owns() attaches a script; a string that spells a name does
- * not. */
-static void test_map_rules(const char *top)
+static void test_automatic_support(const char *top)
 {
     char folder[MAX_PATH * 2], *why = NULL;
-    const char *roots[3];
+    const char *roots[] = { "mods/" SALT "/crate", "support" };
     sh_mb_bundle b;
     sh_unit u;
-    sh_unit_rule *rules = NULL;
     unsigned char *keep = NULL;
-    size_t nrules = 0, k;
-    int found = 0;
 
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\maprules", top);
     write_pack(folder);
@@ -1420,49 +1404,19 @@ static void test_map_rules(const char *top)
     mt_write(folder, CONDUCTOR_NATIVE,
              "{\n\tinherit = \"ai/base/conductor\";\n\tedit = {\n\t\taiTypeList = {\n\t\t\tnum = 1;\n"
              "\t\t\titem[0] = {\n\t\t\t\taiType = \"2\";\n\t\t\t\tentityDef = \"ai/demon/imp\";\n\t\t\t}\n\t\t}\n\t}\n}\n");
-    mt_write(folder, "rules\\double-jump\\rule.json", "{\"name\":\"Double jump\",\"description\":\"Players can jump again in the air.\"}");
-    mt_write(folder, "rules\\double-jump\\scripts\\jump.lua", "api = 1\nlocal height = 2\n");
-    mt_write(folder, "rules\\double-jump\\materials\\jump_mark.decl", "{\n}\n");
     mt_write(folder, "scripts\\barrel_ai.lua", "api = 1\nrequire(\"enemy\").bind(\"barrel\", {})\n");   /* an asset call */
     mt_write(folder, "scripts\\owner.lua", "api = 1\nowns(\"crate\")\n");                                    /* owns() */
     mt_write(folder, "scripts\\global.lua", "api = 1\nlocal t = \"crate\"\n");                               /* spells it only */
     sh_mb_set_stock_ops(&g_conductor_ops);
     if (!build(folder, &b)) { sh_mb_set_stock_ops(NULL); return; }
-    /* the build's classification and its rules */
-    CHECK(b.scope_rule > 0 && b.scope_support == 0 && b.scope_edits && strstr(b.scope_edits, "aiTypeList"));
-    CHECK(b.map_rules && strstr(b.map_rules, "\"id\":\"double-jump\"") && strstr(b.map_rules, "\"name\":\"Double jump\""));
-    for (k = 0; k < b.note_count; k++) found |= !strncmp(b.notes[k], "Applies only when a mapper turns it on: ", 40);
-    CHECK(found);
-    if (b.edits) CHECK(strstr(b.edits, "\"rule\":\"map\"") && strstr(b.edits, "\"rule\":1"));
+    CHECK(sh_mb_placeable(&b) && !b.scope_rule && b.scope_support > 0);
+    CHECK(b.edits && strstr(b.edits, "\"rule\":\"support\"") && !strstr(b.edits, "\"rule\":1"));
     if (unit(&b, folder, SH_UNIT_ROOT_SUPPORT, &u)) {
-        CHECK(kept(&b, &u, "native/" CONDUCTOR) == 0);                 /* it changes DOOM's value */
-        CHECK(kept(&b, &u, "rules/double-jump/scripts/jump.lua") == 0);
-        sh_unit_free(&u);
-    }
-    if (unit(&b, folder, SH_UNIT_ROOT_MAP, &u)) {
         CHECK(kept(&b, &u, "native/" CONDUCTOR) == 1 && kept(&b, &u, "scripts/global.lua") == 1);
         /* global.lua reaches the crate it spells (it may spawn it), so the crate's own script comes along; the
          * barrel's does not */
         CHECK(kept(&b, &u, "scripts/barrel_ai.lua") == 0);
-        CHECK(kept(&b, &u, "rules/double-jump/scripts/jump.lua") == 0);
         sh_unit_free(&u);
-    }
-    if (unit(&b, folder, "rule/double-jump", &u)) {
-        CHECK(u.kind == SH_UNIT_RULE && !strcmp(u.root, "rule/double-jump") && !u.empty);
-        CHECK(strstr(u.manifest, "\"root\":{\"kind\":\"rule\",\"name\":\"rule/double-jump\"}") != NULL);
-        CHECK(strstr(u.manifest, "\"path\":\"rules/double-jump/scripts/jump.lua\"") != NULL);
-        CHECK(kept(&b, &u, "rules/double-jump/scripts/jump.lua") == 1 && kept(&b, &u, "rules/double-jump/materials/jump_mark.decl") == 1);
-        CHECK(kept(&b, &u, "native/" CONDUCTOR) == 0 && kept(&b, &u, "scripts/global.lua") == 0);
-        sh_unit_free(&u);
-    }
-    {
-        sh_unit_env env = make_env();
-        CHECK(!sh_unit_of(&b, folder, "rule/no-such-rule", &env, &u, &why) && why && u.absent_root);
-        free(why);
-        why = NULL;
-        CHECK(!sh_unit_of(&b, folder, "rule/../x", &env, &u, &why) && why);
-        free(why);
-        why = NULL;
     }
     if (unit(&b, folder, "mods/" SALT "/barrel", &u)) {
         CHECK(kept(&b, &u, "scripts/barrel_ai.lua") == 1 && kept(&b, &u, "scripts/owner.lua") == 0);
@@ -1472,66 +1426,29 @@ static void test_map_rules(const char *top)
         CHECK(kept(&b, &u, "scripts/owner.lua") == 1 && kept(&b, &u, "scripts/global.lua") == 0 && kept(&b, &u, "scripts/barrel_ai.lua") == 0);
         sh_unit_free(&u);
     }
-    /* the rules a mapper turns on, and the scripts that belong to no object */
-    CHECK(sh_unit_rules(&b, folder, &rules, &nrules, &why) && nrules == 2);
-    if (nrules == 2) {
-        CHECK(!strcmp(rules[0].root, "map") && !strcmp(rules[0].name, "") && strstr(rules[0].description, "Changes for the whole map: "));
-        CHECK(strstr(rules[0].description, "runs scripts/global.lua") && strstr(rules[0].description, "edits DOOM's"));
-        CHECK(!strcmp(rules[1].root, "rule/double-jump") && !strcmp(rules[1].name, "Double jump") &&
-              !strcmp(rules[1].description, "Players can jump again in the air."));
-    }
-    sh_unit_rules_free(rules, nrules);
-    free(why);
-    why = NULL;
     {
         int seen = 0;
         CHECK(sh_unit_unowned_scripts(&b, folder, NULL, NULL) == -1);
-        k = 0;
         CHECK(sh_unit_unowned_scripts(&b, folder, NULL, &seen) == -1);
     }
-    /* placing the crate serves support and the crate, not the default rule nor the named one */
-    roots[0] = "mods/" SALT "/crate";
-    if (sh_unit_view(&b, folder, roots, 1, &keep, &why)) {
-        CHECK(view_keeps(&b, keep, "entities/crate.decl") == 1 && view_keeps(&b, keep, "scripts/owner.lua") == 1);
-        CHECK(view_keeps(&b, keep, "native/" CONDUCTOR) == 0 && view_keeps(&b, keep, "scripts/global.lua") == 0 &&
-              view_keeps(&b, keep, "rules/double-jump/scripts/jump.lua") == 0);
+    CHECK(sh_unit_view(&b, folder, roots, 2, &keep, &why));
+    if (keep) {
+        CHECK(view_keeps(&b, keep, "native/" CONDUCTOR) && view_keeps(&b, keep, "scripts/global.lua"));
+        CHECK(!view_keeps(&b, keep, "scripts/barrel_ai.lua"));
         free(keep);
         keep = NULL;
-    } else { fprintf(stderr, "view: %s\n", why ? why : "-"); failures++; }
-    free(why);
-    why = NULL;
-    /* what the editor withdraws while a map turns no rule on: what only the rules carry, never what an object or
-     * support carries (global.lua reaches the crate, whose files stay) */
-    if (sh_unit_rules_off(&b, folder, NULL, 0, &keep, &why)) {
-        CHECK(view_keeps(&b, keep, "native/" CONDUCTOR) == 1 && view_keeps(&b, keep, "scripts/global.lua") == 1 &&
-              view_keeps(&b, keep, "rules/double-jump/scripts/jump.lua") == 1 &&
-              view_keeps(&b, keep, "rules/double-jump/materials/jump_mark.decl") == 1);
-        CHECK(view_keeps(&b, keep, "entities/crate.decl") == 0 && view_keeps(&b, keep, "scripts/owner.lua") == 0 &&
-              view_keeps(&b, keep, "entities/barrel.decl") == 0 && view_keeps(&b, keep, "scripts/barrel_ai.lua") == 0);
-        free(keep);
-        keep = NULL;
-    } else { fprintf(stderr, "rules off: %s\n", why ? why : "-"); failures++; }
-    free(why);
-    why = NULL;
-    {
-        const char *on[1] = { "rule/double-jump" };
-        if (sh_unit_rules_off(&b, folder, on, 1, &keep, &why)) {
-            CHECK(view_keeps(&b, keep, "native/" CONDUCTOR) == 1 && view_keeps(&b, keep, "rules/double-jump/scripts/jump.lua") == 0);
-            free(keep);
-            keep = NULL;
-        } else { fprintf(stderr, "rules off: %s\n", why ? why : "-"); failures++; }
-        free(why);
-        why = NULL;
     }
-    /* the mapper turns both rules on */
-    roots[1] = "map";
-    roots[2] = "rule/double-jump";
-    if (sh_unit_view(&b, folder, roots, 3, &keep, &why)) {
-        CHECK(view_keeps(&b, keep, "native/" CONDUCTOR) == 1 && view_keeps(&b, keep, "scripts/global.lua") == 1 &&
-              view_keeps(&b, keep, "rules/double-jump/scripts/jump.lua") == 1);
+    CHECK(sh_unit_view(&b, folder, NULL, 0, &keep, &why));
+    if (keep) {
+        for (size_t k = 0; k < b.file_count; k++) CHECK(!keep[k]);
         free(keep);
         keep = NULL;
-    } else { fprintf(stderr, "view: %s\n", why ? why : "-"); failures++; }
+    }
+    CHECK(sh_unit_rules_off(&b, folder, 0, &keep, &why));
+    if (keep) {
+        for (size_t k = 0; k < b.file_count; k++) CHECK(!keep[k]);
+        free(keep);
+    }
     free(why);
     sh_mb_free(&b);
     sh_mb_set_stock_ops(NULL);
@@ -2046,7 +1963,7 @@ int main(void)
     test_surface(top);
     test_object_stability(top);
     test_map_root(top);
-    test_map_rules(top);
+    test_automatic_support(top);
     test_unowned_scripts(top);
     test_assets(top);
     test_boards(top);

@@ -1,5 +1,6 @@
 /* modserve.c -- serving, lookup, open/cache, direct actors, queries and refresh. */
 #include "modserve_internal.h"
+#include "modunit.h"
 
 /* ------------------------------------------------------------------ serve */
 
@@ -1768,6 +1769,12 @@ int sh_modserve_root_carries(const char *salt, const char *name)
     sh_modserve_read_begin();
     x = g_index;
     if (!x) { sh_modserve_read_end(); return -1; }
+    if (!strcmp(name, SH_UNIT_ROOT_MAP)) {
+        b = ms_salt_in(x, salt, NULL, "");
+        hit = b < 0 ? -1 : !x->bundles[b].placeable && !x->bundles[b].editor_only;
+        sh_modserve_read_end();
+        return hit;
+    }
     if (!(lower = _strdup(name))) { sh_modserve_read_end(); return -1; }
     ms_lower(lower);
     for (b = 0; b < x->nbundles && !hit; ++b)

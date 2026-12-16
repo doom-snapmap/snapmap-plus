@@ -930,21 +930,6 @@ static int mb_load_root(sh_mb_bundle *out, const mpj *root, const mpj *block, in
         out->edits = eb.p;
         out->edit_files = (unsigned)v->n;
     }
-    v = mpj_get(block, "map_rules");
-    if (v) {
-        mb_buf mr = {0};
-        int k;
-        for (k = 0; v->type == MPJ_ARR && k < v->n; k++) {
-            const mpj *e = v->items[k], *id = mpj_get(e, "id");
-            if (e->type != MPJ_OBJ || !id || id->type != MPJ_STR || !sh_ma_rule_slug(id->text, id->len)) break;
-        }
-        if (v->type != MPJ_ARR || k < v->n || !mb_json_canon(v, &mr, NULL)) {
-            free(mr.p);
-            mb_error(out, MB_BLOCK_EDITED);
-            return 0;
-        }
-        out->map_rules = mr.p;
-    }
     v = mpj_get(block, "scripts");
     if (v) {
         mb_buf sb = {0};
@@ -1848,7 +1833,6 @@ char *mb_block_text(const sh_mb_bundle *b, int inline_source)
     mb_puts(&o, ",\"registries\":");
     mb_puts(&o, b->registries ? b->registries : "{}");
     if (b->edits) { mb_puts(&o, ",\"edits\":"); mb_puts(&o, b->edits); }
-    if (b->map_rules) { mb_puts(&o, ",\"map_rules\":"); mb_puts(&o, b->map_rules); }
     if (b->scripts) { mb_puts(&o, ",\"scripts\":"); mb_puts(&o, b->scripts); }
     if (b->spelled[0]) { mb_puts(&o, ",\"spelled\":"); mb_put_jcstr(&o, b->spelled); }
     if (b->units_of_count) {

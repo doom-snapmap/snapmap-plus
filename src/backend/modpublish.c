@@ -642,6 +642,10 @@ static int mp_prepare(mp_job *job, const modnet_io *io)
             int state = sh_modpin_publish_row(row, &r);
             free(r.why);
             if (state < 0) { free(units); return MODNET_E_NOMEM; }
+            if (state == SH_MODPIN_UNUSED) {
+                sh_modmanifest_list_remove_at(&job->rows, i--);
+                continue;
+            }
         }
         if (row->unavailable || row->missing_count || !row->pinned || !row->unit_count) job->nunbuilt++;
         for (k = 0; row->pinned && k < row->unit_count; k++)
@@ -1308,17 +1312,11 @@ int sh_modpublish_pin_save(sh_modmanifest_list *rows, const char *json, size_t l
                 ok = !strcmp(saved->roots[j], prepared->roots[j]) && !strcmp(saved->units[j], prepared->units[j]);
         }
         if (ok && !saved->pinned) {
-            ok = saved->name_count == prepared->name_count && saved->uses_map == prepared->uses_map &&
-                 saved->rule_count == prepared->rule_count;
+            ok = saved->name_count == prepared->name_count && saved->uses_map == prepared->uses_map;
             for (size_t j = 0; ok && j < saved->name_count; j++) {
                 size_t k = 0;
                 while (k < prepared->name_count && _stricmp(saved->names[j], prepared->names[k])) k++;
                 ok = k < prepared->name_count;
-            }
-            for (size_t j = 0; ok && j < saved->rule_count; j++) {
-                size_t k = 0;
-                while (k < prepared->rule_count && _stricmp(saved->rules[j], prepared->rules[k])) k++;
-                ok = k < prepared->rule_count;
             }
             pinned++;
         }
