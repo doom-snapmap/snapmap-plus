@@ -215,11 +215,12 @@ char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, si
         }
         root = mb_json_parse(source, len, cause);
         if (!root) return NULL;
-        if (folder && mpj_get(root, "editor")) {
-            if (!mb_materialized_editor_source(folder, root))
-                mb_cause(cause, "move mod.json editor definitions into editor/*.json");
-        } else if (mpj_get(root, "strings") && mb_fold_strings(root, 0, cause) && mb_json_canon(root, &json, cause))
-            *size = json.n;
+        if (folder && mpj_get(root, "editor") && !mb_materialized_editor_source(folder, root)) {
+            mb_cause(cause, "move mod.json editor definitions into editor/*.json");
+        } else if (mpj_get(root, "strings")) {
+            if (mb_fold_strings(root, 0, cause) && mb_json_canon(root, &json, cause) && !json.oom) *size = json.n;
+            else { free(json.p); json.p = NULL; }
+        }
         mpj_free(root);
         return json.p;
     }
@@ -230,9 +231,13 @@ char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, si
     if (root && root->type == MPJ_OBJ) {
         const mpj *inline_strings = mpj_get(root, "strings");
         if (mpj_get(root, "editor") && mb_materialized_editor_source(folder, root)) {
+            if (inline_strings) {
+                if (mb_fold_strings(root, 0, cause) && mb_json_canon(root, &json, cause) && !json.oom) *size = json.n;
+                else { free(json.p); json.p = NULL; }
+            }
             mpj_free(root);
             free(dir);
-            return NULL;
+            return json.p;
         }
         if (inline_strings && inline_strings->type == MPJ_OBJ && inline_strings->n)
             mb_cause(cause, "move mod.json strings into editor/strings.json before using the editor folder");

@@ -871,6 +871,19 @@ static int ws_materialize(const char *id, const char *unit, char **why)
     }
     sh_mb_release_index(tmp, &out);
     sh_mb_free(&out);
+    {
+        sh_mb_bundle check;
+        int loaded;
+        memset(&check, 0, sizeof check);
+        loaded = sh_mb_load_folder(tmp, &check) && !check.errors;
+        if (!loaded) {
+            const char *cause = sh_mb_first_cause(&check);
+            if (why) *why = sh_text(cause && cause[0] ? cause : "the release folder did not validate on reload");
+            sh_mb_free(&check);
+            goto done;
+        }
+        sh_mb_free(&check);
+    }
     if (!sh_mb_build_file_write(tmp, "workshop.unit", unit, MODNET_HASH_HEX)) goto done;
     rc = 1;
 done:

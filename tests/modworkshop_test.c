@@ -1743,6 +1743,32 @@ static void test_folded_editor_release(void)
                                       &g_game, installed, &staged, &why));
     CHECK(sh_mb_load_folder(installed, &loaded) && loaded.validated && !strcmp(staged.hash, loaded.hash));
     CHECK(loaded.extra && strstr(loaded.extra, "A folded Workshop tile."));
+
+    /* Pre-beta.17 Workshop units store both folded "editor" and nested language-bucket "strings": {"en": {...}} in "mod". */
+    {
+        char legacy_dst[MAX_PATH * 2], *patched = NULL;
+        static const char LEGACY_STRINGS[] =
+            "{\"en\":{\"folded_desc\":\"A pre-beta.17 Workshop tile.\",\"folded_title\":\"Folded Crate\"}}";
+        mpj *mdoc = mpj_parse(release.manifest, release.manifest_len);
+        mpj *mod_obj = mdoc ? mpj_get(mdoc, "mod") : NULL;
+        mpj *s_obj = mpj_parse(LEGACY_STRINGS, strlen(LEGACY_STRINGS));
+        size_t plen = 0;
+        _snprintf_s(legacy_dst, sizeof legacy_dst, _TRUNCATE, "%s\\folded_legacy_ws", g_top);
+        CHECK(mod_obj && s_obj && mpj_set(mod_obj, "strings", s_obj));
+        patched = mdoc ? mpj_dump(mdoc, &plen) : NULL;
+        mpj_free(mdoc);
+        CHECK(patched != NULL);
+        sh_mb_free(&loaded);
+        sh_mb_free(&staged);
+        memset(&loaded, 0, sizeof loaded);
+        memset(&staged, 0, sizeof staged);
+        free(why); why = NULL;
+        CHECK(sh_unit_materialize_release(patched, plen, folded_release_file, author,
+                                          &g_game, legacy_dst, &staged, &why));
+        CHECK(sh_mb_load_folder(legacy_dst, &loaded) && loaded.validated && !strcmp(staged.hash, loaded.hash));
+        CHECK(loaded.extra && strstr(loaded.extra, "A pre-beta.17 Workshop tile."));
+        free(patched);
+    }
 done:
     free(why);
     sh_mb_free(&loaded);
