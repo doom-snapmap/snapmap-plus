@@ -588,6 +588,12 @@ validation, persistence and recovery. UI writes go through the registered config
 service. The frontend uses the service's descriptors and values; it does not
 maintain a competing settings file.
 
+The file limit is 256 KiB. The optional `assets.pins` setting holds an ordered
+array of `{"type":"material","name":"..."}` objects. At startup the backend
+imports earlier `pinned.json` entries under the config mutex only if the list
+is empty. It retires the file after the atomic write succeeds. The installer
+stages the same change in its migration journal.
+
 Initialization validates configuration before dependent subsystems consume it.
 Unknown keys are preserved. Invalid input and failed persistence remain visible
 through service results. Theme bootstrap may read the existing preference before
@@ -5726,6 +5732,15 @@ did not hold. The checks are one function (`sh_modlobby_check_sites`) that
 `modlobby_sites_test` runs on both executables, also with the four detours'
 windows written over, so a check that cannot match the shipped code fails the
 suite rather than turning publishing maps with mods off in the game.
+
+### Default rawmap files
+
+Load and save default to `%LOCALAPPDATA%\snapmap-plus\rawmaps\rawmap.json`.
+Saving creates missing directories. The installer and backend move earlier
+root files together, using `rawmap (previous)` and numbered stems on conflict.
+Only an empty map skeleton without a companion or extra fields is disposable.
+Backend startup runs the move before the cache scan. The scan still checks
+the old root JSON in case Windows prevented the move.
 
 ### Rawmaps that name mods
 

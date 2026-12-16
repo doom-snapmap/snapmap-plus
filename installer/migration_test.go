@@ -322,7 +322,7 @@ func TestMigrationKeepsUnrecognizedConfigAndConvertsNeighbor(t *testing.T) {
 		if err := convertEarlierData("", data); err != nil {
 			t.Fatal(err)
 		}
-		if readF(t, loose) != "held by existing settings" || readF(t, file) != cfg || !strings.Contains(readF(t, mapfile), `"format":3`) {
+		if readF(t, loose) != "held by existing settings" || readF(t, file) != cfg || !strings.Contains(readF(t, filepath.Join(data, "rawmaps", "rawmap.json")), `"format":3`) {
 			t.Fatal("unknown preferences interfered with a valid modded map")
 		}
 	}
@@ -444,8 +444,8 @@ func TestStaleJournalArchivedAndReplanned(t *testing.T) {
 		if err := p.commit(); err != nil {
 			t.Fatalf("commit after archiving corrupt journal: %v", err)
 		}
-		if !strings.Contains(readF(t, rawmap), `"format":3`) {
-			t.Fatalf("rawmap not migrated: %s", readF(t, rawmap))
+		if !strings.Contains(readF(t, filepath.Join(data, "rawmaps", "rawmap.json")), `"format":3`) {
+			t.Fatalf("rawmap not migrated: %s", readF(t, filepath.Join(data, "rawmaps", "rawmap.json")))
 		}
 	})
 
@@ -473,7 +473,7 @@ func TestStaleJournalArchivedAndReplanned(t *testing.T) {
 		if err := fresh.commit(); err != nil {
 			t.Fatalf("commit fresh plan: %v", err)
 		}
-		if readF(t, rawmap) != "user edited map" {
+		if readF(t, filepath.Join(data, "rawmaps", "rawmap.json")) != "user edited map" {
 			t.Fatal("fresh plan overwrote user's independent edit")
 		}
 		if strings.Contains(readF(t, cfg), "mods.upload_confirmed") {
@@ -586,8 +586,8 @@ func TestMigrationIsolatesCorruptPlacementsAndExtraneousFinishFiles(t *testing.T
 	if err := p.apply(); err != nil {
 		t.Fatalf("extraneous journal file failed verified migration: %v", err)
 	}
-	if !strings.Contains(readF(t, rawmap), `"format":3`) {
-		t.Fatalf("rawmap not migrated: %s", readF(t, rawmap))
+	if !strings.Contains(readF(t, filepath.Join(data, "rawmaps", "rawmap.json")), `"format":3`) {
+		t.Fatalf("rawmap not migrated: %s", readF(t, filepath.Join(data, "rawmaps", "rawmap.json")))
 	}
 	if exists(filepath.Join(migrationJournal(data), "plan.json")) {
 		t.Fatal("plan.json was not removed by finish()")

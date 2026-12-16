@@ -300,7 +300,7 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 }
 
 type configUpdate struct {
-	next             []byte
+	next, current    []byte
 	adopt, keepLoose bool
 }
 
@@ -360,7 +360,7 @@ func (p *migrationPlan) configUpdate(preview bool) configUpdate {
 		if !adopt && bytes.Equal(body, next) {
 			next = nil
 		}
-		return configUpdate{next: next, adopt: adopt, keepLoose: keep}
+		return configUpdate{next: next, current: body, adopt: adopt, keepLoose: keep}
 	}
 	return result
 }
@@ -368,13 +368,29 @@ func (p *migrationPlan) configUpdate(preview bool) configUpdate {
 func (p *migrationPlan) preferences() error {
 	cfg := p.configUpdate(false)
 	p.keepOverrides = cfg.keepLoose
+	pins := filepath.Join(p.data, "pinned.json")
+	var retire string
+	if plainPath(pins) && isRegular(pins) {
+		raw, err := os.ReadFile(pins)
+		if err != nil {
+			p.skipItem("pinned.json", pins, err)
+		} else if err = cfg.foldAssetPins(raw, p.data); err != nil {
+			p.skipItem("pinned.json", pins, err)
+		} else {
+			retire = journalHash(raw)
+		}
+	}
 	if cfg.next != nil {
 		file := filepath.Join(p.data, "config.json")
 		if err := p.putBytes(file, cfg.next, "Mods", !cfg.adopt); err != nil {
 			p.keepOverrides = true
 			ui.Warn("Could not stage updated config.json. Kept it and its loose overrides: %v.", err)
 			p.skipItem("config.json", file, err)
+			return nil
 		}
+	}
+	if retire != "" {
+		return p.record(pins, retire, "", "", "Mods")
 	}
 	return nil
 }

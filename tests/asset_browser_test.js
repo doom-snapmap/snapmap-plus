@@ -108,13 +108,30 @@ function check(condition, message) {
   console.error('FAIL: ' + message);
 }
 
-sandbox.abPinsLoad(JSON.stringify({version: 1, pins: [
+assert(src.includes('configGet(AB_PINS_KEY)'));
+assert(src.includes('d.key === AB_PINS_KEY'));
+assert.equal(sandbox.AB_PINS_KEY, 'assets.pins');
+const previewSource = fs.readFileSync(path.join(path.dirname(HTML), 'preview_standin.js'), 'utf8');
+const previewStorage = new Map();
+function previewHost() {
+  const host = vm.createContext({
+    window:{chrome:{webview:{}}},
+    localStorage:{getItem:key => previewStorage.get(key), setItem:(key, value) => previewStorage.set(key, value)},
+    onMessage:d => { if (d.kind === 'configValue') sandbox.abPinsLoad(d.valueJson); }
+  });
+  vm.runInContext(previewSource.slice(0, previewSource.indexOf('var PREVIEW_RAWMAP_DEFAULT')), host);
+  return host;
+}
+const preview = previewHost();
+preview.previewConfigHandle({cmd:'configGet',key:'assets.pins'});
+assert(sandbox.abPinsReady && sandbox.abNames.pinned.length === 0);
+sandbox.abPinsLoad(JSON.stringify([
   {type: 'material', name: 'Materials/One'},
   {type: 'sound', name: 'materials/one'},
   {type: 'sound', name: 'Play_Two'},
-  {type: 7, name: 'bad'},
+  {type: 7, name: 'bad'}, {type: '', name:'bad'},
   null
-]}));
+]));
 let pins = {pins:sandbox.abPins, names:sandbox.abNames.pinned, index:sandbox.abPinIx};
 check(pins.pins.length === 2, 'loaded pins were not deduplicated case-insensitively');
 check(pins.names.length === 2, 'pinned pseudo-type did not mirror the clean list');
@@ -217,8 +234,7 @@ for (const m of [tab, modal]) {
   assert(!/ab-section|Placeable|Reference/.test(markup));
   assert(!markup.includes('data-pin') && !markup.includes('delete') && !markup.includes('trash'));
 }
-sandbox.abOpenCatalog(tab); sandbox.abOpenCatalog(modal);
-assert.deepEqual(drain().map(m => m.cmd), ['pinsLoad']);
+assert.deepEqual(drain(), [], 'opening Assets needs no sidecar requests');
 activate(tab, 'category', 'pinned');
 assert(tab.el('tree').innerHTML.includes('No favorites yet. Click the star on any asset to save it here.'));
 activate(tab, 'category', 'pinned');
@@ -254,12 +270,21 @@ source(tab,'campaign'); assert(!tab.rows.some(r => r.path === 'textures/shop'));
 source(tab,'all'); assert(tab.rows.some(r => r.path === 'textures/shop'));
 activate(tab,'folder','material','textures/foundry');
 clickRow(tab,tab.rows.find(r => r.path === 'textures/foundry/steel'),'[data-pin]');
-let saved = drain().find(m => m.cmd === 'pinsSave').doc;
-assert.deepEqual(JSON.parse(saved), {version:1,pins:[{type:'material',name:'textures/foundry/steel'}]});
+function savedPins() {
+  const messages = drain();
+  assert(!messages.some(m => m.cmd === 'pinsLoad' || m.cmd === 'pinsSave'));
+  return JSON.parse(messages.find(m => m.cmd === 'configSet' && m.key === 'assets.pins').valueJson);
+}
+const addedPins = savedPins();
+assert.deepEqual(addedPins, [{type:'material',name:'textures/foundry/steel'}]);
+preview.previewConfigHandle({cmd:'configSet',key:'assets.pins',valueJson:JSON.stringify(addedPins)});
+sandbox.abPinsLoad('[]');
+previewHost().previewConfigHandle({cmd:'configGet',key:'assets.pins'});
+assert(sandbox.abIsPinned('textures/foundry/steel'));
 activate(modal,'category','pinned');
 assert(modal.rows.some(r => r.parent && r.parent.type === 'pinned' && r.type === 'material' && r.path.endsWith('/steel')));
 clickRow(modal,modal.rows.find(r => r.parent && r.parent.type === 'pinned'),'[data-pin]');
-assert.equal(JSON.parse(drain().find(m => m.cmd === 'pinsSave').doc).pins.length,0);
+assert.deepEqual(savedPins(), []);
 assert(modal.el('tree').innerHTML.includes('No favorites yet.'));
 xplat(tab,true);
 assert(!tab.el('srcBtn').disabled && tab.el('srcMenu').querySelectorAll().every(b => b.disabled));
@@ -492,9 +517,9 @@ matches(tab,true);
 assert.deepEqual(categories(tab),geometry);
 
 const tile = sandbox.AB_XPLAT_NAMES[0];
-sandbox.abPinsLoad(JSON.stringify({pins:[
+sandbox.abPinsLoad(JSON.stringify([
   {type:'material',name:tile},{type:'sound',name:'Play_One'},{type:'perk',name:'test/perk'}
-]}));
+]));
 source(modal,'all');
 const favoriteFiles = m => Array.from(m.rows.filter(r => r.kind === 'file' && r.parent.type === 'pinned'), r => r.path);
 assert.deepEqual(favoriteFiles(modal),[tile]);

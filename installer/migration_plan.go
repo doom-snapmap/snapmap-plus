@@ -165,7 +165,7 @@ func (p *migrationPlan) allows(path string) bool {
 			return true
 		}
 	}
-	if samePath(path, filepath.Join(p.data, "config.json")) {
+	if samePath(path, filepath.Join(p.data, "config.json")) || samePath(path, filepath.Join(p.data, "pinned.json")) {
 		return true
 	}
 	if under(pre10BackupsDir(p.data), path) {

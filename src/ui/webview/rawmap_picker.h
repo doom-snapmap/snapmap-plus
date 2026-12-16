@@ -4,7 +4,7 @@
  * tab's Export (always a ZIP of <name>.json and its mods, backend/prefab_mods.c) and Import use the same dialogs, and
  * the Assets tab's Export names the one file type it writes (for_asset_export). Each dialog opens in its last folder,
  * kept in config.json under folder_config_key; without one the prefab and asset export dialogs open in Downloads and
- * the rawmap dialogs in %LOCALAPPDATA%\snapmap-plus. */
+ * the rawmap dialogs in %LOCALAPPDATA%\snapmap-plus\rawmaps. */
 #ifndef SNAPMAP_PLUS_RAWMAP_PICKER_H
 #define SNAPMAP_PLUS_RAWMAP_PICKER_H
 
@@ -101,6 +101,11 @@ inline int default_folder(int kind)
 {
     return (kind == KIND_PREFAB_EXPORT || kind == KIND_PREFAB_IMPORT || kind == KIND_ASSET_EXPORT) ? FOLDER_DOWNLOADS
                                                                                                   : FOLDER_RAWMAPS;
+}
+
+inline std::wstring rawmaps_folder(const std::wstring &profile)
+{
+    return profile.empty() ? profile : profile + L"\\rawmaps";
 }
 
 /* The Assets tab's Export (save): the type of the file the exporter names (`ext` without its dot, as the backend's

@@ -75,6 +75,8 @@ int main()
     CHECK(odd.count == 1 && !wcscmp(odd.types[0].pattern, L"*.*") && !wcscmp(odd.extension, L"tga$x"));
     CHECK(extension_of(L"imp.glb") == L"glb" && extension_of(L"box.lwo.glb") == L"glb");
     CHECK(extension_of(L"textures\\a.b\\name") == L"" && extension_of(L"name.") == L"" && extension_of(L"name") == L"");
+    CHECK(rawmaps_folder(L"C:\\profile") == L"C:\\profile\\rawmaps");
+    CHECK(rawmaps_folder(L"").empty());
     CHECK(folder_config_key(9) == nullptr);
     CHECK(default_folder(KIND_PREFAB_EXPORT) == FOLDER_DOWNLOADS && default_folder(KIND_PREFAB_IMPORT) == FOLDER_DOWNLOADS);
     CHECK(default_folder(KIND_RAWMAP_SAVE) == FOLDER_RAWMAPS && default_folder(KIND_RAWMAP_LOAD) == FOLDER_RAWMAPS);

@@ -4,6 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const page = fs.readFileSync(path.join(__dirname, '../src/ui/webview/mockup.html'), 'utf8');
+const preview = fs.readFileSync(path.join(__dirname, '../src/ui/webview/preview_standin.js'), 'utf8');
+const defaultPath = vm.runInNewContext(preview.match(/var PREVIEW_RAWMAP_DEFAULT = (.*);/)[1]);
+assert(defaultPath.endsWith('\\snapmap-plus\\rawmaps\\rawmap.json'));
 const sent = [];
 let confirm;
 const context = vm.createContext({
@@ -53,7 +56,7 @@ function readout(status) {
   vm.runInContext('renderRawmapStatus(' + JSON.stringify(status) + ')', statusContext);
   return ids.menuRawmapPaths.children.map(row => row.textContent || row.children.map(c => c.textContent).join('')).join('\n');
 }
-const base = {load: 'C:\\maps\\rawmap.json', save: 'C:\\maps\\rawmap.json', saveTarget: ''};
+const base = {load: defaultPath, save: defaultPath, saveTarget: ''};
 assert.doesNotMatch(readout(base), /Load Path:/, 'Load Path is no longer shown');
 assert.match(readout(base), /Save Path:/, 'Save Path is shown in Settings');
 assert.doesNotMatch(readout(base), /share/i, 'a map without a saved export says nothing about sharing');

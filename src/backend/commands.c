@@ -397,7 +397,7 @@ static void h_sh_rawmaps(idCmdArgs *a)
         if (target && target[0])
             sh_printf("Saves go to %s until you open a different map.\n", target);
         else
-            sh_printf("Saves go to the default rawmap.json, so a map you opened is left alone.\n");
+            sh_printf("Saves go to the default rawmaps/rawmap.json, so a map you opened is left alone.\n");
         free(target);
         rawmap_print_state();
         return;

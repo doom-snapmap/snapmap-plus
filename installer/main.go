@@ -40,7 +40,7 @@ Options:
   --no-self           With "update": don't also update snapmap-plus.exe itself (overlay only).
   --mods              With "migrate": migrate only mods, overrides, strings and settings.
   --maps              With "migrate": migrate only maps/ and DOOM native save slots.
-  --rawmaps           With "migrate": migrate only rawmaps/, rawmap.json and rawmap.zip.
+  --rawmaps           With "migrate": migrate rawmaps/ and move earlier default files there.
   --prefabs           With "migrate": migrate only prefabs/.
   --force             Let this snapmap-plus.exe replace a newer copy kept in %LOCALAPPDATA%\snapmap-plus.
   --token <token>     A GitHub access token for this command only (set-token saves one).
@@ -188,7 +188,7 @@ type flags struct {
 	force   bool // replace a newer stable copy of snapmap-plus.exe with this older one
 	mods    bool // with `migrate`: migrate mods, overrides, strings and settings
 	maps    bool // with `migrate`: migrate maps/ and DOOM save slots
-	rawmaps bool // with `migrate`: migrate rawmaps/, rawmap.json and rawmap.zip
+	rawmaps bool // with `migrate`: migrate rawmaps/ and earlier defaults
 	prefabs bool // with `migrate`: migrate prefabs/
 }
 

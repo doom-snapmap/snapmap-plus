@@ -588,7 +588,12 @@ func (p *migrationPlan) cleanSpuriousMigratedMaps(pins *earlierPins) error {
 	walkJSONs(filepath.Join(p.data, "maps", ".local"))
 	if scope.Rawmaps {
 		walkJSONs(filepath.Join(p.data, "rawmaps"))
-		addJSON(filepath.Join(p.data, "rawmap.json"))
+		// Includes newly staged defaults that are not on disk until commit.
+		for _, c := range p.Changes {
+			if c.After != "" && under(filepath.Join(p.data, "rawmaps"), c.Path) {
+				addJSON(c.Path)
+			}
+		}
 	}
 	if scope.Maps {
 		walkJSONs(filepath.Join(p.data, "maps"))

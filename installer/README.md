@@ -225,9 +225,16 @@ After any install, update or migration:
   untouched originals into `backups\pre-1.0\<timestamp>\` before overwriting or projecting
   any file; `uninstall` leaves `backups\pre-1.0` untouched.
 - **The data folder**, `%LOCALAPPDATA%\snapmap-plus`, holds `snapmap-plus.exe`,
-  `install.json` and the player's own data (`config.json`,
-  `prefabs`, `mods`, `rawmap.json`, `test-maps`, `cache`, `backups`, and the
-  `pinned.json` file when present), and the saved GitHub `token` when present.
+  `install.json` and `config.json`. Player data lives in `mods`, `workshop`,
+  `prefabs`, `rawmaps`, `publishing`, `cache` and `backups` as needed.
+  Install, update and full migration fold earlier `pinned.json` favorites into
+  `settings["assets.pins"]` in `config.json`. Existing favorites take priority.
+  The default map and companion are `rawmaps\rawmap.json` and `rawmaps\rawmap.zip`.
+  Migration moves old root files together, drops identical copies and keeps
+  conflicts under `rawmap (previous)` or a numbered name. It removes an empty
+  placeholder only when there is no companion. `migrate --rawmaps` includes
+  these files and the rest of `rawmaps`. The backend also handles old root
+  files on startup.
   Recognized earlier `overrides` packages become mod folders during install, update or `migrate`.
   Migration matches string references to catalog keys regardless of capitalization.
   [Updating earlier maps, prefabs and mods](#updating-earlier-mods-maps-and-prefabs)
@@ -312,7 +319,7 @@ step that has something to report.
    unrelated proxy DLL alone never triggers it. "Removing the original SnapHak"
    lists the removed files. Migration checks `%LOCALAPPDATA%\open-snaphak`
    first, then `%USERPROFILE%\snaphak`. It copies recognized vanilla prefab
-   JSON and `rawmap.json` into missing destinations and leaves the originals
+   JSON and default rawmap files into `prefabs\` and `rawmaps\` when missing and leaves the originals
    intact. When the current profile has no `config.json`, it adopts a cleaned
    copy of the first supported legacy config. The originals stay in place.
    After backup, the installer combines loose `strings\*.json` files, including `strids.json`,

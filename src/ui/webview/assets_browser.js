@@ -692,9 +692,8 @@
   var AB_NO_BANK = '(no bank)';
 
   /* Pins form one cross-type shortlist. Each entry retains its asset type so
-   * preview and Apply use the right carrier. Persist separately from settings;
-   * malformed pin data falls back to an empty list. */
-  var AB_PINS_VERSION = 1;
+   * preview and Apply use the right carrier. Both mounts share one setting. */
+  var AB_PINS_KEY = 'assets.pins';
   var abPinsReady = false;
   var abPins = [];                    /* [{type, name}] in the order they were pinned */
   var abPinIx = Object.create(null);                   /* lowercased name -> type, for O(1) lookup while rendering */
@@ -718,10 +717,6 @@
     abTrees['pinned'] = null;         /* the folder tree is derived; force a rebuild */
   }
 
-  function abPinsSave() {
-    post({cmd:'pinsSave', doc: JSON.stringify({version: AB_PINS_VERSION, pins: abPins})});
-  }
-
   /* Toggle. Pinning stores the type the asset was found under, which is what makes the cross-type
    * list work. Unpinning drops it wherever it is. */
   function abPinToggle(type, name) {
@@ -735,19 +730,18 @@
       abPins.push({type: type, name: name});
     }
     abPinsRebuild();
-    abPinsSave();
+    configSet(AB_PINS_KEY, abPins);
     abRefreshFavorites();
   }
 
-  /* Validate opaque host file contents here; malformed data only clears pins. */
-  function abPinsLoad(doc) {
-    var parsed = null;
-    try { parsed = JSON.parse(doc || ''); } catch (e) { parsed = null; }
-    var list = (parsed && parsed.pins && parsed.pins.length) ? parsed.pins : [];
+  function abPinsLoad(valueJson) {
+    var list;
+    try { list = JSON.parse(valueJson); } catch (e) { list = []; }
+    if (!Array.isArray(list)) list = [];
     var out = [], seen = Object.create(null);
     for (var i = 0; i < list.length; i++) {
       var p = list[i];
-      if (p && typeof p.name === 'string' && typeof p.type === 'string' && p.name) {
+      if (p && typeof p.name === 'string' && typeof p.type === 'string' && p.type && p.name) {
         var key = abPinKey(p.name);
         if (!seen[key]) { seen[key] = 1; out.push({type: p.type, name: p.name}); }
       }
@@ -3136,7 +3130,6 @@
 
   /* Fetch an expanded catalog with its qualifier: atlas-only names for materials
    * or bank grouping for sounds. Unvisited rows keep no catalog in memory. */
-  var abPinsFetched = 0;
   var abPendingKinds = {};
   function abRequestKind(kind) {
     if (abPendingKinds[kind]) return;
@@ -3154,10 +3147,6 @@
     if (type === 'material' && !abVtOnly) abRequestKind(AB_KIND_VTONLY);
     if (type === 'sound' && !abSndBank) abRequestKind(AB_KIND_SNDBANK);
     abFetchQualifier(type);
-  }
-  function abOpenCatalog() {
-    /* Pins come from their own file, not a catalog, and are shared by both mounts. */
-    if (!abPinsFetched) { abPinsFetched = 1; post({cmd:'pinsLoad'}); }
   }
   function onAssetList(d) {
     delete abPendingKinds[d.assetKind];
@@ -3674,7 +3663,6 @@
     dialogs.open(amOverlay || document.getElementById('assetModal'), {onEscape: abCloseModal, focus: abModalMount.el('q')});
     queueSplitConstrain();
     abActive = abModalMount;
-    abOpenCatalog();
     abSyncSoundSession();   /* the modal is the browser too -- same mode, same one decision */
   }
   function abOpenMaterialPicker(opts) {

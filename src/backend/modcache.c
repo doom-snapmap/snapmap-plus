@@ -4314,6 +4314,7 @@ static void mc_tier0c_recover_archives(const mc_row *snapshot, mc_unit *all_unit
     updated = sh_textf("%s\\rawmaps\\Updated saves", user_root);
     rawmaps = sh_textf("%s\\rawmaps", user_root);
     maps_dir = sh_textf("%s\\maps", user_root);
+    /* A locked legacy companion may still be waiting for relocation. */
     root_zip = sh_textf("%s\\rawmap.zip", user_root);
     mc_recover_walk_zips(updated, NULL, mods_root, 0, snapshot, all_units, io, &got_m, &got_b);
     mc_recover_walk_zips(rawmaps, updated, mods_root, 0, snapshot, all_units, io, &got_m, &got_b);
@@ -5625,6 +5626,7 @@ size_t sh_cache_each_rawmap(sh_cache_rawmap_fn visit, void *ctx)
         char *root_raw = sh_textf("%s\\rawmap.json", user_root);
         mc_kept_walk_json(&reader, rawmaps, mods_root);
         mc_kept_walk_json(&reader, maps_dir, mods_root);
+        /* Keep units referenced by a legacy file if startup could not relocate it. */
         mc_kept_opt_json_file(&reader, root_raw);
         free(root_raw);
         free(maps_dir);

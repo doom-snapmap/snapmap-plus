@@ -1,4 +1,4 @@
-/* Asset browser catalog, Asset Workbench worker, previews, pins, audio preview, and generated catalogs. */
+/* Asset browser catalog, Asset Workbench worker, previews, audio preview, and generated catalogs. */
 #include "webview_state.h"
 
 #include <cstdio>
@@ -9,50 +9,6 @@
 #include "../sh_entity_desc.h"
 #include "../sh_event_catalog.h"
 #include "../sh_event_docs.h"
-
-/* ---- Asset pins (pinned.json) ------------------------------------------------------------------ */
-
-static std::wstring ui_pins_path()
-{
-    std::wstring dir = ui_data_dir();
-    return dir.empty() ? dir : dir + L"\\pinned.json";
-}
-
-void ui_send_pins()
-{
-    std::string data;
-    std::wstring path = ui_pins_path();
-    if (!path.empty()) {
-        FILE *f = nullptr;
-        if (_wfopen_s(&f, path.c_str(), L"rb") == 0 && f) {
-            char buf[4096]; size_t r;
-            while ((r = fread(buf, 1, sizeof buf, f)) > 0) data.append(buf, r);
-            fclose(f);
-        }
-    }
-    /* Escape file contents as a string so malformed JSON cannot break the envelope. */
-    std::wstring m = L"{\"kind\":\"pins\",\"doc\":\"";
-    m += sh_webview_json::escape_wide(data.c_str());
-    m += L"\"}";
-    ui_post_json(m.c_str());
-}
-
-/* Replace the full pin document via a temporary file and atomic move. */
-void ui_save_pins(const std::string &doc)
-{
-    std::wstring path = ui_pins_path();
-    if (path.empty()) return;
-    std::wstring tmp = path + L".tmp";
-    FILE *f = nullptr;
-    if (_wfopen_s(&f, tmp.c_str(), L"wb") != 0 || !f) { ui_log("pins: could not open the temp file"); return; }
-    size_t w = doc.empty() ? 0 : fwrite(doc.data(), 1, doc.size(), f);
-    if (fclose(f) != 0) w = 0;
-    if (w != doc.size()) { DeleteFileW(tmp.c_str()); ui_log("pins: short write, kept the previous file"); return; }
-    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        DeleteFileW(tmp.c_str());
-        ui_log("pins: could not replace pinned.json");
-    }
-}
 
 /* ---- Asset previews ---------------------------------------------------------------------------- */
 

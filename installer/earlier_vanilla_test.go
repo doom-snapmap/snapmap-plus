@@ -65,6 +65,7 @@ func TestMapRecoveryKeepsTypedCampaignPlacements(t *testing.T) {
 	if err = convertEarlierData(doom, data); err != nil {
 		t.Fatal(err)
 	}
+	files[0] = "rawmaps/rawmap.json"
 	for _, name := range files {
 		check([]byte(readF(t, filepath.Join(data, name))), nil)
 	}

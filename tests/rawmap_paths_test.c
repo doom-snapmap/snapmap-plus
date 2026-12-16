@@ -377,7 +377,7 @@ static int write_file(const char *name, const char *bytes, char *out, size_t cap
     return 1;
 }
 
-/* What `sh_rawmaps list` counts as a rawmap: config.json, install.json, pinned.json and *.snapmap.json prefabs are
+/* What `sh_rawmaps list` counts as a rawmap: config.json, install.json and *.snapmap.json prefabs are
  * JSON but not maps. A prefab has a top-level "entities" array like a map, so the engine's top-level "~type" tells
  * them apart. */
 static void looks_like_rawmap_tells_them_apart(void)
@@ -466,7 +466,7 @@ static void looks_like_rawmap_tells_them_apart(void)
     }
 
     /* and real engine-written rawmaps checked into tests\fixtures\maps (hermetic, independent of
-     * whatever may currently sit at %LOCALAPPDATA%\snapmap-plus\rawmap.json) */
+     * whatever may currently sit at %LOCALAPPDATA%\snapmap-plus\rawmaps\rawmap.json) */
     {
         static const char *const fixtures[] = {
             "fixtures\\maps\\vanilla_camera_water_logic_timeline.json",
@@ -1639,6 +1639,70 @@ static int vanilla_put(const char *file, const char *body)
     return fclose(f) == 0 && ok;
 }
 
+static int rawmap_matches(const char *path, const char *body)
+{
+    size_t n = 0;
+    unsigned char *data = sh_mb_read_file(path, 4096, &n);
+    int ok = data && n == strlen(body) && !memcmp(data, body, n);
+    free(data);
+    return ok;
+}
+
+/* Run in the child with an isolated -snapmap-plus-bench profile. */
+static void default_files(const char *root)
+{
+    const char *empty[] = {"{\"entities\":[]}", " { \"entities\" : [ ] } \n",
+        "{\"~type\":\"idSnapMap\",\"entities\":[]}", "{\"instances\":[],\"entities\":[]}"};
+    const char *map = "{\"entities\":[],\"snapmap-plus\":{}}";
+    char *path = sh_rawmap_default_path(), *load = sh_rawmap_load_path(), *save = sh_rawmap_save_path();
+    char *expected = sh_textf("%s\\rawmaps\\rawmap.json", root);
+    char *json = sh_textf("%s\\rawmap.json", root), *zip = sh_textf("%s\\rawmap.zip", root);
+    char *archive = sh_textf("%s\\rawmaps\\rawmap.zip", root);
+    char *prev = sh_textf("%s\\rawmaps\\rawmap (previous).json", root);
+    char *prevZip = sh_textf("%s\\rawmaps\\rawmap (previous).zip", root);
+    CHECK(!strcmp(path, expected) && !strcmp(load, expected) && !strcmp(save, expected));
+    CHECK(sh_rawmap_dest_path_is_usable(path, NULL) && sh_rawmap_dest_writable_now(path, NULL));
+    CHECK(write_file_atomic("test", 4, path, NULL) == 4 && rawmap_matches(path, "test"));
+    CHECK(DeleteFileA(path));
+    {
+        char *nested = sh_textf("%s\\rawmaps\\sub", root);
+        char *target = sh_textf("%s\\direct.zip", nested);
+        CHECK(sh_rawmap_set_save_target(target));
+        g_mod_stub_export_calls = 0;
+        g_mod_stub_export_result = 123;
+        CHECK(sh_rawmap_test_write(BODY, sizeof BODY - 1) == sizeof BODY - 1);
+        transport_settle();
+        CHECK(g_mod_stub_export_calls == 1 && path_attributes(nested) != INVALID_FILE_ATTRIBUTES);
+        CHECK(sh_rawmap_set_save_target(NULL));
+        free(target);
+        free(nested);
+    }
+    for (size_t i = 0; i < ARRAYSIZE(empty); ++i) {
+        CHECK(vanilla_put(json, empty[i]));
+        CHECK(sh_rawmap_migrate_default() && !file_exists(json) && !file_exists(path));
+    }
+    CHECK(vanilla_put(json, map) && sh_rawmap_migrate_default());
+    CHECK(!file_exists(json) && rawmap_matches(path, map));
+    CHECK(vanilla_put(json, map) && vanilla_put(zip, "PK-one"));
+    CHECK(sh_rawmap_migrate_default() && !file_exists(json) && !file_exists(zip));
+    CHECK(rawmap_matches(path, map) && rawmap_matches(archive, "PK-one"));
+    CHECK(vanilla_put(json, map) && vanilla_put(zip, "PK-one"));
+    CHECK(sh_rawmap_migrate_default() && !file_exists(json) && !file_exists(zip) && !file_exists(prev));
+    CHECK(vanilla_put(json, map) && sh_rawmap_migrate_default());
+    CHECK(!file_exists(json) && !file_exists(prev) && rawmap_matches(archive, "PK-one"));
+    CHECK(vanilla_put(json, empty[0]) && vanilla_put(zip, "PK-two"));
+    CHECK(sh_rawmap_migrate_default() && rawmap_matches(prev, empty[0]) && rawmap_matches(prevZip, "PK-two"));
+    CHECK(rawmap_matches(path, map) && rawmap_matches(archive, "PK-one"));
+    CHECK(vanilla_put(json, map) && vanilla_put(zip, "PK-three"));
+    CHECK(sh_rawmap_migrate_default() && !file_exists(json) && !file_exists(zip));
+    char *third = sh_textf("%s\\rawmaps\\rawmap (previous 2).zip", root);
+    CHECK(rawmap_matches(third, "PK-three") && rawmap_matches(prevZip, "PK-two"));
+    CHECK(sh_rawmap_migrate_default());
+    free(third);
+    free(path); free(load); free(save); free(expected);
+    free(json); free(zip); free(archive); free(prev); free(prevZip);
+}
+
 static int boot_waits;
 static void count_boot_wait(void) { ++boot_waits; }
 
@@ -1648,12 +1712,13 @@ static int vanilla_trial(const char *root)
     static const char old[] = "{\"~type\":\"idSnapMap\",\"snapmap-plus\":{\"format\":1,"
                                "\"mods\":[{\"id\":\"tiny\",\"version\":\"1.0\",\"bundle\":\"legacy\"}]}}\n";
     static const char clean[] = "{/* saved map */\"~type\":\"idSnapMap\"}\n";
-    static const char *dirs[] = {"rawmaps", "rawmaps\\Updated saves", "rawmaps\\Updated saves\\.local",
+    static const char *dirs[] = {"rawmaps\\Updated saves", "rawmaps\\Updated saves\\.local",
         "rawmaps\\Updated saves\\.local\\123", "rawmaps\\Updated saves\\.local\\123\\001122334455667788ab",
         "base", "base\\savegame.user", "base\\savegame.user\\123"};
     char h[65], result[65], file[2048], record[2048], json[512];
     unsigned char native[48] = {0}, sender[2] = {0};
     if (_stricmp(root, sh_mb_user_root()) || !CreateDirectoryA(root, NULL)) return 1;
+    default_files(root);
     for (size_t i = 0; i < ARRAYSIZE(dirs); i++) {
         _snprintf_s(file, sizeof file, _TRUNCATE, "%s\\%s", root, dirs[i]);
         if (!CreateDirectoryA(file, NULL)) return 1;

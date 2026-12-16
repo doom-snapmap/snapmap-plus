@@ -129,9 +129,7 @@ int  ui_mods_action_code(const std::wstring &name);
 void ui_mods_post_result(const wchar_t *action, bool ok, const wchar_t *message, const wchar_t *data);
 void ui_mods_poll();
 
-/* Assets, Workbench, previews, pins, audio preview and generated catalogs (webview_assets.cpp). */
-void ui_send_pins();
-void ui_save_pins(const std::string &doc);
+/* Assets, Workbench, previews, audio preview and generated catalogs (webview_assets.cpp). */
 void ui_send_preview(const char *name);
 void ui_request_preview(const char *name, int asset_kind);
 void ui_cancel_preview();

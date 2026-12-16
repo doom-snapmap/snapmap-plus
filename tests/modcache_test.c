@@ -3751,7 +3751,7 @@ static void rawmap_paths(void *ctx, const char *path, const char *json, size_t l
     if (sh_modmanifest_read(json, len, &rows, NULL)) {
         if (!strcmp(path, "rawmaps\\Updated saves\\Migrated Alpha.json")) *found |= 1;
         else if (!strcmp(path, "maps\\.local\\76561198000000002\\1\\direct.json")) *found |= 2;
-        else if (!strcmp(path, "rawmaps\\work_with_comment.json")) *found |= 4;
+        else if (!strcmp(path, "rawmaps\\rawmap.json")) *found |= 4;
         else *found |= 8;
     }
     sh_modmanifest_list_free(&rows);
@@ -3903,7 +3903,7 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
     }
     sh_modmanifest_list_free(&list);
 
-    /* 1c. Write loose rawmaps/work_with_comment.json (with UTF-8 BOM and // header comment) referencing r_support */
+    /* 1c. Write loose rawmaps/rawmap.json (with UTF-8 BOM and // header comment) referencing r_support */
     memset(&list, 0, sizeof list);
     CHECK(sh_modmanifest_list_add(&list, &r_support));
     map_json = sh_modmanifest_write(body, strlen(body), &list, &len, err, sizeof err);
@@ -3912,7 +3912,7 @@ static void test_migration_sweep_recovery_and_empty_view(const char *top)
         sh_text_buf decorated = {0};
         sh_text_append(&decorated, "\xef\xbb\xbf// migrated loose rawmap\n", 28);
         sh_text_append(&decorated, map_json, len);
-        _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\rawmaps\\work_with_comment.json", user_root);
+        _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\rawmaps\\rawmap.json", user_root);
         mt_mkdirs_for(path);
         mt_put_file(path, decorated.p, decorated.n);
         free(decorated.p);

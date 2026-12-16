@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 #define SH_CONFIG_SCHEMA_VERSION 1u
-#define SH_CONFIG_MAX_FILE_BYTES (64u * 1024u)
+#define SH_CONFIG_MAX_FILE_BYTES (256u * 1024u)
 
 #define SH_CONFIG_BACKEND_READ  0x01u
 #define SH_CONFIG_BACKEND_WRITE 0x02u

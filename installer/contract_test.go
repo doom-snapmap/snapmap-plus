@@ -51,8 +51,9 @@ func wantDoom(t *testing.T, stage, doom string, extra ...string) {
 // player's data (including the unified backups folder).
 var dataAllowed = map[string]bool{
 	selfExeAsset: true, stateName: true,
-	"config.json": true, "prefabs": true, "strings": true, "mods": true, "rawmap.json": true, "test-maps": true,
-	"cache": true, "backups": true, "token": true, "pinned.json": true, "overrides": true,
+	"config.json": true, "prefabs": true, "mods": true, "rawmaps": true,
+	"cache": true, "backups": true, "publishing": true, "workshop": true,
+	"overrides": true, // Earlier bundles without migration support retain their packages.
 }
 
 // wantData fails on any data-folder entry outside the contract, and on anything in cache\installer
@@ -114,6 +115,8 @@ func TestContractFromSnapHak(t *testing.T) {
 	for rel, body := range docs {
 		writeF(t, filepath.Join(home, rel), body)
 	}
+	migrationZip(t, filepath.Join(home, "rawmap.zip"), docs["rawmap.json"])
+	docs["rawmap.zip"] = readF(t, filepath.Join(home, "rawmap.zip"))
 	writeF(t, filepath.Join(home, "prefabs", "other.json"), `{"prefab":1}`)
 	writeF(t, filepath.Join(home, "strings", "en.json"), locale)
 	writeF(t, filepath.Join(home, "config.json"), config)
@@ -134,7 +137,11 @@ func TestContractFromSnapHak(t *testing.T) {
 	checkContent := func() {
 		t.Helper()
 		for rel, body := range docs {
-			if readF(t, filepath.Join(home, rel)) != body || readF(t, filepath.Join(r.data, rel)) != body {
+			dst := filepath.Join(r.data, rel)
+			if rel == "rawmap.json" || rel == "rawmap.zip" {
+				dst = filepath.Join(r.data, "rawmaps", rel)
+			}
+			if readF(t, filepath.Join(home, rel)) != body || readF(t, dst) != body {
 				t.Errorf("%s was not copied intact", rel)
 			}
 		}

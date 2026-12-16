@@ -2,10 +2,10 @@
  * a browser (embed-page.ps1 drops its script tag from the DLL's page), it installs a window.chrome.webview that
  * answers the page's messages with sample data. Keep this file ASCII. */
 /* Settings the host keeps in config.json: kept here for the session (the theme in browser storage). */
-var previewConfig = {};
+var previewConfig = {'assets.pins':'[]'};
 try { var previewTheme = localStorage.getItem('sh_theme'); if (previewTheme) previewConfig.theme = JSON.stringify(previewTheme); } catch (e) {}
 
-var PREVIEW_KEPT_KEYS = ['assets.tab_split', 'assets.modal_split', 'assets.inspector_width', 'assets.inspector_open'];
+var PREVIEW_KEPT_KEYS = ['assets.pins', 'assets.tab_split', 'assets.modal_split', 'assets.inspector_width', 'assets.inspector_open'];
 PREVIEW_KEPT_KEYS.forEach(function(key) {
   try { var saved = localStorage.getItem(key); if (saved) previewConfig[key] = saved; } catch (e) {}
 });
@@ -53,9 +53,8 @@ function previewConfigHandle(o) {
 }
 
 /* browser-preview stand-in for the backend's rawmap path pair (see previewHandle) */
-var PREVIEW_RAWMAP_DEFAULT = 'C:\\Users\\you\\AppData\\Local\\snapmap-plus\\rawmap.json';
+var PREVIEW_RAWMAP_DEFAULT = 'C:\\Users\\you\\AppData\\Local\\snapmap-plus\\rawmaps\\rawmap.json';
 var previewRawmap = {load: PREVIEW_RAWMAP_DEFAULT, save: PREVIEW_RAWMAP_DEFAULT, loads: 0};
-var previewPinsDoc = '';      // session-only stand-in for %LOCALAPPDATA%\snapmap-plus\pinned.json
 var previewStack0Count = 0;   // fake backend-owned stack 0 count, so Push/Clear feel connected in the demo
 var previewReportSigs = {};   // fake dedup memory for the feedback dialog demo (category|title -> seen)
 var previewEnts = [
@@ -684,8 +683,6 @@ function previewHandle(o) {
     onMessage({kind:'soundPreviewResult', playing:false, name:o.name, reason:'Open SnapMap to hear this sound.'});
   }
   /* Browser-preview pins last for this session only. */
-  else if (o.cmd === 'pinsLoad') { onMessage({kind:'pins', doc: previewPinsDoc}); }
-  else if (o.cmd === 'pinsSave') { previewPinsDoc = o.doc || ''; }
   /* A small sample tile exercises the same asynchronous image path as the installed catalog. */
   else if (o.cmd === 'requestPreview') { onMessage({kind:'previewRequested', ok:o.name === previewTile, name:o.name}); }
   else if (o.cmd === 'cancelPreview')  { /* no pending decoder in the stand-in */ }

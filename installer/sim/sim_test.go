@@ -49,6 +49,8 @@ func check(t *testing.T, args ...string) (bool, string) {
 
 func TestCheckAcceptsTheContract(t *testing.T) {
 	doom, data := installedLayout(t)
+	mustWrite(t, data, "rawmaps\\rawmap.json", "{}")
+	mustWrite(t, data, "rawmaps\\rawmap.zip", "PK")
 	ok, out := check(t, "--stage", "s", "--doom", doom, "--data", data, "--phase", "installed",
 		"--expect", "XINPUT1_4.dll", "--expect", pair2024UI, "--keep", `prefabs\a.snapmap.json`)
 	if !ok {
@@ -66,6 +68,9 @@ func TestCheckFailsOnEveryLeftover(t *testing.T) {
 	for _, c := range []struct {
 		name, root, rel, want string
 	}{
+		{"loose favorites", "data", "pinned.json", "the data folder holds pinned.json"},
+		{"loose rawmap", "data", "rawmap.json", "the data folder holds rawmap.json"},
+		{"loose archive", "data", "rawmap.zip", "the data folder holds rawmap.zip"},
 		{"other pair", "doom", "XINPUT1_3.dll", "the DOOM folder holds XINPUT1_3.dll"},
 		{"backup in DOOM", "doom", "XINPUT1_4.dll.snapmap-plus-bak", "the DOOM folder holds XINPUT1_4.dll.snapmap-plus-bak"},
 		{"leftover frontend", "doom", pair2018UI, "the DOOM folder holds " + pair2018UI},
@@ -93,6 +98,8 @@ func TestCheckFailsOnEveryLeftover(t *testing.T) {
 
 func TestCheckUninstalled(t *testing.T) {
 	doom, data := installedLayout(t)
+	mustWrite(t, data, "rawmaps\\rawmap.json", "{}")
+	mustWrite(t, data, "rawmaps\\rawmap.zip", "PK")
 	ok, out := check(t, "--stage", "s", "--doom", doom, "--data", data, "--phase", "uninstalled")
 	if ok || !strings.Contains(out, "uninstall left install.json") || !strings.Contains(out, "the DOOM folder holds XINPUT1_4.dll") {
 		t.Fatalf("an installed layout passed as uninstalled:\n%s", out)

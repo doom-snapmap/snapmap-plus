@@ -394,7 +394,7 @@ func TestG6OGSnapHakAndOpenSnapHakNonModdedData(t *testing.T) {
 	if readF(t, ogPrefab) != ogPrefabBody {
 		t.Errorf("OG SnapHak original prefab should remain untouched")
 	}
-	if readF(t, filepath.Join(r.data, "rawmap.json")) != ogRawmapBody {
+	if readF(t, filepath.Join(r.data, "rawmaps", "rawmap.json")) != ogRawmapBody {
 		t.Errorf("OG SnapHak vanilla rawmap not copied")
 	}
 	if readF(t, ogRawmap) != ogRawmapBody {
@@ -431,6 +431,9 @@ func TestG6OpenLibraryCopyAndPrecedence(t *testing.T) {
 			r := newUpdateRig(t, "dev")
 			src := filepath.Join(os.Getenv("LOCALAPPDATA"), "open-snaphak", tc.rel)
 			dst := filepath.Join(r.data, tc.rel)
+			if tc.rel == "rawmap.json" {
+				dst = filepath.Join(r.data, "rawmaps", "rawmap.json")
+			}
 			og := filepath.Join(os.Getenv("USERPROFILE"), "snaphak", tc.rel)
 			writeF(t, src, tc.body)
 			writeF(t, og, tc.body+"\n")

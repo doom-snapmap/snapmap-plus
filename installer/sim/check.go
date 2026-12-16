@@ -26,8 +26,8 @@ var pairNames = lowerSet([]string{"XINPUT1_4.dll", pair2024UI, "XINPUT1_3.dll", 
 // labelled in the listing.
 var playerData = map[string]string{
 	"config.json": "player data", "prefabs": "player data", "strings": "player data", "mods": "player data",
-	"rawmap.json": "player data", "test-maps": "player data", "cache": "map content and runtime cache", "token": "player data",
-	"pinned.json": "player data",
+	"rawmaps": "player data", "test-maps": "player data", "cache": "map content and runtime cache", "token": "player data",
+	"workshop": "player data", "publishing": "player data",
 	// Folders a previous install placed that this release does not ship stay as they are.
 	"overrides":    "player data (an earlier release's retired package folder; kept as it is)",
 	"removed-mods": "player data (an earlier release's recycle bin of mods; kept as it is)",

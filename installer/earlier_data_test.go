@@ -48,6 +48,10 @@ func TestInstallEarlierContentAndRealPins(t *testing.T) {
 	if err := cmdInstall(flags); err != nil {
 		t.Fatal(err)
 	}
+	if exists(doc) {
+		t.Fatal("loose default map after installation")
+	}
+	doc = filepath.Join(r.data, "rawmaps", "rawmap.json")
 	upgraded := readF(t, doc)
 	if !strings.Contains(upgraded, `"format":3`) || !strings.Contains(upgraded, `"units":{`) || strings.Contains(upgraded, `"objects"`) || !strings.Contains(upgraded, "mods/"+earlierSalt("alex.tiny")+"/a") || strings.Contains(upgraded, tinyBuild) {
 		t.Fatalf("map kept wrong build: %s", upgraded)
@@ -207,6 +211,7 @@ func TestEarlierMapAndPrefabFiles(t *testing.T) {
 	if err := convertEarlierData("", data); err != nil {
 		t.Fatal(err)
 	}
+	rawmap = filepath.Join(data, "rawmaps", "rawmap.json")
 	out := readF(t, rawmap)
 	for _, keep := range []string{engine, `"format":3`, `"render":"4;0"`, `"bounds":"1;32671"`, `"other":"kept"`, `"roots":["map","door"]`, `"mod":"a1234567"`, `"local":true`, `"nav":[{"module":"room"}]`} {
 		if !strings.Contains(out, keep) {

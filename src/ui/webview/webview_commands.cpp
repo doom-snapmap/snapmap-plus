@@ -544,7 +544,7 @@ static void cmd_mods_workshop_pick_images(const std::wstring &json)
     ui_begin_workshop_images_pick(max_count);
 }
 
-/* ---- Domain 5: Assets, Workbench, previews, pins and audio ------------------------------------- */
+/* ---- Domain 5: Assets, Workbench, previews and audio ------------------------------------- */
 
 static void cmd_place_module_asset(const std::wstring &json)
 {
@@ -620,15 +620,6 @@ static void cmd_list_assets(const std::wstring &json)
 static void cmd_asset_request(const std::wstring &json) { ui_asset_request(json); }
 static void cmd_export_asset(const std::wstring &json) { ui_begin_export(json, false); }
 static void cmd_export_asset_folder(const std::wstring &json) { ui_begin_export(json, true); }
-static void cmd_pins_load(const std::wstring &) { ui_send_pins(); }
-
-static void cmd_pins_save(const std::wstring &json)
-{
-    std::wstring doc;
-    sh_webview_json::get_string(json, L"doc", doc);
-    ui_save_pins(sh_webview_json::to_utf8(doc));
-}
-
 static void cmd_get_preview(const std::wstring &json)
 {
     std::wstring nm;
@@ -850,7 +841,7 @@ static const CmdRoute kCmdRoutes[] = {
     { L"modsAction",           cmd_mods_action },
     { L"modsWorkshopPickImages", cmd_mods_workshop_pick_images },
 
-    /* Assets, Workbench, previews, pins and audio */
+    /* Assets, Workbench, previews and audio */
     { L"placeModuleAsset",     cmd_place_module_asset },
     { L"soundSession",         cmd_sound_session },
     { L"soundPreview",         cmd_sound_preview },
@@ -860,8 +851,6 @@ static const CmdRoute kCmdRoutes[] = {
     { L"assetRequest",         cmd_asset_request },
     { L"exportAsset",          cmd_export_asset },
     { L"exportAssetFolder",    cmd_export_asset_folder },
-    { L"pinsLoad",             cmd_pins_load },
-    { L"pinsSave",             cmd_pins_save },
     { L"getPreview",           cmd_get_preview },
     { L"requestPreview",       cmd_request_preview },
     { L"cancelPreview",        cmd_cancel_preview },

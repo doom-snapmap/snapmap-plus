@@ -1312,6 +1312,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         } catch (e) {}
       } else if (d.key === 'assets.tab_split' || d.key === 'assets.modal_split') {
         splitRestoreRatio(d);
+      } else if (d.key === AB_PINS_KEY) {
+        abPinsLoad(d.result === 1 ? d.valueJson : '[]');
       } else if (d.key === AB_INSP_WIDTH_KEY || d.key === AB_INSP_OPEN_KEY || d.key === AB_STAGE_PREFS_KEY) {
         abWorkbenchConfig(d);
       } else if (d.key === PREFAB_OPEN_FOLDERS_KEY) {
@@ -1328,7 +1330,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       settingsOnConfigValue(d);
     } else if (d.kind === 'configSetResult') {
       var knownSetting = d.key === 'theme' || d.key === 'assets.tab_split' || d.key === 'assets.modal_split' ||
-        d.key === AB_INSP_WIDTH_KEY || d.key === AB_INSP_OPEN_KEY || d.key === AB_STAGE_PREFS_KEY ||
+        d.key === AB_PINS_KEY || d.key === AB_INSP_WIDTH_KEY || d.key === AB_INSP_OPEN_KEY || d.key === AB_STAGE_PREFS_KEY ||
         d.key === ENTITY_SHOW_HIDDEN_KEY ||
         d.key === ENTITY_SELECTION_MODE_KEY ||
         d.key === PREFAB_OPEN_FOLDERS_KEY ||
@@ -1476,8 +1478,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       onSoundPreviewResult(d);
     } else if (d.kind === 'assetList') {
       onAssetList(d);
-    } else if (d.kind === 'pins') {
-      abPinsLoad(d.doc);
     } else if (d.kind === 'previewImage') {
       onPreviewImage(d);
     } else if (d.kind === 'previewRequested') {
@@ -2068,7 +2068,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   // Save again to wherever the last one went. The page already knows that path -- the readout shows
   // it -- so it hands it straight back rather than making the person re-pick it every export.
   document.getElementById('menuRawmapSave').addEventListener('click', function(){
-    // The backend always resolves a destination, defaulting to %LOCALAPPDATA%\snapmap-plus\rawmap.json.
+    // The backend always resolves a destination, defaulting to %LOCALAPPDATA%\snapmap-plus\rawmaps\rawmap.json.
     post({cmd: 'rawmapSaveNow'});
     closeMenus();
   });
@@ -2492,7 +2492,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // The selected catalog is cached after its first fetch, so later visits do not cross the bridge.
       if (which === 'assets') {
         abActive = abTabMount;
-        abOpenCatalog();
         if (typeof abTabMount !== 'undefined' && abTabMount && abTabMount.wb) {
           abTabMount.wb.resize();
           if (typeof requestAnimationFrame === 'function') {
@@ -2694,6 +2693,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     configGet('assets.inspector_width');   /* Assets tab Workbench drawer */
     configGet('assets.inspector_open');
     configGet('assets.stage_prefs');
+    configGet(AB_PINS_KEY);
   })();
   post({cmd:'winState'});
   measureFont();   // once at boot -- the completion popup positions itself off the editor's char/line metrics

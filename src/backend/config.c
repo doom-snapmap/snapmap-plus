@@ -14,6 +14,7 @@
 #include "../common/profile_dir.h"
 #include "config.h"
 #include "config_json.h"
+#include "mp_json.h"
 #include "../common/wide_path.h"
 
 #define SH_CONFIG_MUTEX_NAME L"Local\\SnapmapPlus.Config"
@@ -74,6 +75,7 @@ static const char *normalize_entity_selection_mode(const char *value_json);
 static int validate_mods_store(const char *value_json);
 static int validate_split_ratio(const char *value_json);
 static int validate_inspector_width(const char *value_json);
+static int validate_pins(const char *value_json);
 
 static const config_descriptor g_registry[] = {
     {
@@ -174,6 +176,9 @@ static const config_descriptor g_registry[] = {
     { "assets.inspector_open", SH_JSON_BOOL, "true", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, normalize_bool, 1 },
     /* The Assets tab Workbench per-family stage tool and view preferences. */
     { "assets.stage_prefs", SH_JSON_OBJECT, "{}", SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE, NULL, NULL, 1 },
+    { "assets.pins", SH_JSON_ARRAY, "[]",
+      SH_CONFIG_BACKEND_READ | SH_CONFIG_BACKEND_WRITE | SH_CONFIG_UI_READ | SH_CONFIG_UI_WRITE,
+      validate_pins, NULL, 1 },
     { "editor.settings", SH_JSON_OBJECT, "{}", SH_CONFIG_BACKEND_READ | SH_CONFIG_BACKEND_WRITE, NULL, NULL, 1 },
     /* The folder each file dialog opens in: the last one the player used for
      * that dialog, "" until then (the WebView host picks the default). */
@@ -328,6 +333,26 @@ static int find_descriptor_n(const char *key, size_t key_length)
             return (int)i;
     }
     return -1;
+}
+
+static int pin_string(const mpj *v)
+{
+    return v && v->type == MPJ_STR && v->len && !memchr(v->text, 0, v->len);
+}
+
+static int valid_pin(const mpj *pin)
+{
+    return pin_string(mpj_get(pin, "type")) && pin_string(mpj_get(pin, "name"));
+}
+
+static int validate_pins(const char *value_json)
+{
+    mpj *pins = mpj_parse_decoded(value_json, strlen(value_json), SH_CONFIG_JSON_DEPTH);
+    int ok = pins && pins->type == MPJ_ARR;
+    for (int i = 0; ok && i < pins->n; i++)
+        ok = valid_pin(pins->items[i]);
+    mpj_free(pins);
+    return ok;
 }
 
 /* https://<host>[...], or http:// for a loopback host; printable ASCII
@@ -763,18 +788,18 @@ static int write_atomic_locked(const char *bytes, size_t length,
     return ok;
 }
 
-static config_read_result read_config_locked(char **out_bytes, size_t *out_length)
+static config_read_result read_json_locked(const wchar_t *path, char **out_bytes, size_t *out_length)
 {
     HANDLE file = INVALID_HANDLE_VALUE;
     LARGE_INTEGER size;
     char *bytes = NULL;
     DWORD total = 0;
     config_read_result result = CONFIG_READ_IO_ERROR;
-    if (!out_bytes || !out_length || !g_config_path) return CONFIG_READ_IO_ERROR;
+    if (!out_bytes || !out_length || !path) return CONFIG_READ_IO_ERROR;
     *out_bytes = NULL;
     *out_length = 0;
     if (test_fault(CONFIG_FAIL_READ)) return CONFIG_READ_IO_ERROR;
-    file = CreateFileW(g_config_path, GENERIC_READ,
+    file = CreateFileW(path, GENERIC_READ,
                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                        NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (file == INVALID_HANDLE_VALUE) {
@@ -1245,6 +1270,85 @@ done:
     return ok;
 }
 
+/* Match the browser's cross-type identity. The first spelling and type win. */
+static int collect_legacy_pins(mpj *out, const mpj *doc)
+{
+    const mpj *list = doc->type == MPJ_ARR ? doc : mpj_get(doc, "pins");
+    if (!list || list->type != MPJ_ARR) return 1;
+    for (int i = 0; i < list->n; ++i) {
+        mpj *pin = list->items[i], *copy;
+        int j;
+        if (!valid_pin(pin)) continue;
+        for (j = 0; j < out->n; ++j)
+            if (!_stricmp(mpj_get(out->items[j], "name")->text, mpj_get(pin, "name")->text)) break;
+        if (j < out->n) continue;
+        copy = mpj_new(MPJ_OBJ);
+        if (!copy || !mpj_set(copy, "type", mpj_clone(mpj_get(pin, "type"))) ||
+                     !mpj_set(copy, "name", mpj_clone(mpj_get(pin, "name")))) {
+            mpj_free(copy);
+            return 0;
+        }
+        if (!mpj_push(out, copy)) return 0;
+    }
+    return 1;
+}
+
+/* Only called for a persisted, supported config under the same process mutex.
+ * Re-read after first-run creation, repair or recovery so rollback has the exact bytes. */
+static int import_pins_locked(const mpj *pins)
+{
+    config_document document = {0};
+    char *bytes = NULL, *serialized = NULL, *value = NULL;
+    size_t length = 0, size = 0;
+    int repaired, ok = 0;
+    value = mpj_dump_canonical(pins, NULL, NULL, 0);
+    if (!value || read_json_locked(g_config_path, &bytes, &length) != CONFIG_READ_OK ||
+        document_parse(bytes, length, &document, &repaired) != CONFIG_PARSE_SUPPORTED ||
+        !sh_json_object_set(&document.settings, "assets.pins", value, SH_CONFIG_JSON_DEPTH))
+        goto done;
+    serialized = document_serialize(&document, &size);
+    ok = serialized && write_atomic_locked(serialized, size, 1, bytes, length) &&
+         install_document_values_locked(&document);
+done:
+    document_free(&document);
+    free(bytes);
+    free(serialized);
+    free(value);
+    return ok;
+}
+
+static int migrate_pins_locked(void)
+{
+    wchar_t *path = join_path(g_config_dir, L"pinned.json");
+    DWORD attr = path ? GetFileAttributesW(path) : INVALID_FILE_ATTRIBUTES;
+    const char *current = g_values[find_descriptor("assets.pins")];
+    char *bytes = NULL;
+    mpj *doc = NULL, *pins = NULL;
+    size_t length = 0;
+    int ok = 1;
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+        goto done;
+    if (current[strspn(current, "[ \r\n\t")] == ']') {
+        if (read_json_locked(path, &bytes, &length) != CONFIG_READ_OK) goto done;
+        if (length >= 3 && !memcmp(bytes, "\xef\xbb\xbf", 3)) {
+            length -= 3;
+            memmove(bytes, bytes + 3, length + 1);
+        }
+        if (sh_json_validate(bytes, length, SH_CONFIG_JSON_DEPTH, NULL)) {
+            doc = mpj_parse_decoded(bytes, length, SH_CONFIG_JSON_DEPTH);
+            pins = mpj_new(MPJ_ARR);
+            ok = doc && pins && collect_legacy_pins(pins, doc) && (!pins->n || import_pins_locked(pins));
+        }
+    }
+    if (ok && !DeleteFileW(path)) backend_log("config: could not retire pinned.json");
+done:
+    mpj_free(pins);
+    mpj_free(doc);
+    free(bytes);
+    free(path);
+    return ok;
+}
+
 int sh_config_init(void)
 {
     HANDLE mutex = NULL;
@@ -1259,10 +1363,10 @@ int sh_config_init(void)
     if (!resolve_paths_locked() || !ensure_config_dir_locked()) goto volatile_done;
     mutex = acquire_process_mutex();
     if (!mutex) goto volatile_done;
-    read_result = read_config_locked(&bytes, &length);
+    read_result = read_json_locked(g_config_path, &bytes, &length);
     if (read_result == CONFIG_READ_MISSING &&
         restore_interrupted_replace_locked())
-        read_result = read_config_locked(&bytes, &length);
+        read_result = read_json_locked(g_config_path, &bytes, &length);
     if (read_result == CONFIG_READ_MISSING) {
         persisted = init_missing_locked();
     } else if (read_result == CONFIG_READ_OK) {
@@ -1285,6 +1389,7 @@ int sh_config_init(void)
     free(bytes);
     bytes = NULL;
     if (!persisted && !g_future_schema) goto volatile_done;
+    if (persisted && !g_future_schema && !migrate_pins_locked()) goto volatile_done;
     g_initialized = 1;
     release_process_mutex(mutex);
     ReleaseSRWLockExclusive(&g_config_lock);
@@ -1374,7 +1479,7 @@ static int set_json_for_access(const char *key, const char *value_json,
     mutex = acquire_process_mutex();
     if (!mutex) goto volatile_value;
 
-    read_result = read_config_locked(&bytes, &length);
+    read_result = read_json_locked(g_config_path, &bytes, &length);
     if (read_result == CONFIG_READ_MISSING) {
         if (!document_defaults(&document)) goto volatile_value;
         have_document = 1;

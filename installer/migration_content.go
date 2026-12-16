@@ -264,7 +264,11 @@ func checkMigrationJSON(body []byte) error {
 	return err
 }
 
-func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *earlierPins) (err error) {
+func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *earlierPins) error {
+	return p.stageDocument(src, dst, stage, archive, pins, false)
+}
+
+func (p *migrationPlan) stageDocument(src, dst, stage string, archive bool, pins *earlierPins, keepSource bool) (err error) {
 	p.progress.detail(filepath.Base(src))
 
 	start := len(p.Changes)
@@ -288,7 +292,7 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 			item := p.describeItem(kind, "", src)
 			item.VanillaReason = vanillaReason
 			p.markItem(item, start)
-		} else if recognized {
+		} else if recognized && !keepSource {
 			p.unchangedItem(kind, "", src, unchangedReason)
 		}
 	}()
@@ -395,6 +399,9 @@ func (p *migrationPlan) document(src, dst, stage string, archive bool, pins *ear
 		}
 	}
 	if legacy {
+		if keepSource {
+			return nil
+		}
 		return p.record(src, original, "", "", stage)
 	}
 	if i, ok := p.destinations[strings.ToLower(filepath.Clean(dst))]; ok && p.Changes[i].Before != original {
@@ -452,15 +459,10 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 			}
 		}
 		if scope.Rawmaps {
-			for _, name := range []string{"rawmap.json", "rawmap.zip"} {
-				src := filepath.Join(home, name)
-				if plainPath(src) && isRegular(src) {
-					start, startEmpty := len(p.Changes), len(p.Empty)
-					if err := p.document(src, filepath.Join(p.data, name), "Maps", strings.HasSuffix(name, ".zip"), pins); err != nil {
-						p.rollbackTo(start, startEmpty)
-						p.skipItem(name, src, err)
-					}
-				}
+			cp := p.checkpoint()
+			if err := p.defaultRawmap(home, pins); err != nil {
+				p.rollback(cp)
+				p.skipItem("rawmap", filepath.Join(home, "rawmap.json"), err)
 			}
 		}
 	}

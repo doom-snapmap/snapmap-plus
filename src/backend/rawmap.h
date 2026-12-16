@@ -25,7 +25,7 @@ wchar_t *sh_rawmap_path_wide(const char *utf8);
 char *sh_rawmap_path_utf8(const wchar_t *wide);
 
 /* Set the load path, the rawmap that opens. NULL restores the default
- * rawmap.json path. Returns 1 if accepted. */
+ * rawmaps\rawmap.json path. Returns 1 if accepted. */
 int sh_rawmap_swap_set_source(const char *path);
 
 /* Open a rawmap in the editor now: `path` (UTF-8) becomes the load path when given. Returns 1 when the
@@ -158,7 +158,7 @@ int sh_rawmap_validate_source(const char *path, char **why);
 
 /* 1 = this file is a rawmap, by the top-level "~type":"idSnapMap" in its last 8 KB. Stricter than
  * sh_rawmap_validate_source: it decides whether to OFFER a file in a listing, and the folders also hold
- * config.json, install.json, pinned.json and prefabs, which are JSON but not maps. */
+ * config.json, install.json and prefabs, which are JSON but not maps. */
 int sh_rawmap_looks_like_rawmap(const char *path);
 
 /* The EFFECTIVE paths in force, defaults included, malloc'd (NULL only when memory runs out): the rawmap
@@ -166,7 +166,10 @@ int sh_rawmap_looks_like_rawmap(const char *path);
 char *sh_rawmap_load_path(void);
 char *sh_rawmap_save_path(void);
 
-/* The DEFAULT path (load and save), regardless of what is set, malloc'd. */
+/* Move earlier default files into rawmaps before the cache scan. Safe to retry. */
+int sh_rawmap_migrate_default(void);
+
+/* The DEFAULT path (load and save), <profile>\rawmaps\rawmap.json, malloc'd. */
 char *sh_rawmap_default_path(void);
 
 /* Where saves go: one path belonging to the open map; "" or NULL means the default rawmap.json. "Save

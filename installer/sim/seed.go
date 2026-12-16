@@ -113,6 +113,8 @@ func cmdSeed(args []string) error {
 			Files: []string{"XINPUT1_3.dll", pair2018UI}, Backups: []oldBackup{}}, "", "  ")
 		add(data, "install.json", rec)
 		add(data, "config.json", []byte(`{"schema_version":1,"settings":{"theme":"dark"}}`))
+		add(data, "pinned.json", []byte(`{"version":1,"pins":[{"type":"material","name":"sim/arena"}]}`))
+		add(data, "rawmap.json", []byte(`{"~type":"idSnapMap","entities":[{"name":"arena"}]}`))
 		if fx := o.one("fixtures"); fx != "" {
 			if err := copyTree(filepath.Join(fx, "store-retired", "data"), data); err != nil {
 				return fmt.Errorf("copying the store-retired fixture: %v", err)

@@ -204,7 +204,7 @@ try {
     # a) Chrispy's original SnapHak -> install, then uninstall.
     $s = New-Scenario "a-snaphak" $binB
     Seed $s "snaphak"
-    $keepA = @("prefabs\arena.snapmap.json", "rawmap.json", "config.json", "mods\my-overrides\editor\strings\en.json")
+    $keepA = @("prefabs\arena.snapmap.json", "rawmaps\rawmap.json", "config.json", "mods\my-overrides\editor\strings.json")
     Step $s "install" @("install", "--doom", $s.Doom, "--yes", "--plain") "installed" ($pair + $rollback) $keepA @("the original SnapHak", "Other programs' files (left in place)")
     Step $s "uninstall" @("uninstall", "--yes", "--plain") "uninstalled" @($rollback) $keepA @()
 
@@ -215,9 +215,16 @@ try {
     # b) v0.2.1-beta.19's 2018 pair in this April 2024 folder, overrides\ packages -> update, then uninstall.
     $s = New-Scenario "b-beta19" $binB
     Seed $s "beta19"
-    $keepB = @("config.json", "mods\tinypack\mod.json", "mods\alex.tiny@1.0.0+1\mod.json")
+    $keepB = @("config.json", "rawmaps\rawmap.json", "mods\tinypack\mod.json", "mods\alex.tiny@1.0.0+1\mod.json")
     $keepB += @("removed-mods")
-    Step $s "update" @("update", "--yes", "--plain") "installed" $pair $keepB @("the other DOOM build's files","Update earlier Snapmap+ content","Mods","Maps","Prefabs")
+    Step $s "update" @("update", "--yes", "--plain") "installed" $pair $keepB @("the other DOOM build's files","Migrating content","Rawmap","Migration complete.")
+    $config = Get-Content -Raw -LiteralPath (Join-Path $s.Data "config.json") | ConvertFrom-Json
+    $pins = @($config.settings.'assets.pins')
+    if ($pins.Count -ne 1 -or $pins[0].type -ne "material" -or $pins[0].name -ne "sim/arena" -or $config.settings.theme -ne "dark") {
+        throw "Update did not preserve Favorites and theme in config.json"
+    }
+    $map = Get-Content -Raw -LiteralPath (Join-Path $s.Data "rawmaps\rawmap.json") | ConvertFrom-Json
+    if ($map.entities[0].name -ne "arena") { throw "Update lost the earlier default map" }
     Step $s "uninstall" @("uninstall", "--yes", "--plain") "uninstalled" @() $keepB @()
 
     # c) v0.2.1-beta.20: both pairs, backups, installer-files.json, updates.json, .old -> update, then uninstall.

@@ -16,7 +16,6 @@
 #include <knownfolders.h>
 #pragma comment(lib, "shell32.lib")   /* SHGetKnownFolderPath */
 #pragma comment(lib, "ole32.lib")     /* CoTaskMemFree */
-#include "../common/profile_dir.h"
 #include "rawmap.h"
 #include "local_map_copy.h"
 #include "saved_maps.h"
@@ -35,6 +34,8 @@
 #include "modscope.h"        /* SH_MODSCOPE_SCRIPTS_OFF */
 #include "signatures.h"
 #include "config.h"
+#include "config_json.h"
+#include "mp_json.h"
 #include "navmesh.h"
 #include "nav_bake.h"
 #include "nav_regions.h"
@@ -144,7 +145,7 @@ static volatile LONG g_swap_count = 0;
 static volatile LONG g_load_generation = 0;
 static SRWLOCK g_paths_lock = SRWLOCK_INIT;
 
-/* Load source override (malloc'd), or NULL for %LOCALAPPDATA%/snapmap-plus/rawmap.json. */
+/* Load source override (malloc'd), or NULL for %LOCALAPPDATA%/snapmap-plus/rawmaps/rawmap.json. */
 static char *g_src_path;
 
 /* Every path string here is malloc'd from the process heap, never an engine heap, so any thread frees it. */
@@ -222,18 +223,11 @@ static HANDLE path_open_read(const char *utf8)
     return h;
 }
 
-/* Both default paths are the same file in the shared application data root. */
+/* Load and save share the same default. The writer creates missing parents. */
 static char *default_rawmap_path(void)
 {
-    PWSTR known = NULL;
-    char *root = NULL, *out;
-    known = sh_profile_dir();
-    if (known)
-        root = sh_rawmap_path_utf8(known);
-    if (known) CoTaskMemFree(known);
-    out = root ? sh_textf("%s\\rawmap.json", root) : NULL;
-    free(root);
-    return out;
+    const char *root = sh_mb_user_root();
+    return root ? sh_textf("%s\\rawmaps\\rawmap.json", root) : NULL;
 }
 
 /* The load path in force (malloc'd), or NULL when memory ran out. */
@@ -1328,13 +1322,17 @@ static struct {
     char *cause;                      /* the importer's or exporter's refusal (malloc'd), or NULL */
 } g_rt;
 
+static DWORD ensure_write_parent(const char *path);
+
 static DWORD WINAPI transport_main(void *unused)
 {
     (void)unused;
     if (g_rt.kind == RT_IMPORT) {
         g_rt.data = modexport_read_text_report(g_rt.path, &g_rt.len, &g_rt.cause);
     } else {
-        g_rt.bytes = modexport_write_text_report(g_rt.data, g_rt.len, g_rt.path, NULL, &g_rt.cause);
+        DWORD error = ensure_write_parent(g_rt.path);
+        if (error) rawmap_why(&g_rt.cause, sh_reason_win32(error, g_rt.path, 0));
+        else g_rt.bytes = modexport_write_text_report(g_rt.data, g_rt.len, g_rt.path, NULL, &g_rt.cause);
     }
     MemoryBarrier();
     InterlockedExchange(&g_rt.state, RT_DONE);
@@ -1533,7 +1531,7 @@ static void rawmap_after_write(const char *data, size_t len, const char *path, u
     report_set(&r);
 }
 
-/* Where saves go: one path belonging to the open map; empty means %LOCALAPPDATA%\snapmap-plus\rawmap.json.
+/* Where saves go: one path belonging to the open map; empty means %LOCALAPPDATA%\snapmap-plus\rawmaps\rawmap.json.
  * Only "Save Rawmap As" sets it (opening a rawmap never aims a save at it), and opening a different map
  * clears it. */
 static char *g_save_target;   /* malloc'd, or NULL for the default */
@@ -1607,6 +1605,117 @@ static int ensure_dir(const char *dir)
         DWORD err = GetLastError();
         free(w);
         SetLastError(err);
+    }
+    return ok;
+}
+
+/* Direct ZIP exports and JSON saves both accept missing parent folders. */
+static DWORD ensure_write_parent(const char *path)
+{
+    char *dir = dest_dir_part(path);
+    if (!dir) return ERROR_PATH_NOT_FOUND;
+    int ok = ensure_dir(dir);
+    DWORD error = GetLastError();
+    free(dir);
+    return ok ? ERROR_SUCCESS : (error ? error : ERROR_PATH_NOT_FOUND);
+}
+
+/* Delete only a known empty skeleton. Unrecognized fields, damaged files and
+ * large maps are user content, even when the entity list happens to be empty. */
+static int rawmap_placeholder(const char *path)
+{
+    size_t n = 0;
+    char *text = (char *)sh_mb_read_file(path, 4096, &n);
+    mpj *doc = NULL;
+    if (text) {
+        size_t bom = n >= 3 && !memcmp(text, "\xef\xbb\xbf", 3) ? 3 : 0;
+        if (sh_json_validate(text + bom, n - bom, 8, NULL))
+            doc = mpj_parse_decoded(text + bom, n - bom, 8);
+        free(text);
+    }
+    const mpj *entities = mpj_get(doc, "entities"), *instances = mpj_get(doc, "instances");
+    const mpj *type = mpj_get(doc, "~type");
+    int empty = (entities || instances) && doc->n == !!entities + !!instances + !!type &&
+                (!type || mpj_str_is(type, "idSnapMap")) &&
+                (!entities || (entities->type == MPJ_ARR && !entities->n)) &&
+                (!instances || (instances->type == MPJ_ARR && !instances->n));
+    mpj_free(doc);
+    return empty;
+}
+
+/* 1 plain file, 0 missing, -1 inaccessible or not a plain file. */
+static int rawmap_file_state(const wchar_t *path)
+{
+    if (!path) return -1;
+    DWORD attr = GetFileAttributesW(path);
+    if (attr == INVALID_FILE_ATTRIBUTES) return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : -1;
+    return attr & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT) ? -1 : 1;
+}
+
+static int rawmap_same_file(const char *a, const char *b)
+{
+    char ha[65], hb[65];
+    unsigned long long na, nb;
+    return sh_mb_sha256_file(a, &na, ha) && sh_mb_sha256_file(b, &nb, hb) && na == nb && !strcmp(ha, hb);
+}
+
+/* Pick a stem for both files before moving either. A different companion
+ * also requires a new stem, even if the JSON matches. Never replace a file. */
+int sh_rawmap_migrate_default(void)
+{
+    const char *root = sh_mb_user_root();
+    const char *ext[] = {"json", "zip"};
+    char *src[2] = {0}, *dir = NULL;
+    wchar_t *from[2] = {0}, *to[2] = {0}, *folder = NULL;
+    int have[2], exists[2], ok = 0;
+    if (!root) return 0;
+    for (int i = 0; i < 2; ++i) {
+        src[i] = sh_textf("%s\\rawmap.%s", root, ext[i]);
+        from[i] = sh_rawmap_path_wide(src[i]);
+        if ((have[i] = rawmap_file_state(from[i])) < 0) goto done;
+    }
+    if (!have[1] && (!have[0] || rawmap_placeholder(src[0]))) {
+        ok = !have[0] || DeleteFileW(from[0]);
+        goto done;
+    }
+    dir = sh_textf("%s\\rawmaps", root);
+    folder = sh_rawmap_path_wide(dir);
+    if (!folder || !ensure_dir(dir) || (GetFileAttributesW(folder) & FILE_ATTRIBUTE_REPARSE_POINT)) goto done;
+    for (unsigned attempt = 0; ; ++attempt) {
+        char suffix[48] = "";
+        int conflict = 0, matched = 0, occupied = 0;
+        if (attempt == 1) strcpy_s(suffix, sizeof suffix, " (previous)");
+        if (attempt > 1) sprintf_s(suffix, sizeof suffix, " (previous %u)", attempt);
+        for (int i = 0; i < 2; ++i) {
+            char *dst = sh_textf("%s\\rawmap%s.%s", dir, suffix, ext[i]);
+            free(to[i]);
+            to[i] = sh_rawmap_path_wide(dst);
+            exists[i] = rawmap_file_state(to[i]);
+            if (exists[i] > 0) {
+                if (!have[i]) occupied = 1;
+                else if (rawmap_same_file(src[i], dst)) matched = 1;
+                else conflict = 1;
+            }
+            free(dst);
+            if (exists[i] < 0) goto done;
+        }
+        if (!conflict && (!occupied || matched)) break;
+    }
+    if (have[0] && !exists[0] && !MoveFileW(from[0], to[0])) goto done;
+    if (have[1] && !exists[1] && !MoveFileW(from[1], to[1])) {
+        if (have[0] && !exists[0]) MoveFileW(to[0], from[0]);
+        goto done;
+    }
+    ok = 1;
+    for (int i = 0; i < 2; ++i)
+        if (have[i] && exists[i] && !DeleteFileW(from[i])) ok = 0;
+done:
+    free(dir);
+    free(folder);
+    for (int i = 0; i < 2; ++i) {
+        free(src[i]);
+        free(from[i]);
+        free(to[i]);
     }
     return ok;
 }
@@ -1950,7 +2059,6 @@ int sh_rawmap_deserialize_plain(void *native, const char *json, void *out_map)
 static unsigned long long write_file_atomic(const char *data, size_t len, const char *path, DWORD *out_error)
 {
     static volatile LONG sequence;
-    char *dir = NULL;
     wchar_t *wpath = NULL, *temp = NULL;
     size_t total = 0;
     HANDLE h = INVALID_HANDLE_VALUE;
@@ -1960,8 +2068,8 @@ static unsigned long long write_file_atomic(const char *data, size_t len, const 
     if (out_error) *out_error = 0;
     if (!data || !len || !path || !path[0]) return 0;
     if ((wpath = sh_rawmap_path_wide(path)) == NULL) { err = GetLastError(); goto fail; }
-    if ((dir = dest_dir_part(path)) == NULL) { err = ERROR_PATH_NOT_FOUND; goto fail; }
-    if (!ensure_dir(dir)) { err = GetLastError() ? GetLastError() : ERROR_PATH_NOT_FOUND; goto fail; }
+    err = ensure_write_parent(path);
+    if (err) goto fail;
     /* CREATE_NEW never truncates another writer's temporary file. */
     for (attempt = 0; attempt < 64; ++attempt) {
         free(temp);
@@ -1992,13 +2100,11 @@ static unsigned long long write_file_atomic(const char *data, size_t len, const 
     }
     free(temp);
     free(wpath);
-    free(dir);
     return (unsigned long long)total;
 fail:
     if (out_error) *out_error = err ? err : ERROR_WRITE_FAULT;
     free(temp);
     free(wpath);
-    free(dir);
     return 0;
 }
 

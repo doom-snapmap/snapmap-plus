@@ -338,7 +338,7 @@ on their files. A map whose mods need Snapmap+ features records the version it n
   earlier release's `.zip`) is also written to the console ("The rawmap was not loaded: ...") and
   the logs. **Load Rawmap...** and **Save Rawmap As...** each open in the folder last used for them
   (`dialogs.rawmap_load`, `dialogs.rawmap_save` in `config.json`), the rawmaps folder
-  (`%LOCALAPPDATA%\snapmap-plus`) the first time. A rawmap's content is here before the map opens: when
+  (`%LOCALAPPDATA%\snapmap-plus\rawmaps`) the first time. A rawmap's content is here before the map opens: when
   its rows name content the mod store holds, the game gets it with no question, as for a My Maps map
   (the progress line reads "Getting this map's mod content: ..."), and opens the map; a row that
   names no content and whose folder is not on this computer opens the map with its objects standing in, as below.
@@ -917,7 +917,7 @@ is read.
 
 | Category | What it holds |
 |---|---|
-| **Favorites** | Star an asset to save it here. The folder stays at the top of the explorer. Existing favorites are read from `%LOCALAPPDATA%\snapmap-plus\pinned.json`. |
+| **Favorites** | Star an asset to save it here. The folder stays at the top of the explorer. Favorites are saved in `config.json` under `assets.pins`. |
 | Materials | Surfaces. Previewed as real pixels &mdash; see below. The **union** of `material` decls and `.vmtr` megatexture atlas rows: a material is addressable by name *or* by rectangle and neither set contains the other, so a decl-only list hid thousands of rows that are paintable via Virtual Mapping. A **Cross-platform textures** filter narrows the list to the 224 megatexture rects hand-tested to render identically on PC, Xbox and PlayStation. |
 | Images | The lower-level image records the materials sample. They preview directly through the same bounded BC1/BC3/BC7 container decoder used by non-atlased materials. |
 | Models | Props: `.lwo`, the `md6Def` set, and the `discreteAnimation` set &mdash; the last of these being the breakable/gib models that a `breakable` decl names, which are indexed under their own decl type and were invisible to a `model`-only catalog. |
@@ -1025,7 +1025,7 @@ settings service. The registered settings are `theme` (`"light"` by default, or 
 `entities.show_hidden` (off by default), and `entities.selection_mode` (off by default; `off`, `follow`,
 or `select_in_3d`), `navmesh.enabled`, `navmesh.preview` and `navmesh.embed_in_saved_maps` (all on by
 default), `prefabs.open_folders` and `timelines.open_folders` (the folders open in the Prefabs and
-Timelines tabs), `assets.tab_split` and `assets.modal_split` (the explorer width ratios), `assets.inspector_width` and `assets.inspector_open` (the Assets tab inspector drawer: 220 to 640 pixels, 300 by default, shown by default), `assets.stage_prefs` (per-stage Asset Workbench view preferences), `editor.settings` (mod-declared editor-scoped settings), `mods.collapsed_groups` (the collapsed groups of the Mods tab), `mods.store` (the mod
+Timelines tabs), `assets.tab_split` and `assets.modal_split` (the explorer width ratios), `assets.inspector_width` and `assets.inspector_open` (the Assets tab inspector drawer: 220 to 640 pixels, 300 by default, shown by default), `assets.stage_prefs` (per-stage Asset Workbench view preferences), `assets.pins` (Favorites), `editor.settings` (mod-declared editor-scoped settings), `mods.collapsed_groups` (the collapsed groups of the Mods tab), `mods.store` (the mod
 store address, `https://api.snapmapplus.com` by default), `mods.scripted_maps` (on by default; see Mods)
 and `dialogs.prefab_export`, `dialogs.prefab_import`, `dialogs.rawmap_save`, `dialogs.rawmap_load` and `dialogs.asset_export`
 (the folder each file dialog last opened in). Show Hidden and the exclusive Entity selection direction survive restarts. The runtime creates
@@ -1035,13 +1035,11 @@ Manual config edits take effect at the next startup. During a confirmed upgrade,
 If loose overrides are disabled, the installer keeps their files and preference together. The active
 `navmesh.embed_in_saved_maps` preference still controls whether carried navigation is written back on save.
 
-**Favorites live in their own file**, `%LOCALAPPDATA%\snapmap-plus\pinned.json`, not in
-`config.json`. Pins are separate from the validated settings scalars, so a malformed pin list cannot reset
-somebody's theme or other preferences. Configuration recovery follows the rules below. The frontend host moves the bytes and
-does no parsing &mdash; shape and validation live in the UI, the only side that knows what a pin means &mdash; so
-the worst a broken file can do is cost the pins. Writes go to a temporary file and are moved into
-place, so an interrupted write cannot truncate the real one. A missing file simply means "no pins
-yet"; deleting it clears the shortlist and nothing else.
+**Favorites** are an ordered array of asset type and name pairs in `settings["assets.pins"]`.
+The default is an empty list. An invalid list resets only Favorites. The installer and backend
+import the first occurrence of each name from an earlier `pinned.json` when Favorites is empty.
+Existing Favorites take priority. If saving fails, the old file stays available for retry.
+The configuration file can hold up to 256 KiB.
 
 The schema and registry are intentionally extensible: registered values are type-checked and repaired
 individually, while unrecognized root and `settings` members survive normal rewrites. A damaged file is
@@ -1085,7 +1083,7 @@ Engine detours and resource-loader shadows the backend installs.
 | Hook | What it does |
 |---|---|
 | Rawmap load | **File &#9656; Load Rawmap...** and `sh_rawmaps load` open a rawmap in the editor at once, through an editor reload whose one parse reads the rawmap instead of the saved map it borrows; no other map load is ever replaced, so a published or lobby map always loads as itself. Opening a ZIP verifies and caches the units and files it carries. A standalone rawmap JSON supplies only the map. If it names published units missing locally, Snapmap+ can fetch those units from the mod store. A missing local mod with no unit pin uses stand-ins. |
-| Rawmap save | **Save Rawmap** and `sh_rawmaps save` write the open map's JSON to the save path. That is `%LOCALAPPDATA%\snapmap-plus\rawmap.json` until **File &#9656; Save Rawmap As...** or `sh_rawmaps savepath` names another file, and opening a different map returns it to the default. A file someone downloads and opens is an archive entry, so nothing about opening one aims a save at it. The engine's own Save never writes a rawmap. Saving a modded map as JSON also writes `<name>.zip` beside it, with a toast and a console line saying to share the ZIP. Paths may hold any characters Windows allows. |
+| Rawmap save | **Save Rawmap** and `sh_rawmaps save` write the open map's JSON to the save path. That is `%LOCALAPPDATA%\snapmap-plus\rawmaps\rawmap.json` until **File &#9656; Save Rawmap As...** or `sh_rawmaps savepath` names another file, and opening a different map returns it to the default. A file someone downloads and opens is an archive entry, so nothing about opening one aims a save at it. The engine's own Save never writes a rawmap. Saving a modded map as JSON also writes `<name>.zip` beside it, with a toast and a console line saying to share the ZIP. Paths may hold any characters Windows allows. |
 | Rawmap branch answer | A map opened from a rawmap counts as a new map, so the engine's own Save asks for a name instead of replacing whichever map the rawmap opened over. Detours `idSnapEditorLocal::IsBranchMap`, the one function the editor's save menus ask, and answers for a substituted map without writing to the map. A sibling function in the image has the same body around the `map:new` check, so the scan confirms its target by the literal the callee names. `sh_rawmaps overwrite on` allows the replacement instead, for that session only, and says so when it is turned on. Loads are refused if the protective hook is unavailable unless overwrite was explicitly enabled. |
 | Rawmap file menu | **File > Load Rawmap...** picks a `.json` or `.zip` file (both are listed) and, after a confirmation that unsaved editor work is discarded, opens it in place at once; with no map open in the editor it is refused; a `.zip` brings the content of its mods into the content cache, content missing from it that the mod store holds is downloaded with no question, and a mod of the author's own that is not on this computer stands in. **Save Rawmap As...** offers `.zip` first when the map uses mods, and the status names the `.zip` to share after a save. **Save Rawmap / Save Rawmap As...** serialize the live map, including unsaved edits; a missing or busy editor is refused, and a map change cancels queued saves. **Settings > Rawmaps** shows the save destination and lets the user choose a path or reset to default. See the [rawmap guide](https://www.snapmapplus.com/snapmap-plus-guide.html#rawmaps). |
 | Overrides file-shadow | Serves map navigation, the generated Grid Room variants, the built-in default declarations and then installed mods through native file opens, falling back to installed originals, which it reads through the provider's own open (`read_installed_resource`). The only user files it reads are the files of installed mod bundles, through a table built at startup. The custom stream requires the audited native ABI. |

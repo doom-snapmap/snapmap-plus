@@ -102,6 +102,11 @@ func hasPendingOrPre10Content(doom, data string) bool {
 		return true
 	}
 	p := &migrationPlan{Doom: doom, data: data}
+	for _, name := range []string{"pinned.json", "rawmap.json", "rawmap.zip"} {
+		if file := filepath.Join(data, name); plainPath(file) && isRegular(file) {
+			return true
+		}
+	}
 	cfg := p.configUpdate(true)
 	if cfg.next != nil {
 		return true
@@ -173,15 +178,12 @@ func hasPendingOrPre10Content(doom, data string) bool {
 				return true
 			}
 		}
-		if rawmap := filepath.Join(home, "rawmap.json"); plainPath(rawmap) && isRegular(rawmap) {
-			if raw, err := os.ReadFile(rawmap); err == nil && (documentEvidence(raw, nil) ||
-				!samePath(home, data) && !earlierPathExists(filepath.Join(data, "rawmap.json")) && isSnapMapDocument(raw, "Maps")) {
-				return true
-			}
-		}
-		if rawzip := filepath.Join(home, "rawmap.zip"); plainPath(rawzip) && isRegular(rawzip) {
-			if stage, err := olderArchive(rawzip, nil); err == nil && stage != "" {
-				return true
+		if !samePath(home, data) {
+			for _, name := range []string{"rawmap.json", "rawmap.zip"} {
+				file := filepath.Join(home, name)
+				if plainPath(file) && isRegular(file) && !earlierPathExists(filepath.Join(data, "rawmaps", name)) {
+					return true
+				}
 			}
 		}
 	}

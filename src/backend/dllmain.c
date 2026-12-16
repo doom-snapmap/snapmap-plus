@@ -755,6 +755,7 @@ static DWORD WINAPI bootstrap_thread(LPVOID p)
     }
 
     sh_user_dirs_ensure();
+    if (!sh_rawmap_migrate_default()) backend_log("rawmap: could not finish moving earlier default files");
     sh_config_init(); /* nonfatal: the service retains defaults and status flags on failure */
 
     /* Every signature at its recorded RVA, once (src/sdk/sigs): one short byte compare each. A signature that

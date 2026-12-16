@@ -1279,6 +1279,62 @@ static int iface_get(sh_iface *iface, const char *key, char *value, size_t cap, 
     return n;
 }
 
+static void test_asset_pins(void)
+{
+    wchar_t root[MAX_PATH], dir[MAX_PATH], path[MAX_PATH], legacy[MAX_PATH];
+    char value[256], *disk = NULL;
+    const char *seed = "{\"schema_version\":1,\"settings\":{\"theme\":\"dark\","
+                       "\"assets.pins\":[{\"name\":\"bad\",\"type\":\"\"}],\"extra\":42}}";
+    const char *list = "{\"version\":1,\"pins\":[null,{\"name\":\"x\"},"
+                       "{\"type\":\"sound\",\"name\":\"Play\"},{\"type\":\"material\",\"name\":\"play\"}]}";
+    const char *bare = "[{\"type\":\"material\",\"name\":\"Stone\"}]";
+    const char *empty[] = {"{\"version\":1,\"pins\":[]}", "bad json", "[]"};
+    CHECK(SH_CONFIG_MAX_FILE_BYTES == 256u * 1024u);
+    CHECK(make_temp_root(root, MAX_PATH) && make_config_dir(root, dir, path));
+    _snwprintf_s(legacy, MAX_PATH, _TRUNCATE, L"%s\\pinned.json", dir);
+    sh_config_test_reset();
+    sh_config_test_set_local_appdata(root);
+    CHECK(write_file(path, seed, strlen(seed)) && sh_config_init());
+    CHECK(sh_config_get_json("assets.pins", value, sizeof value, NULL) == 2 && !strcmp(value, "[]"));
+    CHECK(read_string("theme", value, sizeof value) == 4 && !strcmp(value, "dark"));
+    CHECK(read_file(path, &disk, NULL) && strstr(disk, "\"extra\": 42") && strstr(disk, "\"assets.pins\": []"));
+    free(disk);
+    for (size_t i = 0; i < ARRAYSIZE(empty); ++i) {
+        CHECK(write_file(legacy, empty[i], strlen(empty[i])));
+        CHECK(sh_config_init() && !file_exists(legacy));
+    }
+    CHECK(sh_config_set_json("assets.pins", "[{\"type\":\"a\",\"name\":3}]") == SH_CONFIG_SET_REJECTED);
+    CHECK(sh_config_set_json("assets.pins", "[{\"type\":\"a\",\"name\":\"\"}]") == SH_CONFIG_SET_REJECTED);
+    CHECK(sh_config_set_json("assets.pins", " [ ] ") == SH_CONFIG_SET_PERSISTED);
+    CHECK(write_file(legacy, list, strlen(list)));
+    sh_config_test_fail_next(SH_CONFIG_TEST_FAIL_REPLACE);
+    CHECK(!sh_config_init() && file_exists(legacy));
+    CHECK(sh_config_init() && !file_exists(legacy));
+    CHECK(sh_config_get_json("assets.pins", value, sizeof value, NULL) > 2 &&
+          !strcmp(value, "[{\"name\":\"Play\",\"type\":\"sound\"}]"));
+    CHECK(write_file(legacy, bare, strlen(bare)));
+    CHECK(sh_config_init() && !file_exists(legacy));
+    CHECK(sh_config_get_json("assets.pins", value, sizeof value, NULL) > 2 && strstr(value, "Play"));
+    CHECK(DeleteFileW(path) && write_file(legacy, bare, strlen(bare)));
+    CHECK(sh_config_init() && !file_exists(legacy));
+    CHECK(sh_config_get_json("assets.pins", value, sizeof value, NULL) > 2 && strstr(value, "Stone"));
+    {
+        char *large = malloc(100001);
+        CHECK(large != NULL);
+        if (large) {
+            memset(large, 'x', 100000);
+            const char prefix[] = "[{\"type\":\"a\",\"name\":\"";
+            memcpy(large, prefix, sizeof prefix - 1);
+            memcpy(large + 99997, "\"}]", 4);
+            CHECK(sh_config_set_json("assets.pins", large) == SH_CONFIG_SET_PERSISTED);
+            CHECK(sh_config_init() && sh_config_get_json("assets.pins", NULL, 0, NULL) == 100000);
+            free(large);
+        }
+    }
+    sh_config_test_reset();
+    cleanup_temp_root(root);
+}
+
 static void test_shared_interface_uses_registered_config_service(void)
 {
     wchar_t root[MAX_PATH];
@@ -1297,6 +1353,10 @@ static void test_shared_interface_uses_registered_config_service(void)
     CHECK(iface && iface->vtbl && iface->vtbl->config_set_json);
     if (iface && iface->vtbl && iface->vtbl->config_get_json &&
         iface->vtbl->config_set_json) {
+        CHECK(iface_get(iface, "assets.pins", value, sizeof value, NULL) == 2 && !strcmp(value, "[]"));
+        CHECK(iface->vtbl->config_set_json(iface, "assets.pins", "{}") == SH_CONFIG_SET_REJECTED);
+        CHECK(iface->vtbl->config_set_json(iface, "assets.pins", "[{\"type\":\"a\",\"name\":\"b\"}]") == SH_CONFIG_SET_PERSISTED);
+        CHECK(iface_get(iface, "assets.pins", value, sizeof value, NULL) > 2 && strstr(value, "\"b\""));
         CHECK(iface_get(iface, "assets.tab_split", value, sizeof value, NULL) == 3);
         CHECK(strcmp(value, "0.4") == 0);
         CHECK(iface->vtbl->config_set_json(iface, "assets.tab_split", "0.625") == SH_CONFIG_SET_PERSISTED);
@@ -1388,6 +1448,7 @@ int wmain(int argc, wchar_t **argv)
         sh_config_test_reset();
         return 0;
     }
+    test_asset_pins();
     test_editor_preferences();
     test_first_run_creates_defaults_and_getter_contract();
     test_loads_existing_theme_without_rewriting();

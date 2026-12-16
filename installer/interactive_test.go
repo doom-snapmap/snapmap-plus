@@ -136,6 +136,7 @@ func TestHasPendingOrPre10Content(t *testing.T) {
 			"mods/pkg/package.json",
 			"mods/inline/mod.json",
 			"mods/assetsmod/assets/a.decl",
+			"pinned.json",
 			"rawmap.json",
 			"rawmap.zip",
 		} {
