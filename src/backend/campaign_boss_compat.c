@@ -2,6 +2,7 @@
 #include "campaign_boss_compat.h"
 #include "script/script_api_common.h"
 #include "script/script_hooks.h"
+#include "script/api/ai/ai_target.h"
 
 typedef void (*component_fn)(void *);
 typedef void *(*partner_fn)(void *);
@@ -64,6 +65,350 @@ static uint32_t generation(void *actor)
 {
     const sh_script_engine *engine = sh_script_api_engine();
     return engine && engine->spawn_id ? engine->spawn_id(actor) : SH_SCRIPT_SPAWN_ID_NONE;
+}
+
+/* A private combat FSM cannot rely on the Campaign's one immortal player.
+ * Keep the last chosen spawn independent of enemyMemory: a conductor hint
+ * can replace currentEnemy while a child is still executing on actionTarget. */
+typedef void (*think_fn)(void *, const int *);
+typedef void *(*entity_fn)(void *);
+typedef int (*relation_fn)(void *, void *);
+typedef unsigned char (*percept_fn)(void *, void *, int, int, int, const float *, int, unsigned char);
+typedef void (*gather_fn)(void *, float, int, int, int, int, void *);
+typedef void (*clear_move_fn)(void *, int);
+typedef void (*missile_fn)(void *, void *);
+static think_fn g_think;
+static entity_fn g_get;
+static relation_fn g_awareness, g_faction;
+static percept_fn g_percept;
+static gather_fn g_gather;
+static clear_move_fn g_clear_move;
+static sh_ai_assign_fn g_assign;
+static missile_fn g_missile;
+static component_fn g_swarm;
+static sh_ai_assign_fn g_managed;
+static void **g_game;
+
+typedef struct boss_choice {
+    void *owner;
+    uint32_t spawn, chosen;
+    int engaged;
+    unsigned known, resense;
+    int lives[12];
+} boss_choice;
+
+static boss_choice g_choices[SH_SCRIPT_ENT_NUMBER_WORLD];
+
+static int campaign_actor(unsigned char *ai)
+{
+    static const int slots[] = { 7, 17, 19 };
+    unsigned char **components = (unsigned char **)(ai + 0x2cce8);
+    for (int i = 0; i < _countof(slots); ++i) {
+        unsigned char *c = components[slots[i]];
+        if (c && mod_actor(c) == ai) return 1;
+    }
+    return 0;
+}
+
+static boss_choice *choice_for(unsigned char *ai)
+{
+    unsigned slot = *(unsigned *)(ai + SH_SCRIPT_ENT_NUMBER);
+    uint32_t id;
+    boss_choice *s;
+    if (slot >= _countof(g_choices)) return NULL;
+    id = generation(ai);
+    if (id == SH_SCRIPT_SPAWN_ID_NONE) return NULL;
+    s = &g_choices[slot];
+    if (s->owner != ai || s->spawn != id) {
+        memset(s, 0, sizeof *s);
+        s->owner = ai;
+        s->spawn = id;
+        s->chosen = SH_SCRIPT_SPAWN_ID_NONE;
+    }
+    return s;
+}
+
+/* The common case needs just the two verified vtables. Allow derived
+ * actors through reflection if a renderer reports a more specific type. */
+static int actor_kind(const sh_script_engine *e, void *p)
+{
+    int kind;
+    if (!p || !e) return SH_SCRIPT_KIND_GONE;
+    kind = e->kind ? e->kind(p) : SH_SCRIPT_KIND_OTHER;
+    if (kind != SH_SCRIPT_KIND_OTHER || !e->is_class) return kind;
+    if (e->is_class(p, "idPlayer") == 1) return SH_SCRIPT_KIND_PLAYER;
+    if (e->is_class(p, "idAI2") == 1) return SH_SCRIPT_KIND_AI;
+    return kind;
+}
+
+/* The snapshot's emotion can outlive either actor's team. Recheck both
+ * the actor and the engine's hostility test at consumption, too. */
+static int hostile(unsigned char *ai, unsigned char *p, boss_choice *s, unsigned *pending)
+{
+    typedef unsigned char (*test_fn)(void *, void *);
+    const sh_script_engine *e = sh_script_api_engine();
+    int kind, player, team;
+    unsigned bit = 0;
+    void **vt;
+    if (!s || !p || p == ai) return 0;
+    kind = actor_kind(e, p);
+    player = kind == SH_SCRIPT_KIND_PLAYER;
+    if (!player && kind != SH_SCRIPT_KIND_AI) return 0;
+    if (player) {
+        unsigned n = *(unsigned *)(p + SH_SCRIPT_ENT_NUMBER);
+        int life = *(int *)(p + SH_AI_PLAYER_LIFE);
+        if (n >= _countof(s->lives)) return 0;
+        bit = 1u << n;
+        if ((s->known & bit) && s->lives[n] != life) s->resense |= bit;
+        s->known |= bit;
+        s->lives[n] = life;
+    }
+    if (!sh_ai_target_live(p, player)) {
+        s->resense |= bit;
+        return 0;
+    }
+    team = *(int *)(ai + 0xb7c);
+    vt = *(void ***)ai;
+    if (team == 5 || (team != 4 && team == *(int *)(p + 0xb7c)) ||
+        !((test_fn)vt[189])(ai, p)) return 0;
+    if (team == 4) {
+        void *a = ((entity_fn)vt[222])(ai), *b = ((entity_fn)(*(void ***)p)[222])(p);
+        if (!a || !b || (unsigned)g_faction(a, b) >= 3) return 0;
+    }
+    if (pending) *pending = s->resense & bit;
+    else if (s->resense & bit) return 0;
+    return 1;
+}
+
+static void *chosen_target(unsigned char *ai)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    boss_choice *s = choice_for(ai);
+    void *p;
+    if (!s || !e || !e->resolve || s->chosen == SH_SCRIPT_SPAWN_ID_NONE) return NULL;
+    p = e->resolve(s->chosen);
+    return hostile(ai, p, s, NULL) ? p : NULL;
+}
+
+/* Only a lost fight opens the rear arc. A ray, not a distance test or
+ * last life's confirmation, supplies sight. Keep the initial wake policy. */
+static int visible(const sh_script_engine *e, uint32_t self, uint32_t id,
+                   const float from[3], const float to[3])
+{
+    sh_script_trace tr;
+    float a[3] = { from[0], from[1], from[2] + 40.0f };
+    float b[3] = { to[0], to[1], to[2] + 40.0f };
+    return e->trace && e->trace(a, b, self, &tr) &&
+           (tr.fraction >= 1.0f || tr.hit_spawn_id == id);
+}
+
+static void select_hostile(unsigned char *ai, int now)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    boss_choice *s = choice_for(ai);
+    unsigned char *sense = ai + SH_AI_OFF_PERCEPTION;
+    unsigned char *rows = *(unsigned char **)(sense + SH_AI_REL_ROWS);
+    int n = *(int *)(sense + SH_AI_REL_COUNT);
+    void *enemy = g_get(ai + SH_AI_OFF_ENEMY), *action = g_get(ai + SH_AI_ACTION_TARGET);
+    void *pick = NULL, *held;
+    uint32_t next = SH_SCRIPT_SPAWN_ID_NONE;
+    float at[3], best = 0, dest[3] = {0};
+    int rank = 9, promote = 0;
+    if (!s || !e || !e->origin || !e->resolve || !e->origin(ai, at) ||
+        n < 0 || n > 4096 || (n && !rows)) return;
+    held = chosen_target(ai);
+    if (!s->engaged && (enemy || action)) {
+        void *initial = action ? action : enemy;
+        s->engaged = 1;
+        if (hostile(ai, initial, s, NULL)) held = initial;
+    }
+    if (held && g_awareness(sense, held) != 3) held = NULL;
+    for (int i = 0; i < n; ++i) {
+        unsigned char *row = rows + i * SH_AI_REL_SIZE;
+        void *p = g_get(row + SH_AI_REL_ENTITY);
+        int emotion = *(int *)(row + SH_AI_REL_EMOTION);
+        unsigned pending = 0;
+        float pos[3], x, y, z, dist;
+        int confirmed;
+        uint32_t id;
+        if (emotion < 4 || emotion > 8 || !hostile(ai, p, s, &pending) || !e->origin(p, pos)) continue;
+        id = generation(p);
+        if (id == SH_SCRIPT_SPAWN_ID_NONE) continue;
+        x = pos[0] - at[0]; y = pos[1] - at[1]; z = pos[2] - at[2];
+        dist = x*x + y*y + z*z;
+        if (!(dist < 1e8f) && *(uint32_t *)row != SH_AI_REL_NO_ENTITY) continue;
+        confirmed = g_awareness(sense, p) == 3;
+        if (pending || !confirmed) {
+            if ((!pending && (!s->engaged || held)) || !visible(e, s->spawn, id, at, pos)) continue;
+            s->resense &= ~pending;
+        }
+        if (p != held && (emotion > rank || (emotion == rank && dist >= best))) continue;
+        pick = p;
+        next = id;
+        promote = !confirmed || pending;
+        memcpy(dest, pos, sizeof dest);
+        rank = emotion;
+        best = dist;
+        if (p == held) break;
+    }
+    if (promote) g_percept(sense, pick, 2, 3, 4, dest, now, 1);
+    if (next != s->chosen || pick != enemy || pick != action ||
+        *(uint32_t *)(ai + SH_AI_PENDING_TARGET) != SH_AI_REL_NO_ENTITY ||
+        (!pick && (*(uint32_t *)(ai + SH_AI_OFF_ENEMY) != SH_AI_REL_NO_ENTITY ||
+                   *(uint32_t *)(ai + SH_AI_ACTION_TARGET) != SH_AI_REL_NO_ENTITY))) {
+        void *move = *(void **)(ai + SH_AI_OFF_MOVE_FSM);
+        if (move && next != s->chosen && s->chosen != SH_SCRIPT_SPAWN_ID_NONE) g_clear_move(move, 0);
+        sh_ai_commit_target(ai, pick, s->chosen, g_assign);
+    }
+    s->chosen = next;
+    if (pick) s->engaged = 1;
+}
+
+static void boss_think(void *actor, const int *time)
+{
+    if (campaign_actor(actor) && sh_ai_target_live(actor, 0)) select_hostile(actor, *time);
+    g_think(actor, time);
+}
+
+/* Filter only the condition's temporary list. Never remove a relation
+ * from the observer's senses, including when a team flip is temporary. */
+static void boss_relations(void *sense, float distance, int r0, int r1, int e0, int e1, void *list)
+{
+    unsigned char *ai = *(void **)((unsigned char *)sense + 8);
+    int *count = (int *)((unsigned char *)list + 8);
+    unsigned char *rows;
+    boss_choice *s;
+    int out = 0;
+    g_gather(sense, distance, r0, r1, e0, e1, list);
+    if (!ai || e1 < 4 || e0 > 8 || !campaign_actor(ai) || !(s = choice_for(ai))) return;
+    rows = *(unsigned char **)list;
+    for (int i = 0; i < *count; ++i) {
+        unsigned char *row = rows + SH_AI_REL_SIZE * i;
+        int emotion = *(int *)(row + SH_AI_REL_EMOTION);
+        if (emotion >= 4 && emotion <= 8) {
+            void *p = g_get(row + SH_AI_REL_ENTITY);
+            uint32_t id;
+            if (!hostile(ai, p, s, NULL)) continue;
+            id = generation(p);
+            if (id == SH_SCRIPT_SPAWN_ID_NONE ||
+                (s->chosen != SH_SCRIPT_SPAWN_ID_NONE && id != s->chosen)) continue;
+            /* Unlimited overrides use NONE to skip the distance test. That
+             * test has already run. The obsolete check needs the real id. */
+            if (*(uint32_t *)row == SH_AI_REL_NO_ENTITY) *(uint32_t *)row = id;
+        }
+        if (out != i) memcpy(rows + SH_AI_REL_SIZE * out, row, SH_AI_REL_SIZE);
+        ++out;
+    }
+    *count = out;
+}
+
+/* Non-modded callers keep the virtual getter, including split-screen
+ * semantics. Some geometry queries dereference the result unconditionally.
+ * Use the owner's transform while unwinding, never as a damage recipient. */
+static void *stock_player(void *game)
+{
+    return ((entity_fn)(*(void ***)game)[101])(game);
+}
+
+static void *actor_point(void *game, unsigned char *ai)
+{
+    void *p;
+    if (!campaign_actor(ai)) return stock_player(game);
+    p = chosen_target(ai);
+    return p ? p : ai;
+}
+
+static void *opponent_origin(unsigned char *handle)
+{
+    unsigned char *ai = handle - SH_AI_OFF_ENEMY;
+    if (!campaign_actor(ai)) return g_get(handle);
+    return actor_point(NULL, ai);
+}
+
+static void *advance_target(void *handle, void *unused, void *unused2, unsigned char *actor)
+{
+    (void)unused; (void)unused2;
+    return campaign_actor(actor) ? chosen_target(actor) : g_get(handle);
+}
+
+static void *component_point(void *game, void *component)
+{
+    unsigned char *ai = mod_actor(component);
+    void *p;
+    if (!ai) return stock_player(game);
+    p = chosen_target(ai);
+    return p ? p : ai;
+}
+
+static void *component_target(void *game, void *component)
+{
+    unsigned char *ai = mod_actor(component);
+    return ai ? chosen_target(ai) : stock_player(game);
+}
+
+/* The pillar weighting reads a player's eye and view axis. Use the
+ * equivalent physics vectors on a demon, not player-only virtuals. */
+static void *pillar_vector(void *game, void *component, int axis)
+{
+    typedef void *(*vector_fn)(void *, int);
+    const sh_script_engine *e = sh_script_api_engine();
+    unsigned char *p = component_point(game, component);
+    if (mod_actor(component) && actor_kind(e, p) != SH_SCRIPT_KIND_PLAYER) {
+        void *physics = *(void **)(p + 0x808);
+        return ((vector_fn)(*(void ***)physics)[axis ? 17 : 16])(physics, 0);
+    }
+    return ((entity_fn)(*(void ***)p)[axis ? 109 : 110])(p);
+}
+
+static void *pillar_origin(void *game, void *component) { return pillar_vector(game, component, 0); }
+static void *pillar_axis(void *game, void *component) { return pillar_vector(game, component, 1); }
+
+static void *damage_target(void *component, void *frame)
+{
+    (void)frame;
+    return component_target(*g_game, component);
+}
+
+static void *beam_hit(void *component, unsigned char *frame)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    unsigned char *ai = mod_actor(component);
+    void *p;
+    if (!ai) return stock_player(*g_game);
+    /* The trace is at RBP+f0, contactInfo.spawnId at trace+6c. */
+    p = e && e->resolve ? e->resolve(*(uint32_t *)(frame + 0x15c)) : NULL;
+    return hostile(ai, p, choice_for(ai), NULL) ? p : NULL;
+}
+
+static void aim_missile(void *missile, void *player, void *unused, unsigned char *shooter)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    unsigned char *owner = NULL;
+    (void)unused;
+    if (e && e->resolve) {
+        owner = e->resolve(*(uint32_t *)(shooter + 0x28e4));
+        if (actor_kind(e, owner) == SH_SCRIPT_KIND_AI && campaign_actor(owner))
+            player = chosen_target(owner);
+    }
+    if (player) g_missile(missile, player);
+}
+
+/* The shooter's ignoreEntity is the Cyberdemon. Flight can resample the
+ * managed target after launch. Detach on loss so the normal ballistic
+ * path keeps the last point without homing on an ally or a new life. */
+static void swarm_update(void *entity)
+{
+    unsigned char *missile = entity;
+    const sh_script_engine *e = sh_script_api_engine();
+    if (e && e->resolve) {
+        unsigned char *ai = e->resolve(*(uint32_t *)(missile + 0x14f0c));
+        if (actor_kind(e, ai) == SH_SCRIPT_KIND_AI && campaign_actor(ai)) {
+            void *p = sh_ai_target_live(ai, 0) ? chosen_target(ai) : NULL;
+            if (*(uint32_t *)(missile + 0x14eec) != (p ? generation(p) : SH_SCRIPT_SPAWN_ID_NONE))
+                g_managed(missile + 0x14ee8, p);
+        }
+    }
+    g_swarm(entity);
 }
 
 static float spawn_factor(void *entity)
@@ -172,7 +517,8 @@ static void *guard_partner(void *component)
 {
     unsigned char *other = g_guard_partner(component);
     unsigned char *actor = mod_actor(component);
-    if (actor && other && *(int *)(actor + 0xb7c) != *(int *)(other + 0xb7c)) return NULL;
+    if (actor && other && (*(int *)(actor + 0xb7c) != *(int *)(other + 0xb7c) ||
+                           !sh_ai_target_live(other, 0))) return NULL;
     return other;
 }
 
@@ -360,11 +706,11 @@ typedef struct boss_hook {
     { SH_SIG_##name, SH_SIG_STEAL_##name, (void *)callback, (void **)&original }
 
 static int redirect_call(const sig_result *site, const sig_result *target,
-                         void *callback, sh_patch_handle *patch)
+                         void *callback, sh_patch_handle *patch, int pass_shooter)
 {
     unsigned char before[5] = { 0xe8 }, after[5] = { 0xe8 };
     int32_t distance;
-    void *relay = sh_near_call_relay(site->addr, callback, 0);
+    void *relay = sh_near_call_relay(site->addr, callback, pass_shooter);
     if (!relay) return 0;
     distance = (int32_t)(target->addr - (site->addr + 5));
     memcpy(before + 1, &distance, sizeof distance);
@@ -384,7 +730,7 @@ int sh_campaign_boss_capture_install(const sig_result *results, size_t count)
     if (patch.live) return 1;
     if (!sh_campaign_boss_call_site(SH_SIG_AiSpawn, spawn, factor, &site)) return 0;
     g_spawn_factor = (factor_fn)factor->addr;
-    return redirect_call(&site, factor, (void *)spawn_factor, &patch);
+    return redirect_call(&site, factor, (void *)spawn_factor, &patch, 0);
 }
 
 /* Each group owns its own rollback. The damage hook is last, so the
@@ -412,7 +758,7 @@ static int install_group(const sig_result *results, size_t count, const boss_hoo
         if (sh_commit_detour(*hooks[i].original) != B2_PATCH_OK) goto fail;
     if (arc) {
         g_damage_equal = (damage_equal_fn)equal->addr;
-        if (!redirect_call(&site, equal, (void *)campaign_arc, arc)) goto fail;
+        if (!redirect_call(&site, equal, (void *)campaign_arc, arc, 0)) goto fail;
     }
     return 1;
 fail:
@@ -420,6 +766,112 @@ fail:
         void **original = hooks[--n].original;
         if (*original && sh_uninstall_detour(*original)) *original = NULL;
     }
+    return 0;
+}
+
+/* Keep the game singleton in RCX, pass the saved owner in RDX, and
+ * preserve the two interleaved conversions. Damage sites also consume
+ * the singleton load so a null result can branch past the damage block. */
+static int replace_getter(const boss_site *x, const sig_result *fn, sh_patch_handle *patch)
+{
+    void *callback, *relay;
+    unsigned char buf[24], before[24];
+    size_t len, n = 0;
+    int damage = x->kind >= BOSS_RADIUS;
+    int32_t rel;
+    sig_result site;
+    if (!boss_getter_window(x, fn, &site, &len)) return 0;
+    switch (x->kind) {
+    case BOSS_ACTOR: callback = actor_point; break;
+    case BOSS_COMPONENT: callback = component_point; break;
+    case BOSS_ORIGIN: callback = pillar_origin; break;
+    case BOSS_AXIS: callback = pillar_axis; break;
+    case BOSS_RADIUS:
+    case BOSS_IMPACT: callback = damage_target; break;
+    case BOSS_BEAM: callback = beam_hit; break;
+    default: callback = component_target; break;
+    }
+    memcpy(before, (void *)site.addr, len);
+    memset(buf, 0x90, sizeof buf);
+    if (x->convert) { memcpy(buf, before + 3, 4); n = 4; }
+    buf[n++] = x->reg >= 8 ? 0x49 : 0x48;
+    buf[n++] = 0x8b;
+    buf[n++] = (unsigned char)((damage ? 0xc8 : 0xd0) | (x->reg & 7));
+    if (damage) {
+        void **game;
+        memcpy(&rel, before + 3, 4);
+        game = (void **)(site.addr + 7 + rel);
+        if (g_game && g_game != game) return 0;
+        g_game = game;
+        memcpy(buf + n, "\x48\x8b\xd5", 3); /* RDX = frame */
+        n += 3;
+    }
+    relay = sh_near_call_relay(site.addr + n, callback, 0);
+    if (!relay) return 0;
+    buf[n++] = 0xe8;
+    rel = (int32_t)((uintptr_t)relay - (site.addr + n + 4));
+    memcpy(buf + n, &rel, 4);
+    n += 4;
+    if (damage) {
+        /* For a radius check, reuse the preceding JE with ZF still set. */
+        memcpy(buf + n, "\x48\x85\xc0\x74", 4);
+        buf[n + 4] = x->kind == BOSS_RADIUS ? (unsigned char)-22 : (unsigned char)(x->skip - 6);
+    }
+    if (code_patch_sig(&site, before, buf, len, patch) == B2_PATCH_OK) return 1;
+    if (!patch->live) VirtualFree(relay, 0, MEM_RELEASE);
+    return 0;
+}
+
+int sh_campaign_boss_targets_install(const sig_result *results, size_t count)
+{
+    static const boss_hook hooks[] = {
+        BOSS_HOOK(CyberSwarmUpdate, swarm_update, g_swarm),
+        BOSS_HOOK(BossThink, boss_think, g_think)
+    };
+    static sh_patch_handle patches[_countof(boss_sites) + _countof(boss_refs) + 2];
+    const sig_result *r;
+    sig_result social, gather, shot, aim, ref;
+    size_t i;
+    if (g_think) return 1;
+#define BIND_BOSS(var, type, name) do { \
+    r = sig_lookup(results, count, #name); \
+    if (!r || r->status != SIG_OK || !r->addr) return 0; \
+    var = (type)r->addr; \
+} while (0)
+    BIND_BOSS(g_get, entity_fn, AiEntityPtrGet);
+    BIND_BOSS(g_assign, sh_ai_assign_fn, AiAssignReference);
+    BIND_BOSS(g_awareness, relation_fn, AiGetAwareness);
+    BIND_BOSS(g_faction, relation_fn, AiFactionRelation);
+    BIND_BOSS(g_percept, percept_fn, BossPercept);
+    BIND_BOSS(g_clear_move, clear_move_fn, AiClearMove);
+    BIND_BOSS(g_managed, sh_ai_assign_fn, BossManagedAssign);
+    BIND_BOSS(g_missile, missile_fn, CyberMissileAim);
+#undef BIND_BOSS
+    aim = *r;
+    if (!boss_direct_site(sig_lookup(results, count, "BossSocial"), 0, &social, &gather) ||
+        !boss_direct_site(sig_lookup(results, count, "CyberMissileThink"), 1, &shot, &aim)) return 0;
+    g_gather = (gather_fn)gather.addr;
+    for (i = 0; i < _countof(boss_sites); ++i) {
+        const boss_site *x = &boss_sites[i];
+        r = sig_lookup(results, count, sh_sig_name(x->id));
+        if (!replace_getter(x, r, &patches[i])) goto fail;
+    }
+    for (size_t j = 0; j < _countof(boss_refs); ++j, ++i) {
+        const boss_reference *x = &boss_refs[j];
+        const sig_result *get = sig_lookup(results, count, "AiEntityPtrGet");
+        int advance = x->id == SH_SIG_CyberAdvance;
+        r = sig_lookup(results, count, sh_sig_name(x->id));
+        if (!boss_reference_site(x, r, get, &ref) ||
+            !redirect_call(&ref, get, advance ? (void *)advance_target : (void *)opponent_origin,
+                           &patches[i], advance)) goto fail;
+    }
+    if (!redirect_call(&social, &gather, boss_relations, &patches[i], 0) ||
+        !redirect_call(&shot, &aim, aim_missile, &patches[i + 1], 1) ||
+        !install_group(results, count, hooks, _countof(hooks), NULL)) goto fail;
+    return 1;
+fail:
+    for (i = _countof(patches); i; --i)
+        if (patches[i - 1].live) code_unpatch(&patches[i - 1]);
     return 0;
 }
 

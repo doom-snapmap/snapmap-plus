@@ -660,6 +660,8 @@ static void install_features(const sig_result *results, size_t db)
      * scripts), the CallSpawn-chain spawn subscriber and the map-end subscriber. A failed install records
      * mod scripts off with its reason. */
     if (overrides_installed) (void)sh_script_hooks_install(results, db, g_doom_base);
+    if (overrides_installed && !sh_campaign_boss_targets_install(results, db))
+        backend_log("MODS: Campaign boss target selection is unavailable");
     /* before any mod decl is parsed: a graph's script classes resolve at its parse */
     if (overrides_installed) (void)sh_script_fsm_install(g_doom_base);
     else sh_feature_off(SH_FEATURE_MOD_SCRIPTS, "mods are not served");

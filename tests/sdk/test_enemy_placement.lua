@@ -219,6 +219,39 @@ local function scene(behavior, team)
 end
 
 do
+  local P, A, d, player, ai = scene("DEFAULT", "TEAM_ONE")
+  player.t.fields.team, ai.t.fields.team, ai.t.player = "TEAM_TWO", "TEAM_TWO", false
+  local seen, clears, reads = {}, 0, 0
+  A.can_see = function(_, x) return seen[x] end
+  A.relations = function(e) reads = reads + 1; return rel[e] end
+  function d:set_enemy(x, options)
+    assert(x == nil and options.clear)
+    clears, enemy[self] = clears + 1, nil
+  end
+  function d:disposition(x) return "hostile", true, not x.t.downed end
+  rel[d] = { row(player), row(ai, "destroy", "suspected") }
+  check("initial confirmed player", P.acquire(A, d) == player)
+  player.t.downed, seen[ai] = true, true
+  check("downed player yields to visible suspected demon in one snapshot",
+        P.acquire(A, d) == ai and clears == 1 and reads == 2)
+  player.t.downed, rel[d][1].life = false, 2
+  check("stale confirmation behind a wall cannot reclaim a fight", P.acquire(A, d) == ai)
+  ai.t.dead, enemy[d] = true, nil
+  check("lost native pointer still clears pursuit once", not P.acquire(A, d) and clears == 2)
+  check("empty wave stays released", not P.acquire(A, d) and clears == 2)
+  seen[player] = true
+  check("new sight admits the next life", P.acquire(A, d) == player)
+  rel[d][1].life, seen[player] = 3, false
+  check("respawn between two thinks also invalidates confirmation", not P.acquire(A, d))
+  seen[player], player.t.fields.team = true, "TEAM_SPECTATOR"
+  check("spectator is excluded", not P.acquire(A, d))
+  ai.t.dead = false
+  check("next wave wakes combat", P.acquire(A, d) == ai)
+  d.t.fields.team = "TEAM_TWO"
+  check("observer SetTeam invalidates the current target", not P.acquire(A, d))
+end
+
+do
   local P, A, d, near, far = scene("DEFAULT")
   P.acquire(A, d)
   check("no enemy while the engine relates it to no one", enemy[d] == nil)

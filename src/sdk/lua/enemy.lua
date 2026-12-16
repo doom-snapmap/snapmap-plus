@@ -241,6 +241,7 @@ function S.bind(def, spec)
     if type(search) == "function" then search = search(e, state) end
     if search == nil then search = not spec.think end
     local target, goal = snapmap.control(A, e, state, search, spec.leave_combat, spec.manual_orders == "raw")
+    if state.changed_target and loco and loco.target_changed then loco:target_changed(e) end
     state.target = target
     local home = not goal and not state.released and not state.claiming and snapmap.return_home(e)
     if home then

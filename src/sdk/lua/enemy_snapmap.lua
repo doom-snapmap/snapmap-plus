@@ -18,6 +18,7 @@ P.ORDER_ARRIVE = 64     -- a path or position order is done this close to its go
 P.JUMP = 256            -- a move past this in one think is the engine's (a teleport): no demon walks it
 
 local records = setmetatable({}, { __mode = "k" })
+local selected = setmetatable({}, { __mode = "k" })
 
 function P.face_body(e, target, fraction, min_angle)
   return e:face_body(target, fraction, min_angle)
@@ -155,6 +156,7 @@ local function refresh()
 end
 
 function P.forget(e)
+  selected[e] = nil
   if encounters[e] ~= nil then unlink(e) end
   if nodes[e] then
     nodes[e] = nil
@@ -241,32 +243,41 @@ end
 function P.acquire(A, e)
   A, e = adapter(A, e)
   local t = A.enemy(e)
-  if t then
-    -- Evaluate the held target and confirmed challengers from one senses snapshot.
-    local cur, confirmed = nil, {}
-    for _, r in ipairs(target.relations(A, e, { minEmotion = target.COMBAT.minEmotion,
-                                                maxEmotion = target.COMBAT.maxEmotion })) do
-      if r.entity == t then cur = r end
-      if r.awareness >= target.AWARE.confirmed then confirmed[#confirmed + 1] = r end
-    end
-    if cur and (cur.awareness >= target.AWARE.confirmed or (A.can_see and A.can_see(e, t))) then
-      local pick = target.pick(confirmed)
-      if pick and pick ~= t then
-        for _, best in ipairs(confirmed) do
-          if best.entity == pick and (best.emotion < cur.emotion
-              or (best.emotion == cur.emotion
-                  and (cur.awareness < target.AWARE.confirmed
-                       or (target.measurable(cur.distance) and best.distance + 128 < cur.distance)))) then
-            A.set_enemy(e, pick)
-            return pick
-          end
-        end
-      end
-      return t
-    end
+  local old = selected[e] or t
+  -- enemy() can already be nil for noTarget or a removed handle. Keep the
+  -- last selection until its pursuit and native focus have been retired.
+  local list = target.relations(A, e, target.FIND)
+  local cur, confirmed, present = nil, {}, false
+  for _, r in ipairs(list) do
+    if r.entity == old then present = true end
+    if r.entity == t then cur = r end
+    if r.awareness >= target.AWARE.confirmed then confirmed[#confirmed + 1] = r end
   end
-  local _, pick = target.available(A, e, target.FIND)
-  if pick ~= nil and pick ~= t then A.set_enemy(e, pick) end
+  if old and not present then target.lost(e, old) end
+  -- Sight alone can take an empty slot. Only a confirmed challenger can
+  -- displace a valid incumbent, with the usual distance hysteresis.
+  local pick = target.pick(cur and confirmed or list)
+  if cur and pick ~= t then
+    local better = false
+    for _, best in ipairs(confirmed) do
+      if best.entity == pick and (best.emotion < cur.emotion
+          or (best.emotion == cur.emotion and (cur.awareness < target.AWARE.confirmed
+              or (target.measurable(cur.distance) and best.distance + 128 < cur.distance)))) then
+        better = true
+      end
+    end
+    if not better then pick = t end
+  end
+  local changed = old ~= pick or t ~= pick
+  if changed and (old or t) then
+    if A.clear_enemy then A.clear_enemy(e)
+    elseif e.set_enemy then e:set_enemy(nil, {clear = true})
+    else A.set_enemy(e, nil) end
+  end
+  if changed and pick then
+    if A.set_enemy(e, pick) == false then pick = nil end
+  end
+  selected[e] = pick
   return pick
 end
 
@@ -348,8 +359,9 @@ end
 -- Reclaim the body only after a valid target or an order. A failed reclaim
 -- leaves native search in charge until its state has actually exited.
 function P.control(A, e, state, search, leave, raw_orders)
-  local current = A.enemy(e)
+  local current = state.target or selected[e] or A.enemy(e)
   local t = P.think(A, e, raw_orders)
+  state.changed_target = current ~= t or (t ~= nil and state.claiming == true)
   local goal = P.order_goal(A, e)
   if not search then
     if state.released and e.reclaim and e:reclaim(true) == false then
@@ -370,10 +382,9 @@ function P.control(A, e, state, search, leave, raw_orders)
       end
     end
     state.released, state.claiming = false, nil
-    state.changed_target = current ~= t
     return t, goal
   end
-  if state.claiming or not state.released then
+  if state.changed_target or state.claiming or not state.released then
     if leave then leave(e, state) end
     local released
     if A.release then released = A.release(e)

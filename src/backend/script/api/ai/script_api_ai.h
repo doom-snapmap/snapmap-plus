@@ -237,6 +237,7 @@ typedef struct sh_ai_relation {
     int   respect;      /* socialRespect_t: RESPECT_MIN 0 .. RESPECT_MAX 6 */
     int   emotion;      /* socialEmotion_t: EMOTION_MIN 0 .. EMOTION_MAX 14 */
     int   unlimited;    /* 1: the row has no entity of its own (no range limit) */
+    int   player_life;  /* respawnCount, even when the entity handle survives */
 } sh_ai_relation;
 /* The respect words ai:relations answers ("min", "peon", "minion", "peer", "leader", "worship", "max"); NULL outside. */
 const char *sh_ai_respect_name(int respect);
@@ -588,6 +589,7 @@ typedef struct sh_script_ai_engine {
     int (*flight_bank)(void *ai, float *bank);
     int (*flight_anim_line)(void *ai, const float from[3], const float delta[3]);
     int (*wound_disables_hit_group)(void *actor, const char *wound, const char *group);
+    int (*clear_enemy)(void *ai);
 } sh_script_ai_engine;
 
 int sh_ai_set_wound_effect(void *owner, uint32_t id, void *wound, int condition);

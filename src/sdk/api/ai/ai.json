@@ -147,13 +147,14 @@
         { "type": "boolean", "doc": "True when the read or change succeeded." }
       ],
       "opts": [
+        { "name": "clear", "type": "boolean", "doc": "With nil, drop the enemy, pursuit and focus without selecting a player." },
         { "name": "lock", "type": "boolean", "doc": "Lock an explicit enemy, default true." },
         { "name": "player", "type": "integer", "doc": "When enemy is nil, select closest (0), farthest (1), lowest health (2) or highest health (3)." }
       ],
       "realm": "server", "teardown": "entity",
       "covers": ["ai.idAI2.slot279_SetEnemy", "ai.idAI2.event.setEnemy", "ai.idAI2.event.setPlayerEnemy"],
       "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); p=assert(first('player')); v=d:position(); r=d:set_enemy(p,{lock=true})", "expect": "r and d:enemy()==p", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "class:idAI2", "path": "aiVolatile.memory.enemyMemory.lockEnemy" }, "field": "value", "op": "eq", "value": true } },
-      "doc": "Sets the demon enemy to an entity or selects a player when omitted."
+      "doc": "Sets the enemy, selects a player when omitted, or clears combat targeting with nil and {clear=true}."
     },
     {
       "name": "combat_mods", "form": "method", "on": "ai", "c": "l_combat_mods",
@@ -1069,7 +1070,7 @@
       "name": "relations", "form": "method", "on": "ai", "c": "l_relations",
       "args": [],
       "returns": [
-        { "type": "table[]|nil", "doc": "A list of { entity, respect = string, emotion = string, awareness = string, unlimited = true when set }, most hostile first; nil when the table cannot be read." }
+        { "type": "table[]|nil", "doc": "A list of { entity, respect = string, emotion = string, awareness = string, life = player respawn count when nonzero, unlimited = true when set }, most hostile first; nil when the table cannot be read." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAIManager.fields", "ai.capability.perception"],

@@ -111,6 +111,11 @@ function L:go(e, dest)
   return L.providers[dest.mode].go(self, e, dest)
 end
 -- Call each frame: the mode's mount, hold and dismount run here; a dead perch holder is forgotten.
+function L:target_changed(e)
+  local s = self:st(e)
+  if s.destination and s.destination.target then s.destination = nil end
+end
+
 function L:suspend(e, reason)
   if reason == "order" or reason == "path" then self:forget(e)
   else self:st(e).suspended = true end

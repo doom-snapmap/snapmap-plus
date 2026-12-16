@@ -84,8 +84,8 @@ function T.hostile(e, x)
     end
     return false
   end
-  local disposition, hostile = e:disposition(x)
-  if disposition ~= "hostile" then return false end
+  local disposition, hostile, available = e:disposition(x)
+  if disposition ~= "hostile" or available == false or x:team() == "TEAM_SPECTATOR" then return false end
   local team = e:team()
   if assigned(team) then return team ~= x:team() end
   return hostile == true
@@ -100,6 +100,28 @@ local function admitted(e, x, emotion, A)
   if emotion >= T.EMOTION.destroy_at_all_costs and emotion <= T.EMOTION.dislike then return T.hostile(e, x) end
   if emotion >= T.EMOTION.friendly then return T.is_ally(e, x) end
   return x:alive() and e:disposition(x) ~= nil
+end
+
+-- A player can respawn on the same handle. Do not spend a previous life's
+-- confirmation until this observer has seen the player again.
+local lives = setmetatable({}, { __mode = "k" })
+
+function T.lost(e, x)
+  local seen = lives[e]
+  if seen and seen[x] ~= nil then seen[x] = false end
+end
+
+local function fresh(A, e, r)
+  local x = r.entity
+  local life = r.life or 0
+  local seen = lives[e]
+  if not seen then
+    seen = setmetatable({}, { __mode = "k" })
+    lives[e] = seen
+  end
+  if seen[x] ~= nil and seen[x] ~= life and not (A.can_see and A.can_see(e, x)) then return false end
+  seen[x] = life
+  return true
 end
 
 --- The relations of demon e that condition p admits: { { entity, respect, emotion, awareness, distance }, ... } with
@@ -119,6 +141,8 @@ function T.relations(A, e, p)
       local in_range = r.unlimited or (type(d) == "number" and d < (p.range or T.RANGE))
       local player = (A.is_player or x.is_player)(x)
       if in_range and not (p.playersOnly and not player) and not (p.noPlayers and player)
+          and (not player or emotion < T.EMOTION.destroy_at_all_costs or emotion > T.EMOTION.dislike
+               or fresh(A, e, r))
           and ((aware >= b[5] and aware <= b[6]) or (p.sight_confirms and A.can_see and A.can_see(e, x)))
           and not (p.filterOutOffLimits and A.off_limits and A.off_limits(e, x)) then
         out[#out + 1] = { observer = e, adapter = A, entity = x, respect = respect, emotion = emotion,

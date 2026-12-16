@@ -36,6 +36,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 53 48 83 EC 20 48 8B 01 4C 8B CA 49 63 D8 48 85 C0 75 41 48 8D 51 08 B8 FF FF 00 00 66 39 02 "
       "74 31 4D 85 C9 74 2C 41 B0 01 49 8B C9",
       0x1712C60u, 0x1713650u },
+    /* Assign an idEntityPtr_ThreadSafe, including its generation cache. */
+    { "AiAssignReference",
+      "48 89 5C 24 10 57 48 83 EC 20 48 8B FA 48 8B D9 48 85 D2 75 25",
+      0x3B7330u, 0x3B6A50u },
     /* the engine's pick from relations (reads the rows) */
     { "AiBestRelation",
       "48 89 6C 24 18 48 89 7C 24 20 41 54 41 56 41 57 48 83 EC 30 48 8B 41 08 4C 8B F2 33 D2 0F 29 74 "
@@ -592,6 +596,22 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "CE 44 8B C5 48 8D 15 ?? ?? ?? ?? 48 8B CB E8 ?? ?? ?? ?? B9 0A 00 00 00 E8 ?? ?? ?? ?? 48 83 3D "
       "?? ?? ?? ?? 00",
       0x1901E63u, 0x18FAD41u },
+    /* Update a managed idEntity pointer with its listener and spawn id. */
+    { "BossManagedAssign",
+      "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 48 8B FA 48 8B 49 08 48 3B D1 75 0B",
+      0x3B7260u, 0x3B6980u },
+    /* Submit a perception without forcing the alert cycle. */
+    { "BossPercept",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 50 41 8B F9",
+      0x4AC8E0u, 0x4AB060u },
+    /* Shared_SocialRelationAvailable, caller of the relation gather. */
+    { "BossSocial",
+      "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 38 F5 FF FF",
+      0x5F4930u, 0x5F3B50u },
+    /* AI update before the alert cycle and fire control. */
+    { "BossThink",
+      "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC B0 00 00 00 48 C7 44 24 50 FE FF FF FF",
+      0x3E0D40u, 0x3E0240u },
     /* Add bot command */
     { "BotAdd",
       "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D A8 38 FA FF FF",
@@ -826,6 +846,34 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 55 56 57 B8 70 40 00 00 E8 ?? ?? ?? ?? 48 2B E0 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 A0 40 "
       "00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 60 40 00 00 41 0F B6 D8 48 8B F2 48 8B F9 48 8B",
       0x295780u, 0x2959A0u },
+    /* Campaign Cyber Advance target lookup. */
+    { "CyberAdvance",
+      "48 8B C4 55 53 56 57 41 54 41 55 41 56 41 57 48 8D A8 18 F1 FF FF",
+      0x611E10u, 0x6110C0u },
+    /* Campaign Cyber Charged target lookup. */
+    { "CyberCharged",
+      "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 08 F1 FF FF",
+      0x60FC40u, 0x60EEF0u },
+    /* Initialize the swarm missile's managed target and end point. */
+    { "CyberMissileAim",
+      "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 8B DA 48 81 C1 E8 4E 01 00",
+      0xF4E620u, 0xF4DAD0u },
+    /* Campaign Cyber Missile Think target lookup. */
+    { "CyberMissileThink",
+      "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D A8 F8 F1 FF FF",
+      0xF4E9A0u, 0xF4DE50u },
+    /* Campaign Cyber Path target lookup. */
+    { "CyberPath",
+      "48 89 5C 24 08 48 89 6C 24 20 56 57 41 56 48 83 EC 70",
+      0x614720u, 0x6139D0u },
+    /* Campaign Cyber Sight target lookup. */
+    { "CyberSight",
+      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 49 8B 88 20 CD 02 00",
+      0x6148B0u, 0x613B60u },
+    /* Swarm flight samples the managed target entity each update. */
+    { "CyberSwarmUpdate",
+      "4C 8B DC 49 89 5B 18 55 57 41 56 48 8D 6C 24 90 48 81 EC 70 01 00 00",
+      0xF4F000u, 0xF4E4B0u },
     /* The Cyberdemon component compares the incoming damage name with the Campaign BFG arc at +0xB8. Extend that comparison alone to the co-op tendrils. */
     { "CyberdemonDamage",
       "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D 68 D1 48 81 EC B0 00 00 00 48 C7 45 9F FE FF FF FF 48 "
@@ -1299,6 +1347,18 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 8B C4 48 89 58 18 57 48 81 EC A0 00 00 00 0F 29 70 E8 0F 29 78 D8 48 8B 05 ?? ?? ?? ?? 48 33 "
       "C4 48 89 44 24 70 F2 0F 10 41 0C 49 8B F8 8B 41 14 48 8B DA 44 8B 41 18",
       0x11B3EC0u, 0x11B32A0u },
+    /* Campaign Guard Shield target lookup. */
+    { "GuardShield",
+      "40 55 48 83 EC 70 48 8B E9 48 8B 49 08 8B 81 60 50 00 00",
+      0x55EE90u, 0x55DF20u },
+    /* Campaign Guard Think target lookup. */
+    { "GuardThink",
+      "48 89 5C 24 20 56 48 83 EC 60 48 8B 59 08 48 8B F1",
+      0x561E60u, 0x560F40u },
+    /* Guard throw checks reread the opponent after the first null guard. */
+    { "GuardThrow",
+      "40 55 56 41 56 48 8D AC 24 D0 FE FF FF 48 81 EC 30 02 00 00",
+      0x623170u, 0x622430u },
     { "GuiAllocTris",
       "48 89 5C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 30 4C 8B F1 41 8B D9 48 8B 89 E0 4E",
       0x158E6B0u, 0x158F710u },
@@ -2821,6 +2881,22 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "SpawnByEntityDef",
       "40 57 48 83 EC 40 48 C7 44 24 30 FE FF FF FF 48 89 5C 24 58 48 89 74 24 60 49 8B C0",
       0x38DB50u, 0x38D3F0u },
+    /* Campaign Spider Beam target lookup. */
+    { "SpiderBeam",
+      "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 F0 F0 FF FF",
+      0x642250u, 0x641650u },
+    /* Campaign Spider Choice target lookup. */
+    { "SpiderChoice",
+      "40 55 56 41 57 48 8D 6C 24 B9 48 81 EC C0 00 00 00",
+      0x593DB0u, 0x593040u },
+    /* Campaign Spider Cloud target lookup. */
+    { "SpiderCloud",
+      "40 55 53 56 57 41 55 48 8D AC 24 00 FE FF FF 48 81 EC 00 03 00 00",
+      0x59D340u, 0x59C540u },
+    /* Campaign Spider Impact target lookup. */
+    { "SpiderImpact",
+      "4C 8B DC 55 56 57 41 57 48 81 EC 38 01 00 00 48 8B 05",
+      0x5A0990u, 0x59FB90u },
     /* Component slot 18. The Campaign arc comparison calls DamageNameEqual at +0x62A. */
     { "SpiderMastermindDamage",
       "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D 68 D1 48 81 EC D0 00 00 00",
@@ -2840,11 +2916,42 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "4C 8B DC 55 56 49 8D AB 18 FF FF FF 48 81 EC D8 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 "
       "20",
       0x59B090u, 0x59A290u },
+    /* Campaign Spider Mines target lookup. */
+    { "SpiderMines",
+      "40 55 57 41 56 41 57 48 8D 6C 24 C9 48 81 EC 88 00 00 00",
+      0x63A740u, 0x639B40u },
     /* Retire a broken stump on early pillar removal, before release of the +0xe20 handle. */
     { "SpiderPillarDestroy",
       "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B F9 48 8D 05 ?? ?? ?? ?? 48 89 "
       "01 48 8B 89 40 0E 00 00",
       0x73E160u, 0x73DA70u },
+    /* Campaign Spider Pillars target lookup. */
+    { "SpiderPillars",
+      "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D 6C 24 90 48 81 EC 70 01 00 00 48 C7 45 98 FE FF FF FF "
+      "48 89 58 10 48 89 70 18 48 89 78 20 0F 29 70 C8 0F 29 78 B8 44 0F 29 40 A8 44 0F 29 48 98 44 0F "
+      "29 50 88 44 0F 29 98 78 FF FF FF 44 0F 29 A0 68 FF FF FF 44 0F 29 A8 58 FF FF FF",
+      0x591500u, 0x5907A0u },
+    /* Campaign Spider Position target lookup. */
+    { "SpiderPosition",
+      "48 8B C4 48 89 58 10 48 89 68 20 56 57 41 54 41 56",
+      0x593BE0u, 0x592E70u },
+    /* Campaign Spider Rapid target lookup. */
+    { "SpiderRapid",
+      "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 78 EF FF FF",
+      0x63E890u, 0x63DC90u },
+    /* Campaign Spider Throw target lookup. */
+    { "SpiderThrow",
+      "40 55 53 57 41 56 48 8D AC 24 38 FF FF FF 48 81 EC C8 01 00 00",
+      0x642A90u, 0x641E90u },
+    /* Campaign Spider Wounded Rapid target lookup. */
+    { "SpiderWoundedRapid",
+      "48 8B C4 55 53 56 57 41 54 41 55 41 56 41 57 48 8D A8 D8 F0 FF FF 48 81 EC E8 0F 00 00 48 C7 45 "
+      "98 FE FF FF FF",
+      0x63FF70u, 0x63F370u },
+    /* Campaign Spider Wounded Throw target lookup. */
+    { "SpiderWoundedThrow",
+      "40 55 53 56 57 41 56 48 8D AC 24 60 FF FF FF 48 81 EC A0 01 00 00 48 8B 05",
+      0x643810u, 0x642C10u },
     { "StartMenuAction",
       "40 55 56 57 48 8D AC 24 20 FF FF FF 48 81 EC E0 01 00 00 48 C7 44 24 30 FE FF FF FF 48 89 9C 24 "
       "10 02 00 00",
@@ -3406,13 +3513,14 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { NULL, NULL, 0u, 0u }
 };
 
-const char *const SH_SIGNATURE_FILES[30] = {
+const char *const SH_SIGNATURE_FILES[31] = {
     "src/sdk/sigs/ai.json",
     "src/sdk/sigs/anim.json",
     "src/sdk/sigs/audio.json",
     "src/sdk/sigs/backend/ai_gore.json",
     "src/sdk/sigs/backend/attach_tags.json",
     "src/sdk/sigs/backend/cachewrites.json",
+    "src/sdk/sigs/backend/campaign_boss_compat.json",
     "src/sdk/sigs/backend/clip_events.json",
     "src/sdk/sigs/backend/companion.json",
     "src/sdk/sigs/backend/engine.json",
@@ -3440,39 +3548,40 @@ const char *const SH_SIGNATURE_FILES[30] = {
 };
 
 const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
-    8, 8, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 27, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2, 2,
-    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 8, 8, 8, 8, 25, 25, 29, 14, 1, 1, 1, 1,
-    17, 1, 1, 1, 1, 1, 29, 29, 29, 25, 0, 25, 15, 5, 8, 8, 8, 8, 8, 8, 8, 8, 24, 24,
-    24, 8, 8, 8, 8, 8, 8, 8, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8, 8, 24, 24, 24, 24, 8,
-    8, 8, 8, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 7,
-    7, 7, 15, 8, 8, 29, 20, 8, 8, 8, 8, 8, 8, 8, 8, 28, 8, 8, 8, 8, 8, 8, 8, 8,
-    8, 8, 25, 25, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 27, 27, 8,
-    8, 8, 8, 21, 21, 24, 2, 8, 15, 8, 8, 8, 8, 15, 8, 8, 28, 8, 8, 22, 8, 8, 8, 8,
-    29, 3, 3, 3, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 28,
-    28, 28, 28, 28, 25, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 8, 8, 8,
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 24, 8, 8, 8, 29, 29, 8, 8, 8, 8, 29, 8, 8, 27, 19,
-    19, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 27, 29, 8, 8, 8, 8, 8, 8, 8, 8, 8, 6, 6,
-    6, 6, 6, 6, 25, 8, 8, 8, 8, 8, 8, 8, 29, 24, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-    8, 8, 8, 8, 8, 8, 8, 8, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
-    23, 23, 23, 23, 8, 27, 27, 27, 27, 27, 27, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 24, 19,
-    8, 8, 8, 13, 13, 13, 8, 25, 24, 24, 24, 25, 24, 25, 25, 24, 24, 8, 8, 8, 25, 29, 25, 29,
-    25, 25, 25, 29, 28, 28, 29, 28, 25, 25, 25, 29, 25, 25, 25, 25, 25, 29, 29, 25, 28, 25, 29, 25,
-    29, 25, 25, 25, 25, 29, 20, 8, 8, 8, 8, 8, 20, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 26, 26, 26, 26, 26, 26, 8, 29, 28, 8, 26, 8, 8, 8,
-    8, 8, 8, 25, 8, 8, 8, 8, 8, 8, 8, 9, 8, 8, 16, 16, 16, 16, 16, 12, 12, 8, 12, 20,
-    20, 26, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 8,
-    8, 8, 8, 8, 8, 8, 25, 15, 8, 8, 8, 8, 8, 27, 10, 27, 27, 8, 27, 9, 8, 8, 8, 27,
-    8, 8, 8, 8, 8, 8, 8, 8, 27, 8, 8, 8, 8, 8, 8, 8, 10, 27, 27, 27, 8, 8, 8, 8,
-    11, 11, 8, 8, 2, 2, 8, 2, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 23, 8, 8,
-    29, 29, 29, 29, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 4,
-    27, 27, 27, 27, 8, 8, 8, 8, 8, 8, 8, 20, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
-    28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 24, 29, 29, 29, 18, 18, 18, 18, 18, 18, 18,
-    18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 18, 8, 8,
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 29, 29, 29, 29, 29, 29, 8, 8, 29, 29, 29, 29, 29, 29,
-    29, 29, 29, 29, 8, 8, 8, 22, 22, 22, 22,
+    9, 9, 9, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 9, 9, 9, 9, 26, 26, 30, 15, 1, 1, 1,
+    1, 18, 1, 1, 1, 1, 1, 30, 30, 30, 26, 0, 26, 16, 5, 9, 9, 9, 9, 9, 9, 9, 9, 25,
+    25, 25, 9, 9, 9, 9, 9, 9, 9, 6, 6, 6, 6, 0, 0, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    25, 25, 25, 25, 9, 9, 9, 9, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27,
+    27, 27, 27, 27, 8, 8, 8, 16, 9, 9, 30, 21, 9, 9, 9, 9, 9, 6, 6, 6, 6, 6, 6, 6,
+    9, 9, 9, 29, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 26, 26, 9, 9, 9, 9, 9, 9, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 28, 28, 9, 9, 9, 9, 22, 22, 25, 2, 9, 16, 9, 9, 9,
+    9, 16, 9, 9, 29, 9, 9, 23, 9, 9, 9, 9, 30, 3, 3, 3, 9, 9, 9, 9, 9, 9, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 6, 6, 6, 29, 29, 29, 29, 29, 26, 30, 30, 30, 30,
+    30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    25, 9, 9, 9, 30, 30, 9, 9, 9, 9, 30, 9, 9, 28, 20, 20, 9, 9, 9, 9, 9, 9, 9, 9,
+    9, 9, 28, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 7, 7, 7, 7, 7, 7, 26, 9, 9, 9, 9,
+    9, 9, 9, 30, 25, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 24,
+    24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 9, 28, 28, 28, 28,
+    28, 28, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 25, 20, 9, 9, 9, 14, 14, 14, 9, 26, 25,
+    25, 25, 26, 25, 26, 26, 25, 25, 9, 9, 9, 26, 30, 26, 30, 26, 26, 26, 30, 29, 29, 30, 29, 26,
+    26, 26, 30, 26, 26, 26, 26, 26, 30, 30, 26, 29, 26, 30, 26, 30, 26, 26, 26, 26, 30, 21, 9, 9,
+    9, 9, 9, 21, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    9, 27, 27, 27, 27, 27, 27, 9, 30, 29, 9, 27, 9, 9, 9, 9, 9, 9, 26, 9, 9, 9, 9, 9,
+    9, 9, 10, 9, 9, 17, 17, 17, 17, 17, 13, 13, 9, 13, 21, 21, 27, 21, 21, 21, 21, 21, 21, 21,
+    21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 9, 9, 9, 9, 9, 9, 9, 26, 16, 9,
+    9, 9, 9, 9, 28, 11, 28, 28, 9, 28, 10, 9, 9, 9, 28, 9, 9, 9, 9, 9, 9, 9, 9, 28,
+    9, 9, 9, 9, 9, 9, 9, 11, 28, 28, 28, 9, 9, 9, 9, 12, 12, 9, 9, 2, 2, 9, 2, 9,
+    6, 6, 6, 6, 9, 9, 9, 9, 6, 9, 6, 6, 6, 6, 6, 6, 9, 9, 9, 9, 9, 9, 9, 24,
+    9, 9, 30, 30, 30, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    9, 4, 28, 28, 28, 28, 9, 9, 9, 9, 9, 9, 9, 21, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29,
+    29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 25, 30, 30, 30, 19, 19, 19, 19, 19,
+    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 30, 30, 30, 30, 30, 9, 9, 30, 30, 30, 30,
+    30, 30, 30, 30, 30, 30, 9, 9, 9, 23, 23, 23, 23,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[5] = {
@@ -3484,7 +3593,7 @@ const sh_sig_check SH_SIGNATURE_CHECKS[5] = {
 };
 const size_t SH_SIGNATURE_CHECK_COUNT = 5;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[189] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[191] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
     { SH_SIG_AlgoCurveEval, 0x0u, -1, 0, SH_SIG_REPLAYS, 0x0u, "backend/algo.c" },
@@ -3495,6 +3604,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[189] = {
     { SH_SIG_AnimAddSyncLeaf, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/phase_sync.c" },
     { SH_SIG_AnimReanchor, 0x0u, -1, 15, SH_SIG_RELOCATES, 0x3u, "backend/sync_clock.c" },
     { SH_SIG_AtomicWrite, 0x0u, -1, 21, SH_SIG_REPLAYS, 0x0u, "backend/cachewrites.c" },
+    { SH_SIG_BossThink, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/campaign_boss_compat.c" },
     { SH_SIG_BrowserCopyToMyMaps, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
     { SH_SIG_CacheMapForLobby, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublished.c" },
     { SH_SIG_CancelMapChange, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "fault_shield/load_screen_stop.c" },
@@ -3503,6 +3613,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[189] = {
     { SH_SIG_CompileAnimGraph, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/pose_driver.c" },
     { SH_SIG_ConnectOutputCreator, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_CursorWorldMatch, 0x0u, -1, 16, SH_SIG_NEVER_REPLAYED, 0x0u, "backend/cursor_pick.c" },
+    { SH_SIG_CyberSwarmUpdate, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/campaign_boss_compat.c" },
     { SH_SIG_CyberdemonDamage, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/campaign_boss_compat.c" },
     { SH_SIG_CyberdemonSetupBreakpoints, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/campaign_boss_compat.c" },
     { SH_SIG_DeclResourceProbe, 0x0u, -1, 21, SH_SIG_REPLAYS, 0x0u, "backend/modserve_engine.c" },
@@ -3675,4 +3786,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[189] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 189;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 191;

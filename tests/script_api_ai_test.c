@@ -254,6 +254,7 @@ static int f_relations(void *ai, sh_ai_relation *out, int cap)
         out[n].respect = rows[i].respect;
         out[n].emotion = rows[i].emotion;
         out[n].unlimited = rows[i].unlimited;
+        out[n].player_life = i == 0 ? 3 : 0;
         n++;
     }
     return n;
@@ -626,6 +627,8 @@ static int f_flight_area(void *ai, const float pos[3], float out[3])
     return 1;
 }
 
+static int f_clear_enemy(void *ai) { (void)ai; ev_cat("clear_enemy\n"); return 1; }
+
 static const sh_script_ai_engine g_fake = {
     f_entity, f_handle_of, f_is_ai, f_origin, f_yaw, f_event, f_park, f_enemy, f_awareness,
     f_move_status, f_trigger, f_path, f_frame,
@@ -639,7 +642,7 @@ static const sh_script_ai_engine g_fake = {
     f_release, f_anim_variable, f_relations, f_off_limits, f_world_clear, f_world_ground, f_request_pain, f_wound_effect,
     f_body_status, f_reset_motion_correction, f_on_ground, f_replace_action_entity, f_flies,
     f_flight_enabled, f_flight_traversal, f_level_flight, f_flight_area, f_flight_traversals_ahead, f_charge_destination,
-    f_configure_charge, f_detonate, f_flight_bank, f_flight_anim_line, f_wound_disables_hit_group
+    f_configure_charge, f_detonate, f_flight_bank, f_flight_anim_line, f_wound_disables_hit_group, f_clear_enemy
 };
 
 /* The entity side of the engine the AI calls also use: the node playing
@@ -936,6 +939,7 @@ static void test_commands(void)
         "    assert(self:set_enemy(ent(2)))\n"
         "    assert(self:set_enemy(nil,{player=3}))\n"
         "    assert(self:set_enemy(ent(2),{lock=false}))\n"
+        "    assert(self:set_enemy(nil,{clear=true}))\n"
         "    self:aim_at(ent(2))\n"
         "    self:aim_at(nil)\n"
         "    self:trigger(true)\n"
@@ -970,6 +974,8 @@ static void test_commands(void)
     CHECK(strstr(g_events, "1:ssaction_ChangeAnimStateVia(0,attacks/throw,attacks/throw_into,0)\n") != NULL);
     CHECK(strstr(g_events, "1:ssaction_ForceAnimState(0,idle,200,0)\n") != NULL);
     CHECK(strstr(g_events, "1:setPlayerEnemy(0)\n1:setEnemy(e2,1)\n1:setPlayerEnemy(3)\n1:setEnemy(e2,0)\n") != NULL);
+    CHECK(strstr(g_events, "1:setEnemy(e2,0)\nclear_enemy\n") != NULL);
+    CHECK(strstr(g_events, "1:clearAimFocus()\n1:clearLookFocus()\n") != NULL);
     CHECK(strstr(g_events, "1:setFocus(e2,1,1,3)\n1:clearAimFocus()\n") != NULL);
     CHECK(strstr(g_events, "1:pullTriggerRight()\n1:releaseTriggerRight()\n1:pullTriggerLeft()\n"
                            "1:releaseTriggerLeft()\n1:equipInventoryItemByIndex(2)\n") != NULL);
@@ -1282,6 +1288,7 @@ static void test_refusals(void)
     expect_stop("self:equip(-1)", "\"equip\" needs an inventory index of 0 or more, got -1");
     expect_stop("self:laser('a b', true)", "\"laser\": \"a b\" is not a usable name");
     expect_stop("self:set_enemy(nil,{player=4})", "set_enemy needs a player selection");
+    expect_stop("self:set_enemy(ent(2),{clear=true})", "cannot clear and select");
     expect_stop("self:find_position({ min = 10, max = 5 })", "\"find_position\": max must not be less than min");
 }
 
@@ -3253,6 +3260,7 @@ static void test_relations(void)
         "  local r = self:relations()\n"
         "  local out = {}\n"
         "  for i, x in ipairs(r) do\n"
+        "    assert((i == 1 and x.life == 3) or (i == 2 and x.life == nil))\n"
         "    out[#out + 1] = string.format('%d:%s/%s/%s/%s', i, x.respect, x.emotion, x.awareness, tostring(x.unlimited))\n"
         "  end\n"
         "  print('rel ' .. #r .. ' ' .. table.concat(out, ' ') .. ' ' .. tostring(r[1].entity == ent(2)))\n"

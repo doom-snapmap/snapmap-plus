@@ -60,6 +60,32 @@ static void check_image(const char *path)
             SH_SIG_CyberdemonDamage, SH_SIG_OliviasGuardDamage, SH_SIG_SpiderMastermindDamage
         };
         sig_result equal, hit, site;
+        size_t length;
+        for (size_t i = 0; i < _countof(boss_sites); ++i) {
+            const boss_site *x = &boss_sites[i];
+            if (sh_sig_resolve_id(base, x->id, &hit) != SIG_OK ||
+                !boss_getter_window(x, &hit, &site, &length)) {
+                printf("FAIL %s | %s +%x target getter\n", label, sh_sig_name(x->id), x->offset);
+                g_fail = 1;
+            } else printf("OK   %s | %s target getter at 0x%x\n", label, hit.name, site.rva);
+        }
+        for (size_t i = 0; i < _countof(boss_refs); ++i) {
+            const boss_reference *x = &boss_refs[i];
+            if (sh_sig_resolve_id(base, x->id, &hit) != SIG_OK ||
+                sh_sig_resolve_id(base, SH_SIG_AiEntityPtrGet, &equal) != SIG_OK ||
+                !boss_reference_site(x, &hit, &equal, &site)) {
+                printf("FAIL %s | %s opponent handle\n", label, sh_sig_name(x->id));
+                g_fail = 1;
+            }
+        }
+        if (sh_sig_resolve_id(base, SH_SIG_BossSocial, &hit) != SIG_OK ||
+            !boss_direct_site(&hit, 0, &site, &equal) ||
+            sh_sig_resolve_id(base, SH_SIG_CyberMissileThink, &hit) != SIG_OK ||
+            sh_sig_resolve_id(base, SH_SIG_CyberMissileAim, &equal) != SIG_OK ||
+            !boss_direct_site(&hit, 1, &site, &equal)) {
+            printf("FAIL %s | Campaign relation or missile call\n", label);
+            g_fail = 1;
+        }
         if (sh_sig_resolve_id(base, SH_SIG_AiSpawn, &hit) != SIG_OK ||
             sh_sig_resolve_id(base, SH_SIG_CampaignBossSpawnFactor, &equal) != SIG_OK ||
             !sh_campaign_boss_call_site(SH_SIG_AiSpawn, &hit, &equal, &site)) {

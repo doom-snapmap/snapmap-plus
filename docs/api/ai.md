@@ -20,7 +20,7 @@ Calls that give a script control of a demon: movement orders, aim, weapons, anim
 | `ai:move_done()` | `boolean\|nil, boolean\|nil` | server | none | Reports whether the demon's last move order has finished and whether it failed. |
 | `ai:face(target [, opts])` | `boolean` | server | entity | Turns the demon to face an entity or a position, using a turn animation when it needs one. Options: `travel` (number) Maximum turn step in game units. |
 | `ai:aim_at([target])` | `boolean` | server | entity | Aims the demon's weapon at an entity, or stops aiming when given nil. |
-| `ai:set_enemy([enemy [, opts]])` | `boolean` | server | entity | Sets the demon enemy to an entity or selects a player when omitted. Options: `lock` (boolean) Lock an explicit enemy, default true; `player` (integer) When enemy is nil, select closest (0), farthest (1), lowest health (2) or highest health (3). |
+| `ai:set_enemy([enemy [, opts]])` | `boolean` | server | entity | Sets the enemy, selects a player when omitted, or clears combat targeting with nil and {clear=true}. Options: `clear` (boolean) With nil, drop the enemy, pursuit and focus without selecting a player; `lock` (boolean) Lock an explicit enemy, default true; `player` (integer) When enemy is nil, select closest (0), farthest (1), lowest health (2) or highest health (3). |
 | `ai:combat_mods()` | `number\|nil, number\|nil, boolean\|nil` | server | none | Reads live glory kill policy and the damage factor already applied to hits and scripted launches. |
 | `ai:stagger_policy()` | `number\|nil, boolean\|nil` | server | none | Reads the conductor's current stagger settings, including changes from logic wires. |
 | `ai:enemy()` | `entity\|nil` | server | none | Returns the demon's current enemy, or nil when it has none. |
@@ -152,7 +152,7 @@ A demon's perception and current state.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `ai:disposition(other)` | `string\|nil, boolean\|nil` | server | none | Checks the targeting relation and the separate hostility test. |
+| `ai:disposition(other)` | `string\|nil, boolean\|nil, boolean\|nil` | server | none | Checks the targeting relation and the separate hostility test. |
 | `ai:eye_position()` | `vec3\|nil` | server | none | Returns the world position of the eyes. |
 | `ai:state([machine])` | `string\|table\|nil` | server | none | Reads the active states by machine name, including alert_cycle, while preserving your own script data. |
 | `ai:send_stimulus(stimulus [, opts])` | `boolean` | server | entity | Queues a stimulus for this demon using an AI event declaration. Options: `kind` (string) Preset or declaration, default sound; `origin` (vec3) Stimulus position, defaulting to the source position; `source` (entity) Originator, defaulting to the receiver; `instigator` (entity) Instigator, defaulting to the source; `radius` (number) Optional delivery range in game units; `volume` (number) Nonnegative multiplier on the delivery range. Zero silences the event. |

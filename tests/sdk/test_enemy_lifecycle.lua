@@ -30,7 +30,10 @@ local function actor(id, side)
   function e:max_health() return self.max end
   function e:stagger_policy() return self.at, self.enabled end
   function e:enemy() return self.current end
-  function e:set_enemy(x) self.current = assert(x) end
+  function e:set_enemy(x, options)
+    assert(x or (options and options.clear))
+    self.current = x
+  end
   function e:relations() return self.rows end
   function e:distance(x) return self.pos:distance(x.pos) end
   function e:team() return self.side or "TEAM_NONE" end

@@ -109,10 +109,10 @@ function AI:face(target, opts) end
 ---@return boolean # True when the read or change succeeded.
 function AI:aim_at(target) end
 
----Sets the demon enemy to an entity or selects a player when omitted.
+---Sets the enemy, selects a player when omitted, or clears combat targeting with nil and {clear=true}.
 ---Realm: server. Leaves behind: entity.
 ---@param enemy? Entity|nil The new enemy; absent selects the closest player.
----@param opts? { lock?: boolean, player?: integer }
+---@param opts? { clear?: boolean, lock?: boolean, player?: integer }
 ---@return boolean # True when the read or change succeeded.
 function AI:set_enemy(enemy, opts) end
 
@@ -530,7 +530,7 @@ function AI:anim_variable(name, value) end
 
 ---Returns the demon's relations to the entities it senses, with how aware it is of each.
 ---Realm: server. Leaves behind: none.
----@return table[]|nil # A list of { entity, respect = string, emotion = string, awareness = string, unlimited = true when set }, most hostile first; nil when the table cannot be read.
+---@return table[]|nil # A list of { entity, respect = string, emotion = string, awareness = string, life = player respawn count when nonzero, unlimited = true when set }, most hostile first; nil when the table cannot be read.
 function AI:relations() end
 
 ---Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage.
@@ -586,6 +586,7 @@ function AI:nav_trace_fraction(to, opts) end
 ---@param other Entity Another actor.
 ---@return string|nil # The team-aware result, hostile or friendly.
 ---@return boolean|nil # The independent hostility test.
+---@return boolean|nil # Whether the actor is available for combat. Excludes dead, dying, hidden, downed, spectating, respawning and noTarget actors.
 function AI:disposition(other) end
 
 ---Returns the world position of the eyes.

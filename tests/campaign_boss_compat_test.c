@@ -257,8 +257,13 @@ static void test_lifetimes(void)
     AT(unsigned, actor, SH_SCRIPT_ENT_NUMBER) = 0;
 }
 
+static unsigned char alive(void *p);
+
 static void test_teams(void)
 {
+    vt[219] = alive;
+    AT(void **, other, 0) = vt;
+    AT(float, other, 0x2b2ac) = 100;
     guard[0x1fd] = 1;
     actor[0xbf88] = 3;
     CHECK(guard_partner(guard) == other);
@@ -415,6 +420,173 @@ static void test_retirement(void)
     CHECK(calls == 9 && lookups == 9);
 }
 
+static unsigned char client[0x46000], wave[0x2ce00], rows[3][SH_AI_REL_SIZE];
+static int sight, confirmed, promoted, cleared, ticks, missing, missiles;
+static unsigned char alive(void *p) { return !((unsigned char *)p)[0xb281]; }
+static unsigned char enemy_team(void *ai, void *p) { (void)ai; (void)p; return 1; }
+static uint32_t target_id(void *p)
+{
+    return p == actor ? spawn : p == client ? 101u : p == other ? 102u :
+           p == wave ? 103u : SH_SCRIPT_SPAWN_ID_NONE;
+}
+static void *lookup(uint32_t id)
+{
+    if (id == spawn) return actor;
+    if (id == 101) return client;
+    if (id == 102 && !missing) return other;
+    if (id == 103) return wave;
+    return NULL;
+}
+static int kind(void *p, const char *name)
+{
+    return !strcmp(name, p == client ? "idPlayer" : "idAI2");
+}
+static void assign(void *ref, void *p) { AT(uint32_t, ref, 0) = p ? target_id(p) : SH_AI_REL_NO_ENTITY; }
+static void *get_ref(void *ref) { return lookup(AT(uint32_t, ref, 0)); }
+static int origin(void *p, float out[3])
+{
+    out[0] = p == actor ? 0 : p == client ? 10.0f : -60.0f;
+    out[1] = out[2] = 0;
+    return 1;
+}
+static int ray(const float *a, const float *b, uint32_t ignore, sh_script_trace *out)
+{
+    CHECK(ignore == spawn && a[0] == 0 && b[0] != 0);
+    out->fraction = sight ? 1.0f : 0.2f;
+    out->hit_spawn_id = SH_SCRIPT_SPAWN_ID_NONE;
+    return 1;
+}
+static int aware(void *s, void *p)
+{
+    CHECK(s == actor + SH_AI_OFF_PERCEPTION);
+    return p == client || confirmed ? 3 : 2;
+}
+static unsigned char perceive(void *s, void *p, int a, int b, int c, const float *pos, int t, unsigned char force)
+{
+    CHECK(s == actor + SH_AI_OFF_PERCEPTION && a == 2 && b == 3 && c == 4);
+    CHECK(t == 123 && force && pos[0] == (p == client ? 10 : -60));
+    ++promoted;
+    confirmed = 1;
+    return 1;
+}
+static void clear_path(void *move, int code) { CHECK(move == actor && !code); ++cleared; }
+static void think(void *p, const int *time) { CHECK(p == actor && *time == 123); ++ticks; }
+static void managed_target(void *handle, void *p) { assign((unsigned char *)handle + 4, p); }
+static void fly(void *entity) { CHECK(entity == wave); }
+static void shoot(void *p, void *who) { CHECK(p == wave && who == other); ++missiles; }
+static void gather(void *s, float range, int a, int b, int c, int d, void *out)
+{
+    CHECK(s == actor + SH_AI_OFF_PERCEPTION && range == 10000 && !a && b == 6 && c == 4 && d == 8);
+    memcpy(AT(void *, out, 0), rows, sizeof rows);
+    AT(int, out, 8) = 2;
+}
+static void *local_client(void *game) { CHECK(game == config); return client; }
+
+static void test_targeting(void)
+{
+    static unsigned char shooter[0x2900], frame[0x160], scratch[sizeof rows];
+    unsigned char *s = actor + SH_AI_OFF_PERCEPTION;
+    struct { void *list; int count; } copy = { scratch, 0 };
+    void *game = config, *table[102] = {0};
+    int now = 123;
+    memset(actor, 0, sizeof actor);
+    memset(other, 0, sizeof other);
+    engine.spawn_id = target_id; engine.resolve = lookup; engine.is_class = kind;
+    engine.origin = origin; engine.trace = ray;
+    g_get = get_ref; g_assign = assign; g_awareness = aware; g_percept = perceive;
+    g_clear_move = clear_path; g_think = think; g_missile = shoot; g_gather = gather;
+    g_game = &game;
+    g_swarm = fly; g_managed = managed_target;
+    table[101] = local_client;
+    AT(void **, config, 0) = table;
+    AT(void **, actor, 0) = AT(void **, other, 0) = AT(void **, wave, 0) = AT(void **, client, 0) = vt;
+    vt[189] = enemy_team;
+    AT(unsigned, actor, 8) = 16;
+    AT(unsigned, client, 8) = 1;
+    AT(float, actor, 0x2b2ac) = AT(float, other, 0x2b2ac) = AT(float, wave, 0x2b2ac) = 100;
+    AT(float, client, 0x43bd4) = 100;
+    AT(int, client, 0xb7c) = AT(int, other, 0xb7c) = AT(int, wave, 0xb7c) = 1;
+    AT(void *, actor, 0x2cce8 + 7*8) = cyber;
+    AT(void *, actor, SH_AI_OFF_MOVE_FSM) = actor;
+    AT(void *, s, 8) = actor;
+    AT(void *, s, SH_AI_REL_ROWS) = rows;
+    AT(int, s, SH_AI_REL_COUNT) = 2;
+    AT(int, rows[0], 8) = AT(int, rows[1], 8) = AT(int, rows[2], 8) = 5;
+    assign(rows[0]+16, client); assign(rows[1]+16, other); assign(rows[2]+16, wave);
+    bind_actor(cyber, stock);
+    boss_think(actor, &now);
+    CHECK(actor_point(game, actor) == client && !chosen_target(actor));
+    bind_actor(cyber, config);
+    boss_think(actor, &now);
+    CHECK(chosen_target(actor) == client && get_ref(actor + SH_AI_ACTION_TARGET) == client);
+    assign(actor + 0xdfe0, client);
+    assign(actor + SH_AI_OFF_ACTION_ENTITY, client);
+    assign(actor + SH_AI_PENDING_TARGET, client);
+    actor[0xdfe0+0xebb] = 1;
+    client[0xce46] = 0x40;
+    sight = 1;
+    boss_think(actor, &now);
+    CHECK(chosen_target(actor) == other && get_ref(actor + SH_AI_OFF_ENEMY) == other);
+    CHECK(promoted == 1 && cleared == 1 && !get_ref(actor + SH_AI_OFF_ACTION_ENTITY));
+    CHECK(!get_ref(actor + SH_AI_PENDING_TARGET) && get_ref(actor + 0xdfe0) == other && !actor[0xdfe0+0xebb]);
+    AT(uint32_t, rows[1], 0) = SH_AI_REL_NO_ENTITY;
+    boss_relations(s, 10000, 0, 6, 4, 8, &copy);
+    CHECK(AT(uint32_t, scratch, 0) == 102 && AT(uint32_t, rows[1], 0) == SH_AI_REL_NO_ENTITY);
+    CHECK(copy.count == 1 && get_ref(scratch+16) == other && get_ref(rows[0]+16) == client);
+    AT(uint32_t, shooter, 0x28e4) = spawn;
+    aim_missile(wave, client, NULL, shooter);
+    CHECK(missiles == 1 && damage_target(cyber, NULL) == other);
+    AT(uint32_t, wave, 0x14f0c) = spawn;
+    AT(uint32_t, wave, 0x14eec) = 101;
+    swarm_update(wave);
+    CHECK(AT(uint32_t, wave, 0x14eec) == 102);
+    CHECK(advance_target(rows[0]+16, NULL, NULL, actor) == other);
+    CHECK(opponent_origin(actor + SH_AI_OFF_ENEMY) == other);
+    CHECK(!beam_hit(cyber, frame));
+    AT(uint32_t, frame, 0x15c) = 102;
+    CHECK(beam_hit(cyber, frame) == other);
+    client[0xce46] = 0;
+    AT(int, client, SH_AI_PLAYER_LIFE)++;
+    sight = 0;
+    assign(actor + SH_AI_OFF_ENEMY, client);
+    boss_think(actor, &now);
+    CHECK(chosen_target(actor) == other && get_ref(actor + SH_AI_OFF_ENEMY) == other);
+    missing = 1;
+    boss_think(actor, &now);
+    CHECK(!chosen_target(actor) && !damage_target(cyber, NULL) && component_point(game, cyber) == actor);
+    CHECK(AT(uint32_t, actor, SH_AI_ACTION_TARGET) == SH_AI_REL_NO_ENTITY && cleared == 2);
+    aim_missile(wave, client, NULL, shooter);
+    CHECK(missiles == 1);
+    swarm_update(wave);
+    CHECK(AT(uint32_t, wave, 0x14eec) == SH_SCRIPT_SPAWN_ID_NONE);
+    CHECK(!advance_target(rows[0]+16, NULL, NULL, actor));
+    CHECK(opponent_origin(actor + SH_AI_OFF_ENEMY) == actor);
+    AT(int, s, SH_AI_REL_COUNT) = 3;
+    confirmed = 0; sight = 1; client[0xb282] = 1;
+    boss_think(actor, &now);
+    CHECK(chosen_target(actor) == wave && promoted == 2);
+    AT(int, wave, 0xb7c) = 0;
+    CHECK(!component_target(game, cyber));
+    boss_think(actor, &now);
+    CHECK(!chosen_target(actor));
+    client[0xb282] = 0;
+    boss_think(actor, &now);
+    CHECK(chosen_target(actor) == client);
+    AT(int, actor, 0xb7c) = 1;
+    AT(float, wave, 0x2b2ac) = 0;
+    boss_think(actor, &now);
+    CHECK(!chosen_target(actor) && ticks == 9);
+    for (size_t i = 0; i < 6; ++i) {
+        static const unsigned offsets[] = {0x3dc,0x3ea,0xb281,0xb283,0xce46,SH_PLAYER_CHEAT_FLAGS_OFF};
+        client[offsets[i]] = i >= 4 ? 32 : 1;
+        CHECK(!sh_ai_target_live(client, 1));
+        client[offsets[i]] = 0;
+    }
+    ++spawn;
+    CHECK(!choice_for(actor)->engaged && !choice_for(actor)->known);
+    g_game = NULL;
+}
+
 int main(void)
 {
     AT(void **, actor, 0) = vt;
@@ -437,6 +609,7 @@ int main(void)
     test_teams();
     test_spider();
     test_retirement();
+    test_targeting();
     printf("campaign_boss_compat_test: %s\n", failed ? "FAIL" : "PASS");
     return failed != 0;
 }

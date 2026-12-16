@@ -58,6 +58,8 @@ typedef void *(*ai_vfn0)(void *self);
 typedef void *(*ai_vfn_int)(void *self, int i);
 typedef uint64_t (*ai_irs_fn)(void *ai);
 typedef int (*ai_awareness_fn)(void *perception, void *entity);
+#include "ai_target.h"
+
 typedef void *(*ai_ptr_get_fn)(void *entity_ptr);
 typedef void *(*ai_path_key_fn)(void *ai, int index, const char *name);
 typedef int (*ai_path_query_fn)(void *move_fsm, void *query, const float *goal, float nav_tolerance,
@@ -237,6 +239,8 @@ static int e_relations(void *ai, sh_ai_relation *out, int cap)
         } __except (sh_ai_av_only(GetExceptionCode())) { return -1; }
         if (!r.entity) continue;
         r.unlimited = word == SH_AI_REL_NO_ENTITY;
+        if (sh_script_api_kind(r.entity) == SH_SCRIPT_KIND_PLAYER)
+            r.player_life = *(const int *)((const uint8_t *)r.entity + SH_AI_PLAYER_LIFE);
         out[n++] = r;
     }
     return n;
@@ -1001,6 +1005,14 @@ static struct {
     const void     *key;
     const char     *empty;
 } g_ps;
+
+static int e_clear_enemy(void *ai)
+{
+    if (!g_ps.handle_set) return 0;
+    __try { sh_ai_commit_target(ai, NULL, SH_SCRIPT_SPAWN_ID_NONE, g_ps.handle_set); }
+    __except (sh_ai_av_only(GetExceptionCode())) { return 0; }
+    return 1;
+}
 
 static int e_replace_action_entity(void *ai, void *expected, void *next)
 {
@@ -2814,7 +2826,7 @@ static const sh_script_ai_engine k_engine = {
     e_release, e_anim_variable, e_relations, e_off_limits, e_world_clear, e_world_ground, e_request_pain, e_wound_effect,
     e_body_status, e_reset_motion_correction, e_on_ground, e_replace_action_entity, e_flies,
     e_flight_enabled, e_flight_traversal, e_level_flight, e_flight_area, e_flight_traversals_ahead, e_charge_destination,
-    e_configure_charge, e_detonate, e_flight_bank, e_flight_anim_line, e_wound_disables_hit_group
+    e_configure_charge, e_detonate, e_flight_bank, e_flight_anim_line, e_wound_disables_hit_group, e_clear_enemy
 };
 /* The table the calls use: k_engine less the calls whose game parts this executable lacks (they then refuse). */
 static sh_script_ai_engine g_live;

@@ -13,6 +13,7 @@ typedef enum sh_sig_id {
     SH_SIG_AiAlert,
     SH_SIG_AiAnimDelta,
     SH_SIG_AiAnimOfProp,
+    SH_SIG_AiAssignReference,
     SH_SIG_AiBestRelation,
     SH_SIG_AiBotPlayer,
     SH_SIG_AiBreakableBreak,
@@ -134,6 +135,10 @@ typedef enum sh_sig_id {
     SH_SIG_BootReadPoll,
     SH_SIG_BootVideoLock,
     SH_SIG_BootVideoSleep,
+    SH_SIG_BossManagedAssign,
+    SH_SIG_BossPercept,
+    SH_SIG_BossSocial,
+    SH_SIG_BossThink,
     SH_SIG_BotAdd,
     SH_SIG_BotRemove,
     SH_SIG_BrowserCopyToMyMaps,
@@ -186,6 +191,13 @@ typedef enum sh_sig_id {
     SH_SIG_CursorWorldTraceCall,
     SH_SIG_CvarRegister,
     SH_SIG_CvarSetString,
+    SH_SIG_CyberAdvance,
+    SH_SIG_CyberCharged,
+    SH_SIG_CyberMissileAim,
+    SH_SIG_CyberMissileThink,
+    SH_SIG_CyberPath,
+    SH_SIG_CyberSight,
+    SH_SIG_CyberSwarmUpdate,
     SH_SIG_CyberdemonDamage,
     SH_SIG_CyberdemonSetupBreakpoints,
     SH_SIG_DamageNameEqual,
@@ -293,6 +305,9 @@ typedef enum sh_sig_id {
     SH_SIG_GridTreeSetString,
     SH_SIG_GridTreeSetVec3,
     SH_SIG_GridWorldBounds,
+    SH_SIG_GuardShield,
+    SH_SIG_GuardThink,
+    SH_SIG_GuardThrow,
     SH_SIG_GuiAllocTris,
     SH_SIG_GuiDrawSmallChar,
     SH_SIG_GuiDrawSmallStringExt,
@@ -639,11 +654,22 @@ typedef enum sh_sig_id {
     SH_SIG_SoundWorldLea,
     SH_SIG_SoundWorldStartSoundParms,
     SH_SIG_SpawnByEntityDef,
+    SH_SIG_SpiderBeam,
+    SH_SIG_SpiderChoice,
+    SH_SIG_SpiderCloud,
+    SH_SIG_SpiderImpact,
     SH_SIG_SpiderMastermindDamage,
     SH_SIG_SpiderMastermindDestroy,
     SH_SIG_SpiderMastermindSpawn,
     SH_SIG_SpiderMastermindUpdate,
+    SH_SIG_SpiderMines,
     SH_SIG_SpiderPillarDestroy,
+    SH_SIG_SpiderPillars,
+    SH_SIG_SpiderPosition,
+    SH_SIG_SpiderRapid,
+    SH_SIG_SpiderThrow,
+    SH_SIG_SpiderWoundedRapid,
+    SH_SIG_SpiderWoundedThrow,
     SH_SIG_StartMenuAction,
     SH_SIG_StartMenuBind,
     SH_SIG_StartMenuEnd,
@@ -796,6 +822,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_AnimAddSyncLeaf 15
 #define SH_SIG_STEAL_AnimReanchor 15
 #define SH_SIG_STEAL_AtomicWrite 21
+#define SH_SIG_STEAL_BossThink 19
 #define SH_SIG_STEAL_BrowserCopyToMyMaps 16
 #define SH_SIG_STEAL_CacheMapForLobby 20
 #define SH_SIG_STEAL_CancelMapChange 15
@@ -804,6 +831,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_CompileAnimGraph 15
 #define SH_SIG_STEAL_ConnectOutputCreator 15
 #define SH_SIG_STEAL_CursorWorldMatch 16
+#define SH_SIG_STEAL_CyberSwarmUpdate 16
 #define SH_SIG_STEAL_CyberdemonDamage 16
 #define SH_SIG_STEAL_CyberdemonSetupBreakpoints 19
 #define SH_SIG_STEAL_DeclResourceProbe 21

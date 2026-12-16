@@ -8,7 +8,8 @@
       ],
       "returns": [
         { "type": "string|nil", "doc": "The team-aware result, hostile or friendly." },
-        { "type": "boolean|nil", "doc": "The independent hostility test." }
+        { "type": "boolean|nil", "doc": "The independent hostility test." },
+        { "type": "boolean|nil", "doc": "Whether the actor is available for combat. Excludes dead, dying, hidden, downed, spectating, respawning and noTarget actors." }
       ],
       "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["ai.idAI2.slot180_IsHostileTo", "ai.idAI2.slot189_IsEnemyInTeamMode"],

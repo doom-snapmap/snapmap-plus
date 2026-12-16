@@ -1,5 +1,6 @@
 /* Build 13954591. Only read live actors and the machines they currently name. */
 #include "script_api_ai_internal.h"
+#include "ai_target.h"
 #include "../../script_api_common.h"
 #include "../../script_internal.h"
 #include <math.h>
@@ -42,7 +43,7 @@ static int l_disposition(lua_State *L)
     typedef void *(*faction_fn)(void *);
     void *d = demon(L, "disposition"), *other = sh_script_api_entity(L, 2, "disposition", NULL);
     const sh_script_engine *e = sh_script_api_engine();
-    int enemy, hostile;
+    int enemy, hostile, available = 1;
     test_fn team;
     faction_fn df, of;
     if (!d || !other) return none(L);
@@ -57,10 +58,14 @@ static int l_disposition(lua_State *L)
         int rel = (f1 && f2) ? events.faction_relation(f1, f2) : -1;
         enemy = team(d, other);
         hostile = (rel >= 0 && rel < 3);
+        int kind = sh_script_api_kind(other);
+        if (kind == SH_SCRIPT_KIND_PLAYER || kind == SH_SCRIPT_KIND_AI)
+            available = sh_ai_target_live(other, kind == SH_SCRIPT_KIND_PLAYER);
     } __except (sh_ai_av_only(GetExceptionCode())) { return none(L); }
     lua_pushstring(L, enemy ? "hostile" : "friendly");
     lua_pushboolean(L, hostile);
-    return 2;
+    lua_pushboolean(L, available);
+    return 3;
 }
 
 static const char *cycle(int value)

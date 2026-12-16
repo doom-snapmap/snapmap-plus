@@ -1,0 +1,212 @@
+{
+  "doc": [
+    "Target selection and receiver-scoped Campaign boss reads, build 13954591."
+  ],
+  "signatures": [
+    {
+      "name": "SpiderPillars",
+      "doc": "Campaign Spider Pillars target lookup.",
+      "pattern": [
+        "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D 6C 24 90 48 81 EC 70 01 00 00",
+        "48 C7 45 98 FE FF FF FF 48 89 58 10 48 89 70 18 48 89 78 20 0F 29 70 C8",
+        "0F 29 78 B8 44 0F 29 40 A8 44 0F 29 48 98 44 0F 29 50 88 44 0F 29 98 78",
+        "FF FF FF 44 0F 29 A0 68 FF FF FF 44 0F 29 A8 58 FF FF FF"
+      ],
+      "rva_vk": "0x591500",
+      "rva_gl": "0x5907A0"
+    },
+    {
+      "name": "CyberPath",
+      "doc": "Campaign Cyber Path target lookup.",
+      "pattern": "48 89 5C 24 08 48 89 6C 24 20 56 57 41 56 48 83 EC 70",
+      "rva_vk": "0x614720",
+      "rva_gl": "0x6139D0"
+    },
+    {
+      "name": "SpiderBeam",
+      "doc": "Campaign Spider Beam target lookup.",
+      "pattern": "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 F0 F0 FF FF",
+      "rva_vk": "0x642250",
+      "rva_gl": "0x641650"
+    },
+    {
+      "name": "SpiderWoundedThrow",
+      "doc": "Campaign Spider Wounded Throw target lookup.",
+      "pattern": [
+        "40 55 53 56 57 41 56 48 8D AC 24 60 FF FF FF 48 81 EC A0 01 00 00 48 8B",
+        "05"
+      ],
+      "rva_vk": "0x643810",
+      "rva_gl": "0x642C10"
+    },
+    {
+      "name": "BossThink",
+      "doc": "AI update before the alert cycle and fire control.",
+      "pattern": [
+        "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC B0 00 00 00 48 C7 44 24 50",
+        "FE FF FF FF"
+      ],
+      "rva_vk": "0x3E0D40",
+      "rva_gl": "0x3E0240",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 19 }
+      ]
+    },
+    {
+      "name": "AiAssignReference",
+      "doc": "Assign an idEntityPtr_ThreadSafe, including its generation cache.",
+      "pattern": "48 89 5C 24 10 57 48 83 EC 20 48 8B FA 48 8B D9 48 85 D2 75 25",
+      "rva_vk": "0x3B7330",
+      "rva_gl": "0x3B6A50"
+    },
+    {
+      "name": "BossPercept",
+      "doc": "Submit a perception without forcing the alert cycle.",
+      "pattern": "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 50 41 8B F9",
+      "rva_vk": "0x4AC8E0",
+      "rva_gl": "0x4AB060"
+    },
+    {
+      "name": "CyberCharged",
+      "doc": "Campaign Cyber Charged target lookup.",
+      "pattern": "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 08 F1 FF FF",
+      "rva_vk": "0x60FC40",
+      "rva_gl": "0x60EEF0"
+    },
+    {
+      "name": "CyberAdvance",
+      "doc": "Campaign Cyber Advance target lookup.",
+      "pattern": "48 8B C4 55 53 56 57 41 54 41 55 41 56 41 57 48 8D A8 18 F1 FF FF",
+      "rva_vk": "0x611E10",
+      "rva_gl": "0x6110C0"
+    },
+    {
+      "name": "CyberSight",
+      "doc": "Campaign Cyber Sight target lookup.",
+      "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 49 8B 88 20 CD 02 00",
+      "rva_vk": "0x6148B0",
+      "rva_gl": "0x613B60"
+    },
+    {
+      "name": "GuardShield",
+      "doc": "Campaign Guard Shield target lookup.",
+      "pattern": "40 55 48 83 EC 70 48 8B E9 48 8B 49 08 8B 81 60 50 00 00",
+      "rva_vk": "0x55EE90",
+      "rva_gl": "0x55DF20"
+    },
+    {
+      "name": "GuardThink",
+      "doc": "Campaign Guard Think target lookup.",
+      "pattern": "48 89 5C 24 20 56 48 83 EC 60 48 8B 59 08 48 8B F1",
+      "rva_vk": "0x561E60",
+      "rva_gl": "0x560F40"
+    },
+    {
+      "name": "SpiderPosition",
+      "doc": "Campaign Spider Position target lookup.",
+      "pattern": "48 8B C4 48 89 58 10 48 89 68 20 56 57 41 54 41 56",
+      "rva_vk": "0x593BE0",
+      "rva_gl": "0x592E70"
+    },
+    {
+      "name": "SpiderChoice",
+      "doc": "Campaign Spider Choice target lookup.",
+      "pattern": "40 55 56 41 57 48 8D 6C 24 B9 48 81 EC C0 00 00 00",
+      "rva_vk": "0x593DB0",
+      "rva_gl": "0x593040"
+    },
+    {
+      "name": "SpiderCloud",
+      "doc": "Campaign Spider Cloud target lookup.",
+      "pattern": "40 55 53 56 57 41 55 48 8D AC 24 00 FE FF FF 48 81 EC 00 03 00 00",
+      "rva_vk": "0x59D340",
+      "rva_gl": "0x59C540"
+    },
+    {
+      "name": "SpiderImpact",
+      "doc": "Campaign Spider Impact target lookup.",
+      "pattern": "4C 8B DC 55 56 57 41 57 48 81 EC 38 01 00 00 48 8B 05",
+      "rva_vk": "0x5A0990",
+      "rva_gl": "0x59FB90"
+    },
+    {
+      "name": "SpiderMines",
+      "doc": "Campaign Spider Mines target lookup.",
+      "pattern": "40 55 57 41 56 41 57 48 8D 6C 24 C9 48 81 EC 88 00 00 00",
+      "rva_vk": "0x63A740",
+      "rva_gl": "0x639B40"
+    },
+    {
+      "name": "SpiderRapid",
+      "doc": "Campaign Spider Rapid target lookup.",
+      "pattern": "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 78 EF FF FF",
+      "rva_vk": "0x63E890",
+      "rva_gl": "0x63DC90"
+    },
+    {
+      "name": "SpiderWoundedRapid",
+      "doc": "Campaign Spider Wounded Rapid target lookup.",
+      "pattern": [
+        "48 8B C4 55 53 56 57 41 54 41 55 41 56 41 57 48 8D A8 D8 F0 FF FF 48 81",
+        "EC E8 0F 00 00 48 C7 45 98 FE FF FF FF"
+      ],
+      "rva_vk": "0x63FF70",
+      "rva_gl": "0x63F370"
+    },
+    {
+      "name": "SpiderThrow",
+      "doc": "Campaign Spider Throw target lookup.",
+      "pattern": "40 55 53 57 41 56 48 8D AC 24 38 FF FF FF 48 81 EC C8 01 00 00",
+      "rva_vk": "0x642A90",
+      "rva_gl": "0x641E90"
+    },
+    {
+      "name": "CyberMissileThink",
+      "doc": "Campaign Cyber Missile Think target lookup.",
+      "pattern": "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D A8 F8 F1 FF FF",
+      "rva_vk": "0xF4E9A0",
+      "rva_gl": "0xF4DE50"
+    },
+    {
+      "name": "CyberSwarmUpdate",
+      "doc": "Swarm flight samples the managed target entity each update.",
+      "pattern": "4C 8B DC 49 89 5B 18 55 57 41 56 48 8D 6C 24 90 48 81 EC 70 01 00 00",
+      "rva_vk": "0xF4F000",
+      "rva_gl": "0xF4E4B0",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 16 }
+      ]
+    },
+    {
+      "name": "BossManagedAssign",
+      "doc": "Update a managed idEntity pointer with its listener and spawn id.",
+      "pattern": [
+        "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 48 8B FA 48 8B 49 08 48 3B D1 75",
+        "0B"
+      ],
+      "rva_vk": "0x3B7260",
+      "rva_gl": "0x3B6980"
+    },
+    {
+      "name": "CyberMissileAim",
+      "doc": "Initialize the swarm missile's managed target and end point.",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 8B DA 48 81 C1 E8 4E 01 00",
+      "rva_vk": "0xF4E620",
+      "rva_gl": "0xF4DAD0"
+    },
+    {
+      "name": "GuardThrow",
+      "doc": "Guard throw checks reread the opponent after the first null guard.",
+      "pattern": "40 55 56 41 56 48 8D AC 24 D0 FE FF FF 48 81 EC 30 02 00 00",
+      "rva_vk": "0x623170",
+      "rva_gl": "0x622430"
+    },
+    {
+      "name": "BossSocial",
+      "doc": "Shared_SocialRelationAvailable, caller of the relation gather.",
+      "pattern": "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 38 F5 FF FF",
+      "rva_vk": "0x5F4930",
+      "rva_gl": "0x5F3B50"
+    }
+  ]
+}

@@ -19,7 +19,7 @@ static void exercise(sh_script_engine *e, const char *source)
     files_clear();
 }
 
-static uint8_t actor[0x30000], target_player[64], target_ally[64];
+static uint8_t actor[0x30000], target_player[0x46000], target_ally[0x46000];
 static uint8_t faction_demon, faction_player, faction_ally;
 static void *actor_vt[347], *target_vt[224];
 static void *resolve_actor(uint32_t id)
@@ -94,6 +94,7 @@ static void receive(void *d, void *ev)
     if (creates == 1) { queued[0] = creates; *(int *)(actor + 0x22298) = 1; }
 }
 static float *eyes(void *d, float *out) { CHECK(d == actor); out[0] = out[1] = 0; out[2] = 49; return out; }
+static uint8_t target_alive(void *actor) { return actor != NULL; }
 static uint8_t enemy(void *d, void *p) { return d == actor && p == target_player; }
 
 int sh_ai_push_enemy(lua_State *L, void *raw);
@@ -144,6 +145,9 @@ int main(void)
     e.decl = lookup; e.game_time_ms = now_ms;
     actor_vt[189] = enemy; actor_vt[222] = actor_faction; actor_vt[346] = eyes; actor_vt[215] = receive;
     target_vt[222] = actor_faction;
+    target_vt[219] = target_alive;
+    *(float *)(target_player + 0x43bd4) = *(float *)(target_ally + 0x43bd4) = 100;
+    target_player[0xce46] = 0x40; /* positive health and downed */
     *(int **)(actor + 0x22290) = queued;
     *(int *)(actor + 0x2229c) = 1;
     *(int *)(actor + 0x21958) = 3;
@@ -166,8 +170,8 @@ int main(void)
         "d.state.value=17; local t=d:state(); assert(t.alert_cycle=='COMBAT' and t.action=='Run' and t.behavior=='Run')\n"
         "assert(d:state('action')=='Run' and not d:state('missing') and d.state.value==17)\n"
         "assert(d:eye_position().z==49)\n"
-        "local r,b=d:disposition(p); assert(r=='hostile' and b==true)\n"
-        "local r2,b2=d:disposition(a); assert(r2=='friendly' and b2==false)\n"
+        "local r,b,live=d:disposition(p); assert(r=='hostile' and b==true and live==false)\n"
+        "local r2,b2,live2=d:disposition(a); assert(r2=='friendly' and b2==false and live2==true)\n"
         "assert(not pcall(function() d:send_stimulus({radius=-1}) end))\n"
         "assert(not d:send_stimulus('missing') and not d:send_stimulus({source=p,radius=10}))\n"
         "assert(d:send_stimulus('sound',{source=p,radius=50,volume=2}))\n"

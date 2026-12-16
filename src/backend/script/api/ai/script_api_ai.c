@@ -755,7 +755,8 @@ static int l_set_enemy(lua_State *L)
     sh_script_handle h = 0;
     void *ai, *ent = NULL;
     sh_ai_arg a[2];
-    int lock = 1, player = SH_AI_PLAYER_CLOSEST;
+    int lock = 1, clear = 0, player = SH_AI_PLAYER_CLOSEST;
+    ai_rec *r;
     if (!lua_isnoneornil(L, 2)) sh_script_check_entity(L, 2, "set_enemy");
     if (!lua_isnoneornil(L, 3)) {
         lua_Integer policy;
@@ -764,6 +765,9 @@ static int l_set_enemy(lua_State *L)
         if (!lua_isnil(L, -1)) { luaL_checktype(L, -1, LUA_TBOOLEAN); lock = lua_toboolean(L, -1); }
         lua_pop(L, 1);
         lua_getfield(L, 3, "player");
+        clear = opt_bool_field(L, 3, "clear");
+        if (clear && (!lua_isnoneornil(L, 2) || !lua_isnil(L, -1)))
+            return sh_script_refuse(L, "set_enemy cannot clear and select a target together");
         policy = luaL_optinteger(L, -1, player);
         if (policy < 0 || policy > 3) return sh_script_refuse(L, "set_enemy needs a player selection from 0 to 3");
         player = (int)policy;
@@ -772,7 +776,19 @@ static int l_set_enemy(lua_State *L)
     ai = self_ai(L, "set_enemy", &h);
     if (!ai) return action(L, 0);
     if (!lua_isnoneornil(L, 2) && !(ent = other_entity(L, 2, "set_enemy"))) return action(L, 0);
-    if (!park(ai, h)) return action(L, 0);
+    if (!(r = park(ai, h))) return action(L, 0);
+    if (clear) {
+        if (!g_engine->clear_enemy || !g_engine->clear_enemy(ai)) return action(L, 0);
+        end_pursuit(ai, r);
+        if (g_engine->clear_move && (r->has_dest || r->facing || r->move.state != SH_AI_MOVE_NONE))
+            g_engine->clear_move(ai);
+        r->move.state = SH_AI_MOVE_NONE;
+        r->has_dest = r->facing = 0;
+        r->face_ent = 0;
+        run(ai, SH_AI_EV_CLEAR_AIM_FOCUS, NULL, 0, NULL);
+        run(ai, SH_AI_EV_CLEAR_LOOK_FOCUS, NULL, 0, NULL);
+        return action(L, 1);
+    }
     if (ent) {
         a[0] = arg_e(ent); a[1] = arg_b(lock);
         return action(L, run(ai, SH_AI_EV_SET_ENEMY, a, 2, NULL));
@@ -2953,6 +2969,7 @@ static int l_relations(lua_State *L)
         lua_pushstring(L, emotion); lua_setfield(L, -2, "emotion");
         lua_pushstring(L, aware ? aware : "unaware"); lua_setfield(L, -2, "awareness");
         if (rows[i].unlimited) { lua_pushboolean(L, 1); lua_setfield(L, -2, "unlimited"); }
+        if (rows[i].player_life) { lua_pushinteger(L, rows[i].player_life); lua_setfield(L, -2, "life"); }
         lua_rawseti(L, -2, ++k);
     }
     return 1;
