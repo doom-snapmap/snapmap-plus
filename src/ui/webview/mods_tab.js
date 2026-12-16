@@ -2453,6 +2453,7 @@ var modsTab = (function () {
       contentDue = true;
       setBusy('rescan');
       env.post(actionMessage('rescan'));
+      if (env.workshop && typeof env.workshop.refresh === 'function') env.workshop.refresh();
       if (!loaded) renderList();
       return true;
     }
@@ -2477,6 +2478,10 @@ var modsTab = (function () {
       else syncMapMenuItem();
       syncScriptPoll();
       if (contentDue && windowVisible && sl.visible) askContent();
+      if (model.ok && env.workshop && typeof env.workshop.linkState === 'function' &&
+          !env.workshop.linkState().known && typeof env.workshop.refresh === 'function') {
+        env.workshop.refresh();
+      }
       /* The page's other parts that read the mods (the Entities tab's script labels, the Settings modal's Mods page). */
       if (env.changed) env.changed(model.gen);
       storageChanged();
