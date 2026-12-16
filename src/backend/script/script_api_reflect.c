@@ -1140,6 +1140,18 @@ static int e_follow_ref(void *c, const void *addr, const char *declared, const v
         *object = ent;
         return 1;
     }
+    /* An encounter can publish its idAI2 in spawnedAI before populating
+     * the weak cache. Resolve the complete serialized generation only for
+     * that pending AI reference. Never revive a stale live generation. */
+    if (id == 0x01fffffeu && declared && !strcmp(declared, "idAI2")) {
+        uint32_t serial;
+        if (!e_read(NULL, (const uint8_t *)addr + 4, &serial, sizeof serial) ||
+            serial == id || !(ent = e->resolve(serial))) return 0;
+        *cls = e_entity_class(NULL, ent);
+        if (!*cls || !is_a(*cls, declared)) return 0;
+        *object = ent;
+        return 1;
+    }
     ent = e->resolve(id);
     if (!ent) return 0;
     *object = ent;

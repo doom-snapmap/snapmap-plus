@@ -60,6 +60,7 @@ typedef struct fent {
     const void *faction, *definition;
     void *faction_decl;
     uint32_t master, owner;
+    unsigned char live_fields[0x23d70];
 } fent;
 
 typedef struct fdecl { char type[16]; char name[128]; } fdecl;
@@ -105,6 +106,8 @@ static fent *add_ent(int kind, const char *def, float x, float y, float z)
     e->kind = kind;
     e->alive = 1;
     e->cur = 100;
+    *(float *)((char *)e + 0x23d68) = 1.0f;
+    *(float *)((char *)e + 0x23d6c) = 1.0f;
     e->twitch = 2;
     e->pos[0] = x; e->pos[1] = y; e->pos[2] = z;
     yaw_axis(0, e->ax);
@@ -242,7 +245,15 @@ static int f_event(void *ent, const char *name, const sh_script_earg *a, int n, 
         }
         {   /* as the launch hook does: a launch ai:fire asked to start on a tag starts there */
             float o[3], ax[9];
-            if (sh_script_combat_launch_from(owner, &mod, o, ax)) { memcpy(p->pos, o, 12); memcpy(p->ax, ax, 36); g_launch_from++; }
+            float *direct = (float *)((char *)e + 0x23d68);
+            float *global = (float *)((char *)e + 0x23d6c);
+            float d = *direct, g = *global;
+            *direct = 0.75f;
+            *global = 2.0f;
+            if (sh_script_combat_launch_from(owner, e, p, &mod, o, ax)) { memcpy(p->pos, o, 12); memcpy(p->ax, ax, 36); g_launch_from++; }
+            CHECK(*(float *)((char *)p + SH_COMBAT_PROJ_SCALE) == 1.5f);
+            *direct = d;
+            *global = g;
         }
         if (owner && mod >= 0) sh_script_combat_launch(p->id, owner, mod);
     }
@@ -1098,7 +1109,8 @@ static void test_stock_launch(void)
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
     stock = sh_script_handles_find(g_ents[E_STOCK_AI].id, &mod);
     CHECK(stock && mod < 0);
-    CHECK(!sh_script_combat_launch_from(stock, &mod, pos, axis) && mod < 0);
+    CHECK(!sh_script_combat_launch_from(stock, &g_ents[E_STOCK_AI], &g_ents[g_nents-1], &mod, pos, axis) && mod < 0);
+    CHECK(*(float *)((char *)&g_ents[g_nents-1] + SH_COMBAT_PROJ_SCALE) == 1.5f);
     for (int i = g_nents - 2; i < g_nents; ++i) {
         CHECK(sh_script_combat_launched(g_ents[i].id, &mod, &owner));
         CHECK(owner == stock && mod == sh_script_hooks_mod_find(SALT));
@@ -1399,6 +1411,10 @@ static void test_credited_hit(void)
     line = strstr(g_log, "credited\tplayer/sp\t1.0");
     CHECK(line && strstr(line + 1, "credited\tplayer/sp\t1.0") == NULL);
     CHECK(strstr(g_log, "received") == NULL);
+    ev.amount = 1;
+    sh_script_hooks_queue_damage(-1, mod, &ev, "damage/player/coop/loadout/bfg_mp_base_tendril");
+    frame();
+    CHECK(strstr(log_now(), "credited\tplayer/sp\t1.0\tdamage/player/coop/loadout/bfg_mp_base_tendril\tbody"));
     sh_script_hooks_queue_damage(-1, mod, &ev, "mods/" SALT "/gone");
     g_ents[E_AI].alive = 0;
     frame();

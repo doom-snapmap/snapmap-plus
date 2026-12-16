@@ -10,6 +10,17 @@ local M = {}
 
 local DEG2RAD = math.pi / 180.0
 
+local tendrils = {
+    ["damage/zion/firearm/sp/bfg_charge_sphere_arc"] = true,
+    ["damage/player/mp/power/bfg_tendril"] = true,
+    ["damage/player/coop/loadout/bfg_mp_base_tendril"] = true,
+}
+
+function M.is_bfg_tendril(hit)
+    if type(hit) == "table" then hit = hit.damage_decl or hit.damage end
+    return tendrils[hit] == true
+end
+
 -- Stock SnapMap damage archetypes whose aiThreatOverrideDamageDecl (+0x670) and
 -- declGoreBehavior (+0x540) drive native demon pain, falter, stagger, weakpoint and gore reactions.
 M.archetypes = {
@@ -111,6 +122,9 @@ function M.damage_hit(target, opts)
     assert(type(opts) == "table", "combat.damage_hit needs an options table")
     local call_opts = {}
     for k, v in pairs(opts) do call_opts[k] = v end
+    if call_opts.damage_decl ~= nil then
+        call_opts.damage, call_opts.damage_decl = call_opts.damage_decl, nil
+    end
     if call_opts.archetype ~= nil then
         call_opts.archetype = M.resolve_archetype(call_opts.archetype)
     elseif call_opts.damage == nil then
@@ -119,6 +133,7 @@ function M.damage_hit(target, opts)
     if call_opts.gore ~= nil then
         call_opts.gore = M.resolve_gore(call_opts.gore)
     end
+    -- The native call applies the live AI scale once, including for swing hits.
     return target:damage_hit(call_opts)
 end
 
@@ -234,6 +249,7 @@ function M.swing(attacker, opts)
                     amount    = opts.amount,
                     archetype = opts.archetype,
                     damage    = opts.damage,
+                    damage_decl = opts.damage_decl,
                     attacker  = attacker,
                     inflictor = opts.inflictor or attacker,
                     dir       = fwd,

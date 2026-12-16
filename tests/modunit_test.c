@@ -887,6 +887,17 @@ static void test_registry_edits(const char *top)
     if (!b.edits) fprintf(stderr, "  pack edits: none (%s)\n", sh_mb_first_warning(&b) ? sh_mb_first_warning(&b) : "-");
     /* The pack carries both objects: both entries are its edits. */
     CHECK(b.edits && strstr(b.edits, "mods/" SALT "/crate") && strstr(b.edits, "mods/" SALT "/barrel"));
+    if (unit(&b, folder, "mods/" SALT "/barrel_single", &u)) {
+        CHECK(kept(&b, &u, "decls/snapaiencounter/barrel_single.decl") == 1);
+        CHECK(kept(&b, &u, "entities/barrel.decl") == 1);
+        CHECK(kept(&b, &u, "entities/crate.decl") == 0);
+        CHECK(kept(&b, &u, "decls/snapaiscore/crate_score.decl") == 0);
+        sh_unit_free(&u);
+    }
+    if (unit(&b, folder, "mods/" SALT "/crate_score", &u)) {
+        CHECK(kept(&b, &u, "entities/crate.decl") == 0);
+        sh_unit_free(&u);
+    }
     if (unit(&b, folder, "mods/" SALT "/crate", &u) && unit(&b, folder, SH_UNIT_ROOT_SUPPORT, &m)) {
         /* The DOOM decl the mod adds its own names to is the support unit's; the crate keeps the decl the list ties
          * to its own type. */

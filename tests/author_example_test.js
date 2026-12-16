@@ -72,7 +72,34 @@ try {
     finish()
     assert(next(hooks) == nil)
   `, path.join(__dirname, 'sdk'), path.join(__dirname, '../src/sdk/lua')], { stdio: 'inherit' });
-  console.log('Authoring examples passed (crate damage, client and host volume lifecycle)');
+  const guard = guide.match(/^### A scripted enemy\n[\s\S]*?^```lua\n([\s\S]*?)^```/m)[1];
+  execFileSync(lua, ['-e', `
+    package.path = arg[1] .. "/?.lua;" .. arg[2] .. "/?.lua;" .. package.path
+    physics = require("sdk_physics")
+    local hooks,frames = {},{}
+    local function listen() end
+    entity = {all = function() return {} end}
+    on = {enemy = function() return on end, entity_created = listen, entity_removed = listen,
+          wire = listen, signal = listen, frame_event = function(_,channel,f) frames[channel] = f end}
+    for _,key in ipairs({"spawn","think","damage","pain","death","remove"}) do
+      on[key] = function(def, f) assert(def == "guard"); hooks[key] = f end
+    end
+    local target = {alive = function() return true end, is_player = function() return true end}
+    local e = {
+      position = function() return physics.vec3(0,0,0) end, alive = target.alive,
+      enemy = function() return target end, distance = function() return 100 end,
+      relations = function() return {{entity=target,respect="peer",emotion="hate",awareness="confirmed"}} end,
+      face_body = function(self,t) self.facing=t end,
+    }
+    ${guard}
+    hooks.spawn(e)
+    hooks.think(e,0.05)
+    frames.guard(e,{"attack"})
+    assert(api == 1 and e.facing == target and enemy.state(e).cues == 1)
+    hooks.remove(e)
+    assert(enemy.state(e) == nil)
+  `, path.join(__dirname, 'sdk'), path.join(__dirname, '../src/sdk/lua')], { stdio: 'inherit' });
+  console.log('Authoring examples passed (crate, volume, scripted enemy)');
 } finally {
   fs.rmSync(folder, { recursive: true, force: true });
 }

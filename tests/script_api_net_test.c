@@ -1185,6 +1185,7 @@ static void test_m2_client_realm_enforcement(void)
         "eb.spawn('ai/imp', function() end)\n"
         "local enemy_kit = require('enemy')\n"
         "enemy_kit.bind('ai/imp', {\n"
+        "    client = {bind = function(def) test_trace('PRESENT:' .. def) end},\n"
         "    bind = function(def) test_trace('EBIND:' .. tostring(def)) end,\n"
         "    spawn = function() end, think = function() end, damage = function() end,\n"
         "    death = function() end, remove = function() end, pain = function() end,\n"
@@ -1198,7 +1199,7 @@ static void test_m2_client_realm_enforcement(void)
         "expect_host_only('fsm.state', function() fsm.state('ST', { enter = function() end, update = function() end, exit = function() end }) end)\n"
     ));
     CHECK(sh_script_status("nettest") == SH_SCRIPT_RUNNING);
-    CHECK(strstr(g_trace_buf, "EBIND:ai/imp|") != NULL);
+    CHECK(!strstr(g_trace_buf, "EBIND:ai/imp|") && strstr(g_trace_buf, "PRESENT:ai/imp|"));
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_DAMAGE));
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_MOVE));
     CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_WEAPON_HOLSTER));

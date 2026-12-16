@@ -5,6 +5,7 @@
 #include "../src/backend/entity_properties.h"
 #include "../src/backend/editor_panel_schema.h"
 #include "../src/backend/script/api/snapmap/script_node.h"
+#include "../src/third_party/lua/lauxlib.h"
 
 static int g_fail = 0;
 #define CHECK(expr) do { \
@@ -65,6 +66,25 @@ static void test_target_resolution_and_strict_scoping(void)
     CHECK(strcmp(cat.items[idx[0]].title_tag, "#str_abcd1234_prop_intro") == 0);
     CHECK(strcmp(cat.items[idx[1]].key, "enable_mod_switching") == 0);
     CHECK(cat.items[idx[1]].default_bool == 1);
+    {
+        sh_node_prop_bag raw = {0}, copy = {0};
+        lua_State *L = luaL_newstate();
+        CHECK(sh_entity_props_bag_set_bool(&raw, "play_pickup_animation", 1));
+        CHECK(sh_entity_props_bag_set_bool(&raw, "unknown", 1));
+        CHECK(sh_entity_props_snapshot(&cat, "mods/other/weapons/custom_shotgun", &raw, &copy) && !copy.count);
+        CHECK(sh_entity_props_snapshot(&cat, cat.items[idx[0]].entity_def, &raw, &copy));
+        CHECK(copy.count == 2 && copy.items[0].b && copy.items[1].b && raw.count == 2);
+        sh_script_node_push_props(L, &copy);
+        lua_pushboolean(L, 0);
+        lua_setfield(L, -2, "play_pickup_animation");
+        sh_script_node_push_props(L, &copy);
+        sh_node_prop_bag_free(&raw);
+        sh_node_prop_bag_free(&copy);
+        CHECK(lua_getfield(L, 2, "play_pickup_animation") == LUA_TBOOLEAN && lua_toboolean(L, -1));
+        CHECK(lua_getfield(L, 2, "enable_mod_switching") == LUA_TBOOLEAN && lua_toboolean(L, -1));
+        CHECK(lua_getfield(L, 2, "unknown") == LUA_TNIL);
+        lua_close(L);
+    }
 
     /* Never leaks to unrelated stock weapons or other modded weapons or variants. */
     CHECK(sh_entity_prop_catalog_find(&cat, "weapons/combat_shotgun", idx, 8) == 0);
@@ -276,8 +296,103 @@ static void test_decal_properties(void)
     CHECK(!sh_entity_props_decal_original(pe, pe, NULL));
 }
 
+static void test_enum(void)
+{
+    char why[256], buf[4096], options[2048] = "";
+    const char *schema =
+        "{\"variant\":{\"type\":\"enum\",\"title\":\"mode\",\"default\":\"second\",\"options\":["
+        "{\"value\":\"first\",\"title\":\"first_title\",\"when_selected\":{\"encounterToSpawn\":\"native:base\"}},"
+        "{\"key\":\"second\",\"title\":\"two\",\"description\":\"two_help\","
+        "\"overrides\":{\"encounterToSpawn\":\"decls/snapaiencounter/custom\",\"actor\":\"entities/other\"}},"
+        "{\"value\":\"third\",\"title\":\"three\"}]}}";
+    const char *bad[] = {"[]", "[null]", "[1]", "[{}]", "[{\"value\":\"a\"}]",
+        "[{\"value\":\"a\",\"title\":\"t\",\"key\":\"b\"}]",
+        "[{\"value\":\"a\",\"title\":\"t\"},{\"key\":\"a\",\"title\":\"u\"}]",
+        "[{\"value\":\"a\",\"title\":\"t\",\"overrides\":{\"a\":42}}]",
+        "[{\"value\":\"a\",\"title\":\"t\",\"when_selected\":{},\"overrides\":{}}]",
+        "[{\"value\":\"a\\u0000b\",\"title\":\"t\"}]", "[{\"value\":\"a\",\"title\":\"bad tag\"}]"};
+    const char *fmt = "{\"variant\":{\"type\":\"enum\",\"title\":\"v\",\"options\":%s}}";
+    sh_entity_prop_catalog cat = {0};
+    sh_node_prop_bag bag = {0}, saved = {0};
+    const sh_entity_prop_override *ov;
+    sh_entity_prop_def *d;
+    size_t i;
+    char *decl;
+    CHECK(sh_editor_entity_props_validate(schema, why, sizeof why));
+    for (i = 0; i < sizeof bad / sizeof *bad; i++) {
+        snprintf(buf, sizeof buf, fmt, bad[i]);
+        CHECK(!sh_editor_entity_props_validate(buf, why, sizeof why));
+    }
+    for (i = 0; i < 17; i++) {
+        size_t off = strlen(options);
+        snprintf(options + off, sizeof options - off, "%s{\"value\":\"v%zu\",\"title\":\"opt\"}", i ? "," : "[", i);
+        if (i >= 15) {
+            char complete[2100];
+            snprintf(complete, sizeof complete, "%s]", options);
+            snprintf(buf, sizeof buf, fmt, complete);
+            CHECK(sh_editor_entity_props_validate(buf, why, sizeof why) == (i == 15));
+        }
+    }
+    snprintf(buf, sizeof buf, "{\"tiles\":{\"demons/sample\":{\"entity\":\"entities/encounters/example\"}},"
+             "\"entity_properties\":{\"demons/sample\":%s}}", schema);
+    CHECK(sh_entity_prop_catalog_add_editor_json(&cat, "abcd1234", buf) == 1);
+    CHECK(sh_entity_prop_catalog_add_editor_json(&cat, "abcd1234", buf) == 1 && cat.count == 1);
+    if (!cat.count) return;
+    d = cat.items;
+    CHECK(sh_entity_props_tile(&cat, "map/generated", "mods/abcd1234/encounters/example") == d->entity_def);
+    CHECK(sh_entity_props_tile(&cat, "mods/abcd1234/encounters/example", NULL) == d->entity_def);
+    CHECK(!sh_entity_props_tile(&cat, "mods/foreign/encounters/example", NULL));
+    CHECK(!sh_entity_props_tile(&cat, "mods/abcd1234/demons/sample", NULL));
+    CHECK(d->type == SH_EPROP_ENUM && d->option_count == 3);
+    CHECK(!strcmp(d->options[1].title_tag, "#str_abcd1234_two"));
+    CHECK(!strcmp(d->options[1].desc_tag, "#str_abcd1234_two_help"));
+    CHECK(sh_entity_prop_selection(d, NULL) == 1);
+    CHECK(sh_entity_props_bag_set_string(&bag, "variant", "retired"));
+    {
+        sh_node_prop_bag copy = {0};
+        CHECK(sh_entity_props_snapshot(&cat, d->entity_def, &bag, &copy));
+        CHECK(copy.count == 1 && !strcmp(copy.items[0].s, d->options[1].value));
+        CHECK(sh_entity_prop_store(d, 0, &bag));
+        CHECK(sh_entity_prop_selection(d, &copy) == 1 && copy.items[0].s != d->options[1].value);
+        sh_node_prop_bag_free(&copy);
+        CHECK(sh_entity_props_snapshot(&cat, d->entity_def, &bag, &copy));
+        CHECK(sh_entity_prop_selection(d, &copy) == 0 && copy.items[0].s != bag.items[0].s);
+        lua_State *L = luaL_newstate();
+        sh_script_node_push_props(L, &copy);
+        sh_node_prop_bag_free(&copy);
+        CHECK(lua_getfield(L, 1, "variant") == LUA_TSTRING && !strcmp(lua_tostring(L, -1), d->options[0].value));
+        lua_close(L);
+        CHECK(sh_entity_props_bag_set_string(&bag, "variant", "retired"));
+    }
+    CHECK(sh_entity_prop_selection(d, &bag) == 1);
+    CHECK(sh_entity_props_bag_set_bool(&bag, "variant", 0));
+    CHECK(sh_entity_prop_selection(d, &bag) == 1);
+    CHECK(sh_entity_prop_overrides(d, 0, &ov) == 1 && !strcmp(ov[0].value, "base"));
+    CHECK(sh_entity_prop_overrides(d, 1, &ov) == 2 &&
+          !strcmp(ov[0].path, "encounterToSpawn") && !strcmp(ov[0].value, "mods/abcd1234/custom") &&
+          !strcmp(ov[1].value, "mods/abcd1234/other"));
+    CHECK(sh_entity_prop_overrides(d, 2, &ov) == 0);
+    CHECK(sh_entity_prop_overrides(d, -1, &ov) == 0);
+    CHECK(sh_entity_prop_store(d, 2, &bag));
+    CHECK(!sh_entity_prop_store(d, 3, &bag) && !sh_entity_prop_store(d, -1, &bag));
+    CHECK(sh_entity_props_bag_set_bool(&bag, "other", 1));
+    decl = sh_entity_props_patch_decl("{ edit = { gameTeam = 2; } }", &bag);
+    CHECK(decl && strstr(decl, "gameTeam = 2;") && strstr(decl, "variant = \"third\";"));
+    CHECK(decl && sh_script_node_parse_props_decl(decl, strlen(decl), &saved));
+    CHECK(saved.count == 2 && sh_entity_prop_selection(d, &saved) == 2);
+    CHECK(sh_entity_prop_store(d, 0, &saved) && sh_entity_prop_selection(d, &saved) == 0);
+    CHECK(sh_entity_prop_selection(d, &bag) == 2);
+    strcpy_s(d->default_str, sizeof d->default_str, "retired");
+    CHECK(sh_entity_prop_selection(d, NULL) == 0);
+    free(decl);
+    sh_node_prop_bag_free(&bag);
+    sh_node_prop_bag_free(&saved);
+    sh_entity_prop_catalog_free(&cat);
+}
+
 int main(void)
 {
+    test_enum();
     test_decal_properties();
     test_schema_validation();
     test_target_resolution_and_strict_scoping();

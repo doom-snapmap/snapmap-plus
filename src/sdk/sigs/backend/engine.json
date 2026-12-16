@@ -1881,6 +1881,17 @@
       "rva_gl": "0x357190"
     },
     {
+      "name": "GridTreeGetString",
+      "doc": "bool(tree, path, initialized idStr, clear). Reads the original value before a property-sheet override.",
+      "pattern": [
+        "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 49 8B D8 48 8B F2 48 8B F9",
+        "45 84 C9 74 0F 48 8D 15 ?? ?? ?? ?? 48 8B CB E8 ?? ?? ?? ?? 48 8B 17 4C",
+        "8B C6 48 8B CF E8 ?? ?? ?? ?? 48 85 C0 74 4F"
+      ],
+      "rva_vk": "0x356050",
+      "rva_gl": "0x3559E0"
+    },
+    {
       "name": "GridTreeSetString",
       "pattern": [
         "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83",
@@ -2247,6 +2258,17 @@
       ],
       "rva_vk": "0x12430EE",
       "rva_gl": "0x124271E"
+    },
+    {
+      "name": "RenderAddEnumSwitch",
+      "doc": "Native enum inspector row. Returns widget(panel, caption, &title, &help, enabled, selected, base, enumInfo, &labels). The panel borrows labels.",
+      "pattern": [
+        "48 8B C4 57 41 56 41 57 48 81 EC 80 00 00 00 48 C7 40 A8 FE FF FF FF 48",
+        "89 58 10 48 89 68 18 48 89 70 20 4D 8B F1 4D 8B F8 48 8B EA 48 8B F1 B9",
+        "18 01 00 00"
+      ],
+      "rva_vk": "0x127D790",
+      "rva_gl": "0x127CD40"
     },
     {
       "name": "RenderAddToggle",
@@ -3423,6 +3445,158 @@
       "rva_gl": "0x1816700",
       "detours": [
         { "in": "backend/ribbonmotion.c", "steal": 17 }
+      ]
+    },
+    {
+      "name": "SpiderMastermindSpawn",
+      "doc": "Slot 11 seeds the pillar grid from the elevated actor spawn position.",
+      "pattern": [
+        "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D A8 D8 FE FF FF 48 81 EC 00 02",
+        "00 00 48 C7 45 30 FE FF FF FF"
+      ],
+      "rva_vk": "0x592E70",
+      "rva_gl": "0x592100",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 19 }
+      ]
+    },
+    {
+      "name": "SpiderMastermindDamage",
+      "doc": "Component slot 18. The Campaign arc comparison calls DamageNameEqual at +0x62A.",
+      "pattern": "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D 68 D1 48 81 EC D0 00 00 00",
+      "rva_vk": "0x5921E0",
+      "rva_gl": "0x591480",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 16 }
+      ]
+    },
+    {
+      "name": "SpiderMastermindUpdate",
+      "doc": "Component slot 4 uses cached starting health for the wounded transition.",
+      "pattern": [
+        "4C 8B DC 55 56 49 8D AB 18 FF FF FF 48 81 EC D8 01 00 00 48 8B 05 ?? ??",
+        "?? ?? 48 33 C4 48 89 45 20"
+      ],
+      "rva_vk": "0x59B090",
+      "rva_gl": "0x59A290",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 19 }
+      ]
+    },
+    {
+      "name": "SpiderPillarDestroy",
+      "doc": "Retire a broken stump on early pillar removal, before release of the +0xe20 handle.",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B F9 48",
+        "8D 05 ?? ?? ?? ?? 48 89 01 48 8B 89 40 0E 00 00"
+      ],
+      "rva_vk": "0x73E160",
+      "rva_gl": "0x73DA70",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "SpiderMastermindDestroy",
+      "doc": "Release the component-owned arena helpers before their managed handles are cleared.",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 74 24",
+        "50 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 01 0F B6 81 33 4D 00 00"
+      ],
+      "rva_vk": "0x58D9D0",
+      "rva_gl": "0x58D270",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "CampaignBossSpawnFactor",
+      "doc": "The getter called at AiSpawn +0x365, after component initialization. Only the caller is redirected.",
+      "pattern": "F3 0F 10 81 80 3D 02 00 C3",
+      "rva_vk": "0x431D70",
+      "rva_gl": "0x430D40"
+    },
+    {
+      "name": "OliviasGuardDamage",
+      "doc": "idAI2Component_OliviasGuard damage dispatch. The Campaign arc comparison calls DamageNameEqual at +0xAE5.",
+      "pattern": [
+        "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D 68 D1 48 81 EC B0 00 00 00 48",
+        "C7 45 A7 FE FF FF FF"
+      ],
+      "rva_vk": "0x55CC90",
+      "rva_gl": "0x55BD20",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 16 }
+      ]
+    },
+    {
+      "name": "OliviasGuardPartner",
+      "doc": "The guard component's first other group member. Filter the result by current team for mod actors.",
+      "pattern": "48 89 6C 24 18 56 48 83 EC 20 80 B9 FD 01 00 00 00",
+      "rva_vk": "0x560800",
+      "rva_gl": "0x55F890",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 17 }
+      ]
+    },
+    {
+      "name": "OliviasGuardDestroy",
+      "doc": "Retire the private shield before releasing the component's handle at +0x200.",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 89 74 24",
+        "48 48 8B F9 48 8D 05 ?? ?? ?? ?? 48 89 01 48 81 C1 A8 01 00 00"
+      ],
+      "rva_vk": "0x55C540",
+      "rva_gl": "0x55B5D0",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "OliviasGuardRecover",
+      "doc": "Guard failed finisher recovery. The health scalar at decl +0x110 is in unmodified body HP.",
+      "pattern": "40 53 48 83 EC 30 48 8B 41 10 0F 29 74 24 20 F3 0F 10 B0 10 01 00 00",
+      "rva_vk": "0x561190",
+      "rva_gl": "0x560270",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "CyberdemonDamage",
+      "doc": "The Cyberdemon component compares the incoming damage name with the Campaign BFG arc at +0xB8. Extend that comparison alone to the co-op tendrils.",
+      "pattern": [
+        "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D 68 D1 48 81 EC B0 00 00 00 48",
+        "C7 45 9F FE FF FF FF 48 89 58 10 48 89 70 18 48 89 78 20 0F 29 70 C8 0F",
+        "29 78 B8"
+      ],
+      "rva_vk": "0x53D810",
+      "rva_gl": "0x53CCD0",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 16 }
+      ]
+    },
+    {
+      "name": "DamageNameEqual",
+      "doc": "Case-sensitive const char * and idStr equality. Target of the three Campaign component arc checks on both builds.",
+      "pattern": [
+        "4C 8B 42 10 4C 8B C9 41 0F B6 00 38 01 75 3D 4D 2B C8 0F 1F 40 00 66 66",
+        "0F 1F 84 00 00 00 00 00 43 0F BE 14 01 41 0F BE 00"
+      ],
+      "rva_vk": "0x33AB30",
+      "rva_gl": "0x33A780"
+    },
+    {
+      "name": "CyberdemonSetupBreakpoints",
+      "doc": "idAI2Component_Cyberdemon sets up breakpoints after the SnapMap health modifier. Both builds call actor vtable +0x828. Keep mod-owned components' cached max in step.",
+      "pattern": [
+        "48 8B C4 57 41 54 41 55 41 56 41 57 48 81 EC 90 00 00 00 48 C7 40 88 FE",
+        "FF FF FF 48 89 58 10 48 89 68 18 48 89 70 20 0F 29 70 C8 4C 8B F9"
+      ],
+      "rva_vk": "0x53E4E0",
+      "rva_gl": "0x53D9A0",
+      "detours": [
+        { "in": "backend/campaign_boss_compat.c", "steal": 19 }
       ]
     },
     {

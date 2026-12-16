@@ -2,9 +2,10 @@
 -- Coordinates native engine pain/sync ownership with scripted stun, freeze, electricity,
 -- falter cooldowns and SnapMap stagger/glory-kill policy without duplicating logic per demon.
 
-local snapmap = require("enemy_snapmap")
+local phase = require("enemy_phase")
 
 local M = {}
+M.is_bfg_tendril = require("combat").is_bfg_tendril
 
 M.RESERVED_NATIVE = {
   PAIN_STAGGER = true,
@@ -56,19 +57,38 @@ function M.clear(e)
   records[e] = nil
 end
 
+--- Which native state currently owns the body, if any.
+function M.native_reason(A, e)
+  if A and A.engine_pain then
+    if A.engine_pain(e) then return "pain" end
+  elseif type(e.pain) == "function" then
+    local pain = e:pain()
+    if pain and pain ~= "PAIN_TWITCH" and pain ~= "PAIN_TWITCH_HEAVY" then return "pain" end
+  end
+  if phase.busy(e) then return "sync" end
+end
+
 --- True when DOOM's native pain/stagger or sync-kill state owns the actor.
 function M.native_control(A, e)
-  if A and type(A.engine_pain) == "function" and A.engine_pain(e) then return true end
-  return e:sync_partner() ~= nil
+  return M.native_reason(A, e) ~= nil
 end
 
 --- SnapMap encounter stagger/glory-kill policy for actor e.
-function M.policy(e)
-  local sm = snapmap.of(e)
+function M.policy(e, attacker)
+  local sm = require("enemy_snapmap").of(e)
+  local forced = sm.glory_kill_only == true
+  local terminal = not forced and (attacker == nil or not attacker:is_player())
+  local enabled = not terminal and sm.stagger ~= false
+  local temporary = enabled and phase.nonlethal(e)
   return {
-    stagger_enabled = sm.stagger ~= false,
+    conductor_stagger = sm.stagger,
+    stagger_enabled = enabled,
     stagger_at = sm.stagger_at,
-    glory_kill_only = sm.glory_kill_only == true,
+    max_health = sm.max_health,
+    glory_kill_only = forced,
+    phase_gate = temporary,
+    nonlethal = forced or temporary,
+    terminal_attacker = terminal,
     health_mod = sm.health_mod or 1,
     damage_mod = sm.damage_mod or 1,
   }
@@ -124,6 +144,26 @@ function M.has(e, kind, t)
   return true
 end
 
+-- Co-op tendril ticks can deliver only a twitch on a scripted actor. Bridge
+-- consecutive ticks without restarting EMP or taking an existing stagger.
+function M.tendril(A, e, hit)
+  if not M.is_bfg_tendril(hit) or not e.emp_stun or not e:alive() then return end
+  local s = M.of(e)
+  if not s.arc then
+    if M.native_control(A, e) or not e:emp_stun(true) then return end
+    s.arc = true
+  end
+  M.apply(e, "bfg_tendril", 0.3, now_of(A), "arc")
+end
+
+function M.update(A, e)
+  local s = records[e]
+  if s and s.arc and not M.has(e, "bfg_tendril", now_of(A)) then
+    s.arc = nil
+    e:emp_stun(false)
+  end
+end
+
 --- Prune expired statuses and return a sorted list of active status names.
 function M.active_list(e, t)
   local s = records[e]
@@ -157,8 +197,9 @@ function M.on_cooldown(e, kind, t)
 end
 
 --- True when either native engine control or any active scripted interrupt blocks attack starts.
-function M.is_interrupted(A, e, t)
-  if M.native_control(A, e) then return true end
+function M.interrupt_reason(A, e, t)
+  local native = M.native_reason(A, e)
+  if native then return native end
   local s = records[e]
   if not s then return false end
   local now_t = t or now_of(A)
@@ -166,16 +207,19 @@ function M.is_interrupted(A, e, t)
     if now_t >= row.until_t then
       s.active[kind] = nil
     elseif M.INTERRUPT_REACTIONS[kind] or kind == "stun" or kind == "freeze"
-        or kind == "electricity" or kind == "daze" then
-      return true
+        or kind == "electricity" or kind == "daze" or kind == "bfg_tendril" then
+      return "status"
     end
   end
-  return false
+end
+
+function M.is_interrupted(A, e, t)
+  return not not M.interrupt_reason(A, e, t)
 end
 
 --- Convenience check for brains before selecting a new attack.
 function M.can_attack(A, e, t)
-  return not M.is_interrupted(A, e, t)
+  return e:alive() and not M.is_interrupted(A, e, t)
 end
 
 return M

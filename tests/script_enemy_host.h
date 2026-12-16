@@ -24,7 +24,7 @@ static const char eh_observer[] =
     "    for _, kind in ipairs({'spawn', 'think', 'damage'}) do\n"
     "      local fn = brain[kind]\n"
     "      brain[kind] = function(self, ...)\n"
-    "        local result = fn(self, ...)\n"
+    "        local result = fn and fn(self, ...)\n"
     "        probe_seen(self, kind)\n"
     "        return result\n"
     "      end\n"
@@ -175,23 +175,38 @@ static int eh_count(lua_State *L)
     return 0;
 }
 
+static int eh_ready(void) { return 1; }
+
+static int eh_release(void *actor, int scripted) { (void)scripted; return ba_is_ai(actor); }
+
 static void eh_native(void)
 {
+    static sh_script_ai_engine actor_ops;
+    static sh_script_combat_engine combat_ops;
     const char *const settings[] = {"wound_damage_counts", "wound_hides", "rear_footsteps", "posed_legs",
                                     "fk_reference_pose", "eternal_interrupts"};
     int i;
     sh_script_api_set_engine(&k_brute_world);
-    sh_script_ai_set_engine(&k_brute_ai);
-    sh_script_combat_set_engine(&k_brute_combat);
+    /* Use the real ai.destructible and render.end_effects_at_once bindings.
+     * Their engine readiness probes are the only simulated part. */
+    actor_ops = k_brute_ai;
+    actor_ops.destructible = eh_ready;
+    actor_ops.release = eh_release;
+    combat_ops = k_brute_combat;
+    combat_ops.fx_hard_stops = eh_ready;
+    sh_script_ai_set_engine(&actor_ops);
+    sh_script_combat_set_engine(&combat_ops);
     sh_script_handles_set_resolver(b_resolve);
     sh_script_api_body_register();
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "probe_binding", eh_binding);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "probe_seen", eh_count);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "probe_shared", eh_is_shared);
-    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "destructible", eh_yes);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "wound_effect", eh_wound_effect);
     for (i = 0; i < (int)(sizeof settings / sizeof settings[0]); i++)
         sh_script_api_add(SH_SCRIPT_API_METHOD, settings[i], eh_yes);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "get", eh_none);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "run_event", eh_none);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "class", eh_none);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "snapmap_order", eh_none);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "relations", eh_empty);
     sh_script_api_add(SH_SCRIPT_API_METHOD, "weapon_use", eh_none);

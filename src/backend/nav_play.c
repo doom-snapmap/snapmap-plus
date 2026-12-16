@@ -131,23 +131,6 @@ static void *nav_instance_load(void *self,const char *name,unsigned char a,unsig
     return result;
 }
 
-/* Leaf relays preserve the call frame. The find-site relay passes its live R14 instance record as the fourth
- * argument, the placement-name relay its R13 record; the load relay leaves all four arguments intact. */
-static void *nav_near_relay(uintptr_t call,void *handler,int instance)
-{
-    /* The patched CALL's rel32 is relative to its end, call + 5. */
-    unsigned char *relay=(unsigned char*)sh_near_page_alloc(call+5);DWORD old;int at=0;
-    if(!relay)return NULL;
-    if(instance==1){relay[at++]=0x4d;relay[at++]=0x8b;relay[at++]=0xce;}
-    if(instance==2){relay[at++]=0x48;relay[at++]=0x8b;relay[at++]=0xcb;}
-    if(instance==3){relay[at++]=0x4d;relay[at++]=0x8b;relay[at++]=0xcd;}
-    relay[at++]=0xff;relay[at++]=0x25;
-    memset(relay+at,0,4);at+=4;memcpy(relay+at,&handler,8);at+=8;
-    if(!VirtualProtect(relay,SH_NEAR_PAGE_BYTES,PAGE_EXECUTE_READ,&old)){
-        VirtualFree(relay,0,MEM_RELEASE);return NULL;}
-    FlushInstructionCache(GetCurrentProcess(),relay,at);return relay;
-}
-
 /* The contents gate's expected bytes (cmp byte [rbx+0xc8e],0; je +0xa), and the E8 the three call sites
  * hold: checked here, by the installs and by the image test on the executables' own code. */
 static const unsigned char k_gate_expected[9]={0x80,0xbb,0x8e,0x0c,0,0,0,0x74,0x0a};
@@ -203,7 +186,7 @@ int sh_nav_play_install_actor_source(const sig_result *results, size_t count, sh
         call.addr += 21;
         call.rva += 21;
         if (!nav_play_call_target(call.addr, &target)) break;
-        g_actor_source_relay = nav_near_relay(call.addr, nav_set_actor_source, 1);
+        g_actor_source_relay = sh_near_call_relay(call.addr, nav_set_actor_source, 1);
         if (!g_actor_source_relay) break;
         relative = (int32_t)((intptr_t)g_actor_source_relay - (intptr_t)(call.addr + 5));
         memcpy(replacement + 1, &relative, 4);
@@ -234,7 +217,7 @@ int sh_nav_play_install_volume_contents(const sig_result *results,size_t count)
     g_volume_contents_ready=0;
     for(i=0;i<count;i++)if(results[i].name&&
         !strcmp(results[i].name,"BlockingVolumeObstacleGate")&&results[i].status==SIG_OK) {
-        g_volume_contents_relay=nav_near_relay(results[i].addr,
+        g_volume_contents_relay=sh_near_call_relay(results[i].addr,
                                               (void*)nav_volume_clear_obstacle,2);
         if(!g_volume_contents_relay)break;
         distance=(intptr_t)g_volume_contents_relay-(intptr_t)(results[i].addr+5);
@@ -272,7 +255,7 @@ int sh_nav_play_install_instances(const sig_result *results,size_t count)
         memcpy(expected,(void*)sites[k]->addr,5);
         if(k==0)g_find=(nav_find_fn)target;
         else g_load=(nav_load_fn)target;
-        g_instance_relays[k]=nav_near_relay(sites[k]->addr,
+        g_instance_relays[k]=sh_near_call_relay(sites[k]->addr,
             k==0?(void*)nav_instance_find:(void*)nav_instance_load,k==0);
         if(!g_instance_relays[k])goto failed;
         distance=(intptr_t)g_instance_relays[k]-(intptr_t)(sites[k]->addr+5);
@@ -414,7 +397,7 @@ int sh_nav_play_install_overlay(const sig_result *results,size_t count)
     if(!site||site->status!=SIG_OK||!g_assign)goto failed;
     {uintptr_t target;if(!nav_play_call_target(site->addr,&target))goto failed;g_concat=(nav_concat_fn)target;}
     memcpy(expected,(void*)site->addr,5);
-    g_overlay_relay=nav_near_relay(site->addr,(void*)nav_overlay_name,3);
+    g_overlay_relay=sh_near_call_relay(site->addr,(void*)nav_overlay_name,3);
     if(!g_overlay_relay)goto failed;
     distance=(intptr_t)g_overlay_relay-(intptr_t)(site->addr+5);
     if(distance<INT32_MIN||distance>INT32_MAX)goto failed;

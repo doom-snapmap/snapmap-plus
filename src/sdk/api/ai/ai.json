@@ -156,6 +156,31 @@
       "doc": "Sets the demon enemy to an entity or selects a player when omitted."
     },
     {
+      "name": "combat_mods", "form": "method", "on": "ai", "c": "l_combat_mods",
+      "args": [],
+      "returns": [
+        { "type": "number|nil", "doc": "Total outgoing damage factor, or nil when gone." },
+        { "type": "number|nil", "doc": "Current global factor including encounter or Apply Buff." },
+        { "type": "boolean|nil", "doc": "Whether the conductor requires a glory kill." }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["ai.capability.control"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); r,s,t=d:combat_mods()", "expect": "type(r)=='number' and type(s)=='number' and type(t)=='boolean'", "frames": 3 },
+      "doc": "Reads live glory kill policy and the damage factor already applied to hits and scripted launches."
+    },
+    {
+      "name": "stagger_policy", "form": "method", "on": "ai", "c": "l_stagger_policy",
+      "args": [],
+      "returns": [
+        { "type": "number|nil", "doc": "Live override fraction, zero for the default threshold or nil when gone." },
+        { "type": "boolean|nil", "doc": "Whether stagger is enabled." }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["ai.capability.control"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); r,s=d:stagger_policy()", "expect": "type(r)=='number' and type(s)=='boolean'", "frames": 3 },
+      "doc": "Reads the conductor's current stagger settings, including changes from logic wires."
+    },
+    {
       "name": "enemy", "form": "method", "on": "ai", "c": "l_enemy",
       "args": [],
       "returns": [

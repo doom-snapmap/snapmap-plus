@@ -1158,7 +1158,7 @@ int sh_script_node_input_listener_count(void)
     return g_nin_listeners;
 }
 
-static void push_prop_bag(lua_State *L, const sh_node_prop_bag *bag)
+void sh_script_node_push_props(lua_State *L, const sh_node_prop_bag *bag)
 {
     size_t i;
     lua_newtable(L);
@@ -1328,7 +1328,7 @@ static int l_node_props(lua_State *L)
             bag = get_or_build_props(node, NULL, 0, NULL, 0, uid);
         }
     }
-    push_prop_bag(L, bag);
+    sh_script_node_push_props(L, bag);
     return 1;
 }
 
@@ -1376,7 +1376,7 @@ static int node_input_job(lua_State *L)
     sh_script_push_entity(L, c->node);
     if (c->activator) sh_script_push_entity(L, c->activator);
     else lua_pushnil(L);
-    push_prop_bag(L, c->bag);
+    sh_script_node_push_props(L, c->bag);
     lua_call(L, 3, 0);
     return 0;
 }

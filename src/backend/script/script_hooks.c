@@ -1567,7 +1567,7 @@ static void launch_detour(void *projectile, void *owner, const float *origin, co
     float from[3], heading[9];
     self = owner ? sh_script_hooks_handle_of(owner, &mod) : 0;
     /* a script's ai:fire from a tag: the launch starts there (the engine's event gave the origin) */
-    if (self && sh_script_combat_launch_from(self, &mod, from, heading)) {
+    if (self && sh_script_combat_launch_from(self, owner, projectile, &mod, from, heading)) {
         origin = from;
         axis = heading;
 #ifdef SH_DIAG

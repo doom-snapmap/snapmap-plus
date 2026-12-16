@@ -139,6 +139,29 @@
       "doc": "Returns the entity's current health."
     },
     {
+      "name": "spawn_id", "form": "method", "on": "entity", "c": "l_spawn_id",
+      "args": [],
+      "returns": [
+        { "type": "integer|nil", "doc": "Spawn ID including generation, or nil when gone." },
+        { "type": "boolean|nil", "doc": "Whether the calling mod owns this entity." }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["entity.classes.base"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(first('ai')); r,s=e:spawn_id()", "expect": "type(r)=='number' and type(s)=='boolean' and r==e:spawn_id()", "frames": 3 },
+      "doc": "Identifies one lifetime and reports ownership so scripts can track their own helpers."
+    },
+    {
+      "name": "sh_props", "form": "method", "on": "entity", "c": "l_sh_props",
+      "args": [],
+      "returns": [
+        { "type": "table|nil", "doc": "A fresh table of booleans and option keys with schema defaults, empty without a matching schema or nil when unavailable." }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["entity.classes.snapmap", "entity.idEntity.slot002_GetEntityDef"],
+      "probe": { "fixture": "room_entities", "lua": "e=assert(entity.all('idProp')[1]); v=e:sh_props()", "expect": "type(v)=='table' and v~=e:sh_props()", "frames": 3 },
+      "doc": "Reads this mod's declared Object Properties switches from the placement."
+    },
+    {
       "name": "max_health", "form": "method", "on": "entity", "c": "l_max_health",
       "args": [],
       "returns": [

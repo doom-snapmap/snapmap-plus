@@ -13,6 +13,7 @@
 #include <string.h>
 #include "x64_len.h"
 #include "signatures.h"
+#include "campaign_boss_compat.h"
 #include "host_image.h"
 #include "nav_preview_sites.h"   /* the two post-process heads nav_preview.c steals, one home */
 #include "../src/fault_shield/engine_layout.h"
@@ -51,6 +52,29 @@ static void check_image(const char *path)
     if (!identity) { printf("FAIL %s is not a supported executable\n", path); g_fail = 1; free(base); return; }
     label = identity->vulkan ? "vk" : "gl";
     printf("image %s: %s\n", path, identity->label);
+
+    /* Check the actual Campaign comparison and its argument loads, which
+     * lie beyond the entry windows checked by sig_test. */
+    {
+        static const sh_sig_id damage[] = {
+            SH_SIG_CyberdemonDamage, SH_SIG_OliviasGuardDamage, SH_SIG_SpiderMastermindDamage
+        };
+        sig_result equal, hit, site;
+        if (sh_sig_resolve_id(base, SH_SIG_AiSpawn, &hit) != SIG_OK ||
+            sh_sig_resolve_id(base, SH_SIG_CampaignBossSpawnFactor, &equal) != SIG_OK ||
+            !sh_campaign_boss_call_site(SH_SIG_AiSpawn, &hit, &equal, &site)) {
+            printf("FAIL %s | AiSpawn health factor\n", label);
+            g_fail = 1;
+        } else printf("OK   %s | AiSpawn health factor at 0x%x\n", label, site.rva);
+        for (size_t i = 0; i < _countof(damage); ++i) {
+            if (sh_sig_resolve_id(base, SH_SIG_DamageNameEqual, &equal) != SIG_OK ||
+                sh_sig_resolve_id(base, damage[i], &hit) != SIG_OK ||
+                !sh_campaign_boss_call_site(damage[i], &hit, &equal, &site)) {
+                printf("FAIL %s | %s arc comparison\n", label, sh_sig_name(damage[i]));
+                g_fail = 1;
+            } else printf("OK   %s | %s arc comparison at 0x%x\n", label, hit.name, site.rva);
+        }
+    }
 
     /* Generated script detours live in the module site table. Check the
      * entry windows (src/sdk/hooks/ai.json) against both mapped images. */
@@ -117,6 +141,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\attach_tags.c", 1 }, { "backend\\sync_clock.c", 1 }, { "backend\\phase_sync.c", 1 },
     { "backend\\pose_driver.c", 3 }, { "backend\\level_templates.c", 1 }, { "backend\\kill_score.c", 2 },
     { "backend\\weapon_family.c", 3 }, { "backend\\encounter_spawn.c", 2 },
+    { "backend\\campaign_boss_compat.c", 1 }, /* one preparation per entry in the component tables */
     { "backend\\particlemotion.c", 2 }, { "backend\\ribbonmotion.c", 2 }, { "backend\\cachewrites.c", 1 },
     { "backend\\entity_relink.c", 1 },   /* one preparation, called for the purge and for the activation */
 };

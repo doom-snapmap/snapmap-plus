@@ -123,6 +123,8 @@ typedef struct sh_node_prop_bag {
 } sh_node_prop_bag;
 
 void sh_node_prop_bag_free(sh_node_prop_bag *bag);
+/* Push an independent Lua table. The caller retains ownership of the bag. */
+void sh_script_node_push_props(lua_State *L, const sh_node_prop_bag *bag);
 /* Parse/overlay `sh_props = { ... }` from DOOM decl text into `bag`. Returns count parsed (>= 0). */
 int  sh_script_node_parse_props_decl(const char *decl_text, size_t len, sh_node_prop_bag *bag);
 /* Case-insensitive typed lookups in a property bag. Return 1 if found and compatible, 0 otherwise. */

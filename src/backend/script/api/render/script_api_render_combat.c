@@ -146,6 +146,7 @@ typedef struct rec_map {
 
 typedef struct launch_val { int mod; sh_script_handle owner; int has_gravity; float gravity; } launch_val;
 #include "../ai/script_api_ai_combat.h"
+#include "../ai/script_ai_modifiers.h"
 typedef struct hit_val { sh_script_handle attacker; char *decl; twitch_profile *twitch; int ragdoll_armed; } hit_val;
 
 static SRWLOCK g_rec_lock = SRWLOCK_INIT;
@@ -372,15 +373,24 @@ int sh_script_combat_launches(void)
     return n;
 }
 
+static float attacker_damage_scale(void *attacker)
+{
+    if (!attacker || sh_script_api_kind(attacker) != SH_SCRIPT_KIND_AI) return 1.0f;
+    __try { return sh_ai_damage_scale(attacker, NULL); }
+    __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ?
+              EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { return 1.0f; }
+}
+
 /* The launch hook asks before it lets the engine launch: 1 with the place and
  * axis ai:fire wants its own launch to start from (a tag of the model; the
  * engine's event knows joints only and would start at the demon's origin). */
-int sh_script_combat_launch_from(sh_script_handle owner, int *mod, float origin[3], float axis[9])
+int sh_script_combat_launch_from(sh_script_handle owner, void *actor, void *projectile, int *mod, float origin[3], float axis[9])
 {
-    int have;
+    int have, scripted;
     AcquireSRWLockExclusive(&g_rec_lock);
     /* Native AI jobs may launch for the same actor on a worker thread. */
     have = owner && owner == g_fire_owner && g_fire_thread == GetCurrentThreadId();
+    scripted = have;
     if (have) *mod = g_fire_mod;
     have = have && g_fire_from == 1;
     if (have) {
@@ -389,6 +399,14 @@ int sh_script_combat_launch_from(sh_script_handle owner, int *mod, float origin[
         g_fire_from = 2;                 /* taken: the projectile started there */
     }
     ReleaseSRWLockExclusive(&g_rec_lock);
+    /* ae_launchProjectileAtTarget skips the native throw multiplier.
+     * Set it before Launch, even when the event supplies its own joint. */
+    if (scripted && projectile && actor) {
+        float scale = attacker_damage_scale(actor);
+        __try { memcpy((uint8_t *)projectile + SH_COMBAT_PROJ_SCALE, &scale, sizeof scale); }
+        __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ?
+              EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { }
+    }
     return have;
 }
 
@@ -646,7 +664,7 @@ static int damage_event(void *victim, void *decl, const float dir[3], void *atta
     a[0].type = 'd'; a[0].p = decl;
     a[1].type = 'a'; memcpy(a[1].v, ang, 12);
     a[2] = sh_script_earg_float(0.0f);
-    a[3] = sh_script_earg_float(1.0f);
+    a[3] = sh_script_earg_float(named_attacker ? attacker_damage_scale(attacker) : 1.0f);
     a[4] = sh_script_earg_entity(attacker);
     a[5] = sh_script_earg_int(0);
     return sh_script_api_event(victim, "damage", a, 6, NULL);
@@ -763,7 +781,7 @@ static int damage_event_scaled(void *victim, void *decl, const float dir[3], voi
     a[0].type = 'd'; a[0].p = decl;
     a[1].type = 'a'; memcpy(a[1].v, ang, 12);
     a[2] = sh_script_earg_float(0.0f);
-    a[3] = sh_script_earg_float(scale);
+    a[3] = sh_script_earg_float(attacker_damage_scale(attacker) * scale);
     a[4] = sh_script_earg_entity(attacker);
     a[5] = sh_script_earg_int(0);
     return sh_script_api_event(victim, "damage", a, 6, NULL);
@@ -2566,41 +2584,6 @@ void *sh_script_combat_decl(const char *type, const char *name)
  * hit); idAI2's body copies hits only from a non-NULL hit (VK 0x1403F8C40), and Damage_Calculate (VK 0x1403FB1D0)
  * gives a NULL hit the engine's own no-location case. 1 when the call returned; whether it landed is the health
  * the caller measures (damage_landed). */
-static uint32_t g_ai_direct_dmg_off, g_ai_global_dmg_off;
-static int g_ai_dmg_layout_tried;
-
-static float attacker_damage_scale(void *attacker)
-{
-    const uint8_t *p = (const uint8_t *)attacker;
-    float s = 1.0f;
-    if (!attacker || sh_script_api_kind(attacker) != SH_SCRIPT_KIND_AI) return 1.0f;
-    if (!g_ai_dmg_layout_tried) {
-        const sh_rf_host *h = sh_script_reflect_host();
-        sh_rf_field av, di, ds, gs;
-        g_ai_dmg_layout_tried = 1;
-        if (h && sh_rf_find_field(h, "idAI2", "aiVolatile", &av) &&
-            sh_rf_find_field(h, av.type, "difficultyInfo", &di)) {
-            if (sh_rf_find_field(h, di.type, "directDamageScale", &ds) && !strcmp(ds.type, "float"))
-                g_ai_direct_dmg_off = av.offset + di.offset + ds.offset;
-            if (sh_rf_find_field(h, di.type, "globalDamageScale", &gs) && !strcmp(gs.type, "float"))
-                g_ai_global_dmg_off = av.offset + di.offset + gs.offset;
-        }
-    }
-    __try {
-        if (g_ai_direct_dmg_off) {
-            float d = *(const float *)(p + g_ai_direct_dmg_off);
-            if (d == d && d > 0.0f && d <= 100.0f) s *= d;
-        }
-        if (g_ai_global_dmg_off) {
-            float g = *(const float *)(p + g_ai_global_dmg_off);
-            if (g == g && g > 0.0f && g <= 100.0f) s *= g;
-        }
-    } __except (av_only(GetExceptionCode())) {
-        s = 1.0f;
-    }
-    return s;
-}
-
 static int c_actor_damage(void *victim, void *decl, void *inflictor, void *attacker, const float dir[3])
 {
     const uint8_t *parms = (const uint8_t *)decl + SH_COMBAT_DECL_PARMS;

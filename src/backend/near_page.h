@@ -43,4 +43,21 @@ static void *sh_near_page_alloc(uintptr_t from)
     return NULL;
 }
 
+/* Leaf relays preserve the call frame. The find-site relay passes its live R14 instance record as the fourth
+ * argument, the placement-name relay its R13 record; the load relay leaves all four arguments intact. */
+static inline void *sh_near_call_relay(uintptr_t call,void *handler,int instance)
+{
+    /* The patched CALL's rel32 is relative to its end, call + 5. */
+    unsigned char *relay=(unsigned char*)sh_near_page_alloc(call+5);DWORD old;int at=0;
+    if(!relay)return NULL;
+    if(instance==1){relay[at++]=0x4d;relay[at++]=0x8b;relay[at++]=0xce;}
+    if(instance==2){relay[at++]=0x48;relay[at++]=0x8b;relay[at++]=0xcb;}
+    if(instance==3){relay[at++]=0x4d;relay[at++]=0x8b;relay[at++]=0xcd;}
+    relay[at++]=0xff;relay[at++]=0x25;
+    memset(relay+at,0,4);at+=4;memcpy(relay+at,&handler,8);at+=8;
+    if(!VirtualProtect(relay,SH_NEAR_PAGE_BYTES,PAGE_EXECUTE_READ,&old)){
+        VirtualFree(relay,0,MEM_RELEASE);return NULL;}
+    FlushInstructionCache(GetCurrentProcess(),relay,at);return relay;
+}
+
 #endif

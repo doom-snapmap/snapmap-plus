@@ -1,0 +1,55 @@
+---@meta enemy
+---Enemy SDK. Native Entity and AI signatures live in src/sdk/lua/types.
+---@class EnemyState
+---@field target? Entity
+---@field released? boolean
+---@field claiming? boolean
+
+---@class EnemySpec
+---@field adapter? table
+---@field phases? table[]
+---@field archetype? table
+---@field locomotion? table
+---@field weapon? boolean|table
+---@field frame_events? string[]
+---@field native_search? boolean|fun(actor:AI, state:EnemyState):boolean
+---@field manual_orders? boolean|"raw"
+---@field helper? boolean
+---@field client? table
+---@field bind? fun(def:string)
+---@field init? fun(actor:AI, state:EnemyState)
+---@field spawn? fun(actor:AI, state:EnemyState)
+---@field on_phase? fun(actor:AI, index:integer, state:EnemyState)
+---@field think? fun(actor:AI, dt:number, state:EnemyState)
+---@field combat_think? fun(actor:AI, dt:number, target:Entity, state:EnemyState)
+---@field idle_think? fun(actor:AI, dt:number, state:EnemyState)
+---@field leave_combat? fun(actor:AI, state:EnemyState)
+---@field suspend? fun(actor:AI, reason:string, state:EnemyState)
+---@field resume? fun(actor:AI, previous:string, state:EnemyState)
+---@field damage? fun(actor:AI, hit:table, state:EnemyState)
+---@field hit? fun(actor:AI, victim:Entity, hit:table, state:EnemyState)
+---@field pain? fun(actor:AI, reaction:string, damage:number, attacker:Entity?, state:EnemyState)
+---@field projectile? fun(actor:AI, shot:Entity, decl:string, origin:table, dir:table, state:EnemyState)
+---@field frame? fun(actor:AI, channel:string, args:table, state:EnemyState)
+---@field death? fun(actor:AI, hit:table?, state:EnemyState)
+---@field remove? fun(actor:AI, state:EnemyState?)
+
+---@class EnemyClass
+---@field extend fun(self:EnemyClass, spec:EnemySpec):EnemyClass
+---@field bind fun(self:EnemyClass, def:string):EnemyClass
+---@field state fun(self:EnemyClass, actor:AI):EnemyState?
+
+---@class Enemy
+---@field class fun(spec?:EnemySpec):EnemyClass
+---@field bind fun(def:string, spec?:EnemySpec):EnemySpec
+---@field on_spawn fun(def:string, fn:fun(actor:AI, state:EnemyState))
+---@field state fun(actor:AI):EnemyState?
+---@field scale_damage fun(actor:AI, amount:number):number
+---@field suspended fun(actor:AI):boolean|string|nil
+---@field own fun(owner:Entity, helper:Entity):boolean
+---@field disown fun(owner:Entity, helper:Entity):boolean
+---@field helper_ids fun(actor:Entity):integer[]
+---@field phase table
+---@field FRAME_EVENTS string[]
+local enemy = {}
+return enemy

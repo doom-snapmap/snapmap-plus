@@ -333,6 +333,7 @@ $tests += @{ name = "level_templates_sigs_test"; src = 'level_templates_sigs_tes
 # The kill score (kill_score.h): a ported demon's type read as its stand-in's; with images, the Player Score
 # switch's pattern, its uniqueness, its window's one relocated short branch and its 18 field reads.
 $tests += @{ name = "encounter_spawn_test"; src = "encounter_spawn_test.c"; arg = "" }
+$tests += @{ name = "campaign_boss_compat_test"; src = "campaign_boss_compat_test.c"; arg = "" }
 $tests += @{ name = "actor_cleanup_test"; src = "actor_cleanup_test.c"; arg = "" }
 $tests += @{ name = "ribbonmotion_test"; src = 'ribbonmotion_test.c ..\src\backend\ribbonmotion_math.c ..\src\backend\modsalt.c'; arg = "" }
 $tests += @{ name = "kill_score_test"; src = 'kill_score_test.c ..\src\backend\kill_score_rule.c'; arg = "" }

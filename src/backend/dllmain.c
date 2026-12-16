@@ -89,6 +89,7 @@
 #include "level_templates.h"
 #include "saved_views.h"
 #include "encounter_spawn.h"
+#include "campaign_boss_compat.h"
 #include "ribbonmotion.h"
 #include "kill_score.h"
 #include "weapon_family.h"
@@ -634,6 +635,16 @@ static void install_features(const sig_result *results, size_t db)
             backend_log("RIBBON: custom motion or width is unavailable");
         if (!sh_encounter_spawn_install(results, db))
             backend_log("MODS: exact selection of ported actors sharing a spawn class is unavailable");
+        if (!sh_campaign_boss_capture_install(results, db))
+            backend_log("MODS: Campaign boss authored health capture is unavailable");
+        if (!sh_campaign_boss_health_install(results, db))
+            backend_log("MODS: Cyberdemon percentage checks will use unscaled health");
+        if (!sh_campaign_boss_cyber_install(results, db))
+            backend_log("MODS: Cyberdemon stun will only recognize the Campaign BFG arc");
+        if (!sh_campaign_boss_guard_install(results, db))
+            backend_log("MODS: guard team selection, health scaling and co-op stun are unavailable");
+        if (!sh_campaign_boss_spider_install(results, db))
+            backend_log("MODS: Spider Mastermind health, co-op stun and helper cleanup are unavailable");
     }
     /* The sync clock (sync_clock.h): the animation re-anchor, detoured at the first Play that serves a mod, so every
      * participant of a mod demon's sync re-anchors as the player does. */

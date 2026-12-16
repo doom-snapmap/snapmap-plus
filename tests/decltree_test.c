@@ -751,6 +751,30 @@ static void test_scope_apply(void)
     free(e);
 }
 
+/* Two independent copies can both use the next free outgoing priority. */
+static void test_fsm_priorities(void)
+{
+#define EDGE(name_, order_) "link = { object = { object = { name = \"" name_ "\"; " order_ " } } } "
+#define GRAPH(extra_) "{ edit = { subGraphs = { subGraph = { object = { object = { name = \"fsm\"; } } " \
+    "links = { root = { " EDGE("second", "orderIndex = 1;") EDGE("first", "") extra_ \
+    "} other = { " EDGE("other", "") "} } } } } }"
+    const char *stock = GRAPH("");
+    const char *copies[] = { GRAPH(EDGE("a", "orderIndex = 2;") EDGE("b", "orderIndex = 3;")),
+                             GRAPH(EDGE("c", "orderIndex = 2;")), GRAPH(EDGE("d", "orderIndex = 2;")) };
+    const char *want = GRAPH(EDGE("a", "orderIndex = 2;") EDGE("b", "orderIndex = 5;")
+                             EDGE("c", "orderIndex = 3;") EDGE("d", "orderIndex = 4;"));
+    sh_dt_report report;
+    char *out = apply_copies("generated/decls/aifsmmanager/states/behaviors.decl", stock, copies, 3, NULL, 0, &report);
+    CHECK(!report.clashes && !report.skipped);
+    CHECK(out && texts_equal(out, strlen(out), want, strlen(want)));
+    free(out);
+    out = apply_copies("generated/decls/entitydef/control.decl", stock, copies, 3, NULL, 0, NULL);
+    CHECK(out && !strstr(out, "orderIndex = 4;"));
+    free(out);
+#undef GRAPH
+#undef EDGE
+}
+
 int main(int argc, char **argv)
 {
     const char *doom = NULL, *mods[8];
@@ -769,6 +793,7 @@ int main(int argc, char **argv)
     }
     printf("decltree_test\n");
     test_grammar();
+    test_fsm_priorities();
     test_diff();
     test_apply();
     test_scripted_enemy_route();

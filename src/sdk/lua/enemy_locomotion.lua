@@ -8,6 +8,8 @@
 -- Adapter calls used: position, now, trace, ground_below, entities_near, move_to, move_done, stop, place,
 -- surface_hold; optional: trace_demon, path_to(e, point), walk_speed(e), alive(e), definition, forward.
 
+local status = require("enemy_status")
+local target = require("enemy_target")
 local L = {}
 L.__index = L
 
@@ -102,23 +104,62 @@ function L:find(mode, e, target, parms) return self:find_all(mode, e, target, pa
 -- cannot be reserved.
 function L:go(e, dest)
   local s = self:st(e)
+  if status.native_control(self.A, e) then s.suspended = true; return false, "native control" end
+  s.suspended, s.destination = nil, nil
   if s.mode ~= dest.mode and s.mode ~= "ground" then L.providers[s.mode].leave(self, e) end
   s.mode = dest.mode
   return L.providers[dest.mode].go(self, e, dest)
 end
 -- Call each frame: the mode's mount, hold and dismount run here; a dead perch holder is forgotten.
+function L:suspend(e, reason)
+  if reason == "order" or reason == "path" then self:forget(e)
+  else self:st(e).suspended = true end
+end
+
 function L:tick(e, dt)
   local A = self.A
-  if A.alive and self.state[e] and self.state[e].perch and not A.alive(e) then self:forget(e); return end
-  local p = L.providers[self:st(e).mode]
+  if A.alive and not A.alive(e) then self:forget(e); return end
+  local s = self:st(e)
+  if status.native_control(A, e) then s.suspended = true; return end
+  if s.suspended then
+    s.suspended = nil
+    local dest = s.destination
+    if s.perch then
+      local perch = s.perch
+      if perch.phase == "approach" then A.move_to(e, perch.dest.node)
+      elseif perch.phase ~= "hold" then perch.from, perch.t = A.position(e), 0 end
+    elseif dest then
+      local pos = dest.pos
+      if dest.target then
+        local t = dest.target
+        if A.enemy then t = A.enemy(e) end
+        if not t or (A.alive and not A.alive(t)) or (e.disposition and not target.hostile(e, t)) then
+          s.destination = nil
+          return
+        end
+        dest.target, pos = t, A.position(t)
+      end
+      if pos then A.move_to(e, pos, dest.flags) end
+    end
+  elseif s.destination and A.move_done and A.move_done(e) then
+    s.destination = nil
+  end
+  local p = L.providers[s.mode]
   if p.tick then p.tick(self, e, dt) end
 end
 -- True when the demon has reached its destination (perch: it is held on the surface).
-function L:arrived(e) return L.providers[self:st(e).mode].arrived(self, e) end
+function L:arrived(e)
+  local s = self:st(e)
+  if s.suspended or status.native_control(self.A, e) then return false end
+  local arrived = L.providers[s.mode].arrived(self, e)
+  if arrived then s.destination = nil end
+  return arrived
+end
 
 --- Begin giving the demon back to the ground. on_grounded(e) is called the frame it stands there.
 function L:leave(e, on_grounded)
   local s = self:st(e)
+  if status.native_control(self.A, e) then return false end
   if s.mode == "ground" then
     if on_grounded then on_grounded(e) end
     return
@@ -146,8 +187,13 @@ function L:grounded(e)
 end
 
 L.register("ground", {
-  find = function(self, e, target, parms) return { mode = "ground", pos = parms.pos or self.A.position(target) } end,
-  go = function(self, e, dest) self.A.move_to(e, dest.pos, dest.flags) end,
+  find = function(self, e, t, parms)
+    return { mode = "ground", pos = parms.pos or self.A.position(t), target = not parms.pos and t or nil }
+  end,
+  go = function(self, e, dest)
+    self:st(e).destination = dest
+    return self.A.move_to(e, dest.pos, dest.flags)
+  end,
   arrived = function(self, e) return self.A.move_done(e) end,
   leave = function() end,
 })
@@ -338,7 +384,9 @@ function L:forget(e)
   local s = self.state[e]
   if not s then return end
   if s.reserved then self.claims[s.reserved.id] = nil end
-  if s.perch and s.perch.phase ~= "approach" and self.A.surface_hold then self.A.surface_hold(e, false) end
+  if s.perch and s.perch.phase ~= "approach" and self.A.surface_hold and not status.native_control(self.A, e) then
+    self.A.surface_hold(e, false)
+  end
   self.state[e] = nil
 end
 
@@ -457,6 +505,7 @@ end
 -- is an index or a point. Returns true, or false and a reason; the cooldown starts and tick places the demon after.
 function L:mount(e, spot, facing)
   local s, A = self:st(e), self.A
+  if status.native_control(A, e) then return false, "native control" end
   if not self:has("perch") then return false, "no perch mode" end
   if s.perch and s.perch.phase ~= "approach" then return false, "already on a surface" end
   if len(sub(A.position(e), spot.node)) > perch_parm(self, "mount_reach") then return false, "not at the node" end

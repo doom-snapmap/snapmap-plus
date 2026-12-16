@@ -16,6 +16,9 @@
 #include "../ai/script_api_ai.h"   /* a demon's animation goes through its park (sh_script_ai_anim) */
 #include "script_api_tint.h"
 #include "script_api_entity_ops.h"
+#ifndef SH_SCRIPT_PURE
+#include "../../../entity_properties.h"
+#endif
 
 #define PI                 3.14159265358979323846
 
@@ -223,6 +226,38 @@ static int l_health(lua_State *L)
     void *ent = sh_script_api_entity(L, 1, "health", NULL);
     if (!ent || !health_of(ent, &cur, &max)) return nil1(L);
     lua_pushnumber(L, cur);
+    return 1;
+}
+
+static int l_spawn_id(lua_State *L)
+{
+    sh_script_handle h;
+    if (!sh_script_api_entity(L, 1, "spawn_id", &h)) return nil1(L);
+    lua_pushinteger(L, sh_script_handle_spawn_id(h));
+    lua_pushboolean(L, sh_script_api_owns(L, h));
+    return 2;
+}
+
+static int l_sh_props(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "sh_props", NULL);
+    if (!ent) return nil1(L);
+#ifdef SH_SCRIPT_PURE
+    lua_newtable(L); /* no mounted bundle */
+#else
+    {
+        const sh_script_engine *e = eng();
+        char def[512], parent[512] = {0};
+        void *decl;
+        sh_node_prop_bag values = {0};
+        if (!e || !e->def_name || !e->def_name(ent, def, sizeof def)) return nil1(L);
+        decl = e->entity_def ? e->entity_def(ent) : NULL;
+        if (decl && e->decl_inherit && !e->decl_inherit(decl, parent, sizeof parent)) parent[0] = 0;
+        if (!sh_entity_props_read(ent, sh_script_salt(L), def, parent, &values)) return nil1(L);
+        sh_script_node_push_props(L, &values);
+        sh_node_prop_bag_free(&values);
+    }
+#endif
     return 1;
 }
 

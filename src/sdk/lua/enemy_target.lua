@@ -58,13 +58,48 @@ T.rows_of = rows_of
 
 -- Disposition is defined only for actors. The team test governs team play,
 -- while an unassigned actor also needs the independent hostility test.
-local function admitted(e, x, emotion)
+local function assigned(team)
+  return team ~= nil and team ~= "TEAM_NONE"
+end
+
+--- Cooperation requires both current team agreement and friendly disposition.
+function T.is_ally(e, x)
+  if not e or not x or e == x or not e:alive() or not x:alive() then return false end
+  local a, b = e:team(), x:team()
+  if (assigned(a) or assigned(b)) and a ~= b then return false end
+  return e:disposition(x) == "friendly"
+end
+
+function T.hostile(e, x)
+  if not e or not x or e == x or not x:alive() then return false end
+  -- An MP equipment hologram is animated, not an Actor. It can only
+  -- qualify through a sensed hostile row and never through Actor slots.
+  local known, class = pcall(function() return x:class() end)
+  if known and class == "idHologram" then
+    if assigned(e:team()) and e:team() == x:team() then return false end
+    for _, r in ipairs(e:relations() or {}) do
+      local emotion = T.EMOTION[r.emotion]
+      if r.entity == x and emotion and emotion >= T.EMOTION.destroy_at_all_costs
+          and emotion <= T.EMOTION.dislike then return true end
+    end
+    return false
+  end
   local disposition, hostile = e:disposition(x)
-  if not disposition then return false end
-  if emotion < T.EMOTION.destroy_at_all_costs or emotion > T.EMOTION.dislike then return true end
   if disposition ~= "hostile" then return false end
   local team = e:team()
-  return (team ~= nil and team ~= "TEAM_NONE") or hostile == true
+  if assigned(team) then return team ~= x:team() end
+  return hostile == true
+end
+
+local function admitted(e, x, emotion, A)
+  -- A replay may supply social rows for plain records with no Actor
+  -- methods. Live handles always have disposition and must recheck it.
+  if type(e) == "table" and not e.disposition and A and A.alive then
+    return A.alive(x)
+  end
+  if emotion >= T.EMOTION.destroy_at_all_costs and emotion <= T.EMOTION.dislike then return T.hostile(e, x) end
+  if emotion >= T.EMOTION.friendly then return T.is_ally(e, x) end
+  return x:alive() and e:disposition(x) ~= nil
 end
 
 --- The relations of demon e that condition p admits: { { entity, respect, emotion, awareness, distance }, ... } with
@@ -78,15 +113,16 @@ function T.relations(A, e, p)
     local x = r.entity
     local respect, emotion = T.RESPECT[r.respect], T.EMOTION[r.emotion]
     if x ~= nil and x ~= e and respect and emotion and respect >= b[1] and respect <= b[2]
-        and emotion >= b[3] and emotion <= b[4] and x:alive() and admitted(e, x, emotion) then
+        and emotion >= b[3] and emotion <= b[4] and admitted(e, x, emotion, A) then
       local aware = T.AWARE[r.awareness or e:awareness(x) or "unaware"] or 0
       local d = p.flat and A.flat_distance and A.flat_distance(e, x) or A.distance(e, x)
       local in_range = r.unlimited or (type(d) == "number" and d < (p.range or T.RANGE))
-      local player = x:is_player()
+      local player = (A.is_player or x.is_player)(x)
       if in_range and not (p.playersOnly and not player) and not (p.noPlayers and player)
           and ((aware >= b[5] and aware <= b[6]) or (p.sight_confirms and A.can_see and A.can_see(e, x)))
           and not (p.filterOutOffLimits and A.off_limits and A.off_limits(e, x)) then
-        out[#out + 1] = { entity = x, respect = respect, emotion = emotion, awareness = aware, distance = d }
+        out[#out + 1] = { observer = e, adapter = A, entity = x, respect = respect, emotion = emotion,
+                          awareness = aware, distance = d }
       end
     end
   end
@@ -103,14 +139,14 @@ T.measurable = measurable
 --- 2016's pick among admitted relations: the nearest measurable row of the most hostile emotion present, or nil.
 -- The most hostile emotion counts whether or not its rows are measurable, so a bucket of only unmeasurable rows gives
 -- no pick (it does not give way to a less hostile one).
-function T.pick(list)
-  local worst
+function T.pick(list, observer)
+  local worst, best
   for _, r in ipairs(list) do
-    if worst == nil or r.emotion < worst then worst = r.emotion end
-  end
-  local best
-  for _, r in ipairs(list) do
-    if r.emotion == worst and measurable(r.distance) and (best == nil or r.distance < best.distance) then best = r end
+    local e = observer or r.observer
+    if not e or admitted(e, r.entity, r.emotion, r.adapter) then
+      if not worst or r.emotion < worst then worst, best = r.emotion, nil end
+      if r.emotion == worst and measurable(r.distance) and (not best or r.distance < best.distance) then best = r end
+    end
   end
   return best and best.entity or nil
 end
@@ -124,7 +160,7 @@ end
 --- true when demon e still holds t in condition p's respect and emotion bands (awareness aside: a demon keeps an
 -- enemy it has lost sight of, and DOOM 2016's search takes over from there).
 function T.holds(A, e, t, p)
-  if t == nil or not t:alive() then return false end
+  if not admitted(e, t, T.EMOTION.destroy, A) then return false end
   local q = {}
   for k, v in pairs(p or {}) do q[k] = v end
   q.awareness_min, q.awareness_max, q.filterOutOffLimits = nil, nil, nil

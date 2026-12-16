@@ -116,6 +116,19 @@ function AI:aim_at(target) end
 ---@return boolean # True when the read or change succeeded.
 function AI:set_enemy(enemy, opts) end
 
+---Reads live glory kill policy and the damage factor already applied to hits and scripted launches.
+---Realm: server. Leaves behind: none.
+---@return number|nil # Total outgoing damage factor, or nil when gone.
+---@return number|nil # Current global factor including encounter or Apply Buff.
+---@return boolean|nil # Whether the conductor requires a glory kill.
+function AI:combat_mods() end
+
+---Reads the conductor's current stagger settings, including changes from logic wires.
+---Realm: server. Leaves behind: none.
+---@return number|nil # Live override fraction, zero for the default threshold or nil when gone.
+---@return boolean|nil # Whether stagger is enabled.
+function AI:stagger_policy() end
+
 ---Returns the demon's current enemy, or nil when it has none.
 ---Realm: server. Leaves behind: none.
 ---@return Entity|nil

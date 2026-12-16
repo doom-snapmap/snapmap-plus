@@ -141,6 +141,7 @@ typedef enum sh_sig_id {
     SH_SIG_BuildAASFindCall,
     SH_SIG_BuildAASLoadCall,
     SH_SIG_CacheMapForLobby,
+    SH_SIG_CampaignBossSpawnFactor,
     SH_SIG_CancelMapChange,
     SH_SIG_ClearDialogWrapper,
     SH_SIG_ClearSelection,
@@ -185,6 +186,9 @@ typedef enum sh_sig_id {
     SH_SIG_CursorWorldTraceCall,
     SH_SIG_CvarRegister,
     SH_SIG_CvarSetString,
+    SH_SIG_CyberdemonDamage,
+    SH_SIG_CyberdemonSetupBreakpoints,
+    SH_SIG_DamageNameEqual,
     SH_SIG_DebugHudRender,
     SH_SIG_DeclFind,
     SH_SIG_DeclPureFind,
@@ -284,6 +288,7 @@ typedef enum sh_sig_id {
     SH_SIG_GridSetVec3,
     SH_SIG_GridTreeDestroy,
     SH_SIG_GridTreeFromText,
+    SH_SIG_GridTreeGetString,
     SH_SIG_GridTreeSetFloat,
     SH_SIG_GridTreeSetString,
     SH_SIG_GridTreeSetVec3,
@@ -425,6 +430,10 @@ typedef enum sh_sig_id {
     SH_SIG_ObjectPropertiesCancel,
     SH_SIG_ObjectPropertiesPopulate,
     SH_SIG_ObjectPropertiesRevertAll,
+    SH_SIG_OliviasGuardDamage,
+    SH_SIG_OliviasGuardDestroy,
+    SH_SIG_OliviasGuardPartner,
+    SH_SIG_OliviasGuardRecover,
     SH_SIG_OrbitDollyClamp,
     SH_SIG_OrbitPanClamp,
     SH_SIG_PVSInCurrentPVS,
@@ -506,6 +515,7 @@ typedef enum sh_sig_id {
     SH_SIG_PublishedOnSnapPlayDone,
     SH_SIG_PublishedPrevQuery,
     SH_SIG_ReadLocalSavedMapText,
+    SH_SIG_RenderAddEnumSwitch,
     SH_SIG_RenderAddTitle,
     SH_SIG_RenderAddToggle,
     SH_SIG_RenderClipRead,
@@ -629,6 +639,11 @@ typedef enum sh_sig_id {
     SH_SIG_SoundWorldLea,
     SH_SIG_SoundWorldStartSoundParms,
     SH_SIG_SpawnByEntityDef,
+    SH_SIG_SpiderMastermindDamage,
+    SH_SIG_SpiderMastermindDestroy,
+    SH_SIG_SpiderMastermindSpawn,
+    SH_SIG_SpiderMastermindUpdate,
+    SH_SIG_SpiderPillarDestroy,
     SH_SIG_StartMenuAction,
     SH_SIG_StartMenuBind,
     SH_SIG_StartMenuEnd,
@@ -789,6 +804,8 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_CompileAnimGraph 15
 #define SH_SIG_STEAL_ConnectOutputCreator 15
 #define SH_SIG_STEAL_CursorWorldMatch 16
+#define SH_SIG_STEAL_CyberdemonDamage 16
+#define SH_SIG_STEAL_CyberdemonSetupBreakpoints 19
 #define SH_SIG_STEAL_DeclResourceProbe 21
 #define SH_SIG_STEAL_DeleteBadSaveSlots 19
 #define SH_SIG_STEAL_DemonPlayerDamage 19
@@ -849,6 +866,10 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_ObjectPropertiesCancel 15
 #define SH_SIG_STEAL_ObjectPropertiesPopulate 17
 #define SH_SIG_STEAL_ObjectPropertiesRevertAll 15
+#define SH_SIG_STEAL_OliviasGuardDamage 16
+#define SH_SIG_STEAL_OliviasGuardDestroy 15
+#define SH_SIG_STEAL_OliviasGuardPartner 17
+#define SH_SIG_STEAL_OliviasGuardRecover 15
 #define SH_SIG_STEAL_PaletteWeaponFamilyFilter 19
 #define SH_SIG_STEAL_ParmStateAlloc 15
 #define SH_SIG_STEAL_ParticleContext 15
@@ -920,6 +941,11 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_SnapTypeInfoCacheLookup 16
 #define SH_SIG_STEAL_SnapmapLobbyTryToStartMatch 16
 #define SH_SIG_STEAL_SnapshotTemplateWalk 22
+#define SH_SIG_STEAL_SpiderMastermindDamage 16
+#define SH_SIG_STEAL_SpiderMastermindDestroy 15
+#define SH_SIG_STEAL_SpiderMastermindSpawn 19
+#define SH_SIG_STEAL_SpiderMastermindUpdate 19
+#define SH_SIG_STEAL_SpiderPillarDestroy 15
 #define SH_SIG_STEAL_StartMenuAction 19
 #define SH_SIG_STEAL_StartMenuBind 18
 #define SH_SIG_STEAL_StartMenuEnd 16

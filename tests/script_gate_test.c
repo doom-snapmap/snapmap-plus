@@ -122,8 +122,8 @@ int sh_script_combat_ragdoll_hit(sh_script_handle owner, int result, int on_host
 const char *sh_script_combat_pain_name(int reaction) { (void)reaction; return ""; }
 sh_script_handle sh_script_combat_launch(uint32_t projectile_spawn_id, sh_script_handle owner, int mod)
 { (void)projectile_spawn_id; (void)owner; (void)mod; return 0; }
-int sh_script_combat_launch_from(sh_script_handle owner, int *mod, float origin[3], float axis[9])
-{ (void)owner; (void)mod; (void)origin; (void)axis; return 0; }
+int sh_script_combat_launch_from(sh_script_handle owner, void *actor, void *projectile, int *mod, float origin[3], float axis[9])
+{ (void)owner; (void)actor; (void)projectile; (void)mod; (void)origin; (void)axis; return 0; }
 void sh_script_combat_note_hit(sh_script_handle victim, const char *decl, sh_script_handle attacker, float damage)
 { (void)victim; (void)decl; (void)attacker; (void)damage; }
 int sh_script_combat_last_hit(sh_script_handle victim, char **decl, sh_script_handle *attacker)

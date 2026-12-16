@@ -21,6 +21,8 @@ Calls that give a script control of a demon: movement orders, aim, weapons, anim
 | `ai:face(target [, opts])` | `boolean` | server | entity | Turns the demon to face an entity or a position, using a turn animation when it needs one. Options: `travel` (number) Maximum turn step in game units. |
 | `ai:aim_at([target])` | `boolean` | server | entity | Aims the demon's weapon at an entity, or stops aiming when given nil. |
 | `ai:set_enemy([enemy [, opts]])` | `boolean` | server | entity | Sets the demon enemy to an entity or selects a player when omitted. Options: `lock` (boolean) Lock an explicit enemy, default true; `player` (integer) When enemy is nil, select closest (0), farthest (1), lowest health (2) or highest health (3). |
+| `ai:combat_mods()` | `number\|nil, number\|nil, boolean\|nil` | server | none | Reads live glory kill policy and the damage factor already applied to hits and scripted launches. |
+| `ai:stagger_policy()` | `number\|nil, boolean\|nil` | server | none | Reads the conductor's current stagger settings, including changes from logic wires. |
 | `ai:enemy()` | `entity\|nil` | server | none | Returns the demon's current enemy, or nil when it has none. |
 | `ai:can_see(target [, opts])` | `boolean\|nil` | server | none | Tells whether the demon's senses saw the entity within the last second and no world geometry blocks its view. Options: `raise` (number) Height above the target point in game units. Defaults to 40. |
 | `ai:angle_to(target)` | `number\|nil` | server | none | Returns the angle in degrees between the demon's facing and an entity or position. |

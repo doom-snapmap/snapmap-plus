@@ -4,7 +4,7 @@ Snapmap+ exposes DOOM 2016's runtime in three explicit layers:
 
 1. **DOOM 2016 Engine API** - the sandboxed C-to-Lua engine surface compiled into `XINPUT1_4.dll`. Every hook, entity method, render overlay, audio playing ID, and reflection write is strictly map-isolated and torn down automatically when a map ends.
 2. **Snapmap+ Archetype Compilers** - plain-text files inside `entities/`, `materials/`, `effects/`, `environments/`, `particles/`, `sounds/`, and `audio/` that compile into engine-native decls with DOOM 2016 conventions baked in (`type prop`, `type light`, `type trigger`, `type volume`, `type pickup`, `type fx_emitter`, `type door`, `type hazard`, `type entity`, `type enemy`, `type weapon`, `type logic_node`, `type speech`, plus Graphics SDK `type layered`, `type particle`, `type distortion`, `type ribbon`, `type softsurface`, `type recolourable`, `type sky`, `type effect`, `type environment`, `type wound`).
-3. **Lua Domain Kits** - 14 embedded libraries loaded with `require(...)` from the DLL (`world`, `hud`, `combat`, `player`, `weapon`, `enemy`, and the Enemy SDK submodules `enemy_archetype`, `enemy_locomotion`, `enemy_placement`, `enemy_probe`, `enemy_snapmap`, `enemy_status`, `enemy_target`, `enemy_weapon`).
+3. **Lua Domain Kits** - 15 embedded libraries loaded with `require(...)` from the DLL (`world`, `hud`, `combat`, `player`, `weapon`, `enemy`, and the Enemy SDK submodules `enemy_archetype`, `enemy_locomotion`, `enemy_placement`, `enemy_probe`, `enemy_snapmap`, `enemy_status`, `enemy_target`, `enemy_weapon`).
 
 ---
 
@@ -127,11 +127,11 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 
 | Module | Parts | Calls | Hooks |
 |---|---|---|---|
-| [`ai`](api/ai.md) | `ai`, `body`, `bot`, `combat`, `fsm`, `nav`, `perception`, `summon` | 98 | 3 |
+| [`ai`](api/ai.md) | `ai`, `body`, `bot`, `combat`, `fsm`, `nav`, `perception`, `summon` | 100 | 3 |
 | [`anim`](api/anim.md) | `body`, `channel`, `combat`, `model`, `pose` | 27 | 0 |
 | [`audio`](api/audio.md) | `audio` | 52 | 1 |
 | [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 19 |
-| [`entity`](api/entity.md) | `actors`, `combat`, `entity` | 39 | 9 |
+| [`entity`](api/entity.md) | `actors`, `combat`, `entity` | 41 | 9 |
 | [`game`](api/game.md) | `rules`, `time` | 31 | 4 |
 | [`net`](api/net.md) | `net`, `peer` | 41 | 6 |
 | [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 89 | 2 |
@@ -178,11 +178,58 @@ The backend embeds 14 Lua libraries from `src/sdk/lua/` (generated into `src/bac
 - `local combat = require("combat")` - weapon-agnostic combat, melee arcs, and damage archetypes (`resolve_archetype`, `resolve_gore`, `damage_hit`, `cone_hits`, `swing`).
 - `local player_kit = require("player")` - third-person camera (`third_person_camera`), swimming volumes (`water_volume`), and action-RPG movement/combat helpers (`dodge`, `omni_roll`, `lock_on`, `parry_window`, `action_controller`).
 - `local weapon = require("weapon")` - scripted weapon (SWEP) kit supporting single-mode and multi-mod weapons (`weapon.register(def_name, spec)`, `weapon.damage_hit`).
-- `local enemy = require("enemy")` - enemy brain lifecycle binder (`enemy.bind(def, brain)`), supported by 8 Enemy SDK submodules:
+- `local enemy = require("enemy")` - enemy brain lifecycle binder (`enemy.bind(def, brain)`), supported by 9 Enemy SDK submodules:
   - `enemy_archetype` (`ground`, `flight`, `ambush_stationary` presence and locomotion lifecycles),
   - `enemy_locomotion` (pluggable ground/perch locomotion driver),
   - `enemy_snapmap` (SnapMap encounter rules, facing, pursuit, Follow Path handoff; `enemy_placement` is an alias for brains requiring it under that name),
   - `enemy_target` (social relations, team-aware disposition, awareness, aim cones and [weapon tags](authoring.md#using-the-kits-with-the-engine-api)),
   - `enemy_weapon` (engine fire-control wrapper: `equip`, `fire_mode`, `pull`, `release`, `tick`),
   - `enemy_status` (shared status, interrupt, and native pain/sync reaction bus),
+  - `enemy_phase` (ordered health, wound and sync transitions),
   - `enemy_probe` (structured brain telemetry wrapper for `probe` log lines).
+
+## Enemy lifecycle
+
+`enemy.class(spec)` creates a reusable definition. `:extend(overrides)` copies the
+parent options and merges frame channels. `:bind(def)` registers the definition and
+returns the class. `enemy.bind(def, spec)` accepts the same options, including existing
+full FSM callbacks and `enemy_probe.wrap(spec)`. All hooks are optional.
+Use `enemy.on_spawn(def, fn)` to attach extra server setup to an existing brain.
+It receives the actor and state before the subclass spawn hook, including on a
+map-owned actor that selects this brain through its unique behavior. Ordinary
+`on.spawn` listeners match the named definition only.
+
+* On the server, `bind(def)` runs once. Each spawn gets a new generation, ordered
+  `phases`, encounter tracking, `init(actor, state)`, optional archetype setup and
+  `spawn(actor, state)`. An actor can lose its placement or arrive from a logic node.
+  Read `enemy_snapmap.of(actor)` for current behavior, home, health, damage and stagger
+  policy. Only a placed tile has `placeable` and its `sh_props()` in `props`.
+* The base updates phases and calls `on_phase(actor, index, state)`. Hidden actors,
+  a teleport entrance, native Follow Path, pain, sync interactions and timed status
+  effects suspend subclass thinking and animation cues. `suspend(actor, reason, state)`
+  runs on entry or a change of reason. `resume(actor, previous, state)` runs on exit.
+  `frame(actor, channel, args, state)` receives the default channels plus `frame_events`.
+* Position and entity orders take precedence over attacks. Set `manual_orders = true`
+  to use `enemy_snapmap.order_goal(actor)` in your own movement code. Use
+  `manual_orders = "raw"` only for a legacy brain that consumes `actor:snapmap_order()`
+  directly. A jump over 256 units discards the old order and sets a new Defend home.
+* A class may attach an `adapter`, `archetype`, `locomotion` controller and `weapon = true`.
+  After acquisition, the base calls `combat_think(actor, dt, target, state)` or hands
+  search back to DOOM and calls `idle_think(actor, dt, state)`. A full `think(actor, dt, state)`
+  replaces those two hooks. Set `native_search = true` for the same release and reclaim
+  behavior and consult `state.target`, `state.claiming` and `state.released`.
+* `damage(actor, hit, state)` and `hit(actor, victim, hit, state)` expose the original
+  damage name and `hit.damage_decl`. `pain(actor, reaction, damage, attacker, state)`
+  follows automatic status recording. `projectile(actor, projectile, decl, origin, dir, state)`
+  receives launches while the actor controls combat.
+* `actor:combat_mods()` returns the product of the direct and global damage factors,
+  the global factor alone and the current glory-kill-only flag. Apply Buff replaces the
+  global factor, including zero. This build exposes health and damage buffs. Script hits,
+  radius damage and script-launched projectiles use the attacker's factor automatically.
+* `death(actor, hit, state)` and `remove(actor, state)` run once per event. After death
+  a later removal has no active state. Register local helpers with `enemy.own(actor, child)`.
+  A bound helper opts in with `helper = true`. Call `enemy.disown(actor, child)` when it
+  becomes independent. Cleanup waits for a participating helper to leave native sync.
+* Client realms skip the brain. Use `client.bind(def)` to register local presentation
+  such as a tick or HUD listener. Per-entity presentation callbacks under `client` use
+  the ordinary listener API and inherit its realm availability.

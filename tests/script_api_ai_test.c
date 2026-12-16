@@ -116,6 +116,7 @@ typedef struct fent {
     /* a step of the engine's: the animFSM's stage and the command it waits on */
     int   moving, stage, waiting, idle_turn_on, idle_turn;
     int   interrupts;
+    unsigned char conductor_storage[0x23d70]; /* space for the real actor offsets */
 } fent;
 
 /* The world: a wall across x = g_wall_x (0: none) up to g_wall_top, and no
@@ -1202,9 +1203,13 @@ static void test_queries(void)
         "  step = step + 1\n"
         "  if step == 1 then\n"
         "    print('enemy ' .. tostring(self:enemy()))\n"
+        "    local scale, global, gk=self:combat_mods(); assert(scale==0 and global==0 and not gk)\n"
+        "    local at, enabled=self:stagger_policy(); assert(enabled==false and at==0)\n"
         "    print('aware ' .. tostring(self:aware()) .. ' ' .. tostring(self:awareness()))\n"
         "  else\n"
         "    local e = self:enemy()\n"
+        "    local scale, global, gk=self:combat_mods(); assert(scale==3 and global==2 and gk)\n"
+        "    local at, enabled=self:stagger_policy(); assert(enabled and at==0.25)\n"
         "    print('same ' .. tostring(e == ent(2)))\n"
         "    print('see ' .. tostring(self:can_see(e)))\n"
         "    print('aware ' .. tostring(self:aware()) .. ' ' .. self:awareness() .. ' ' .. self:awareness(ent(4)))\n"
@@ -1218,6 +1223,11 @@ static void test_queries(void)
         "end)\n"));
     tick();
     g_ent[1].enemy = 2; g_ent[1].visible = 1; g_ent[1].awareness = 3; g_ent[1].path_ready = 1; g_ent[1].trigger = 1;
+    memcpy((unsigned char *)&g_ent[1] + 0x23d68, &(float){1.5f}, sizeof(float));
+    memcpy((unsigned char *)&g_ent[1] + 0x23d6c, &(float){2.0f}, sizeof(float));
+    memcpy((unsigned char *)&g_ent[1] + 0xbeac, &(uint32_t){0xffffefffu}, sizeof(uint32_t));
+    ((unsigned char *)&g_ent[1])[0xc2b0] = 1;
+    memcpy((unsigned char *)&g_ent[1] + 0xc2b4, &(float){0.25f}, sizeof(float));
     tick();
     log = log_of("aaaaaaaa");
     CHECK(strstr(log, "enemy nil\naware false nil\n") != NULL);
@@ -1335,6 +1345,7 @@ static void test_removed_and_unavailable(void)
         "  if not kept then kept = self return end\n"
         "end)\n"
         "on.think('prop/rock', function(self)\n"
+        "  if kept then print('policy ' .. tostring(kept:stagger_policy())) end\n"
         "  if kept then print('removed ' .. tostring(kept:move_to({x = 1, y = 1, z = 1})) .. ' ' .. tostring(kept:enemy()) .. ' ' .. tostring(kept:native_follow_path())) end\n"
         "end)\n"));
     tick();
@@ -1343,7 +1354,11 @@ static void test_removed_and_unavailable(void)
     g_order_reads = 0;
     tick();
     tick();
-    CHECK(strstr(log_of("aaaaaaaa"), "removed false nil false") != NULL);
+    {
+        const char *log = log_of("aaaaaaaa");
+        CHECK(strstr(log, "removed false nil false") != NULL);
+        CHECK(strstr(log, "policy nil") != NULL);
+    }
     CHECK(g_order_reads == 0 && g_order.kind == SH_AI_ORDER_PATH);
     g_order.kind = SH_AI_ORDER_NONE;
     CHECK(sh_script_status("aaaaaaaa") == SH_SCRIPT_RUNNING);
@@ -2000,6 +2015,12 @@ static void test_fire_refusals(void)
     CHECK(strstr(log_of("aaaaaaaa"), "muzzle nil\n") != NULL);
     sh_script_map_end();
 }
+
+/* This fixture registers only the AI part. Supply the state reads from
+ * the separate body, animation, entity and perception parts. */
+static int no_state(lua_State *L) { lua_pushnil(L); return 1; }
+static int live_target(lua_State *L) { lua_pushboolean(L, 1); return 1; }
+static int hostile_target(lua_State *L) { lua_pushliteral(L, "hostile"); lua_pushboolean(L, 1); return 2; }
 
 /* The SDK's weapon library and the probe's fire line, on the same calls. */
 static void test_enemy_weapon_sdk(void)
@@ -2951,7 +2972,7 @@ static void test_stationary_enemy_native_path(void)
         "api = 1\n"
         "local n, handoffs = 0, 0\n"
         "require('enemy').bind('ai/brute', {\n"
-        " suspend=function() handoffs=handoffs+1; print('handoff '..handoffs) end,\n"
+        " manual_orders='raw', suspend=function() handoffs=handoffs+1; print('handoff '..handoffs) end,\n"
         " spawn=function() end, remove=function() end, projectile=function() end,\n"
         " damage=function() end, death=function() print('died') end,\n"
         " pain=function(e) e:stop(); print('felt pain') end, frame=function() print('frame') end,\n"
@@ -2965,6 +2986,7 @@ static void test_stationary_enemy_native_path(void)
     CHECK(start(brain));
     g_order_reads = 0;
     tick();
+    if (!strstr(log_of("aaaaaaaa"), "think 1\n")) printf("stationary stop: %s\n",stop_of("aaaaaaaa"));
     CHECK(g_order_reads == 1 && strstr(log_of("aaaaaaaa"), "think 1\n"));
     actor = sh_script_handles_find(1, &mod);
     g_order.kind = SH_AI_ORDER_PATH;
@@ -2992,7 +3014,7 @@ static void test_stationary_enemy_native_path(void)
     sh_script_queue_post(mod, SH_SCRIPT_EV_DEATH, actor, 0, 0, 0, "", NULL);
     tick();
     log = log_of("aaaaaaaa");
-    CHECK(strstr(log, "handoff 2\ndied\nthink 3\n") && !strstr(log, "handoff 3\n"));
+    CHECK(strstr(log, "handoff 2\ndied\n") && !strstr(log, "think 3\n") && !strstr(log, "handoff 3\n"));
     CHECK(!strstr(stop_of("aaaaaaaa"), "stopped"));
     sh_script_map_end();
     g_order.kind = SH_AI_ORDER_NONE;
@@ -3002,6 +3024,7 @@ static void test_stationary_enemy_native_path(void)
     g_no_path_state = 1;
     g_order.kind = SH_AI_ORDER_PATH;
     tick();
+    if (g_order.kind != SH_AI_ORDER_NONE) printf("fallback stop: %s log: %s\n",stop_of("aaaaaaaa"),log_of("aaaaaaaa"));
     CHECK(g_order.kind == SH_AI_ORDER_NONE && strstr(log_of("aaaaaaaa"), "think 2\npath\n"));
     CHECK(!strstr(g_events, "release\n"));
     g_no_path_state = 0;
@@ -3376,7 +3399,15 @@ int main(int argc, char **argv)
 {
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ent", t_ent);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "ai_anim", t_ai_anim);
-    CHECK(sh_script_ai_register() == 77);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "pain", no_state);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "sync_partner", no_state);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "get", no_state);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "team", no_state);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "class", no_state);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "run_event", no_state);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "alive", live_target);
+    sh_script_api_add(SH_SCRIPT_API_METHOD, "disposition", hostile_target);
+    CHECK(sh_script_ai_register() == 79);
     sh_script_ai_set_engine(&g_fake);
     sh_script_api_set_engine(&g_common);
     sh_script_api_register();

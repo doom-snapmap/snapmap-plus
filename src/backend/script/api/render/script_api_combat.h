@@ -233,7 +233,7 @@ void sh_fx_hard_reset(void);
 sh_script_handle sh_script_combat_launch(uint32_t projectile_spawn_id, sh_script_handle owner, int mod);
 /* On a synchronous scripted launch, replace the actor's mod with the caller's
  * even for a joint launch. Return 1 only for an origin and axis override. */
-int sh_script_combat_launch_from(sh_script_handle owner, int *mod, float origin[3], float axis[9]);
+int sh_script_combat_launch_from(sh_script_handle owner, void *actor, void *projectile, int *mod, float origin[3], float axis[9]);
 
 /* The launch record alone, for a projectile whose handle exists. Any thread. */
 void sh_script_combat_note_launch(uint32_t projectile_spawn_id, sh_script_handle owner, int mod);
@@ -391,6 +391,7 @@ static const unsigned char k_combat_fx_request_prologue[SH_COMBAT_FX_REQUEST_STO
 #define SH_COMBAT_DECL_PARMS      0x070u   /* idDeclDamage: its idDamageParms */
 #define SH_COMBAT_AI_PAIN         0x5060u  /* idAI2: current painType_t */
 #define SH_COMBAT_PROJ_DECL       0x4640u  /* idProjectile: its idDeclProjectile* */
+#define SH_COMBAT_PROJ_SCALE      0x4728u  /* idProjectile.damageScale, VK f379e0 / GL f36ea0 */
 #define SH_COMBAT_PROJ_OWNER      0x4790u  /* idProjectile: owner idEntity* */
 #define SH_COMBAT_PROJ_EXPLODE    0xAA0u   /* idProjectile vtable: Explode(projectile, ignore, collision*) */
 #define SH_COMBAT_TRACE_POINT     0x038u   /* trace_t: idVec3 endpos / impact point */

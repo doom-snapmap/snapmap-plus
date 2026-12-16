@@ -1,7 +1,9 @@
 #ifndef SH_EDITOR_PANEL_SCHEMA_H
 #define SH_EDITOR_PANEL_SCHEMA_H
 #include "config_json.h"
+#include "mp_json.h"
 #include "editor_ids.h"
+#include "entity_property_limits.h"
 #include "../common/text.h"
 
 static inline int ep_object(const char *raw, sh_json_object *o)
@@ -145,6 +147,53 @@ static inline int sh_editor_settings_validate(const char *settings, char *cause,
     return ep_validate(settings, EP_SETTING, cause, cap);
 }
 
+static inline int ep_option_text(const mpj *s, size_t cap)
+{
+    return s && s->type == MPJ_STR && s->len && s->len < cap && strlen(s->text) == s->len;
+}
+
+static inline int ep_option_tag(const mpj *s)
+{
+    return ep_option_text(s, 128) && sh_editor_id_valid(
+        !_strnicmp(s->text, "#str_", 5) ? s->text + 5 : s->text);
+}
+
+/* One parser for bundle validation and the runtime catalog. The surrounding
+ * strict JSON parser already rejects duplicate object members. */
+static inline mpj *ep_options(const char *raw)
+{
+    mpj *list = raw ? mpj_parse_decoded(raw, strlen(raw), 8) : NULL;
+    int i, j;
+    if (!list || list->type != MPJ_ARR || !list->n || list->n > SH_EPROP_MAX_OPTIONS) goto bad;
+    for (i = 0; i < list->n; i++) {
+        mpj *row = list->items[i], *key = mpj_get(row, "key"), *value = mpj_get(row, "value");
+        mpj *desc = mpj_get(row, "description"), *over = mpj_get(row, "overrides");
+        mpj *when = mpj_get(row, "when_selected");
+        if (row->type != MPJ_OBJ || !!key == !!value || (over && when) ||
+            row->n != 2 + !!desc + !!over + !!when || !ep_option_tag(mpj_get(row, "title")) ||
+            (desc && !ep_option_tag(desc))) goto bad;
+        if (!value) value = key;
+        if (!ep_option_text(value, 128)) goto bad;
+        for (j = 0; j < i; j++) {
+            mpj *prev = list->items[j];
+            if (mpj_str_is(mpj_get(prev, "key"), value->text) ||
+                mpj_str_is(mpj_get(prev, "value"), value->text)) goto bad;
+        }
+        if (!over) over = when;
+        if (!over) continue;
+        if (over->type != MPJ_OBJ || over->n > SH_EPROP_MAX_OVERRIDES) goto bad;
+        for (j = 0; j < over->n; j++) {
+            const mpj *v = over->items[j];
+            if (!over->klens[j] || over->klens[j] >= 128 || strlen(over->keys[j]) != over->klens[j] ||
+                v->type != MPJ_STR || v->len >= 256 || strlen(v->text) != v->len) goto bad;
+        }
+    }
+    return list;
+bad:
+    mpj_free(list);
+    return NULL;
+}
+
 static inline int sh_editor_entity_props_validate(const char *props_map, char *cause, size_t cap)
 {
     sh_json_object map = {0}, row = {0};
@@ -193,10 +242,11 @@ static inline int sh_editor_entity_props_validate(const char *props_map, char *c
                 continue;
             }
             if (!strcmp(key, "options") && is_enum) {
-                sh_json_kind kind;
-                if (!sh_json_validate(value, strlen(value), 8, &kind) || kind != SH_JSON_ARRAY) {
+                mpj *options = ep_options(value);
+                if (!options) {
                     ep_problem(cause, cap, id, "options"); goto done;
                 }
+                mpj_free(options);
                 continue;
             }
             if ((!strcmp(key, "when_true") || !strcmp(key, "when_false")) && is_bool) {

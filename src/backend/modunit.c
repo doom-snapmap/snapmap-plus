@@ -1541,6 +1541,19 @@ static void uw_trace_bytes(uw *w, size_t i)
             if (r->board) uw_board(w, r->board, r->board_mask);
             if (uw_is(f, "entityDef") || uw_is(f, "snapEditorEntityDef") || uw_is(f, "snapModule") || uw_is(f, "weapon"))
                 uw_def(w, i);
+            /* A Single Demon Encounter or list can name the recipe directly,
+             * with no palette object on the map. Its memberType resolves
+             * through the conductor, so walk the same typed pairs in reverse.
+             * Score rows alone must never pull a demon into a map. */
+            if (uw_is(f, "snapAIEncounter")) {
+                size_t s;
+                for (s = 0; s < w->nenums; s++) {
+                    const uw_enum *e = &w->enums[s];
+                    if (e->file != i) continue;
+                    for (k = 0; k < e->ndefs; k++) uw_reach(w, e->defs[k]);
+                    break;
+                }
+            }
         }
     } else if (sh_mb_script_request(f->request, NULL, NULL) > 0) {
         for (k = 0; k < r->nrequires && !w->oom; k++) uw_require(w, r->requires[k].s, r->requires[k].n);

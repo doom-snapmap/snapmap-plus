@@ -12,6 +12,7 @@
 #include <string.h>
 #include "../../../../common/text.h"
 #include "script_api_ai_internal.h"
+#include "script_ai_modifiers.h"
 #include "script_wound_spheres.h"
 #include "../../script_sdk.h"
 #include "../../script_runtime.h"
@@ -779,6 +780,50 @@ static int l_set_enemy(lua_State *L)
         a[0] = arg_i(player);
         return action(L, run(ai, SH_AI_EV_SET_PLAYER_ENEMY, a, 1, NULL));
     }
+}
+
+/* The conductor writes these on both placement and logic-node spawns and
+ * again on the stagger wires (13954591 VK 724500 / GL 723b50). */
+static int l_stagger_policy(lua_State *L)
+{
+    const uint8_t *ai = self_ai(L, "stagger_policy", NULL);
+    float fraction;
+    int enabled;
+    if (!ai) { lua_pushnil(L); return 1; }
+    __try {
+        enabled = ai[0xc2b0];
+        memcpy(&fraction, ai + 0xc2b4, sizeof fraction);
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ?
+                EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        lua_pushnil(L);
+        return 1;
+    }
+    /* A boolean first return would select the action stale rule (false). */
+    lua_pushnumber(L, fraction);
+    lua_pushboolean(L, enabled);
+    return 2;
+}
+
+/* OnlyDieFromGK is the conductor's ignoreDeathblowDamageType mask
+ * (VK 724500 / GL 723b50), including actors without a placed tile. */
+static int l_combat_mods(lua_State *L)
+{
+    const uint8_t *ai = self_ai(L, "combat_mods", NULL);
+    uint32_t mask;
+    float scale, global;
+    if (!ai) { lua_pushnil(L); return 1; }
+    __try {
+        scale = sh_ai_damage_scale(ai, &global);
+        memcpy(&mask, ai + 0xbeac, sizeof mask);
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ?
+                EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushnumber(L, scale);
+    lua_pushnumber(L, global);
+    lua_pushboolean(L, mask == 0xffffefffu);
+    return 3;
 }
 
 /* ai:enemy() -> entity or nil */

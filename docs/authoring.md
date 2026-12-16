@@ -288,6 +288,42 @@ What the game is handed is the same files under the mod's identity: `entities/cr
 `generated/decls/entitydef/mods/<salt>/crate.decl`, the row's `entityDef` as `mods/<salt>/crate`, `#str_crate_name`
 as `#str_<salt>_crate_name`. A material of your own goes in `materials/` and is named the same way
 (`customMaterial = "materials/crate_rust"`); the [Graphics SDK](graphics-sdk.md) shows two.
+
+## A choice in Object Properties
+
+Add `entity_properties` beside `tiles` in your editor JSON. Use the same tile key in both.
+An enum appears on the first sheet as a native left/right switch. Give its title and each
+option a matching entry in `editor/strings.json`. An option can supply its own `description`
+for help text. Otherwise it uses the property's description.
+
+```json
+{
+  "entity_properties": {
+    "demons/example": {
+      "variant": {
+        "type": "enum",
+        "title": "variant",
+        "description": "variant_help",
+        "default": "standard",
+        "options": [
+          { "value": "standard", "title": "standard",
+            "when_selected": { "encounterToSpawn": "decls/snapaiencounter/standard" } },
+          { "value": "alternate", "title": "alternate",
+            "when_selected": { "encounterToSpawn": "decls/snapaiencounter/alternate" } }
+        ]
+      }
+    }
+  }
+}
+```
+
+The map stores the chosen string in `edit.sh_props.variant` on that instance. Keep values
+unique and stable when reordering options. A missing or unknown value selects the default,
+falling back to the first option. Put the matching default encounter on the placeable so
+an untouched instance also spawns correctly. Supply one to sixteen options and up to eight
+string field overrides per option. Paths start inside `edit`. Mod paths resolve with your salt.
+The aliases `key` for `value` and `overrides` for `when_selected` are also accepted.
+
 ## A demon in SnapMap
 
 The Toybox places an encounter. Its conductor chooses the actor to spawn. The actor's own definition and
@@ -610,6 +646,37 @@ for the local player on each machine.
 `enemy_target` checks living actors, team disposition and awareness before choosing a combat target.
 For a custom player weapon, set the pickup's `offensive_capabilities` string in `sh_props` to space-separated
 tags such as `RANGE_SHORT MELEE`. The kit reads it from the player with `ply:weapon_prop("offensive_capabilities")`.
+
+### A scripted enemy
+
+Put the following in `scripts/guard.lua` for an actor defined in `entities/guard.decl`.
+Use `type enemy` with a co-op stand-in and leave scripted combat enabled. The class takes
+care of the encounter, orders and interruptions. This guard faces a sensed opponent and
+counts the animation's attack cues.
+
+```lua
+api = 1
+local enemy = require("enemy")
+local Guard = enemy.class({
+  init = function(actor, state) state.cues = 0 end,
+  combat_think = function(actor, dt, target, state)
+    actor:face_body(target, 1, 0)
+  end,
+})
+Guard:extend({
+  frame_events = {"guard"},
+  frame = function(actor, channel, args, state)
+    if channel == "guard" and args[1] == "attack" then
+      state.cues = state.cues + 1
+    end
+  end,
+}):bind("guard")
+```
+
+Every callback is optional. Use `Guard:state(actor)` or `enemy.state(actor)` for this
+spawn's state. Pass the actor as `attacker` to `combat.damage_hit` or `combat.swing`.
+The engine bridge applies the current damage factor once. Use `enemy.scale_damage` for
+predictions only. See [Enemy lifecycle](engine-api.md#enemy-lifecycle) for control and cleanup.
 
 ## What the build checks
 

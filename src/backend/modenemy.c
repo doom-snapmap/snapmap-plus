@@ -1,7 +1,7 @@
 /* modenemy.c -- Snapmap+ entityDef Enemy Archetype Compiler (`type enemy`).
  * Pure C; compiles clean author specs into native DOOM 2016 entityDef text and
  * registers derived stock-convention FX and teleport-in decls through
- * sh_modprog_register_decl. */
+ * sdk_register. */
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -10,34 +10,33 @@
 
 #include "modenemy.h"
 #include "modlook.h"
-#include "modprog.h"
+#include "sdkvalues.h"
 #include "sdkparse.h"
 
 typedef struct standin_spec {
     const char *key;
     const char *inherit_def;
-    const char *faction;
-    const char *monster_type;
-    const char *death_stat;
-    const char *targeting;
+    const char *behavior;
+    const char *threat;
+    int         mappings;
     int         chainsaw_overheat_ms;
     double      default_height;
     double      default_fov;
 } standin_spec;
 
 static const standin_spec k_standins[] = {
-    { "imp",          "ai/demon/imp_coop",          "demon_imp",          "AI_MONSTER_GENERIC",   "STAT_AI_KILLS_IMP",          "ai/imp",          1000,  76.0, 120.0 },
-    { "zombie",       "ai/demon/zombie_earth_coop", "demon_zombie",       "AI_MONSTER_GENERIC",   "STAT_AI_KILLS_ZOMBIE",       "ai/zombie",       1000,  74.0, 110.0 },
-    { "hellknight",   "ai/demon/hellknight_coop",   "demon_hellknight",   "AI_MONSTER_HELLKNIGHT","STAT_AI_KILLS_HELLKNIGHT",   "ai/hellknight",   1250, 112.0, 120.0 },
-    { "pinky",        "ai/demon/pinky_coop",        "demon_pinky",        "AI_MONSTER_PINKY",     "STAT_AI_KILLS_PINKY",        "ai/pinky",        1250,  86.0, 120.0 },
-    { "revenant",     "ai/demon/revenant_coop",     "demon_revenant",     "AI_MONSTER_REVENANT",  "STAT_AI_KILLS_REVENANT",     "ai/revenant",     1250, 118.0, 120.0 },
-    { "cacodemon",    "ai/demon/cacodemon_coop",    "demon_cacodemon",    "AI_MONSTER_CACODEMON", "STAT_AI_KILLS_CACODEMON",    "ai/cacodemon",    1250,  96.0, 140.0 },
-    { "lostsoul",     "ai/demon/lostsoul_coop",     "demon_lostsoul",     "AI_MONSTER_LOSTSOUL",  "STAT_AI_KILLS_LOSTSOUL",     "ai/lostsoul",     1000,  48.0, 160.0 },
-    { "mancubus",     "ai/demon/mancubus_coop",     "demon_mancubus",     "AI_MONSTER_MANCUBUS",  "STAT_AI_KILLS_MANCUBUS",     "ai/mancubus",     1250, 144.0, 120.0 },
-    { "baron",        "ai/demon/baron_coop",        "demon_baron",        "AI_MONSTER_BARON",     "STAT_AI_KILLS_BARON",        "ai/baron",        1250, 152.0, 120.0 },
-    { "cybermancubus","ai/demon/cybermancubus_coop","demon_cybermancubus","AI_MONSTER_MANCUBUS",  "STAT_AI_KILLS_CYBERMANCUBUS","ai/mancubus",     1250, 144.0, 120.0 },
-    { "spectre",      "ai/demon/pinky_spectre_coop","demon_pinky",        "AI_MONSTER_PINKY_SPECTRE","STAT_AI_KILLS_SPECTRE",   "ai/pinky",        1250,  86.0, 120.0 },
-    { "summoner",     "ai/demon/archvile_coop",     "demon_archvile",     "AI_MONSTER_ARCHVILE",  "STAT_AI_KILLS_ARCHVILE",     "ai/archvile",     4000, 114.0, 130.0 },
+    { "imp", "ai/demon/imp_coop", "behaviors/zion/imp/demon_imp", "threat/imp", 26, 1000,  76.0, 120.0 },
+    { "zombie", "ai/zombie/scientist_coop", "behaviors/zion/zombie/default", "threat/zombie", 23, 1000,  74.0, 110.0 },
+    { "hellknight", "ai/demon/hellknight_coop", "behaviors/zion/hellknight/default", "threat/hellknight", 11, 1250, 112.0, 120.0 },
+    { "pinky", "ai/demon/pinky_coop", "behaviors/zion/pinky/default", "threat/pinky", 8, 1250,  86.0, 120.0 },
+    { "revenant", "ai/demon/revenant_coop", "behaviors/zion/revenant/default", "threat/revenant", 13, 1250, 118.0, 120.0 },
+    { "cacodemon", "ai/demon/cacodemon_coop", "behaviors/zion/cacodemon/default", "threat/cacodemon", 8, 1250,  96.0, 140.0 },
+    { "lostsoul", "ai/demon/lostsoul_coop", "behaviors/zion/lostsoul/default", "threat/lostsoul", 6, 1000,  48.0, 160.0 },
+    { "mancubus", "ai/demon/mancubus_coop", "behaviors/zion/mancubus/cyber", "threat/mancubus", 6, 1250, 144.0, 120.0 },
+    { "baron", "ai/demon/baron_coop", "behaviors/zion/baron/default", "threat/baron", 6, 1250, 152.0, 120.0 },
+    { "cybermancubus", "ai/demon/mancubus_cyber_coop", "behaviors/zion/mancubus/default", "threat/mancubus_cyber", 6, 1250, 144.0, 120.0 },
+    { "spectre", "ai/demon/pinky_spectre_coop", "behaviors/zion/pinky/default", "threat/pinky_spectre", 8, 1250,  86.0, 120.0 },
+    { "summoner", "ai/demon/archvile_coop", "behaviors/zion/archvile/default", "threat/archvile", 12, 4000, 114.0, 130.0 },
 };
 
 static const standin_spec *find_standin(const char *s)
@@ -48,52 +47,34 @@ static const standin_spec *find_standin(const char *s)
     return NULL;
 }
 
-static const char *monster_type_for_fuel(int fuel, const standin_spec *st)
+static const char *monster_type_for_fuel(int fuel)
 {
     if (fuel == 1) return "AI_MONSTER_GENERIC";
     if (fuel == 3) return "AI_MONSTER_HELLKNIGHT";
     if (fuel == 5) return "AI_MONSTER_BARON";
     if (fuel == 10) return "AI_MONSTER_CYBERDEMON";
-    return st ? st->monster_type : "AI_MONSTER_GENERIC";
+    return NULL;
 }
 
-/* Canonical DOOM 2016 FX_START_DEATH_2 burn-away decl shared by stock SnapMap demons. */
+/* The first death condition can arrive alone. Either fast path cancels
+ * its delayed fade. The engine owns shadow and corpse removal. */
+#define DEATH_FAST "{ num = 2; item[0] = \"FX_START_DEATH_2\"; item[1] = \"FX_START_DEATH_BFG\"; }"
+#define DEATH_RAMP " group = \"burnaway\"; type = \"FX_RENDERPARM\"; fadeInTime = 0.95;" \
+    " color = { x = 0; y = 0; z = 0; w = 0; } renderParmParms = { declRenderParm = \"deathfadeopacity\"; }\n"
 static const char k_stock_burnaway_fx[] =
-    "{\n"
-    "\tedit = {\n"
-    "\t\titems = {\n"
-    "\t\t\tnum = 3;\n"
-    "\t\t\titem[0] = {\n"
-    "\t\t\t\tname = \"death_burn_fade\";\n"
-    "\t\t\t\tgroup = \"burnaway\";\n"
-    "\t\t\t\ttype = \"FX_RENDERPARM\";\n"
-    "\t\t\t\tstartCondition = {\n\t\t\t\t\tnum = 1;\n\t\t\t\t\titem[0] = \"FX_START_DEATH_2\";\n\t\t\t\t}\n"
-    "\t\t\t\tdelay = {\n\t\t\t\t\tx = 0.6;\n\t\t\t\t\ty = 0.6;\n\t\t\t\t}\n"
-    "\t\t\t\tduration = 1;\n"
-    "\t\t\t\tdeclRenderParm = \"deathfadeopacity\";\n"
-    "\t\t\t\trenderParmValue = {\n\t\t\t\t\tx = 0;\n\t\t\t\t\ty = 0;\n\t\t\t\t\tz = 0;\n\t\t\t\t\tw = 0;\n\t\t\t\t}\n"
-    "\t\t\t\tfadeInTime = 1;\n"
-    "\t\t\t}\n"
-    "\t\t\titem[1] = {\n"
-    "\t\t\t\tname = \"sound_burn_away\";\n"
-    "\t\t\t\tgroup = \"burnaway\";\n"
-    "\t\t\t\ttype = \"FX_SOUND\";\n"
-    "\t\t\t\tstartCondition = {\n\t\t\t\t\tnum = 1;\n\t\t\t\t\titem[0] = \"FX_START_DEATH_2\";\n\t\t\t\t}\n"
-    "\t\t\t\tsoundName = \"play_imp_burn_away\";\n"
-    "\t\t\t}\n"
-    "\t\t\titem[2] = {\n"
-    "\t\t\t\tname = \"death_fire_light\";\n"
-    "\t\t\t\tgroup = \"burnaway\";\n"
-    "\t\t\t\ttype = \"FX_LIGHT\";\n"
-    "\t\t\t\tstartCondition = {\n\t\t\t\t\tnum = 1;\n\t\t\t\t\titem[0] = \"FX_START_DEATH_2\";\n\t\t\t\t}\n"
-    "\t\t\t\tdelay = {\n\t\t\t\t\tx = 0.8;\n\t\t\t\t\ty = 0.8;\n\t\t\t\t}\n"
-    "\t\t\t\tduration = 0.8;\n"
-    "\t\t\t\tlightColor = {\n\t\t\t\t\tr = 1;\n\t\t\t\t\tg = 0.35;\n\t\t\t\t\tb = 0.05;\n\t\t\t\t}\n"
-    "\t\t\t\tlightRadius = {\n\t\t\t\t\tx = 160;\n\t\t\t\t\ty = 160;\n\t\t\t\t\tz = 160;\n\t\t\t\t}\n"
-    "\t\t\t}\n"
-    "\t\t}\n"
-    "\t}\n"
-    "}\n";
+    "{ edit = { editEvents = { num = 4;\n"
+    "item[0] = { name = \"death_burn_fade\"; duration = 10;" DEATH_RAMP
+    " delay = { x = 0.1; y = 0.1; } startCondition = " DEATH_FAST " }\n"
+    "item[1] = { name = \"sound_burn_away\"; group = \"burnaway\"; type = \"FX_SOUND\";"
+    " startCondition = " DEATH_FAST " soundParms = { sound = \"play_imp_burn_away\"; } }\n"
+    "item[2] = { name = \"death_fire_light\"; group = \"burnaway\"; type = \"FX_LIGHT\";"
+    " startCondition = " DEATH_FAST " delay = { x = 0.8; y = 0.8; } duration = 0.8;"
+    " color = { x = 1; y = 0.12; z = 0.013; } lightParms = { intensity = 5; radius = { x = 160; y = 160; z = 160; } } }\n"
+    "item[3] = { name = \"death_post_idle\"; duration = 20;" DEATH_RAMP
+    " delay = { x = 3.1; y = 3.1; } startCondition = { num = 1; item[0] = \"FX_START_DEATH_1\"; }"
+    " stopCondition = " DEATH_FAST " }\n} } }\n";
+#undef DEATH_RAMP
+#undef DEATH_FAST
 
 static int parse_yes_no(const sdk_item *it, int *out, sdk_doc *d, char *why, size_t why_len)
 {
@@ -233,9 +214,24 @@ static int compile_enemy(const char *path, const char *text, size_t len, char **
     if (fov < 0) fov = st->default_fov;
     if (height < 0) height = st->default_height;
 
-    /* Derived stock-convention FX_START_DEATH_2 burn-away FX decl when burnaway=yes and no custom fx given. */
+    /* Monster type is on idDeclAIBehavior. Preserve the stand-in's behavior
+     * unless the author selects another one. */
+    if (fuel > 0 || scripted) {
+        const char *type = monster_type_for_fuel(fuel), *reg;
+        char decl[512];
+        snprintf(decl, sizeof decl, "{ inherit = \"%s\"; edit = { %s%s%s%s } }\n",
+                 behavior[0] ? behavior : st->behavior,
+                 scripted ? "aiFSMManagerDeclLayersConfig = \"common\"; " : "",
+                 type ? "monsterType = \"" : "", type ? type : "", type ? "\";" : "");
+        reg = sdk_register("aiBehavior", decl);
+        if (!reg) { b.oom = 1; goto done; }
+        snprintf(behavior, sizeof behavior, "%s", reg);
+        append_need(&nb, "aiBehavior", reg);
+    }
+
+    /* Three starts, including a delayed fallback for the first death event. */
     if (burnaway && !fx[0]) {
-        const char *reg = sh_modprog_register_decl("fx", k_stock_burnaway_fx);
+        const char *reg = sdk_register("fx", k_stock_burnaway_fx);
         if (reg) {
             snprintf(fx, sizeof fx, "%s", reg);
             append_need(&nb, "fx", reg);
@@ -254,7 +250,7 @@ static int compile_enemy(const char *path, const char *text, size_t len, char **
                      "{\n\tinherit = \"zion/ai/spawnfx/default_mancubus\";\n\tedit = {\n\t\tfxSizeScalar = %s;\n\t}\n}\n",
                      sbuf);
             {
-                const char *reg = sh_modprog_register_decl("entityDef", tp_text);
+                const char *reg = sdk_register("entityDef", tp_text);
                 if (reg) {
                     snprintf(tp_def, sizeof tp_def, "%s", reg);
                     append_need(&nb, "entityDef", reg);
@@ -266,8 +262,7 @@ static int compile_enemy(const char *path, const char *text, size_t len, char **
         sdk_printf(&b, "\tinherit = \"%s\";\n", st->inherit_def);
         sdk_printf(&b, "\tedit = {\n");
         if (name[0]) sdk_printf(&b, "\t\tnpcName = \"%s\";\n", name);
-        sdk_printf(&b, "\t\tfactionName = \"%s\";\n", st->faction);
-        sdk_printf(&b, "\t\ttargetingDecl = \"%s\";\n", targeting[0] ? targeting : st->targeting);
+        if (targeting[0]) sdk_printf(&b, "\t\ttargetingDecl = \"%s\";\n", targeting);
         if (model[0]) {
             sdk_printf(&b, "\t\trenderModelInfo = {\n\t\t\tmodel = \"%s\";\n\t\t}\n", model);
         }
@@ -291,20 +286,40 @@ static int compile_enemy(const char *path, const char *text, size_t len, char **
         } else {
             sdk_printf(&b, "\t\tlootDropComponent = {\n\t\t\tmaxDroppedItems = 0;\n\t\t\tdropRandomLoot = false;\n\t\t\tdroppableItems = {\n\t\t\t\tnum = 0;\n\t\t\t}\n\t\t}\n");
         }
-        if (health > 0 || dmg[0]) {
-            sdk_printf(&b, "\t\tactorEditable = {\n");
-            if (health > 0) {
-                char hbuf[32];
-                sdk_fmt(hbuf, sizeof hbuf, health);
-                sdk_printf(&b, "\t\t\thealth = {\n\t\t\t\tcomponents = {\n\t\t\t\t\tAI_HEALTH_HITPOINTS = {\n\t\t\t\t\t\tmax = %s;\n\t\t\t\t\t\tstarting = %s;\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n", hbuf, hbuf);
-            }
-            if (dmg[0]) sdk_printf(&b, "\t\t\tentityDamageComponent = {\n\t\t\t\tentityDamage = \"%s\";\n\t\t\t}\n", dmg);
-            sdk_printf(&b, "\t\t}\n");
+        if (health > 0) {
+            char hbuf[32];
+            sdk_fmt(hbuf, sizeof hbuf, health);
+            sdk_printf(&b, "\t\taiHealth = { components = { components[0] = { max = %s; starting = %s; } } }\n", hbuf, hbuf);
         }
+        if (dmg[0]) sdk_printf(&b, "\t\tactorEditable = { entityDamageComponent = { entityDamage = \"%s\"; } }\n", dmg);
         sdk_printf(&b, "\t\taiConstants = {\n");
-        sdk_printf(&b, "\t\t\taiDeathStat = \"%s\";\n", st->death_stat);
+        /* 13954591: append after the active inherited mappings. Keep the
+         * donor's plasma, siphon and default tables intact. The fourth
+         * name is the co-op damage decl's threat override. */
+        {
+            static const char *const names[] = {
+                "damage/zion/firearm/sp/bfg_charge_sphere_arc",
+                "damage/player/mp/power/bfg_tendril",
+                "damage/player/coop/loadout/bfg_mp_base_tendril",
+                "damage/zion/firearm/sp/bfg_charge_sphere_arc_zapping"
+            };
+            const char *reg;
+            sdk_buf threat = {0};
+            int j;
+            sdk_printf(&threat, "{ inherit = \"%s\"; edit = { mappings = { num = %d;\n", st->threat, st->mappings + 4);
+            for (j = 0; j < 4; j++)
+                sdk_printf(&threat, "item[%d] = { damageDecl = \"%s\"; table = { reactions = { num = 1; "
+                           "item[0] = { totalDamageNeeded = 0; reaction = \"PAIN_STUN_LOOP\"; } } } }\n",
+                           st->mappings + j, names[j]);
+            sdk_printf(&threat, "} } }\n");
+            reg = threat.oom ? NULL : sdk_register("aiThreatManagement", threat.p);
+            free(threat.p);
+            if (!reg) { b.oom = 1; goto done; }
+            append_need(&nb, "aiThreatManagement", reg);
+            sdk_printf(&b, "\t\t\tthreatManagementDecls = { num = 1; item[0] = { name = \"default\";\n\t\t\t\tdecl = \"%s\"; } }\n", reg);
+        }
         sdk_printf(&b, "\t\t\tcombat = {\n\t\t\t\tchainsawMSToOverheat = %d;\n\t\t\t}\n", st->chainsaw_overheat_ms);
-        if (animweb[0]) sdk_printf(&b, "\t\t\tanimation = {\n\t\t\t\tanimWebDecl = \"%s\";\n\t\t\t}\n", animweb);
+        if (animweb[0]) sdk_printf(&b, "\t\t\tanimation = {\n\t\t\t\tanimWebs = { animWebs[0] = \"%s\"; }\n\t\t\t}\n", animweb);
         sdk_printf(&b, "\t\t}\n");
         sdk_printf(&b, "\t\taiEditable = {\n");
         sdk_printf(&b, "\t\t\tmovement = {\n\t\t\t\tattackPathBlockers = true;\n\t\t\t}\n");
@@ -314,16 +329,16 @@ static int compile_enemy(const char *path, const char *text, size_t len, char **
             sdk_printf(&b, "\t\t\tperception = {\n\t\t\t\tfieldOfView = {\n\t\t\t\t\tvalue = %s;\n\t\t\t\t}\n\t\t\t}\n", fbuf);
         }
         if (tp_def[0]) sdk_printf(&b, "\t\t\tspawnSettings = {\n\t\t\t\tspawnFXEntityDef = \"%s\";\n\t\t\t}\n", tp_def);
-        if (!stagger) sdk_printf(&b, "\t\t\tallowStagger = false;\n");
+        if (!stagger) sdk_printf(&b, "\t\t\tstaggerEnabled = false;\n");
         if (behavior[0]) sdk_printf(&b, "\t\t\tbehaviors = {\n\t\t\t\tdecl = \"%s\";\n\t\t\t}\n", behavior);
         if (scripted) {
-            sdk_printf(&b, "\t\t\ttempMemoryData = {\n\t\t\t\tnum = 1;\n\t\t\t\titem[0] = {\n\t\t\t\t\tkeyName = \"smp_scripted_combat\";\n\t\t\t\t\tintVal = 1;\n\t\t\t\t}\n\t\t\t}\n");
+            sdk_printf(&b, "\t\t\ttempMemoryData = {\n\t\t\t\tnum = 1;\n\t\t\t\titem[0] = {\n\t\t\t\t\tkey = \"smp_scripted_combat\";\n\t\t\t\t\tvalue = 1;\n\t\t\t\t}\n\t\t\t}\n");
         }
         sdk_printf(&b, "\t\t}\n");
-        sdk_printf(&b, "\t\tmonsterType = \"%s\";\n", monster_type_for_fuel(fuel, st));
         sdk_printf(&b, "\t}\n}\n");
     }
 
+done:
     if (b.oom || nb.oom) { free(b.p); free(nb.p); sdk_doc_free(&d); return SH_LOOK_OOM; }
     *out = b.p;
     if (out_len) *out_len = b.n;

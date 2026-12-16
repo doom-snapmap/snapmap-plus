@@ -72,6 +72,17 @@ function Entity:set_velocity(velocity) end
 ---@return number|nil # nil when the entity is gone or has no health
 function Entity:health() end
 
+---Identifies one lifetime and reports ownership so scripts can track their own helpers.
+---Realm: server. Leaves behind: none.
+---@return integer|nil # Spawn ID including generation, or nil when gone.
+---@return boolean|nil # Whether the calling mod owns this entity.
+function Entity:spawn_id() end
+
+---Reads this mod's declared Object Properties switches from the placement.
+---Realm: server. Leaves behind: none.
+---@return table|nil # A fresh table of booleans and option keys with schema defaults, empty without a matching schema or nil when unavailable.
+function Entity:sh_props() end
+
 ---Returns the maximum health of a player or demon.
 ---Realm: server. Leaves behind: none.
 ---@return number|nil # nil when the entity is gone or has no health

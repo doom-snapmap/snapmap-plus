@@ -6,6 +6,8 @@
 -- A tag the model lacks is reported once as "probe tag <name> MISSING".
 
 local weapon = require("enemy_weapon")
+local status = require("enemy_status")
+local phase = require("enemy_phase")
 
 local P = {}
 
@@ -34,18 +36,19 @@ local function json_escape(s)
   return (tostring(s):gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('\n', '\\n'):gsub('\r', '\\r'):gsub('\t', '\\t'))
 end
 
-local function json_encode(v)
+local function json_encode(v, key)
   local tv = type(v)
   if v == nil then return "null" end
   if tv == "boolean" then return v and "true" or "false" end
   if tv == "number" then
     if v ~= v or v == math.huge or v == -math.huge then return "null" end
-    return ("%.4g"):format(v)
+    if v % 1 == 0 then return tostring(v) end
+    return ("%.9g"):format(v)
   end
   if tv == "string" then return '"' .. json_escape(v) .. '"' end
   if tv == "table" then
     local n = #v
-    local is_array = n > 0
+    local is_array = n > 0 or key == "helper_ids"
     if is_array then
       for k in pairs(v) do
         if type(k) ~= "number" or k < 1 or k > n or k % 1 ~= 0 then is_array = false; break end
@@ -62,16 +65,49 @@ local function json_encode(v)
     local parts = {}
     for i = 1, #keys do
       local k = keys[i]
-      parts[i] = '"' .. json_escape(k) .. '":' .. json_encode(v[k])
+      parts[i] = '"' .. json_escape(k) .. '":' .. json_encode(v[k], k)
     end
     return "{" .. table.concat(parts, ",") .. "}"
   end
   return '"' .. json_escape(tostring(v)) .. '"'
 end
 
---- Emit one structured JSONL telemetry line. Shared by live probes and the headless simulator.
-function P.emit(out, kind, fields)
-  local rec = { probe = 2, kind = kind }
+local requested = setmetatable({}, { __mode = "k" })
+local watching = false
+
+local function identity(e)
+  if e and e.spawn_id then return e:spawn_id() end
+end
+
+--- Optional per-actor context. Pool units and behavior groups belong to
+-- the brain and can be supplied by opts.telemetry(e, kind).
+function P.snapshot(e)
+  local s = phase.peek(e)
+  local cast = s and s.cast
+  local target = e:enemy()
+  local reason = status.native_reason(nil, e)
+  local rec = {
+    generation = identity(e), hp = e:health(), max_health = e:max_health(),
+    current_target = identity(target), requested_target = requested[e],
+    phase = s and s.index, sync_name = cast and cast.name,
+    native_control = reason ~= nil, native_reason = reason,
+    helper_ids = require("enemy").helper_ids(e),
+  }
+  if s then
+    rec.wounds = {}
+    for k, v in pairs(s.wounds) do rec.wounds[k] = v end
+  end
+  if cast and cast.sync and cast.sync.position then
+    local a, b = cast.sync:position(), e:position()
+    if a and b then rec.anchor_delta = { x = a.x - b.x, y = a.y - b.y, z = a.z - b.z } end
+  end
+  return rec
+end
+
+--- Pass an actor as the optional fourth argument to include its snapshot.
+function P.emit(out, kind, fields, e)
+  local rec = e and P.snapshot(e) or {}
+  rec.probe, rec.kind = 2, kind
   rec.t = now()
   if fields then
     for k, v in pairs(fields) do rec[k] = v end
@@ -91,27 +127,53 @@ function P.wrap(brain, opts)
   local as_json = opts.format == "json"
   local missing = {}
   local w = setmetatable({}, { __index = brain })
+  local telemetry = as_json and opts.telemetry
+  local ownership = setmetatable({}, { __mode = "k" })
+  if telemetry and not watching and on.ai_enemy_changed then
+    watching = true
+    on.ai_enemy_changed("enemy_probe.request", function(e, t) requested[e] = identity(t) end)
+  end
+
+  local function emit(e, kind, fields)
+    if telemetry then
+      if type(telemetry) == "function" then
+        for k, value in pairs(telemetry(e, kind) or {}) do fields[k] = value end
+      end
+      local rec = P.emit(out, kind, fields, e)
+      if kind == "spawn" then ownership[e] = rec.native_reason or false end
+      return rec
+    end
+    return P.emit(out, kind, fields)
+  end
 
   local function enemy_of(e)
     local en = e:enemy()
     if en and en:alive() then return en end
   end
 
-  w.spawn = function(e)
+  w.spawn = function(e, ...)
     local st = e:data()
     if st then st.probe_next = 0 end
     if as_json then
-      P.emit(out, "spawn", { def = tostring(e:definition()), pos = e:position() })
+      emit(e, "spawn", { def = tostring(e:definition()), pos = e:position() })
     else
       out(("probe spawn %s"):format(tostring(e:definition())))
     end
-    return brain.spawn(e)
+    if brain.spawn then return brain.spawn(e, ...) end
   end
 
-  w.think = function(e, dt)
+  local function sample(e, dt, ...)
     local t = now()
     local st = e:data()
     local next_t = st and st.probe_next or 0
+    if telemetry then
+      local held, prior = status.native_reason(nil, e) or false, ownership[e]
+      if prior ~= nil and prior ~= held then
+        local transition = not held and "released" or prior and "changed" or "acquired"
+        emit(e, "ownership", { transition = transition, release_reason = prior and (prior .. "_ended") or nil })
+      end
+      ownership[e] = held
+    end
     if t >= next_t then
       if st then st.probe_next = t + period end
       local en = enemy_of(e)
@@ -129,7 +191,7 @@ function P.wrap(brain, opts)
             tag_map[name] = "MISSING"
           end
         end
-        P.emit(out, "pose", {
+        emit(e, "pose", {
           t = t,
           yaw = e:yaw(),
           enemy_bearing = en and bearing(e, en:position()) or nil,
@@ -159,29 +221,41 @@ function P.wrap(brain, opts)
         end
       end
     end
-    return brain.think(e, dt)
+  end
+  if brain.think or not (brain.combat_think or brain.idle_think) then
+    w.think = function(e, dt, ...)
+      sample(e, dt)
+      if brain.think then return brain.think(e, dt, ...) end
+    end
+  else
+    for _, name in ipairs({"combat_think", "idle_think"}) do
+      w[name] = function(e, dt, ...)
+        sample(e, dt)
+        if brain[name] then return brain[name](e, dt, ...) end
+      end
+    end
   end
 
   if as_json then
-    w.damage = function(e, hit)
-      P.emit(out, "damage", {
+    w.damage = function(e, hit, ...)
+      emit(e, "damage", {
         amount = hit and hit.amount or nil,
-        decl = hit and hit.damage or nil,
+        decl = hit and (hit.damage_decl or hit.damage) or nil,
         joint = hit and hit.location or nil,
       })
-      return brain.damage(e, hit)
+      if brain.damage then return brain.damage(e, hit, ...) end
     end
-    w.pain = function(e, reaction, damage, attacker)
-      P.emit(out, "pain", { reaction = tostring(reaction), damage = damage })
-      return brain.pain(e, reaction, damage, attacker)
+    w.pain = function(e, reaction, damage, attacker, ...)
+      emit(e, "pain", { reaction = tostring(reaction), damage = damage })
+      if brain.pain then return brain.pain(e, reaction, damage, attacker, ...) end
     end
-    w.death = function(e, hit)
-      P.emit(out, "death", { def = tostring(e:definition()) })
-      return brain.death(e, hit)
+    w.death = function(e, hit, ...)
+      emit(e, "death", { def = tostring(e:definition()) })
+      if brain.death then return brain.death(e, hit, ...) end
     end
   end
 
-  w.projectile = function(e, p, decl, origin, dir)
+  w.projectile = function(e, p, decl, origin, dir, ...)
     local o = origin or p:position()
     local best, best_d
     for _, name in ipairs(tags) do
@@ -200,7 +274,7 @@ function P.wrap(brain, opts)
     end
     if as_json then
       local a, b, c = rel(e, o)
-      P.emit(out, "shot", {
+      emit(e, "shot", {
         decl = tostring(decl), rel = { a, b, c }, nearest_tag = best, nearest_dist = best_d,
         aim_error = aim, enemy_bearing = en and bearing(e, en:position()) or nil,
       })
@@ -215,18 +289,18 @@ function P.wrap(brain, opts)
         tostring(decl), a, b, c, tostring(best), best_d or -1, aim and ("%.1f"):format(aim) or "none",
         en and ("%.1f"):format(bearing(e, en:position())) or "none"))
     end
-    return brain.projectile(e, p, decl, origin, dir)
+    if brain.projectile then return brain.projectile(e, p, decl, origin, dir, ...) end
   end
 
-  w.frame = function(e, command, args)
+  w.frame = function(e, command, args, ...)
     if as_json then
-      P.emit(out, "frame", { command = tostring(command), args = args or {} })
+      emit(e, "frame", { command = tostring(command), args = args or {} })
     else
       local parts = {}
       for i, v in ipairs(args or {}) do parts[i] = tostring(v) end
       out(("probe frame %s %s"):format(command, table.concat(parts, ":")))
     end
-    return brain.frame(e, command, args)
+    if brain.frame then return brain.frame(e, command, args, ...) end
   end
 
   return w

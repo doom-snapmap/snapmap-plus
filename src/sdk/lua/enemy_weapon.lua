@@ -5,6 +5,8 @@
 -- skillSettings and launches each projectile (on.projectile hears them); the decls supply firingInterval, maxRange,
 -- the muzzle tag, and the aim and turn entries (W.hold says when the turn entry is missing).
 
+local status = require("enemy_status")
+local target_rule = require("enemy_target")
 local W = {}
 
 W.MODES = { "HOLDFIRE", "WEAPON_EXPLICIT_RELEASE", "WEAPON", "FIREWHENREADY", "SPRAYWHENREADY" }
@@ -74,11 +76,16 @@ end
 --- The engine's aim focus: an entity (tracked, at the aim point named: "CENTER" when none is
 -- given, "BEST" as the game's own focus on an enemy), a position (fixed) or nil (cleared). Without
 -- a valid focus the engine's fire gate never passes.
+local function focus(e, target, aim_point)
+  if aim_point ~= nil and target and type(target) ~= "table" then e:focus(target, aim_point) else e:focus(target) end
+end
+
 function W.focus(e, target, aim_point)
-  if aim_point ~= nil and type(target) ~= "table" then e:focus(target, aim_point) else e:focus(target) end
   local m = memory(e)
-  m.fixed = type(target) == "table"      -- a fixed point is the script's to move, not tick's
-  m.focus = (not m.fixed) and target or nil
+  if status.native_control(nil, e) then m.suspended = true; return false end
+  focus(e, target, aim_point)
+  m.fixed = type(target) == "table" and target.x ~= nil
+  m.focus, m.suspended = target, nil
   m.aim_point = aim_point
 end
 
@@ -86,6 +93,7 @@ end
 -- pending move, orders the engine's idle with a turn in place type ("RELAXED", "COMBAT" the
 -- default, "INCOVER"). Answers true when the engine will turn it, else false and why.
 function W.hold(e, turn)
+  if status.native_control(nil, e) then return false, "native control" end
   return e:hold(turn)
 end
 
@@ -103,14 +111,30 @@ end
 --- Once a frame. The engine's aim focus tracks the entity it was given and nothing else, so when the
 -- demon's enemy changes the focus follows it (unless the script gave a fixed point). Everything else
 -- a frame brings (the pull, the burst, the release, the shots) is the engine's.
+function W.suspend(e)
+  memory(e).suspended = true
+  if e:trigger_pulled() then e:release_trigger() end
+end
+
+function W.clear(e)
+  local s = e:data()
+  if s then s.weapon = nil end
+end
+
 function W.tick(e, dt)
-  local enemy = e:enemy()
-  if not enemy then return end
   local m = memory(e)
-  if not m.fixed and m.focus ~= enemy then
-    if m.aim_point ~= nil then e:focus(enemy, m.aim_point) else e:focus(enemy) end
-    m.focus = enemy
+  if status.native_control(nil, e) then m.suspended = true; return end
+  if m.fixed then
+    if m.suspended then focus(e, m.focus) end
+  else
+    local enemy = e:enemy()
+    if enemy and e.disposition and not target_rule.hostile(e, enemy) then enemy = nil end
+    if m.suspended or m.focus ~= enemy then
+      focus(e, enemy, m.aim_point)
+      m.focus = enemy
+    end
   end
+  m.suspended = nil
 end
 
 return W

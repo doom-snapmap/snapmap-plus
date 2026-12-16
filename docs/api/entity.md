@@ -45,6 +45,8 @@ Entity queries, transforms, physics, interaction and lifetime notifications.
 | `e:velocity()` | `vec3\|nil` | server | none | Returns the entity's velocity. |
 | `e:set_velocity(velocity)` | `boolean` | server | entity | Sets the entity's velocity. |
 | `e:health()` | `number\|nil` | server | none | Returns the entity's current health. |
+| `e:spawn_id()` | `integer\|nil, boolean\|nil` | server | none | Identifies one lifetime and reports ownership so scripts can track their own helpers. |
+| `e:sh_props()` | `table\|nil` | server | none | Reads this mod's declared Object Properties switches from the placement. |
 | `e:max_health()` | `number\|nil` | server | none | Returns the maximum health of a player or demon. |
 | `e:set_health(health)` | `boolean` | server | entity | Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill. |
 | `e:alive()` | `boolean` | server | none | Tells whether the entity still exists and, for a demon or player, has health left. |

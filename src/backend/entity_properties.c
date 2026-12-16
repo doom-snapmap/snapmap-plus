@@ -19,6 +19,7 @@
 #include "engine_build.h"
 #include "grid_room_editor.h"
 #include "modserve.h"
+#include "modregistry.h"
 #include "editor_undo.h"
 #include "apply_engine.h"
 #include "iface_engine.h"
@@ -43,7 +44,9 @@ static int ep_is_ws(char c)
 
 void sh_entity_prop_catalog_free(sh_entity_prop_catalog *cat)
 {
+    size_t i;
     if (!cat) return;
+    for (i = 0; i < cat->count; ++i) free(cat->items[i].options);
     free(cat->items);
     cat->items = NULL;
     cat->count = 0;
@@ -148,12 +151,83 @@ static void ep_parse_override_map(const char *salt, const char *raw_obj,
     sh_json_object_free(&ov);
 }
 
+static int ep_parse_options(sh_entity_prop_def *d, const char *salt, const char *raw)
+{
+    mpj *list = ep_options(raw);
+    int i, j;
+    if (!list) return 0;
+    d->options = calloc((size_t)list->n, sizeof *d->options);
+    if (!d->options) goto bad;
+    for (i = 0; i < list->n; i++) {
+        sh_entity_prop_option *opt = &d->options[i];
+        mpj *row = list->items[i], *value = mpj_get(row, "value"), *desc = mpj_get(row, "description");
+        mpj *over = mpj_get(row, "overrides");
+        if (!value) value = mpj_get(row, "key");
+        if (!over) over = mpj_get(row, "when_selected");
+        memcpy(opt->value, value->text, value->len + 1);
+        if (!sh_editor_string_tag(salt, mpj_get(row, "title")->text, opt->title_tag, sizeof opt->title_tag) ||
+            (desc && !sh_editor_string_tag(salt, desc->text, opt->desc_tag, sizeof opt->desc_tag))) goto bad;
+        for (j = 0; over && j < over->n; j++) {
+            sh_entity_prop_override *ov = &opt->overrides[j];
+            memcpy(ov->path, over->keys[j], over->klens[j] + 1);
+            if (!sh_entity_prop_resolve_value(salt, over->items[j]->text, ov->value, sizeof ov->value)) goto bad;
+            opt->override_count++;
+        }
+        d->option_count++;
+    }
+    mpj_free(list);
+    return 1;
+bad:
+    mpj_free(list);
+    free(d->options);
+    d->options = NULL;
+    d->option_count = 0;
+    return 0;
+}
+
+int sh_entity_prop_selection(const sh_entity_prop_def *d, const sh_node_prop_bag *bag)
+{
+    int val, fallback = 0;
+    size_t i;
+    const char *key = NULL;
+    if (d->type == SH_EPROP_BOOL)
+        return bag && sh_node_prop_get_bool(bag, d->key, &val) ? !!val : d->default_bool;
+    for (i = 0; bag && i < bag->count; ++i)
+        if (bag->items[i].kind == SH_NODE_PROP_STRING && ep_ieq(bag->items[i].name, d->key))
+            key = bag->items[i].s;
+    for (i = 0; i < d->option_count; ++i) {
+        if (key && !strcmp(d->options[i].value, key)) return (int)i;
+        if (!strcmp(d->options[i].value, d->default_str)) fallback = (int)i;
+    }
+    return fallback;
+}
+
+int sh_entity_prop_store(const sh_entity_prop_def *d, int selection, sh_node_prop_bag *bag)
+{
+    if (d->type == SH_EPROP_BOOL) return sh_entity_props_bag_set_bool(bag, d->key, selection);
+    if (d->type != SH_EPROP_ENUM || (size_t)selection >= d->option_count) return 0;
+    return sh_entity_props_bag_set_string(bag, d->key, d->options[selection].value);
+}
+
+size_t sh_entity_prop_overrides(const sh_entity_prop_def *d, int selection, const sh_entity_prop_override **out)
+{
+    if (d->type == SH_EPROP_BOOL) {
+        *out = selection ? d->when_true : d->when_false;
+        return selection ? d->when_true_count : d->when_false_count;
+    }
+    *out = NULL;
+    if (d->type != SH_EPROP_ENUM || (size_t)selection >= d->option_count) return 0;
+    *out = d->options[selection].overrides;
+    return d->options[selection].override_count;
+}
+
 static int catalog_push_or_replace(sh_entity_prop_catalog *cat, const sh_entity_prop_def *def)
 {
     size_t i;
     for (i = 0; i < cat->count; ++i) {
         if (ep_ieq(cat->items[i].entity_def, def->entity_def) &&
             ep_ieq(cat->items[i].key, def->key)) {
+            free(cat->items[i].options);
             cat->items[i] = *def;
             return 1;
         }
@@ -191,7 +265,7 @@ static int ep_parse_number_raw(const char *raw, double *out)
 int sh_entity_prop_catalog_add_editor_json(sh_entity_prop_catalog *cat, const char *salt,
                                            const char *editor_json)
 {
-    sh_json_object root = {0}, targets = {0}, props = {0}, row = {0};
+    sh_json_object root = {0}, targets = {0}, props = {0}, row = {0}, tiles = {0};
     const char *raw_ep;
     size_t ti, pi;
     int added = 0;
@@ -208,13 +282,23 @@ int sh_entity_prop_catalog_add_editor_json(sh_entity_prop_catalog *cat, const ch
         return -1;
     }
 
+    (void)ep_object(sh_json_object_get(&root, "tiles"), &tiles);
     for (ti = 0; ti < targets.count; ++ti) {
-        char resolved_def[256];
+        char resolved_def[256], placement[256] = {0};
+        sh_json_object tile = {0};
         const char *tile_id = targets.members[ti].key;
         if (!sh_entity_prop_resolve_target(salt, tile_id, resolved_def, sizeof resolved_def))
             continue;
         if (!ep_object(targets.members[ti].value_json, &props))
             continue;
+        if (ep_object(sh_json_object_get(&tiles, tile_id), &tile)) {
+            const char *raw = sh_json_object_get(&tile, "entity");
+            char *name = raw ? ep_string(raw) : NULL;
+            if (name && !sh_entity_prop_resolve_value(salt, name, placement, sizeof placement))
+                placement[0] = 0;
+            free(name);
+            sh_json_object_free(&tile);
+        }
 
         for (pi = 0; pi < props.count; ++pi) {
             sh_entity_prop_def def;
@@ -227,6 +311,7 @@ int sh_entity_prop_catalog_add_editor_json(sh_entity_prop_catalog *cat, const ch
 
             memset(&def, 0, sizeof def);
             strncpy_s(def.entity_def, sizeof def.entity_def, resolved_def, _TRUNCATE);
+            strncpy_s(def.placement_def, sizeof def.placement_def, placement, _TRUNCATE);
             strncpy_s(def.key, sizeof def.key, pkey, _TRUNCATE);
             def.type = SH_EPROP_BOOL;
 
@@ -278,10 +363,10 @@ int sh_entity_prop_catalog_add_editor_json(sh_entity_prop_catalog *cat, const ch
                     if (ep_parse_number_raw(raw_def, &dv)) def.default_float = dv;
                 } else if (def.type == SH_EPROP_ENUM) {
                     s = ep_string(raw_def);
-                    if (s) {
+                    if (s && strlen(s) < sizeof def.default_str) {
                         strncpy_s(def.default_str, sizeof def.default_str, s, _TRUNCATE);
-                        free(s);
                     }
+                    free(s);
                 }
             }
 
@@ -292,12 +377,19 @@ int sh_entity_prop_catalog_add_editor_json(sh_entity_prop_catalog *cat, const ch
                                       def.when_false, &def.when_false_count);
             }
 
+            if (def.type == SH_EPROP_ENUM &&
+                !ep_parse_options(&def, salt ? salt : "", sh_json_object_get(&row, "options"))) {
+                sh_json_object_free(&row);
+                continue;
+            }
             if (catalog_push_or_replace(cat, &def)) added++;
+            else free(def.options);
             sh_json_object_free(&row);
         }
         sh_json_object_free(&props);
     }
 
+    sh_json_object_free(&tiles);
     sh_json_object_free(&targets);
     sh_json_object_free(&root);
     return added;
@@ -315,6 +407,36 @@ size_t sh_entity_prop_catalog_find(const sh_entity_prop_catalog *cat, const char
         }
     }
     return found;
+}
+
+const char *sh_entity_props_tile(const sh_entity_prop_catalog *cat, const char *def, const char *parent)
+{
+    const char *tile = NULL;
+    if (!cat) return NULL;
+    for (size_t i = 0; i < cat->count; ++i) {
+        const sh_entity_prop_def *d = &cat->items[i];
+        const char *placed = d->placement_def[0] ? d->placement_def : d->entity_def;
+        if (!ep_ieq(placed, def) && !ep_ieq(placed, parent)) continue;
+        if (tile && !ep_ieq(tile, d->entity_def)) return NULL;
+        tile = d->entity_def;
+    }
+    return tile;
+}
+
+int sh_entity_props_snapshot(const sh_entity_prop_catalog *cat, const char *tile,
+                             const sh_node_prop_bag *raw, sh_node_prop_bag *out)
+{
+    size_t i;
+    if (!cat || !tile || !out || out == raw || out->count) return 0;
+    for (i = 0; i < cat->count; ++i) {
+        const sh_entity_prop_def *d = &cat->items[i];
+        if (!ep_ieq(d->entity_def, tile) || (d->type != SH_EPROP_BOOL && d->type != SH_EPROP_ENUM)) continue;
+        if (!sh_entity_prop_store(d, sh_entity_prop_selection(d, raw), out)) {
+            sh_node_prop_bag_free(out);
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static sh_node_prop_entry *bag_upsert_slot(sh_node_prop_bag *bag, const char *key)
@@ -727,6 +849,15 @@ typedef void     (*ep_add_toggle_fn)(void *panel, int id, const char *name, cons
                                      const uint32_t *help, unsigned char enabled, unsigned char val,
                                      const char *on_txt, const char *off_txt);
 typedef void     (*ep_toggle_set_fn)(void *widget, unsigned char val);
+/* idMenuPropertyEnumSwitch borrows this list and reads title/help pairs
+ * on every step. Keep the storage alive across the entire inspector session. */
+typedef struct ep_label { uint32_t title, help; } ep_label;
+typedef struct ep_labels { ep_label *items; int count, capacity; } ep_labels;
+typedef void *(*ep_add_enum_fn)(void *, const char *, const uint32_t *, const uint32_t *,
+                               unsigned char, int, int, const void *, const ep_labels *);
+typedef void (*ep_enum_set_fn)(void *, int);
+typedef struct ep_idstr { uint64_t header; int len, cap; const char *data; char storage[24]; } ep_idstr;
+typedef unsigned char (*ep_tree_get_str_fn)(void *, const char *, ep_idstr *, unsigned char);
 typedef uint32_t (*ep_hash_fn)(const char *s);
 typedef void     (*ep_decl_rebuild_fn)(void *defsub, const char *src, int one);
 typedef unsigned char (*ep_tree_set_str_fn)(void *tree, const char *path, const char *val, void *typeinfo_sys);
@@ -752,6 +883,10 @@ static ep_prop_editor_fn       g_orig_apply;
 static ep_prop_editor_fn       g_orig_revert_all;
 static ep_prop_editor_fn       g_orig_cancel;
 static ep_add_toggle_fn        g_add_toggle;
+static ep_add_enum_fn          g_add_enum;
+static ep_tree_get_str_fn      g_tree_get_str;
+static void                  (*g_str_ctor)(ep_idstr *);
+static void                  (*g_str_dtor)(ep_idstr *);
 static ep_hash_fn              g_hash;
 static ep_decl_rebuild_fn      g_decl_rebuild;
 static ep_tree_set_str_fn      g_tree_set_str;
@@ -767,11 +902,17 @@ static sh_entity_prop_catalog g_catalog;
 
 typedef struct ep_row_state {
     sh_entity_prop_def def;
-    int                orig_bool;
-    int                draft_bool;
-    int                had_in_orig;
+    int                original, draft;
+    ep_label           labels[SH_EPROP_MAX_OPTIONS];
+    ep_labels          list;
     void              *widget;
 } ep_row_state;
+
+typedef struct ep_original {
+    const char *path;
+    char *value;
+    struct ep_original *next;
+} ep_original;
 
 typedef struct ep_session {
     int              active;
@@ -784,6 +925,8 @@ typedef struct ep_session {
     int              dirty_ever;
     char             sedef_name[256];
     sh_node_prop_bag orig_bag;
+    ep_original     *fields;
+    char            *original_source;
     ep_row_state     rows[EP_MAX_SESSION_ROWS];
     size_t           row_count;
 } ep_session;
@@ -803,24 +946,98 @@ static void ep_fault(const char *where)
 
 static void ep_session_clear(void)
 {
+    size_t i;
+    while (g_session.fields) {
+        ep_original *f = g_session.fields;
+        g_session.fields = f->next;
+        free(f->value);
+        free(f);
+    }
+    free(g_session.original_source);
+    for (i = 0; i < g_session.row_count; ++i) free(g_session.rows[i].def.options);
     sh_node_prop_bag_free(&g_session.orig_bag);
     memset(&g_session, 0, sizeof g_session);
 }
 
-static void ep_catalog_collect_cb(void *ctx, const char *salt, const char *hash,
-                                  int place, const char *extra)
+static void ep_add_schema(sh_entity_prop_catalog *cat, const char *salt, const char *extra)
 {
-    sh_entity_prop_catalog *cat = (sh_entity_prop_catalog *)ctx;
     sh_json_object root = {0};
     const char *editor_raw;
-    (void)hash;
-    if (!cat || place || !salt || !extra || !extra[0]) return;
+    if (!cat || !salt || !extra || !extra[0]) return;
     if (!ep_object(extra, &root)) return;
     editor_raw = sh_json_object_get(&root, "editor");
     if (editor_raw) {
         (void)sh_entity_prop_catalog_add_editor_json(cat, salt, editor_raw);
     }
     sh_json_object_free(&root);
+}
+
+static void ep_catalog_collect_cb(void *ctx, const char *salt, const char *hash,
+                                  int place, const char *extra)
+{
+    (void)hash;
+    if (!place) ep_add_schema((sh_entity_prop_catalog *)ctx, salt, extra);
+}
+
+/* Play has no open property sheet. Read the calling bundle's own schema,
+ * including a served composition, without borrowing the editor's catalog. */
+typedef struct ep_reader {
+    const char *salt;
+    sh_entity_prop_catalog catalog;
+} ep_reader;
+
+static void ep_read_schema(void *ctx, const char *salt, const char *hash, int place, const char *extra)
+{
+    ep_reader *reader = (ep_reader *)ctx;
+    (void)hash;
+    (void)place;
+    if (salt && ep_ieq(reader->salt, salt))
+        ep_add_schema(&reader->catalog, salt, extra);
+}
+
+/* An unpacked release can keep only the compiled tile. Look it up after
+ * enumeration has released the serving index, once per distinct tile. */
+static void ep_compiled_placements(ep_reader *reader)
+{
+    sh_entity_prop_catalog *cat = &reader->catalog;
+    for (size_t i = 0; i < cat->count; ++i) {
+        sh_entity_prop_def *d = &cat->items[i];
+        char request[384], value[256];
+        unsigned char *bytes = NULL;
+        size_t len = 0;
+        if (d->placement_def[0]) continue;
+        if (i && ep_ieq(cat->items[i-1].entity_def, d->entity_def)) {
+            strcpy_s(d->placement_def, sizeof d->placement_def, cat->items[i-1].placement_def);
+            continue;
+        }
+        snprintf(request, sizeof request, "generated/decls/snapeditorentitydef/%s.decl", d->entity_def);
+        if (sh_modserve_open(request, &bytes, &len) != 1) continue;
+        if (sh_modregistry_decl_string((const char *)bytes, len, "entityDef", value, sizeof value) &&
+            !sh_entity_prop_resolve_value(reader->salt, value, d->placement_def, sizeof d->placement_def))
+            d->placement_def[0] = 0;
+        HeapFree(GetProcessHeap(), 0, bytes);
+    }
+}
+
+int sh_entity_props_read(void *entity, const char *salt, const char *def, const char *parent,
+                         sh_node_prop_bag *out)
+{
+    ep_reader reader = {0};
+    sh_node_prop_bag raw = {0};
+    const char *tile;
+    int ok;
+    if (!entity || !salt || !def || !out) return 0;
+    reader.salt = salt;
+    ok = sh_modserve_each_bundle_extra(ep_read_schema, &reader) >= 0;
+    if (ok) ep_compiled_placements(&reader);
+    tile = sh_entity_props_tile(&reader.catalog, def, parent);
+    if (ok && tile) {
+        (void)sh_script_node_entity_props(entity, &raw);
+        ok = sh_entity_props_snapshot(&reader.catalog, tile, &raw, out);
+        sh_node_prop_bag_free(&raw);
+    }
+    sh_entity_prop_catalog_free(&reader.catalog);
+    return ok;
 }
 
 static void ep_reload_catalog(void)
@@ -893,22 +1110,46 @@ static void *ep_deshare_defsub_by_id(void *map, int eid)
     return defsub;
 }
 
+/* A later sheet can Apply again before the user accepts. Save the real tree
+ * value once, including a previously authored override outside the catalog. */
+static int ep_remember_field(void *tree, const char *path)
+{
+    ep_original *f;
+    ep_idstr str;
+    for (f = g_session.fields; f; f = f->next)
+        if (ep_ieq(f->path, path)) return 1;
+    f = calloc(1, sizeof *f);
+    if (!f) return 0;
+    f->path = path;
+    g_str_ctor(&str);
+    if (g_tree_get_str(tree, path, &str, 1) && str.data) {
+        f->value = sh_text(str.data);
+        if (!f->value) { g_str_dtor(&str); free(f); return 0; }
+    }
+    g_str_dtor(&str);
+    f->next = g_session.fields;
+    g_session.fields = f;
+    return 1;
+}
+
 static void ep_apply_field_overrides(void *prop_editor, void *map, int eid,
                                      const ep_row_state *rows, size_t row_count, int use_orig)
 {
     void *tree = NULL, *editor = NULL, *grid_mgr = NULL, *ents = NULL, *common = NULL, *ti = NULL;
     void *edit_ent = NULL, *deshared = NULL;
-    int any_ov = 0, applied = 0;
+    int any_ov = g_session.fields != NULL, applied = 0;
     size_t i, j;
     sh_process_heap_scope heap;
     int entered = 0;
 
     if (!prop_editor || !map || eid < 0 || !rows || !row_count) return;
-    if (!g_tree_set_str || !g_edit_entity || !g_apply_tree || !g_deshare || !g_read_render_model || !g_common_slot)
+    if (!g_tree_set_str || !g_tree_get_str || !g_edit_entity || !g_apply_tree || !g_deshare ||
+        !g_read_render_model || !g_common_slot)
         return;
 
     for (i = 0; i < row_count; ++i) {
-        if (rows[i].def.when_true_count > 0 || rows[i].def.when_false_count > 0) {
+        const sh_entity_prop_override *ov;
+        if (sh_entity_prop_overrides(&rows[i].def, rows[i].draft, &ov)) {
             any_ov = 1;
             break;
         }
@@ -929,13 +1170,24 @@ static void ep_apply_field_overrides(void *prop_editor, void *map, int eid,
         get_typeinfo_fn get_ti = vt ? (get_typeinfo_fn)vt[EP_COMMON_VT_TYPEINFO / sizeof(void *)] : NULL;
         ti = get_ti ? get_ti(common) : NULL;
         if (ti) {
-            for (i = 0; i < row_count; ++i) {
+            ep_original *f;
+            for (f = g_session.fields; f; f = f->next)
+                applied |= g_tree_set_str(tree, f->path, f->value, ti);
+            for (i = 0; !use_orig && i < row_count; ++i) {
                 const ep_row_state *r = &rows[i];
-                int val = use_orig ? r->orig_bool : r->draft_bool;
-                const sh_entity_prop_override *ovs = val ? r->def.when_true : r->def.when_false;
-                size_t nov = val ? r->def.when_true_count : r->def.when_false_count;
+                const sh_entity_prop_override *ovs;
+                size_t nov = sh_entity_prop_overrides(&r->def, r->draft, &ovs);
+                if (r->draft == r->original && r->def.type == SH_EPROP_ENUM &&
+                    r->original == sh_entity_prop_selection(&r->def, NULL)) {
+                    /* Leave inherited defaults alone until a key was explicitly placed. */
+                    size_t k;
+                    for (k = 0; k < g_session.orig_bag.count; k++)
+                        if (ep_ieq(g_session.orig_bag.items[k].name, r->def.key)) break;
+                    if (k == g_session.orig_bag.count) continue;
+                }
                 for (j = 0; j < nov; ++j) {
-                    if (g_tree_set_str(tree, ovs[j].path, ovs[j].value, ti)) {
+                    if (ep_remember_field(tree, ovs[j].path) &&
+                        g_tree_set_str(tree, ovs[j].path, ovs[j].value, ti)) {
                         applied = 1;
                     }
                 }
@@ -975,9 +1227,24 @@ static void ep_write_defsub_bag(void *defsub, const sh_node_prop_bag *bag)
     free(cur);
 }
 
+static void ep_restore_session(void *map, int eid)
+{
+    void *defsub = ep_deshare_defsub_by_id(map, eid);
+    sh_process_heap_scope heap;
+    if (!defsub) return;
+    /* Rebuilding the original instance delta also drops fields which were
+     * absent before Apply. Writing a NULL value does not remove a tree key. */
+    if (!g_session.original_source) {
+        ep_write_defsub_bag(defsub, &g_session.orig_bag);
+    } else if (sh_process_heap_enter(&g_heap_api, &heap)) {
+        __try { g_decl_rebuild(defsub, g_session.original_source, 1); }
+        __finally { (void)sh_process_heap_leave(&heap); }
+    }
+}
+
 static int ep_row_dirty(const ep_row_state *r)
 {
-    return (r->draft_bool != 0) != (r->orig_bool != 0);
+    return r->draft != r->original;
 }
 
 static void ep_refresh_widgets(void)
@@ -985,11 +1252,13 @@ static void ep_refresh_widgets(void)
     size_t i;
     for (i = 0; i < g_session.row_count; ++i) {
         uint8_t *w = (uint8_t *)g_session.rows[i].widget;
-        unsigned char on;
+        ep_row_state *r = &g_session.rows[i];
         if (!w) continue;
-        on = (unsigned char)(g_session.rows[i].draft_bool != 0);
-        if (w[0xD0] != on) {
-            (*(ep_toggle_set_fn *)(*(uintptr_t *)w + 0x28))(w, on);
+        if (r->def.type == SH_EPROP_ENUM) {
+            if (*(int *)(w + 0xE0) != r->draft)
+                (*(ep_enum_set_fn *)(*(uintptr_t *)w + 0xA0))(w, r->draft);
+        } else if (w[0xD0] != (unsigned char)r->draft) {
+            (*(ep_toggle_set_fn *)(*(uintptr_t *)w + 0x28))(w, (unsigned char)r->draft);
         }
         w[0xC8] = (unsigned char)ep_row_dirty(&g_session.rows[i]);
     }
@@ -997,28 +1266,31 @@ static void ep_refresh_widgets(void)
 
 static int ep_property_changed(void *panel, void *widget, int action)
 {
-    unsigned id;
     size_t idx;
     if (InterlockedCompareExchange(&g_faulted, 0, 0) || !widget) return 0;
     __try {
         /* A picker confirms with 100 even when the user picks row zero. */
         if (action == 100 && widget == g_decal_picker) g_confirmed_picker = widget;
         else if (action == -100 && g_confirmed_picker == widget) g_confirmed_picker = NULL;
-        id = *(const unsigned *)((const uint8_t *)widget + 0x40u);
-        if (id < EP_ROW_ID_BASE || id - EP_ROW_ID_BASE >= EP_MAX_SESSION_ROWS) return 0;
-        idx = (size_t)(id - EP_ROW_ID_BASE);
-        if (g_session.active && panel == g_session.panel && idx < g_session.row_count &&
-            widget == g_session.rows[idx].widget) {
+        /* The enum builder assigns every switch ID 0x1b, including stock
+         * switches. Route by panel and widget identity, leaving the ID intact. */
+        if (!g_session.active || panel != g_session.panel) return 0;
+        for (idx = 0; idx < g_session.row_count; ++idx) {
             ep_row_state *r = &g_session.rows[idx];
+            if (widget != r->widget) continue;
             if (action == -100) {
-                r->draft_bool = r->orig_bool;
+                r->draft = r->original;
+            } else if (r->def.type == SH_EPROP_ENUM) {
+                int choice = *(const int *)((const uint8_t *)widget + 0xE0);
+                if ((size_t)choice < r->def.option_count) r->draft = choice;
             } else {
-                r->draft_bool = (((const uint8_t *)widget)[0xD0] != 0) ? 1 : 0;
+                r->draft = ((const uint8_t *)widget)[0xD0] != 0;
             }
             if (ep_row_dirty(r)) g_session.dirty_ever = 1;
             ep_refresh_widgets();
+            return 1;
         }
-        return 1;
+        return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         ep_fault("changed");
         return 1;
@@ -1070,32 +1342,25 @@ static void detour_obj_props_populate(void *prop_editor, void *panel)
             decl_text = ep_read_defsub_text(defsub);
             if (decl_text && decl_text[0]) {
                 (void)sh_script_node_parse_props_decl(decl_text, strlen(decl_text), &g_session.orig_bag);
+                sh_iface_declsource_own_state(defsub, decl_text, (int)strlen(decl_text));
             }
-            free(decl_text);
+            g_session.original_source = decl_text;
 
             g_session.row_count = 0;
             for (i = 0; i < nmatch; ++i) {
-                const sh_entity_prop_def *d = &g_catalog.items[matches[i]];
-                int val = d->default_bool;
-                int had = 0;
-                if (d->type != SH_EPROP_BOOL) continue; /* Native toggle injection for bool rows. */
-                if (sh_node_prop_get_bool(&g_session.orig_bag, d->key, &val)) {
-                    had = 1;
-                } else {
-                    val = d->default_bool;
-                }
-                g_session.rows[g_session.row_count].def = *d;
-                g_session.rows[g_session.row_count].orig_bool = val ? 1 : 0;
-                g_session.rows[g_session.row_count].draft_bool = val ? 1 : 0;
-                g_session.rows[g_session.row_count].had_in_orig = had;
-                g_session.rows[g_session.row_count].widget = NULL;
-                g_session.row_count++;
+                sh_entity_prop_def *d = &g_catalog.items[matches[i]];
+                ep_row_state *r;
+                if (d->type != SH_EPROP_BOOL && d->type != SH_EPROP_ENUM) continue;
+                if (d->type == SH_EPROP_ENUM && !g_add_enum) continue;
+                r = &g_session.rows[g_session.row_count++];
+                r->def = *d;
+                d->options = NULL; /* The session owns these even if another sheet reloads the catalog. */
+                r->original = r->draft = sh_entity_prop_selection(&r->def, &g_session.orig_bag);
             }
         }
 
         g_session.panel = panel;
         g_session.last_sheet = sheet_idx;
-        g_session.applied = 0;
         for (i = 0; i < g_session.row_count; ++i) g_session.rows[i].widget = NULL;
 
         /* Inject custom controls only on the first property sheet (or all-sheets view). */
@@ -1112,8 +1377,22 @@ static void detour_obj_props_populate(void *prop_editor, void *panel)
             int after;
             uint8_t *v;
 
+            if (r->def.type == SH_EPROP_ENUM) {
+                size_t j;
+                r->list.items = r->labels;
+                r->list.count = r->list.capacity = (int)r->def.option_count;
+                for (j = 0; j < r->def.option_count; ++j) {
+                    const sh_entity_prop_option *opt = &r->def.options[j];
+                    r->labels[j].title = g_hash(opt->title_tag);
+                    r->labels[j].help = opt->desc_tag[0] ? g_hash(opt->desc_tag) : help;
+                }
+                r->widget = g_add_enum(panel, (caption && *caption) ? caption : r->def.key,
+                                       &label, &help, 1, r->original, 0, NULL, &r->list);
+                free(caption);
+                continue;
+            }
             g_add_toggle(panel, (int)id, (caption && caption[0]) ? caption : r->def.key,
-                         &label, &help, 1, (unsigned char)(r->orig_bool != 0), NULL, NULL);
+                         &label, &help, 1, (unsigned char)r->original, NULL, NULL);
             free(caption);
             after = *(int *)(p + 0x200u);
             if (after == before + 1 && after >= 1) {
@@ -1177,18 +1456,23 @@ static void detour_obj_props_apply(void *prop_editor)
         session_match = g_session.active && g_session.prop_editor == prop_editor &&
                         g_session.map == map && g_session.entity_id == eid;
         if (session_match) {
+            /* A sheet switch can apply twice. Rebuild from the opening values
+             * so a choice moved back to its default stays absent if inherited. */
+            if (g_session.applied && !sh_entity_props_bag_copy(&saved_bag, &g_session.orig_bag)) {
+                ep_fault("copy property values");
+                __leave;
+            }
             for (i = 0; i < g_session.row_count; ++i) {
                 ep_row_state *r = &g_session.rows[i];
-                if (ep_row_dirty(r)) any_changed = 1;
-                if (r->had_in_orig || ep_row_dirty(r) || r->draft_bool != r->def.default_bool) {
-                    (void)sh_entity_props_bag_set_bool(&saved_bag, r->def.key, r->draft_bool);
-                }
+                if (!ep_row_dirty(r)) continue;
+                any_changed = 1;
+                (void)sh_entity_prop_store(&r->def, r->draft, &saved_bag);
             }
             ep_apply_field_overrides(prop_editor, map, eid, g_session.rows, g_session.row_count, 0);
             g_session.applied = 1;
         }
 
-        if (saved_bag.count > 0 || (session_match && any_changed)) {
+        if (saved_bag.count > 0 || (session_match && (any_changed || g_session.dirty_ever))) {
             void *live_defsub = ep_deshare_defsub_by_id(map, eid);
             ep_write_defsub_bag(live_defsub, &saved_bag);
         }
@@ -1214,9 +1498,7 @@ static void detour_obj_props_revert_all(void *prop_editor)
             if (ep_resolve_entity(prop_editor, &map, &eid, &defsub, NULL, 0) && defsub) {
                 session_match = g_session.active && g_session.prop_editor == prop_editor &&
                                 g_session.map == map && g_session.entity_id == eid;
-                if (session_match) {
-                    (void)sh_entity_props_bag_copy(&restore_bag, &g_session.orig_bag);
-                } else {
+                if (!session_match) {
                     char *cur = ep_read_defsub_text(defsub);
                     if (cur && cur[0]) {
                         (void)sh_script_node_parse_props_decl(cur, strlen(cur), &restore_bag);
@@ -1236,8 +1518,8 @@ static void detour_obj_props_revert_all(void *prop_editor)
         __try {
             if (session_match) {
                 ep_apply_field_overrides(prop_editor, map, eid, g_session.rows, g_session.row_count, 1);
-            }
-            if (restore_bag.count > 0 || session_match) {
+                ep_restore_session(map, eid);
+            } else if (restore_bag.count > 0) {
                 void *live_defsub = ep_deshare_defsub_by_id(map, eid);
                 if (live_defsub) {
                     ep_write_defsub_bag(live_defsub, &restore_bag);
@@ -1268,7 +1550,7 @@ static void detour_obj_props_cancel(void *prop_editor)
                 /* If a sheet switch wrote draft sh_props before cancel, restore original snapshot. */
                 if (g_session.applied) {
                     ep_apply_field_overrides(prop_editor, map, eid, g_session.rows, g_session.row_count, 1);
-                    ep_write_defsub_bag(ep_deshare_defsub_by_id(map, eid), &g_session.orig_bag);
+                    ep_restore_session(map, eid);
                 }
                 ep_session_clear();
             }
@@ -1282,6 +1564,10 @@ int sh_entity_props_install(const sig_result *results, size_t count, const uint8
 {
     const sig_result *s_pop, *s_apply, *s_rev, *s_cancel, *s_toggle, *s_hash, *s_rebuild;
     const sig_result *s_tstr, *s_eent, *s_atree, *s_deshare, *s_rmodel;
+    const sig_result *s_enum = sig_ok(results, count, "RenderAddEnumSwitch");
+    const sig_result *s_get = sig_ok(results, count, "GridTreeGetString");
+    const sig_result *s_ctor = sig_ok(results, count, "DefaultIdStrCtor");
+    const sig_result *s_dtor = sig_ok(results, count, "IdStrDtor");
     if (g_orig_populate && hook_is_installed((void *)g_orig_populate)) return 1;
     if (!sh_native_property_hook_install(results, count)) return 0;
 
@@ -1299,6 +1585,12 @@ int sh_entity_props_install(const sig_result *results, size_t count, const uint8
         g_decal_vtable = module_base && rva ? module_base + rva : NULL;
     }
     g_add_toggle   = (ep_add_toggle_fn)s_toggle->addr;
+    if (s_get && s_ctor && s_dtor) {
+        g_tree_get_str = (ep_tree_get_str_fn)s_get->addr;
+        g_str_ctor = (void (*)(ep_idstr *))s_ctor->addr;
+        g_str_dtor = (void (*)(ep_idstr *))s_dtor->addr;
+        if (s_enum) g_add_enum = (ep_add_enum_fn)s_enum->addr;
+    }
     g_hash         = (ep_hash_fn)s_hash->addr;
     g_decl_rebuild = (ep_decl_rebuild_fn)s_rebuild->addr;
 

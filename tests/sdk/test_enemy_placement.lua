@@ -18,6 +18,7 @@ local class = "idPlaceableSnapAIEncounter"
 on = {}
 for _, name in ipairs({ "entity_created", "entity_removed", "signal", "wire" }) do
   on[name] = function(key, fn, opts)
+    if opts and opts.class == "idSnapMapGameEntity_Encounter" then hooks.node = fn; return end
     assert(not hooks[name])
     hooks[name] = { key = key, fn = fn, opts = opts }
   end
@@ -52,6 +53,7 @@ local function ent(t)
   return e
 end
 entity = { all = function(filter)
+  if filter == "idSnapMapGameEntity_Encounter" then return {} end
   scans = scans + 1
   assert(filter == class and scans == 1)
   local out = {}
@@ -232,7 +234,7 @@ do
   check("a more hostile relation goes before a nearer one", enemy[d] == far)
   rel[d] = { row(far, "destroy", "lost"), row(near, "dislike") }
   P.acquire(A, d)
-  check("an enemy it has lost sight of is kept while it is still hostile", enemy[d] == far)
+  check("a lost, unseen target yields to a confirmed hostile", enemy[d] == near)
   far.t.dead = true
   P.acquire(A, d)
   check("a dead enemy is replaced by the next pick", enemy[d] == near)

@@ -1922,6 +1922,51 @@ static const sh_dt_choice *dt_choice(const sh_dt_choice *ch, int n, const char *
     return NULL;
 }
 
+/* The engine indexes a separate transition array per origin. Rank the final
+ * links by their authored priority, breaking ties in composition order. Keep
+ * the physical order and the implicit first priority of stock transitions. */
+static int dt_fsm_priorities(sh_dt *t)
+{
+    typedef struct { sh_dt_node *body; long priority; } transition;
+    sh_dt_node *graphs = sh_dt_at(t->root, "edit/subGraphs");
+    int i, j, k;
+    for (i = 0; graphs && i < graphs->nkids; ++i) {
+        sh_dt_node *links = sh_dt_child(graphs->kids[i], "links");
+        for (j = 0; links && j < links->nkids; ++j) {
+            sh_dt_node *origin = links->kids[j];
+            transition *rows;
+            int count = 0;
+            if (!origin->nkids) continue;
+            rows = dt_alloc(t, (size_t)origin->nkids * sizeof *rows);
+            if (!rows) return 0;
+            for (k = 0; k < origin->nkids; ++k) {
+                sh_dt_node *link = origin->kids[k], *body, *order;
+                long priority = 0;
+                int pos = count;
+                if (!dt_key_is(link, "link")) continue;
+                body = sh_dt_at(link, "object/object");
+                if (!body) continue;
+                order = sh_dt_child(body, "orderIndex");
+                if (order && (!order->val || !dt_int(order->val, order->val_n, &priority))) return 0;
+                while (pos && rows[pos - 1].priority > priority) {
+                    rows[pos] = rows[pos - 1];
+                    --pos;
+                }
+                rows[pos].body = body;
+                rows[pos].priority = priority;
+                ++count;
+            }
+            for (k = 0; k < count; ++k) {
+                char value[16];
+                if (rows[k].priority == k) continue;
+                _snprintf_s(value, sizeof value, _TRUNCATE, "%d", k);
+                if (!sh_dt_assign_scalar(t, rows[k].body, "orderIndex", value)) return 0;
+            }
+        }
+    }
+    return 1;
+}
+
 sh_dt *sh_dt_apply(const char *request, const char *stock, size_t stock_len, const sh_dt_source *src, int n,
                    const sh_dt_choice *choices, int nchoices, sh_dt_report *report)
 {
@@ -2064,6 +2109,8 @@ sh_dt *sh_dt_apply(const char *request, const char *stock, size_t stock_len, con
         report->merged += merged;
         report->skipped += skipped;
     }
+    if (!t->failed && !_strnicmp(game, "aifsmmanager/", sizeof "aifsmmanager/" - 1) && !dt_fsm_priorities(t))
+        t->failed = 1;
     if (t->failed) { sh_dt_free(t); t = NULL; }
 done:
     for (s = 0; s < n; ++s) dt_src_ops_free(&so[s]);

@@ -585,6 +585,7 @@ static void test_archetypes(void)
     const char *WP = "generated/decls/entitydef/mods/abcdefgh/gauntlet.decl";
     res x;
 
+    sdk_set_register(capture);
     /* type enemy: enforces all 2016 conventions (burn-away, teleport-in, co-op deltas, outline, targeting, fuel) */
     x = compile(EN,
         "{\n type enemy\n"
@@ -597,14 +598,24 @@ static void test_archetypes(void)
     CHECK(x.r == SH_LOOK_CHANGED);
     CHECK(has(x.out, "inherit = \"ai/demon/baron_coop\";"));
     CHECK(has(x.out, "npcName = \"Cosmic Baron\";"));
-    CHECK(has(x.out, "factionName = \"demon_baron\";"));
-    CHECK(has(x.out, "targetingDecl = \"ai/baron\";"));
+    CHECK(!has(x.out, "factionName") && !has(x.out, "targetingDecl") && !has(x.out, "aiDeathStat"));
+    CHECK(has(x.out, "components[0] = { max = 60000; starting = 60000;"));
     CHECK(has(x.out, "horde_enemy_tracking"));
     CHECK(has(x.out, "outlines/actoroutlines_coop"));
     CHECK(has(x.out, "zion/coop/health_small_glorykill"));
     CHECK(has(x.out, "attackPathBlockers = true;"));
     CHECK(has(x.out, "smp_scripted_combat"));
-    CHECK(has(x.out, "monsterType = \"AI_MONSTER_BARON\";"));
+    CHECK(!has(x.out, "monsterType") && has(x.out, "key = \"smp_scripted_combat\";"));
+    {
+        const char *fx = registered("fx", kv(x.out, "fxDecl", 0));
+        const char *threat = registered("aiThreatManagement", kv(x.out, "decl", 0));
+        const char *behavior = registered("aiBehavior", kv(x.out, "decl", 1));
+        CHECK(fx && has(fx, "editEvents") && has(fx, "deathfadeopacity") && has(fx, "x = 3.1;"));
+        CHECK(fx && has(fx, "FX_START_DEATH_2") && has(fx, "FX_START_DEATH_BFG") && has(fx, "FX_START_DEATH_1"));
+        CHECK(threat && has(threat, "threat/baron") && has(threat, "item[9]") && has(threat, "PAIN_STUN_LOOP"));
+        CHECK(threat && has(threat, "bfg_mp_base_tendril") && has(threat, "bfg_tendril") && has(threat, "arc_zapping"));
+        CHECK(behavior && has(behavior, "behaviors/zion/baron/default") && has(behavior, "aiFSMManagerDeclLayersConfig"));
+    }
     CHECK(has(x.out, "fxDecl = \"snapmapplus/sdk/"));
     CHECK(has(x.out, "spawnFXEntityDef = \"snapmapplus/sdk/"));
     CHECK(x.needs && has(x.needs, "fx snapmapplus/sdk/") && has(x.needs, "entityDef snapmapplus/sdk/"));
@@ -614,9 +625,13 @@ static void test_archetypes(void)
     x = compile(EN,
         "{\n type enemy\n standin lostsoul\n drops no\n burnaway no\n teleport_in no\n stagger no\n chainsaw_fuel 3\n}\n");
     CHECK(x.r == SH_LOOK_CHANGED);
-    CHECK(has(x.out, "maxDroppedItems = 0;") && has(x.out, "allowStagger = false;"));
+    CHECK(has(x.out, "maxDroppedItems = 0;") && has(x.out, "staggerEnabled = false;"));
     CHECK(!has(x.out, "fxDecl =") && !has(x.out, "spawnFXEntityDef ="));
-    CHECK(has(x.out, "monsterType = \"AI_MONSTER_HELLKNIGHT\";"));
+    {
+        const char *behavior = registered("aiBehavior", kv(x.out, "decl", 1));
+        CHECK(behavior && has(behavior, "monsterType = \"AI_MONSTER_HELLKNIGHT\";"));
+    }
+    sdk_set_register(NULL);
     release(&x);
 
     /* Typo diagnostic */

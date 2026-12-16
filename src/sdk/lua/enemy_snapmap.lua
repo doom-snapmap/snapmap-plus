@@ -69,12 +69,47 @@ local function reached(pos, goal, flies)
 end
 
 local CLASS = "idPlaceableSnapAIEncounter"
-local encounters, by_demon = {}, {}
+local NODE = "idSnapMapGameEntity_Encounter"
+local encounters, by_demon, nodes = {}, {}, {}
+local sources = setmetatable({}, { __mode = "k" })
+
+function P.teleporting(e)
+  return field(e, "aiVolatile.isTeleportingIn") == 1
+end
 local seeded, pending = false, false
+
+-- A placement describes the initial settings. The conductor can write both
+-- fields again without changing the placement (and nodes have none).
+local function live(s, e)
+  if e.stagger_policy then
+    local at, enabled = e:stagger_policy()
+    if at ~= nil then s.stagger_at = at end
+    if enabled ~= nil then s.stagger = enabled end
+  end
+  if e.max_health then s.max_health = e:max_health() end
+  local source = s.placeable or sources[e]
+  if source then
+    local prefix = s.placeable and "encounterMods." or "encounterAIModifiers."
+    s.health_mod = field(source, prefix .. "healthMod") or s.health_mod
+    s.damage_mod = field(source, prefix .. "damageMod") or s.damage_mod
+    s.behavior = word(field(source, "spawnBehavior"), "SNAP_AI_SPAWN_BEHAVIOR_") or s.behavior
+    s.glory_kill_only = field(source, "onlyDieFromGK") == true
+  end
+  local scale, global, forced
+  if e.combat_mods then scale, global, forced = e:combat_mods() end
+  if forced ~= nil then s.glory_kill_only = forced end
+  s.damage_mod = global or s.damage_mod
+  s.damage_scale = scale or s.damage_mod
+  if not source and field(e, "aiEditable.spawnSettings.initialRole") == "ROLE_DEFEND" then
+    s.behavior = "defend"
+  end
+  return s
+end
 
 -- Keep the same record when the engine links the encounter after brain.spawn.
 local function apply(s, p)
   s.placeable = p
+  s.props = p and p.sh_props and p:sh_props() or {}
   s.behavior = p and word(field(p, "spawnBehavior"), "SNAP_AI_SPAWN_BEHAVIOR_") or "default"
   s.health_mod = p and field(p, "encounterMods.healthMod") or 1
   s.damage_mod = p and field(p, "encounterMods.damageMod") or 1
@@ -88,27 +123,44 @@ local function unlink(p)
   local old = encounters[p]
   if old and by_demon[old] == p then
     by_demon[old] = nil
-    if records[old] then apply(records[old], nil) end
+    if records[old] then apply(records[old], nil); live(records[old], old) end
   end
   encounters[p] = nil
 end
 
 local function link(p)
   local e = field(p, "entity")
+  if encounters[p] == (e or false) then return end
   if encounters[p] ~= e then unlink(p) end
   encounters[p] = e or false
   if e then
     by_demon[e] = p
-    if records[e] then apply(records[e], p) end
+    if records[e] then apply(records[e], p); live(records[e], e) end
+  end
+end
+
+-- Logic nodes own a list of managed pointers. A later wave may replace the
+-- list while actors from an earlier wave are still in the world.
+local function link_node(node)
+  nodes[node] = true
+  for _, e in pairs(field(node, "spawnedAI") or {}) do
+    sources[e] = node
+    if records[e] then live(records[e], e) end
   end
 end
 
 local function refresh()
+  for node in pairs(nodes) do link_node(node) end
   for p in pairs(encounters) do link(p) end
 end
 
 function P.forget(e)
   if encounters[e] ~= nil then unlink(e) end
+  if nodes[e] then
+    nodes[e] = nil
+    for actor, node in pairs(sources) do if node == e then sources[actor] = nil end end
+  end
+  sources[e] = nil
   local p = by_demon[e]
   if p then encounters[p] = false end
   by_demon[e], records[e] = nil, nil
@@ -117,7 +169,8 @@ end
 -- A class-filtered replay includes encounters already in the map. Coalesce
 -- spawns within one engine call to read links made after the spawn callbacks.
 function P.spawned(e)
-  if by_demon[e] or pending or not next(encounters) then return end
+  if records[e] then live(records[e], e) end
+  if by_demon[e] or pending or (not next(encounters) and not next(nodes)) then return end
   pending = true
   after(0, function()
     pending = false
@@ -125,12 +178,15 @@ function P.spawned(e)
   end)
 end
 
-on.entity_created("enemy_snapmap.placed", link, { class = CLASS })
-on.entity_removed("enemy_snapmap.removed", P.forget)
-on.signal("ai_spawned", function(source)
-  if encounters[source] ~= nil then link(source) else refresh() end
-end)
-on.wire("enemy_snapmap.spawned", refresh, { def = "snapmaps/listener/encounter/ai_spawned" })
+if not (net and net.is_client and net.is_client()) then
+  on.entity_created("enemy_snapmap.encounter", link_node, { class = NODE })
+  on.entity_created("enemy_snapmap.placed", link, { class = CLASS })
+  on.entity_removed("enemy_snapmap.removed", P.forget)
+  on.signal("ai_spawned", function(source)
+    if encounters[source] ~= nil then link(source) else refresh() end
+  end)
+  on.wire("enemy_snapmap.spawned", refresh, { def = "snapmaps/listener/encounter/ai_spawned" })
+end
 
 --- The placed object that spawned demon e, or nil for a script or Spawn Encounter.
 function P.placeable(e)
@@ -138,25 +194,52 @@ function P.placeable(e)
   if not seeded then
     seeded = true
     for _, p in ipairs(entity.all(CLASS)) do link(p) end
+    for _, node in ipairs(entity.all(NODE)) do link_node(node) end
   end
   return by_demon[e]
 end
 
 function P.of(e)
   local s = records[e]
-  if s then return s end
+  if s then return live(s, e) end
   s = { home = e:position(), flies = field(e, "aiConstants.movement.defaultMovementMode") == "AIMOVEMODE_AIR" }
   local p = P.placeable(e)
   apply(s, p)
   records[e] = s
   if not p then P.spawned(e) end
-  return s
+  return live(s, e)
+end
+
+--- Ready-to-use adapter for brains that use the Entity methods directly.
+function P.default_adapter()
+  return P.install({
+    alive = function(e) return e ~= nil and e:alive() end,
+    position = function(e) return e:position() end,
+    distance = function(e, t) return e:distance(t) or math.huge end,
+    can_see = function(e, t) return e:can_see(t) == true end,
+    enemy = function(e) return e:enemy() end,
+    set_enemy = function(e, t) return e:set_enemy(t) end,
+    stop = function(e) return e:stop() end,
+    move_to = function(e, pos, flags) return e:move_to(pos, 0, flags) end,
+    move_to_entity = function(e, t, radius, flags) return e:move_to_entity(t, radius, flags) end,
+    move_done = function(e) return e:move_done() end,
+    now = function() return now() end,
+  })
+end
+
+local default
+local function adapter(A, e)
+  if e == nil then e, A = A, nil end
+  if A then return A, e end
+  default = default or P.default_adapter()
+  return default, e
 end
 
 --- Give demon e 2016's enemy when it holds none in 2016's combat band, or switch focus when another confirmed
 -- hostile has higher hostility, or equal hostility and is either clearly closer (> 128 units) or confirmed while
 -- the held target is out of sight.
 function P.acquire(A, e)
+  A, e = adapter(A, e)
   local t = A.enemy(e)
   if t then
     -- Evaluate the held target and confirmed challengers from one senses snapshot.
@@ -166,7 +249,7 @@ function P.acquire(A, e)
       if r.entity == t then cur = r end
       if r.awareness >= target.AWARE.confirmed then confirmed[#confirmed + 1] = r end
     end
-    if cur then
+    if cur and (cur.awareness >= target.AWARE.confirmed or (A.can_see and A.can_see(e, t))) then
       local pick = target.pick(confirmed)
       if pick and pick ~= t then
         for _, best in ipairs(confirmed) do
@@ -194,9 +277,36 @@ function P.clamp(pos, home, radius)
   return physics.vec3(home.x, home.y, pos.z) + (flat(pos) - flat(home)) * (radius / d)
 end
 
---- The goal of demon e's Follow order now (a position), or nil when none holds. An order whose target is gone
+-- An attack can carry a defender across the leash without a move order.
+-- Constrain only the excess root motion on clear ground. Never snap across
+-- an obstacle or correct a long displacement without navigation.
+function P.return_home(e)
+  local s = P.of(e)
+  if s.behavior == "defend" and s.home and not s.order and not s.flies then
+    local pos = e:position()
+    local d = pos and dist2d(pos, s.home) or 0
+    if not s.returning and d > P.DEFEND_RADIUS and d <= P.DEFEND_RADIUS + P.ORDER_ARRIVE
+       and e:is_on_ground() then
+      local edge = P.clamp(pos, s.home, P.DEFEND_RADIUS)
+      if e:clear_walk_line(edge) and e:set_position(edge) then
+        s.last = edge
+        return
+      end
+    end
+    if d > (s.returning and P.DEFEND_RADIUS - P.ORDER_ARRIVE or P.DEFEND_RADIUS) then
+      if not s.returning then
+        s.returning = P.clamp(pos, s.home, P.DEFEND_RADIUS - 2 * P.ORDER_ARRIVE)
+      end
+      return s.returning
+    end
+  end
+  s.returning = nil
+end
+
+--- The goal of demon e's Follow order now (a position), or nil when none holds.
 -- ends here.
 function P.order_goal(A, e)
+  A, e = adapter(A, e)
   local s = P.of(e)
   local o = s.order
   if not o then return nil end
@@ -210,30 +320,72 @@ end
 --- Track a demon's defend position even while native AI owns its movement and orders.
 function P.observe_position(e, pos)
   local s = P.of(e)
-  local jumped = s.last and pos and dist2d(pos, s.last) > P.JUMP
+  local last = s.last
+  local jumped = last and pos and ((pos.x-last.x)^2 + (pos.y-last.y)^2 + (pos.z-last.z)^2 > P.JUMP^2)
   s.last = pos
   if jumped then
     s.order = nil
-    s.home = pos
+    s.home, s.returning = pos, nil
   end
   return s, jumped
 end
 
 --- Process orders, notice teleports and choose a target while the scripted brain owns the demon.
-function P.think(A, e)
+function P.think(A, e, raw_orders)
+  A, e = adapter(A, e)
   local pos = A.position(e)
   local s, jumped = P.observe_position(e, pos)
   if jumped and A.stop then A.stop(e) end
-  local _, o = e:snapmap_order()
-  if o then s.order = o end
+  if raw_orders ~= true and e.snapmap_order then
+    local _, o = e:snapmap_order()
+    if o and not jumped then s.order = o end
+  end
   local goal = P.order_goal(A, e)
   if goal and pos and s.order.kind ~= "entity" and reached(pos, goal, s.flies) then s.order = nil end
   return P.acquire(A, e)
 end
 
+-- Reclaim the body only after a valid target or an order. A failed reclaim
+-- leaves native search in charge until its state has actually exited.
+function P.control(A, e, state, search, leave, raw_orders)
+  local current = A.enemy(e)
+  local t = P.think(A, e, raw_orders)
+  local goal = P.order_goal(A, e)
+  if not search then
+    if state.released and e.reclaim and e:reclaim(true) == false then
+      state.claiming = true
+      return nil, goal
+    end
+    state.released, state.claiming = false, nil
+    return t, goal
+  end
+  if t or goal then
+    if state.released ~= false then
+      local ready
+      if A.reclaim then ready = A.reclaim(e)
+      elseif e.reclaim then ready = P.reclaim(e) end
+      if ready == false then
+        state.released, state.claiming = true, true
+        return nil, goal
+      end
+    end
+    state.released, state.claiming = false, nil
+    state.changed_target = current ~= t
+    return t, goal
+  end
+  if state.claiming or not state.released then
+    if leave then leave(e, state) end
+    local released
+    if A.release then released = A.release(e)
+    elseif e.release then released = e:release(true) end
+    state.released, state.claiming = released ~= false, nil
+  end
+end
+
 --- Make the adapter honour SnapMap: a Follow order's goal takes every move the brain asks for, a defending demon's
 -- moves stay within its radius, and the FSM reads the role the engine gave the demon. Once per adapter.
 function P.install(A)
+  if not A then return P.default_adapter() end
   if A.snapmap_installed then return A end
   A.snapmap_installed = true
   local move_to, move_to_entity = A.move_to, A.move_to_entity

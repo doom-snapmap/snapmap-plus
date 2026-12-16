@@ -131,6 +131,21 @@ test('every row records a realm and a teardown class, and every hook how it comp
   }
 });
 
+test('enemy policy, identity and placement snapshots are read-only and nil when gone', () => {
+  const rows = gen.load(root).rows;
+  for (const [on, leaf, results] of [
+    ['ai', 'combat_mods', ['number|nil', 'number|nil', 'boolean|nil']],
+    ['ai', 'stagger_policy', ['number|nil', 'boolean|nil']],
+    ['entity', 'spawn_id', ['integer|nil', 'boolean|nil']],
+    ['entity', 'sh_props', ['table|nil']],
+  ]) {
+    const row = rows.find(r => r.on === on && r.leaf === leaf);
+    assert.deepStrictEqual(row.teardowns, ['none']);
+    assert.deepStrictEqual(row.returns.map(r => r.type), results);
+    assert.strictEqual(row.args.length, 0);
+  }
+});
+
 test('net probes retain their session observations and both camera actions keep cross-module coverage', () => {
   const rows = gen.load(root).rows.filter((r) => r.module === 'net');
   for (const r of rows) {
