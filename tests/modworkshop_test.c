@@ -1753,7 +1753,15 @@ static void test_toybox_live_sync_and_materialize(void)
     /* 4. Transient HTTP 503 failure on first download retries after exponential backoff (30 s -> 60 s) and activates */
     CHECK(sh_ws_unsubscribe(SALT) == 1);
     {
-    (void)sh_ws_poll();
+        /* Promotion above starts an asynchronous cache sweep. The editor
+         * skips a busy store for this frame. Finish removal before sweeping
+         * the download, or the retry can use the still-active release. */
+        int removed = 0;
+        for (int frame = 0; frame < 120 && !removed; ++frame) {
+            removed = sh_ws_poll();
+            if (!removed) Sleep(10);
+        }
+        CHECK(removed == 1 && !folder_built(0));
         sh_cache_sweep_stats sw;
         memset(&sw, 0, sizeof sw);
         CHECK(sh_cache_sweep_kept(1, &sw));
