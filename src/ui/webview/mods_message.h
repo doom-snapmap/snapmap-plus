@@ -11,7 +11,7 @@ namespace sh_mods_message {
 
 inline bool queueable_read(int action, const std::string &arg)
 {
-    if (action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT ||
+    if (action == SH_MODS_ACT_TILE || action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT ||
         action == SH_MODS_ACT_EDITOR_IDS || action == SH_MODS_ACT_WORKSHOP_READ)
         return true;
     if (action == SH_MODS_ACT_CONTENT) return arg.empty();
@@ -57,6 +57,7 @@ inline const wchar_t *action_name(int action)
     case SH_MODS_ACT_MAP_REMOVE_PREVIEW: return L"mapRemoveModPreview";
     case SH_MODS_ACT_MAP_ADD:            return L"mapAddMod";
     case SH_MODS_ACT_CHOOSE:             return L"chooseRegistry";
+    case SH_MODS_ACT_TILE:               return L"modTile";
     case SH_MODS_ACT_FILES:              return L"modFiles";
     case SH_MODS_ACT_FILE_TEXT:          return L"modFileText";
     case SH_MODS_ACT_EDITOR_IDS:         return L"editorIds";
@@ -75,7 +76,7 @@ inline int action_code(const std::wstring &name)
 {
     static const int codes[] = { SH_MODS_ACT_INSTALL, SH_MODS_ACT_RESCAN, SH_MODS_ACT_PALETTE, SH_MODS_ACT_UNINSTALL,
                                  SH_MODS_ACT_UNINSTALL_PREVIEW, SH_MODS_ACT_MAP_REMOVE, SH_MODS_ACT_MAP_REMOVE_PREVIEW,
-                                 SH_MODS_ACT_MAP_ADD, SH_MODS_ACT_CHOOSE, SH_MODS_ACT_FILES, SH_MODS_ACT_FILE_TEXT,
+                                 SH_MODS_ACT_MAP_ADD, SH_MODS_ACT_CHOOSE, SH_MODS_ACT_TILE, SH_MODS_ACT_FILES, SH_MODS_ACT_FILE_TEXT,
                                  SH_MODS_ACT_NEW_MOD, SH_MODS_ACT_CONTENT, SH_MODS_ACT_MAP_UPDATE, SH_MODS_ACT_KEY,
                                  SH_MODS_ACT_EDITOR_IDS, SH_MODS_ACT_WORKSHOP,
                                  SH_MODS_ACT_WORKSHOP_READ };

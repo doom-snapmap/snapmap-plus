@@ -1549,7 +1549,7 @@ int sh_ws_detail(const char *id, char **json, const modnet_io *io)
     return modnet_json("GET", route, NULL, 0, NULL, 15000, json, NULL, io, &r);
 }
 
-int sh_ws_browse(const char *query, const char *cursor, char **json, const modnet_io *io)
+static int ws_browse(const char *query, const char *cursor, const char *tag, char **json, const modnet_io *io)
 {
     sh_text_buf b = { NULL, 0, 0, 0 };
     modnet_result r;
@@ -1558,11 +1558,17 @@ int sh_ws_browse(const char *query, const char *cursor, char **json, const modne
     ws_put(&b, "/workshop/mods?sort=");
     ws_put(&b, query && query[0] ? "updated" : "subscribers");
     if (query && query[0]) { ws_put(&b, "&q="); ws_put_query(&b, query); }
+    if (tag && tag[0]) { ws_put(&b, "&tag="); ws_put_query(&b, tag); }
     if (cursor && cursor[0]) { ws_put(&b, "&cursor="); ws_put_query(&b, cursor); }
     if (b.oom) { free(b.p); return MODNET_E_NOMEM; }
     rc = modnet_json("GET", b.p, NULL, 0, NULL, 15000, json, NULL, io, &r);
     free(b.p);
     return rc;
+}
+
+int sh_ws_browse(const char *query, const char *cursor, char **json, const modnet_io *io)
+{
+    return ws_browse(query, cursor, NULL, json, io);
 }
 
 /* ------------------------------------------------------------------ sync */
@@ -2771,7 +2777,7 @@ static const char *ws_media_content_type(const unsigned char *buf, size_t len)
     return NULL;
 }
 
-int sh_ws_upload_media(const char *id, const char *path, const modnet_io *io, char **why)
+static int ws_upload_media(const char *id, const char *path, const modnet_io *io, char **key, char **why)
 {
     modnet_signer s;
     wchar_t *wpath = NULL;
@@ -2838,6 +2844,17 @@ int sh_ws_upload_media(const char *id, const char *path, const modnet_io *io, ch
     _snprintf_s(route, sizeof route, _TRUNCATE, "/workshop/mods/%s/media", id);
     code = modnet_post_bytes(route, ct, buf, len, &s, 30000, &resp, NULL, io, &r);
     free(buf);
+    if (code == MODNET_OK && key) {
+        mpj *reply = resp ? mpj_parse_decoded(resp, strlen(resp), 0) : NULL;
+        const char *value = ws_str(reply, "key");
+        *key = value && *value ? sh_text(value) : NULL;
+        mpj_free(reply);
+        if (!*key) {
+            free(resp);
+            if (why) *why = sh_text("The Workshop did not return the uploaded screenshot key.");
+            return 0;
+        }
+    }
     free(resp);
     if (code != MODNET_OK) {
         if (why) *why = sh_textf("The Workshop refused the screenshot: %s", ws_store_words(r.message, code));
@@ -2845,6 +2862,116 @@ int sh_ws_upload_media(const char *id, const char *path, const modnet_io *io, ch
     }
     ws_logf("MODS: workshop: uploaded media for %s (%s, %zu bytes)", id, ct, len);
     return 1;
+}
+
+int sh_ws_upload_media(const char *id, const char *path, const modnet_io *io, char **why)
+{
+    return ws_upload_media(id, path, io, NULL, why);
+}
+
+/* Only a draft that loaded its original gallery can remove images or change the cover. */
+static int ws_sync_media(const char *id, char **slots, size_t count, int manage, const modnet_io *io,
+                         size_t *uploaded, char **why)
+{
+    modnet_signer signer;
+    char route[128], endpoint[256], *reply = NULL, *keys[SH_WS_MEDIA_MAX_COUNT] = {0};
+    const char *order[SH_WS_MEDIA_MAX_COUNT];
+    size_t n = 0, kept = 0, i, j;
+    mpj *doc = NULL;
+    const mpj *media = NULL;
+    modnet_result result;
+    sh_text_buf body = {0};
+    int upload_failed = 0, ok = 0, code;
+    if (count > SH_WS_MEDIA_MAX_COUNT) goto invalid;
+    sprintf_s(route, sizeof route, "/workshop/mods/%s/media", id);
+    if (manage) {
+        if (!ws_signer(&signer, why)) goto done;
+        code = modnet_json("GET", route, NULL, 0, NULL, 15000, &reply, NULL, io, &result);
+        if (code != MODNET_OK) goto network;
+        doc = reply ? mpj_parse_decoded(reply, strlen(reply), 0) : NULL;
+        media = mpj_get(doc, "media");
+        if (!media || media->type != MPJ_ARR || media->n > SH_WS_MEDIA_MAX_COUNT) goto invalid;
+        /* Validate both sides before the first delete. Only address files belonging to this listing. */
+        for (int at = 0; at < media->n; at++) {
+            const char *key = ws_str(media->items[at], "key");
+            char prefix[40];
+            sprintf_s(prefix, sizeof prefix, "workshop/%s/", id);
+            if (!key || strncmp(key, prefix, strlen(prefix))) goto invalid;
+            const char *leaf = key + strlen(prefix);
+            if (!*leaf || strlen(leaf) > 60 || strspn(leaf, "abcdefghijklmnopqrstuvwxyz0123456789.") != strlen(leaf) ||
+                leaf[0] == '.') goto invalid;
+        }
+        for (i = 0; i < count; i++) {
+            if (!slots[i][0]) goto invalid;
+            if (strncmp(slots[i], "remote:", 7)) continue;
+            const char *key = slots[i] + 7;
+            for (j = 0; j < (size_t)media->n; j++) if (!strcmp(ws_str(media->items[j], "key"), key)) break;
+            if (j == (size_t)media->n) goto invalid;
+            for (j = 0; j < i; j++) if (!strcmp(slots[j], slots[i])) goto invalid;
+        }
+        for (int at = 0; at < media->n; at++) {
+            const char *key = ws_str(media->items[at], "key");
+            for (i = 0; i < count; i++) if (!strncmp(slots[i], "remote:", 7) && !strcmp(slots[i] + 7, key)) break;
+            if (i < count) { order[kept++] = key; continue; }
+            sprintf_s(endpoint, sizeof endpoint, "%s/%s", route, strrchr(key, '/') + 1);
+            free(reply); reply = NULL;
+            code = modnet_json("DELETE", endpoint, NULL, 0, &signer, 15000, &reply, NULL, io, &result);
+            if (code != MODNET_OK) goto network;
+        }
+    }
+    for (i = 0; i < count; i++) {
+        if (!slots[i][0]) continue;
+        if (!strncmp(slots[i], "remote:", 7)) {
+            if (!manage) continue;
+            keys[n] = sh_text(slots[i] + 7);
+            if (!keys[n]) goto invalid;
+        } else {
+            char *upload_error = NULL;
+            if (!ws_upload_media(id, slots[i], io, manage ? &keys[n] : NULL, &upload_error)) {
+                if (!*why) *why = upload_error;
+                else free(upload_error);
+                upload_failed = 1;
+                if (manage) goto done;
+                continue;
+            }
+            order[kept++] = keys[n];
+            ++*uploaded;
+            AcquireSRWLockExclusive(&g_pub_prog_lock);
+            g_pub_prog.media_done = *uploaded;
+            ReleaseSRWLockExclusive(&g_pub_prog_lock);
+        }
+        n++;
+    }
+    if (manage) {
+        for (i = 0; i < n && !strcmp(order[i], keys[i]); i++) {}
+        if (i < n) {
+            ws_put(&body, "{\"keys\":[");
+            for (i = 0; i < n; i++) {
+                if (i) ws_put(&body, ",");
+                ws_put_str(&body, keys[i]);
+            }
+            ws_put(&body, "]}");
+            if (body.oom) goto invalid;
+            sprintf_s(endpoint, sizeof endpoint, "%s/order", route);
+            free(reply); reply = NULL;
+            code = modnet_json("PUT", endpoint, body.p, body.n, &signer, 15000, &reply, NULL, io, &result);
+            if (code != MODNET_OK) {
+                *why = sh_textf("Could not save the screenshot order: %s", ws_store_words(result.message, code));
+                goto done;
+            }
+        }
+    }
+    ok = !upload_failed;
+    goto done;
+invalid:
+    *why = sh_text("The Workshop gallery changed or could not be read. Reopen Publish update to review it.");
+    goto done;
+network:
+    *why = sh_text(ws_store_words(result.message, code));
+done:
+    for (i = 0; i < count && i < SH_WS_MEDIA_MAX_COUNT; i++) free(keys[i]);
+    free(reply); free(body.p); mpj_free(doc);
+    return ok;
 }
 
 /* ------------------------------------------------------------------ the Mods tab */
@@ -2912,17 +3039,18 @@ char *sh_ws_state_sentence(const sh_ws_sub *s, const char **state)
 /* The fields of a request, split at tabs (publish carries up to SH_WS_MEDIA_MAX_COUNT screenshot paths). */
 /* Keep the four original fields. An explicit marker distinguishes listing edits
  * from an older client's first screenshot path. */
-#define WSU_FIELDS_MAX (8 + SH_WS_MEDIA_MAX_COUNT)
-static size_t wsu_fields(const char *arg, char **f, size_t cap)
+#define WSU_FIELDS_MAX (9 + SH_WS_MEDIA_MAX_COUNT)
+static size_t wsu_fields(const char *arg, char **f, size_t cap, int *complete)
 {
     size_t n = 0;
     const char *p = arg ? arg : "";
+    *complete = 0;
     while (n < cap) {
         const char *tab = strchr(p, '\t');
         size_t len = tab ? (size_t)(tab - p) : strlen(p);
         if (!(f[n] = sh_textn(p, len))) break;
         n++;
-        if (!tab) break;
+        if (!tab) { *complete = 1; break; }
         p = tab + 1;
     }
     return n;
@@ -3110,15 +3238,16 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
     size_t nf;
     const char *verb, *id;
     sh_text_buf b = { NULL, 0, 0, 0 };
-    int ok = 0, r;
+    int ok = 0, r, complete;
     memset(f, 0, sizeof f);
-    nf = wsu_fields(arg, f, WSU_FIELDS_MAX);
+    nf = wsu_fields(arg, f, WSU_FIELDS_MAX, &complete);
     verb = nf ? f[0] : "";
     id = nf > 1 ? f[1] : "";
     *message = NULL;
     *members = NULL;
     *changed = 0;
-    if (kind == SH_WS_UI_READ && !strcmp(verb, "publishProgress")) {
+    if (!complete) wsu_say(message, "The Workshop request could not be read in full. Try again.");
+    else if (kind == SH_WS_UI_READ && !strcmp(verb, "publishProgress")) {
         int active;
         char stage[32], label[128];
         unsigned long long done_b, total_b, done_f, total_f, m_done, m_total;
@@ -3155,7 +3284,7 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
         ok = 1;
     } else if (kind == SH_WS_UI_READ && !strcmp(verb, "browse")) {
         char *json = NULL;
-        r = sh_ws_browse(id, nf > 2 && f[2][0] ? f[2] : NULL, &json, NULL);
+        r = ws_browse(id, nf > 2 ? f[2] : NULL, nf > 3 ? f[3] : NULL, &json, NULL);
         if (r == MODNET_OK && json && json[0] == '{') {
             char *base = modnet_base_url();
             if (base && base[0]) { ws_put(&b, ",\"store\":"); ws_put_str(&b, base); }
@@ -3303,11 +3432,13 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
         int editing = nf > 4 && !strcmp(f[4], "@listing");
         char *description = editing && nf >= 8 ? wsu_unescape_notes(f[6]) : NULL;
         size_t first_image = editing ? 8 : 4;
+        int manage = editing && first_image < nf && !strcmp(f[first_image], "@media");
+        if (manage) first_image++;
         sh_ws_publish_result res;
         size_t mi, planned_imgs = 0;
         unsigned long long media_total_bytes = 0;
         for (mi = first_image; mi < nf; mi++) {
-            if (!f[mi] || !f[mi][0]) continue;
+            if (!f[mi][0] || !strncmp(f[mi], "remote:", 7)) continue;
             planned_imgs++;
             media_total_bytes += wsu_file_size(f[mi]);
         }
@@ -3337,21 +3468,12 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
                 g_pub_prog.media_total = planned_imgs;
                 ReleaseSRWLockExclusive(&g_pub_prog_lock);
             }
-            for (mi = first_image; mi < nf; mi++) {
-                char *mwhy = NULL;
-                if (!f[mi] || !f[mi][0]) continue;
-                total_imgs++;
-                if (sh_ws_upload_media(res.id, f[mi], &mio, &mwhy) > 0) uploaded++;
-                else {
-                    failed++;
-                    if (!first_err && mwhy) { first_err = mwhy; mwhy = NULL; }
-                }
-                AcquireSRWLockExclusive(&g_pub_prog_lock);
-                g_pub_prog.media_done = total_imgs;
-                ReleaseSRWLockExclusive(&g_pub_prog_lock);
-                free(mwhy);
-            }
-            if (total_imgs == 0) {
+            total_imgs = planned_imgs;
+            if (!ws_sync_media(res.id, f + first_image, nf > first_image ? nf - first_image : 0,
+                               manage && !res.resalted, &mio, &uploaded, &first_err)) failed++;
+            if (failed && uploaded == total_imgs) {
+                line = sh_textf("Published. Screenshot changes could not be saved: %s", first_err ? first_err : "Try again.");
+            } else if (total_imgs == 0) {
                 line = res.created
                     ? sh_textf("Published to the Workshop.%s",
                                res.resalted ? " Another author already used this mod's identity, so it took a new one." : "")

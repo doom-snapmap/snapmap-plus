@@ -74,7 +74,7 @@ var modsTab = (function () {
   /* Under the Uninstall confirmation's scope line: what Ctrl+Z and the Recycle Bin can still do. */
   /* The uninstall of a mod that needs attention is said as what it does to the folder: it serves nothing, so
      there is nothing installed to speak of. */
-  var REMOVE_FOLDER = {button: 'Remove from computer', head: function (name) { return 'Remove ' + name + ' from this computer?'; },
+  var REMOVE_FOLDER = {button: 'Remove folder', head: function (name) { return 'Remove ' + name + ' from this computer?'; },
                        title: 'Move this folder to the Windows Recycle Bin; you see everything it changes before you decide'};
   var UNINSTALL_HEAD = {
     undo: 'Undo history is cleared. The folder can be restored from the Recycle Bin by hand.',
@@ -334,7 +334,7 @@ var modsTab = (function () {
             /* the organizing folder it sits in under mods\ ("" at the top, and for a map's mods) */
             group: str(b.group),
             description: str(b.description), tags: normNames(b.tags), cvars: normCvars(b.requirements), commands: normCommands(b.requirements),
-            editorRowNames: normNames(b.editorRowNames),
+            editorRowNames: normNames(b.editorRowNames), tiles: arr(b.tiles).filter(obj),
             publishedMaps: b.publishedMaps === undefined || b.publishedMaps === null ? -1 : num(b.publishedMaps),
             facts: normFacts(b.facts), borrows: normBorrows(b.borrows), sameFilesAs: normSame(b.sameFilesAs),
             /* the builder's warnings in plain words; a warning is not attention */
@@ -636,8 +636,10 @@ var modsTab = (function () {
       var cause = b.cause || UNUSABLE_TEXT;
       return {tone: 'warn', icon: STATUS.warn.icon, label: STATUS.warn.label, cause: cause, sentence: cause};
     }
-    if (b.scriptRun && b.scriptRun.status === 'stopped' && b.scriptRun.stop)
-      return {tone: SCRIPT_STOP.tone, icon: SCRIPT_STOP.icon, label: SCRIPT_STOP.label, cause: b.scriptRun.stop, sentence: b.scriptRun.stop};
+    if (b.scriptRun && b.scriptRun.status === 'stopped') {
+      var stop = b.scriptRun.stop || SCRIPT_STOP.label;
+      return {tone: SCRIPT_STOP.tone, icon: SCRIPT_STOP.icon, label: SCRIPT_STOP.label, cause: stop, sentence: stop};
+    }
     return {tone: 'ok', icon: STATUS.ok.icon, label: STATUS.ok.label, cause: READY_TEXT, sentence: READY_TEXT};
   }
   function needsAttention(b) { return statusInfo(b).tone === 'warn'; }
@@ -870,11 +872,10 @@ var modsTab = (function () {
     var model = normalize(null), loaded = false, waiting = false, busy = '', quiet = false, selectedKey = '';
     var windowVisible = true, related = false, watching = false, needsPaint = false;
     var view = [], filter = '', attnOnly = false, lastError = '', rowNodes = {}, closedGroups = {};
-    /* The Files modal: the mod it shows, the last modFiles answer, the selected file and its text,
+    /* The inline Files view: the mod it shows, the last modFiles answer, the selected file and its text,
        the filter, the folders opened or closed by hand, and the file and hint a new mod opens on. */
     var fm = {open: false, key: '', data: null, loading: false, error: '', sel: '', text: null, asked: '', filter: '',
-              dirs: {}, want: '', hint: '', opener: null, openerId: '', closeBtn: null, list: null, pane: null, visible: [],
-              titleNode: null, stateNode: null, selNode: null};
+              dirs: {}, want: '', hint: '', list: null, pane: null, visible: [], selNode: null};
     /* Map content on disk: the backend's content answer (the storage line and one line per map), and
        whether the next answer is the result of the Remove button. */
     var content = {storage: '', rows: [], known: false}, contentSweep = false, contentDue = false, contentLoading = false, contentError = '';
@@ -912,8 +913,7 @@ var modsTab = (function () {
     function mark(box, text, cls, tip) {
       var s = el('span', cls, text);
       if (tip) s.title = tip;
-      box.appendChild(s);
-      return s;
+      return box.appendChild(s);
     }
     function markPath(box, path, keys, noGame) {
       pathParts(path, keys).forEach(function (p) { mark(box, p.text, noGame && p.cls === 'mk-game' ? '' : p.cls); });
@@ -1028,8 +1028,8 @@ var modsTab = (function () {
         item.appendChild(icon('triangle-alert'));
         item.appendChild(el('span', 'st-banner-text',
           'This map is missing ' + (rawName ? rawName : 'a mod') + '.'));
-        var btn = textButton('btn st-btn small mods-missing-get', missingGetLabel(r),
-          'Subscribe to ' + (rawName || 'this mod') + '; it downloads in the background and the map uses it at its next load');
+        var btn = textButton('btn primary st-btn small mods-missing-get', missingGetLabel(r),
+          'Subscribe to ' + (rawName || 'this mod') + '; it downloads in the background and the map uses it at its next load', 'download');
         btn.disabled = !!busy || wsBusy;
         btn.addEventListener('click', function () {
           if (env.workshop.subscribe(r.salt, rawName) && typeof env.workshop.open === 'function') {
@@ -1046,10 +1046,6 @@ var modsTab = (function () {
         var n = byId(id);
         if (n) n.disabled = !!busy || (!sel && id === 'modsUninstallBtn');
       });
-      /* Browse files and Publish sit in the details pane's hero card (renderDetail), so they are looked up by id each
-         time and may not exist; Files needs only a selection, Publish waits for any running action. */
-      var fb = byId('modsFilesBtn');
-      if (fb) fb.disabled = !sel;
       var pb = byId('modsPublishBtn');
       if (pb) pb.disabled = !!busy;
       syncMapMenuItem();
@@ -1082,37 +1078,48 @@ var modsTab = (function () {
       e = s.entry;
       box.setAttribute('data-state', s.state);
       head = el('div', 'st-section-head');
-      head.appendChild(el('div', 'st-section-title mods-section-head', 'This map'));
+      head.appendChild(icon('map'));
+      head.appendChild(el('div', 'st-section-title mods-section-head',
+        inMapState(s) ? 'In this map' : s.state === 'editorOnly' ? 'Editor-only mod' : s.head));
       if (needsAttention(b) && !inMapState(s)) {
         box.appendChild(head);
         box.appendChild(el('div', 'mods-line muted', 'Fix the issue above before using this mod in a map.'));
         return;
       }
       acts = el('div', 'st-section-actions mods-inmap-actions');
-      if (s.action === 'use') {
-        btn = el('button', 'btn st-btn small' + (env.workshop && b.state === 'ready' ? '' : ' primary'), USE_TEXT);
-        btn.type = 'button';
-        btn.title = USE_TITLE;
+      function remove() {
+        if (busy) return;
+        modal.from = 'details';
+        modal.opener = btn;
+        act('mapRemoveModPreview', b.key);
+      }
+      if (s.action && !placeable(b) && !editorOnly(b)) {
+        var label = el('label', 'ti-toggle');
+        btn = el('input', 'ti-toggle-input');
+        btn.type = 'checkbox';
+        btn.checked = s.action === 'remove';
         btn.disabled = !!busy;
-        btn.addEventListener('click', function () { act('mapAddMod', b.key); });
-        acts.appendChild(btn);
-      } else if (s.action === 'remove') {
-        btn = el('button', 'btn st-btn small ghost danger', REMOVE_TEXT);
-        btn.type = 'button';
-        btn.title = 'Remove ' + title(b) + ' and everything that uses it from this map';
-        btn.disabled = !!busy;
-        btn.addEventListener('click', function () {
-          if (busy) return;
-          modal.from = 'details';
-          modal.opener = btn;
-          act('mapRemoveModPreview', b.key);
+        btn.setAttribute('role', 'switch');
+        btn.setAttribute('aria-label', USE_TEXT);
+        btn.addEventListener('change', function () {
+          btn.checked = s.action === 'remove';
+          if (s.action === 'use') act('mapAddMod', b.key);
+          else remove();
         });
+        label.appendChild(btn);
+        label.appendChild(el('span', 'ti-toggle-track'));
+        label.appendChild(el('span', 'ti-toggle-text', USE_TEXT));
+        acts.appendChild(label);
+      } else if (s.action === 'remove') {
+        btn = textButton('btn st-btn small danger', REMOVE_TEXT, 'Remove ' + title(b) + ' from this map', 'trash-2');
+        btn.disabled = !!busy;
+        btn.addEventListener('click', remove);
         acts.appendChild(btn);
       }
       if (acts.firstChild) head.appendChild(acts);
       box.appendChild(head);
       var stLine = el('div', 'mods-inmap-status' + (inMapState(s) ? '' : ' muted'), inMapStatusText(s));
-      box.appendChild(stLine);
+      if (inMapState(s)) box.appendChild(stLine);
       if ((!inMapState(s) || s.state === 'listed') && s.line) box.appendChild(el('div', 'mods-line muted', s.line));
       if (e && e.pinned) box.appendChild(el('div', 'mods-line muted', MAP_LINES.published));
     }
@@ -1292,6 +1299,7 @@ var modsTab = (function () {
         if (on && r.scrollIntoView) r.scrollIntoView({block: 'nearest'});
       });
       renderDetail();
+      if (selectedScriptSalt()) askScripts();
       renderButtons();
     }
     /* Arrow keys, Home and End move the selection over the rows shown; Page Up and Page Down
@@ -1313,7 +1321,7 @@ var modsTab = (function () {
       s.setAttribute('data-section', name);
       s.appendChild(el('h3', 'st-section-title mods-section-head', label));
       box.appendChild(s);
-      return s;
+      return s.appendChild(el('div', 'settings-group-card mods-map-card'));
     }
     function field(box, label, value) {
       var r = el('div', 'mods-field');
@@ -1369,10 +1377,11 @@ var modsTab = (function () {
       d.appendChild(el('span', 'st-banner-text' + (textCls ? ' ' + textCls : ''), text));
       return d;
     }
-    function textButton(cls, text, title) {
+    function textButton(cls, text, title, glyph) {
       var b = el('button', cls, text);
       b.type = 'button';
       if (title) b.title = title;
+      if (glyph) { b.textContent = ''; b.appendChild(icon(glyph)); b.appendChild(el('span', '', text)); b.setAttribute('aria-label', text); }
       return b;
     }
     function kvRow(dl, label, value) {
@@ -1387,7 +1396,6 @@ var modsTab = (function () {
       if (!n) n = byId('modsList');
       if (n && n.focus) n.focus();
     }
-    function onFilesClick() { var b = selectedMod(); if (b) openFiles(b.key, byId('modsFilesBtn')); }
     function onUninstallClick() {
       var b = selectedMod();
       if (!b || busy) return;
@@ -1428,27 +1436,22 @@ var modsTab = (function () {
       var hasBorrows = !!(b.facts && b.borrows.count > 0);
       var hasConsole = !!(b.cvars.length || b.commands.activate.length || b.commands.deactivate.length);
       var hasSharing = b.publishedMaps > 0;
-      if (!hasChanges && !hasBorrows && !hasConsole && !hasSharing) return;
-
-      var parts = [];
-      if (hasChanges) parts.push('changes ' + plural(changeItems.length, 'area'));
-      if (hasBorrows) parts.push('borrows ' + plural(b.borrows.count, 'game file'));
-      if (hasConsole) {
-        var cn = b.cvars.length + b.commands.activate.length + b.commands.deactivate.length;
-        parts.push(plural(cn, 'console setting'));
-      }
-      if (hasSharing) parts.push(plural(b.publishedMaps, 'published map'));
-      if (parts.length) parts[0] = capital(parts[0]);
-
-      var sec = el('section', 'st-section mods-section');
-      sec.setAttribute('data-section', 'technical');
-      var det = el('details', 'st-disclosure mods-tech-details');
-      var sum = el('summary', '');
-      sum.appendChild(el('span', '', 'Technical details'));
-      sum.appendChild(el('span', 'mods-tech-summary', '-- ' + parts.join(', ')));
-      det.appendChild(sum);
+      if (!hasChanges && !hasBorrows && !hasConsole && !hasSharing && !b.scripts && !b.modules) return;
+      var card = flatSection(box, 'technical', 'Capabilities & technical details', 'settings-group-card');
       var body = el('div', 'mods-tech-body');
-
+      if (b.scripts) {
+        var scripts = body.appendChild(el('div', 'mods-tech-group'));
+        scripts.appendChild(el('div', 'mods-tech-label', 'Scripts'));
+        scripts.appendChild(el('div', '', plural(b.scripts.files, 'Lua script')));
+        scriptLines(b.scripts).forEach(function (l) { scripts.appendChild(el('div', 'st-note', l.text)); });
+        var actions = scripts.appendChild(el('div', 'st-toolbar'));
+        var files = textButton('btn st-btn small', 'View in Files');
+        files.addEventListener('click', function () { openFiles(b.key, files, 'scripts/'); });
+        var consoleBtn = textButton('btn st-btn small', 'Open Console');
+        consoleBtn.addEventListener('click', function () { showTab('Console'); });
+        actions.appendChild(files); actions.appendChild(consoleBtn);
+      }
+      if (b.modules) field(body, 'Map modules', String(b.modules));
       if (hasChanges) {
         var cg = el('div', 'mods-tech-group');
         cg.setAttribute('data-section', 'changes');
@@ -1501,51 +1504,108 @@ var modsTab = (function () {
         body.appendChild(sg);
       }
 
-      det.appendChild(body);
-      sec.appendChild(det);
-      box.appendChild(sec);
+      card.root.appendChild(body);
     }
-    var detailShown = null;
+    var detailShown = null, activeTab = 'Overview';
+    var tileCache = new Map(), tileJob = null, tileBoxes = new Map();
+    function pumpTiles() {
+      if (tileJob) return;
+      tileBoxes.forEach(function (item, key) {
+        if (tileJob || tileCache.has(key)) return;
+        tileJob = key;
+        env.post({cmd: 'modsAction', action: 'modTile', arg: item.folder + '\t' + item.image});
+      });
+    }
+    function paintTile(plate, uri) {
+      if (!uri) return;
+      clear(plate);
+      var img = el('img');
+      img.src = uri; img.alt = '';
+      plate.appendChild(img);
+    }
+    function renderTiles(box, b) {
+      var card = flatSection(box, 'adds', 'Toybox items', 'settings-group-card');
+      var grid = card.root.appendChild(el('div', 'mods-tiles'));
+      var tiles = b.tiles.length ? b.tiles : b.editorRowNames.map(function (name) { return {name: name}; });
+      tiles.forEach(function (t) {
+        var btn = el('button', 'btn mods-tile');
+        btn.type = 'button';
+        var plate = btn.appendChild(el('span', 'mods-tile-plate'));
+        plate.appendChild(icon(/demon/i.test(t.category) ? 'skull' : 'box'));
+        if (t.previewImage) {
+          var key = b.salt + '\t' + t.previewImage;
+          if (!tileBoxes.has(key)) tileBoxes.set(key, {folder: b.key, image: t.previewImage, plates: []});
+          tileBoxes.get(key).plates.push(plate);
+          paintTile(plate, tileCache.get(key));
+        }
+        var caption = btn.appendChild(el('span', 'mods-tile-caption'));
+        caption.appendChild(el('strong', '', t.name));
+        caption.appendChild(el('small', '', t.category || 'Toybox object'));
+        btn.addEventListener('click', function () { openFiles(b.key, btn, t.file); });
+        grid.appendChild(btn);
+      });
+      pumpTiles();
+    }
+    function showTab(name) {
+      if (name === 'Files') openFiles(selectedKey);
+      else { activeTab = name; fm.open = false; renderDetail(); }
+      focusIn(byId('modsTab' + name));
+    }
     function renderDetail() {
-      var box = byId('modsDetail');
+      var box = byId('modsDetail'), actions = byId('modsDetailActions');
       if (!box) return;
-      clear(box);
-      sl.box = sl.stateNode = sl.copy = null;
-      if (selectedKey !== detailShown) { box.scrollTop = 0; detailShown = selectedKey; }
       var b = selectedMod();
+      clear(box); clear(actions); tileBoxes.clear();
+      if (actions) actions.hidden = !b;
+      sl.box = sl.copy = null;
+      if (selectedKey !== detailShown) {
+        box.scrollTop = 0; detailShown = selectedKey;
+        if (!fm.open || fm.key !== selectedKey) { activeTab = 'Overview'; fm.open = false; }
+      }
       if (!b) {
         box.className = 'panel-body placeholder';
         if (loaded && !lastError) detailEmpty(box, !model.mods.length);
         return;
       }
-      box.className = 'panel-body pad mods-side mods-insp';
+      if (activeTab === 'Console' && !b.scripts) activeTab = 'Overview';
+      box.className = 'panel-body mods-side mods-insp';
       renderHero(box, b);
-      /* Hoist real warnings, closure misses, and restartBanks above map/technical details. */
       renderWarnings(box, b);
-      var inmap = el('section', 'st-section mods-section mods-inmap');
+      var tabs = box.appendChild(el('div', 'st-tabs mods-detail-tabs'));
+      tabs.setAttribute('role', 'tablist');
+      var names = b.scripts ? ['Overview', 'Files', 'Console'] : ['Overview', 'Files'];
+      names.forEach(function (name, index) {
+        var tab = textButton('tab' + (activeTab === name ? ' active' : ''), name);
+        tab.id = 'modsTab' + name;
+        tab.setAttribute('role', 'tab');
+        tab.setAttribute('tabindex', activeTab === name ? '0' : '-1');
+        tab.setAttribute('aria-selected', String(activeTab === name));
+        tab.setAttribute('aria-controls', 'modsTabPanel');
+        if (name === 'Files' && b.files) tab.appendChild(pill(String(b.files)));
+        if (name === 'Console') {
+          var dot = el('span', 'mods-console-dot ' + (b.scriptRun ? b.scriptRun.status : ''));
+          dot.title = scriptRunText(b.scriptRun);
+          tab.appendChild(dot);
+        }
+        tab.addEventListener('click', function () { showTab(name); });
+        tab.addEventListener('keydown', function (e) {
+          var step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+          if (step) { e.preventDefault(); showTab(names[(index + step + names.length) % names.length]); }
+        });
+        tabs.appendChild(tab);
+      });
+      var body = box.appendChild(el('div', 'mods-tab-body mods-view-' + activeTab.toLowerCase()));
+      body.id = 'modsTabPanel'; body.setAttribute('role', 'tabpanel');
+      body.setAttribute('aria-labelledby', 'modsTab' + activeTab);
+      if (activeTab === 'Files') { renderFiles(body); return; }
+      if (activeTab === 'Console') { renderScriptsMerged(body, b); return; }
+      var inmap = body.appendChild(el('section', 'settings-group-card mods-section mods-inmap'));
       inmap.id = 'modsInMap';
       inmap.setAttribute('data-section', 'inmap');
-      box.appendChild(inmap);
       renderInMap();
-
-      if (b.editorRowNames.length || b.editorRows > 0) {
-        var adds = flatSection(box, 'adds', 'What it adds').root;
-        if (b.editorRowNames.length) {
-          var list = el('div', 'mods-chips');
-          b.editorRowNames.forEach(function (n) { list.appendChild(el('span', 'mods-rows-item', n)).title = 'a Toybox row this mod adds'; });
-          adds.appendChild(list);
-        } else {
-          adds.appendChild(el('div', 'mods-line muted', plural(b.editorRows, 'Toybox row')));
-        }
-      }
-
-      if (b.scripts) {
-        renderScriptsMerged(box, b);
-      }
-
-      renderTechnicalDetails(box, b);
+      if (b.tiles.length || b.editorRows || b.editorRowNames.length) renderTiles(body, b);
+      renderTechnicalDetails(body, b);
     }
-    /* Hero: 15px title, status pill ONLY when broken/stopped, quiet dot metadata, plain-text action bar. */
     function renderHero(box, b) {
       var info = statusInfo(b), hero = el('section', 'st-section mods-hero');
       hero.setAttribute('data-section', 'identity');
@@ -1564,23 +1624,35 @@ var modsTab = (function () {
       var release = env.workshop && b.state === 'ready' ? env.workshop.ownedRelease(b.salt) : 0;
       var meta = el('div', 'st-dot-meta mods-hero-meta');
       if (b.author) meta.appendChild(el('span', '', 'by ' + b.author));
-      if (b.editorRows > 0) meta.appendChild(el('span', '', plural(b.editorRows, 'Toybox row')));
-      if (b.scripts) meta.appendChild(el('span', '', 'Runs scripts'));
-      if (release) meta.appendChild(el('span', '', 'On Workshop'));
+      if (b.editorRows > 0) meta.appendChild(el('span', '', plural(b.editorRows, 'Toybox item')));
+      if (b.scripts) meta.appendChild(el('span', '', plural(b.scripts.files, 'Lua script')));
+      if (release) head.appendChild(pill('On Workshop', 'ok'));
+      if (inMapState(stateOf(b))) head.appendChild(pill('In this map', 'accent'));
       meta.appendChild(el('span', '', carriedText(b)));
       hero.appendChild(meta);
       if (b.description) hero.appendChild(el('p', 'mods-detail-desc', b.description));
-      var path = el('div', 'st-mono mods-hero-path', b.key);
+      var path = el('span', 'st-mono mods-hero-path', b.key);
       path.setAttribute('data-section', 'files');
       path.title = 'This mod is in the folder ' + b.key;
-      hero.appendChild(path);
-      if (b.sameFilesAs) hero.appendChild(el('div', 'mods-line muted mods-same', sameFilesText(b.sameFilesAs)));
+      meta.appendChild(path);
+      if (b.sameFilesAs) hero.appendChild(banner('info', 'circle-info', sameFilesText(b.sameFilesAs), 'mods-same'));
 
-      var bar = el('div', 'st-toolbar mods-hero-actions');
+      box.appendChild(hero);
+      var bar = byId('modsDetailActions');
+      if (!bar) return;
+      var ob = textButton('btn st-btn mods-open-folder', 'Open folder', 'Open this folder in Explorer', 'folder-open');
+      ob.id = 'modsOpenFolderBtn';
+      ob.addEventListener('click', function () { act('openFolder', folderArg(b)); });
+      bar.appendChild(ob);
+      var ub = textButton('btn st-btn danger ' + (needsAttention(b) ? 'mods-remove-folder' : 'mods-uninstall'),
+        needsAttention(b) ? REMOVE_FOLDER.button : 'Uninstall', needsAttention(b) ? REMOVE_FOLDER.title : 'Uninstall this mod', 'trash-2');
+      ub.id = 'modsUninstallBtn'; ub.disabled = !!busy;
+      ub.addEventListener('click', onUninstallClick);
+      bar.appendChild(ub);
       if (env.workshop && b.state === 'ready') {
         var pub = textButton('btn primary st-btn mods-publish', release ? 'Publish update' : 'Publish to the Workshop',
           release ? 'Update this mod on the Workshop; only the files that changed are sent'
-                  : 'Publish this mod to the Workshop so anyone can subscribe to it');
+                  : 'Publish this mod to the Workshop so anyone can subscribe to it', 'upload');
         pub.id = 'modsPublishBtn';
         pub.disabled = !!busy;
         pub.addEventListener('click', function () {
@@ -1589,44 +1661,24 @@ var modsTab = (function () {
         });
         bar.appendChild(pub);
       }
-      var fb = textButton('btn st-btn', 'Browse files', "Browse this mod's files");
-      fb.id = 'modsFilesBtn';
-      fb.setAttribute('aria-haspopup', 'dialog');
-      fb.addEventListener('click', onFilesClick);
-      bar.appendChild(fb);
-      var ob = textButton('btn st-btn mods-open-folder', 'Open folder', 'Open this folder in Explorer');
-      ob.addEventListener('click', function () { act('openFolder', folderArg(b)); });
-      bar.appendChild(ob);
-      bar.appendChild(el('span', 'st-grow'));
-      /* A mod that needs attention keeps both folder actions, said plainly and without the danger hue. */
-      var ub = needsAttention(b)
-        ? textButton('btn st-btn ghost mods-remove-folder', REMOVE_FOLDER.button, REMOVE_FOLDER.title)
-        : textButton('btn st-btn ghost danger mods-uninstall', 'Uninstall',
-                     'Uninstall the selected mod; you see everything it changes before you decide');
-      ub.id = 'modsUninstallBtn';
-      ub.disabled = !!busy;
-      ub.addEventListener('click', onUninstallClick);
-      bar.appendChild(ub);
-      hero.appendChild(bar);
-      box.appendChild(hero);
     }
 
     /* ---- merged Scripts + Script log section */
-    var sl = {visible: false, timer: null, salt: '', lines: [], total: 0, box: null, stateNode: null, copy: null, copyWanted: ''};
+    var sl = {visible: false, timer: null, salt: '', lines: [], total: 0, box: null, copy: null, copyWanted: ''};
     function firstScript(b) { return 'scripts/'; }
     function logLines(b) { return sl.salt && b && sl.salt.toLowerCase() === b.salt.toLowerCase() ? sl.lines : null; }
     function renderScriptsMerged(box, b) {
-      var c = flatSection(box, 'scripts', 'Scripts');
+      var c = flatSection(box, 'scripts', 'Console');
       var stopped = !!(b.scriptRun && b.scriptRun.status === 'stopped');
       var smeta = el('span', 'st-dot-meta mods-scripts-meta');
       smeta.appendChild(el('span', '', plural(b.scripts.files, 'file')));
-      sl.stateNode = smeta.appendChild(el('span', 'mods-script-run' + (stopped ? ' stop' : ''), scriptRunText(b.scriptRun)));
+      smeta.appendChild(pill(({running:'Running', ended:'Ended', stopped:'Stopped'})[(b.scriptRun || {}).status] || 'Waiting for Play', stopped ? 'danger' : ''));
       c.head.appendChild(smeta);
-      var sf = textButton('btn st-btn small mods-scripts-open', 'Open scripts', "Read this mod's scripts in the Files view");
+      var sf = textButton('btn st-btn small mods-scripts-open', 'View scripts', "Read this mod's scripts in the Files view");
       sf.id = 'modsScriptsBtn';
       sf.addEventListener('click', function () { openFiles(b.key, sf, firstScript(b)); });
       sectionActions(c, sf);
-      var copy = textButton('btn st-btn small mods-log-copy', 'Copy log', SCRIPT_LOG_NOTE);
+      var copy = textButton('btn st-btn small mods-log-copy', 'Copy log', SCRIPT_LOG_NOTE, 'copy');
       copy.addEventListener('click', function () {
         var lines = logLines(b);
         if (!lines || !lines.length) return;
@@ -1635,14 +1687,12 @@ var modsTab = (function () {
       });
       sectionActions(c, copy);
       sl.copy = copy;
-      scriptLines(b.scripts).forEach(function (l) { c.root.appendChild(el('div', 'mods-line', l.text)); });
       var log = el('div', 'mods-log');
       log.setAttribute('role', 'log');
       log.setAttribute('aria-label', 'Script log of ' + title(b));
       log.setAttribute('tabindex', '0');
       sl.box = c.root.appendChild(log);
       fillLog(b);
-      askScripts();
     }
     function fillLog(b) {
       var box = sl.box;
@@ -1679,9 +1729,13 @@ var modsTab = (function () {
         if (!b.scripts) return;
         var k = b.salt.toLowerCase(), nr = has(runs, k) ? runs[k] : null;
         if (JSON.stringify(nr) === JSON.stringify(b.scriptRun)) return;
+        var statusChanged = (nr && nr.status) !== (b.scriptRun && b.scriptRun.status) ||
+                            (nr && nr.stop) !== (b.scriptRun && b.scriptRun.stop);
         b.scriptRun = nr;
-        changed = true;
-        if (b === sel) selChanged = true;
+        if (statusChanged) {
+          changed = true;
+          if (b === sel) selChanged = true;
+        }
       });
       if (data.full === true) {
         /* the whole log Copy log asked for: copied, not shown */
@@ -1699,10 +1753,6 @@ var modsTab = (function () {
       if (changed) renderList();
       if (selChanged) renderDetail();
       else if (sel && sel.scripts) {
-        if (sl.stateNode) {
-          sl.stateNode.textContent = scriptRunText(sel.scriptRun);
-          sl.stateNode.className = 'mods-script-run' + (sel.scriptRun && sel.scriptRun.status === 'stopped' ? ' stop' : '');
-        }
         fillLog(sel);
       }
     }
@@ -1765,7 +1815,7 @@ var modsTab = (function () {
       t.title = text;
       t.id = 'modsMapTitle';
       head.appendChild(t);
-      var x = el('button', 'btn icon icon-button ghost mods-map-close');
+      var x = el('button', 'btn icon icon-button mods-map-close');
       x.type = 'button';
       x.title = 'Close (Esc)';
       x.setAttribute('aria-label', 'Close');
@@ -1845,7 +1895,7 @@ var modsTab = (function () {
       if (m.audience) {
         var who = section(body, 'mapAudience', 'Who can play it');
         var aud = audienceText(m);
-        who.appendChild(el('div', 'mods-audience-head', aud.head));
+        who.appendChild(el('div', 'st-pill accent mods-audience-head', aud.head));
         who.appendChild(el('div', 'mods-line muted', aud.line));
         if (m.notice) who.appendChild(el('div', 'mods-audience-notice', m.notice));
       }
@@ -1878,23 +1928,27 @@ var modsTab = (function () {
       row.appendChild(text);
       var name = modName(r.key, r.name);
       var rawName = str(r.name).trim();
+      var actions = el('div', 'mods-map-actions');
       /* A mod the map uses that is on no folder here: the row offers the Workshop (the id is the mod's own). */
       if (r.state === 'missing' && env.workshop && /^[a-z][a-z0-9]{7}$/.test(r.salt) && !env.workshop.subscribed(r.salt)) {
-        var getBtn = modalButton(missingGetLabel(r), '', function () {
+        var getBtn = modalButton('Get from Workshop', 'primary', function () {
           env.workshop.subscribe(r.salt, rawName);
-        }, 'Subscribe to ' + (rawName || 'this mod') + '; it downloads in the background and the map uses it at its next load');
+        }, missingGetLabel(r));
+        getBtn.appendChild(icon('download'));
         getBtn.setAttribute('data-ws-action', '1');
         if (workshopBusy()) getBtn.disabled = true;
-        row.appendChild(getBtn);
+        actions.appendChild(getBtn);
       }
       if (r.usesMap || placedObjects(r)) {
         var remove = modalButton(REMOVE_TEXT, 'danger', function () {
           modal.from = 'map';
           act('mapRemoveModPreview', r.key || r.salt);
         }, 'Remove ' + name + ' and everything that uses it from this map');
+        remove.appendChild(icon('trash-2'));
         remove.setAttribute('data-remove-key', r.key || r.salt);
-        row.appendChild(remove);
+        actions.appendChild(remove);
       }
+      if (actions.firstChild) row.appendChild(actions);
       return row;
     }
     function renderConfirm(host, pv) {
@@ -1962,20 +2016,16 @@ var modsTab = (function () {
       else if (!e.shiftKey && (at === last || !host.contains(at))) { e.preventDefault(); first.focus(); }
     }
 
-    /* ---- the Files modal (read-only): the mod folder as a tree with a filter, and the selected file's path, kind
+    /* ---- the inline Files view (read-only): the mod folder as a tree with a filter, and the selected file's path, kind
        and text. Its two reads (modFiles, modFileText) skip the page's busy state: they change nothing. */
-    function filesOverlay(on) {
-      var ov = byId('modsFilesModal');
-      if (!ov) return;
-      ov.style.display = on ? 'flex' : 'none';
-      ov.setAttribute('aria-hidden', on ? 'false' : 'true');
-    }
     function read(action, arg) {
       var m = actionMessage(action, arg);
       if (m) env.post(m);
     }
     function openFiles(key, opener, want, hint) {
       if (!key) return;
+      activeTab = 'Files';
+      selectedKey = key;
       fm.open = true;
       fm.key = key;
       fm.data = null;
@@ -1984,25 +2034,15 @@ var modsTab = (function () {
       fm.sel = '';
       fm.text = null;
       fm.asked = '';
-      fm.filter = '';
+      fm.filter = /\/$/.test(str(want)) ? want : '';
       fm.dirs = {};
       fm.want = str(want);
       fm.hint = str(hint);
-      if (opener !== undefined) { fm.opener = opener; fm.openerId = opener && opener.id ? opener.id : ''; }
-      filesOverlay(true);
-      renderFiles();
+      select(key);
       read('modFiles', key);
     }
     function closeFiles() {
-      if (!fm.open) return;
-      fm.open = false;
-      filesOverlay(false);
-      clear(byId('modsFilesHost'));
-      fm.list = fm.pane = fm.closeBtn = fm.titleNode = fm.stateNode = fm.selNode = null;
-      /* The pane may have been drawn again while the modal was open; its button is found again by id. */
-      focusOpener(fm.opener, fm.openerId);
-      fm.opener = null;
-      fm.openerId = '';
+      if (fm.open) showTab('Overview');
     }
     function fileOf(path) {
       var files = fm.data ? fm.data.files : [];
@@ -2025,38 +2065,12 @@ var modsTab = (function () {
     function filesTitle() {
       var b = null;
       for (var i = 0; i < model.mods.length; i++) if (model.mods[i].key === fm.key) b = model.mods[i];
-      return {name: b ? title(b) : (fm.data && fm.data.name) || fm.key, info: b ? statusInfo(b) : null};
+      return b ? title(b) : (fm.data && fm.data.name) || fm.key;
     }
-    /* The title and the one-line state follow each document (a rebuild, a pushed change). */
-    function renderFilesTitle() {
-      if (!fm.open || !fm.titleNode) return;
-      var t = filesTitle();
-      fm.titleNode.textContent = t.name;
-      fm.stateNode.textContent = t.info ? t.info.sentence : '';
-      fm.stateNode.className = 'mf-state' + (t.info && t.info.tone === 'warn' ? ' warn' : '');
-    }
-    function renderFiles() {
-      var host = byId('modsFilesHost');
+    function renderFiles(host) {
+      host = host || byId('modsTabPanel');
       if (!host || !fm.open) return;
       clear(host);
-      var t = filesTitle();
-      var head = el('div', 'mods-map-head mf-head');
-      var name = el('div', 'modal-title', t.name);
-      name.id = 'modsFilesTitle';
-      head.appendChild(name);
-      fm.titleNode = name;
-      fm.stateNode = el('span', 'mf-state');
-      head.appendChild(fm.stateNode);
-      renderFilesTitle();
-      var x = el('button', 'btn icon icon-button mods-map-close');
-      x.type = 'button';
-      x.title = 'Close (Esc)';
-      x.setAttribute('aria-label', 'Close');
-      x.appendChild(icon('x'));
-      x.addEventListener('click', closeFiles);
-      head.appendChild(x);
-      fm.closeBtn = x;
-      host.appendChild(head);
       var body = el('div', 'mf-body');
       var tree = el('div', 'mf-tree');
       var filterWrap = el('div', 'search-field mf-filter-wrap');
@@ -2071,7 +2085,7 @@ var modsTab = (function () {
       tree.appendChild(filterWrap);
       fm.list = el('div', 'mf-list list');
       fm.list.setAttribute('role', 'tree');
-      fm.list.setAttribute('aria-label', 'Files of ' + t.name);
+      fm.list.setAttribute('aria-label', 'Files of ' + filesTitle());
       fm.list.addEventListener('keydown', onFilesListKey);
       tree.appendChild(fm.list);
       body.appendChild(tree);
@@ -2080,7 +2094,6 @@ var modsTab = (function () {
       host.appendChild(body);
       renderFileTree();
       renderFilePane();
-      if (!inside(byId('modsFilesModal'), doc.activeElement)) focusIn(fm.closeBtn);
     }
     /* A render rebuilds the node that had focus, which then falls to the page's body, outside the
        modal, where Escape and Tab do not reach the modal's own listener. So focus is put back:
@@ -2151,7 +2164,7 @@ var modsTab = (function () {
       clear(box);
       fm.visible = [];
       fillFileTree(box);
-      if (hadFocus || !inside(byId('modsFilesModal'), doc.activeElement)) focusIn(fm.selNode || fm.closeBtn);
+      if (hadFocus) focusIn(fm.selNode);
     }
     function fillFileTree(box) {
       fm.selNode = null;
@@ -2318,27 +2331,11 @@ var modsTab = (function () {
         return;
       }
       /* modFileText: a refusal does not name its file, so it answers the file last asked for. */
-      if (!fm.asked || (data && str(data.path) && str(data.path) !== fm.asked)) return;
+      if ((data.key && data.key !== fm.key) || !fm.asked || (data && str(data.path) && str(data.path) !== fm.asked)) return;
       fm.text = ok ? {text: str(data && data.text), productBlock: bool(data && data.productBlock), cause: str(data && data.cause)}
                    : {error: message || 'The file could not be read.'};
       renderFilePane();
     }
-    function onFilesKey(e) {
-      if (!fm.open) return;
-      if (e.key === 'Escape') { if (e.preventDefault) e.preventDefault(); closeFiles(); return; }
-      trapTab(e, byId('modsFilesHost'));
-    }
-
-    function trapTab(e, host) {
-      if (e.key !== 'Tab' || !host || !host.querySelectorAll) return;
-      var f = Array.prototype.filter.call(host.querySelectorAll('button, input, textarea, summary, [tabindex="0"]'),
-        function (n) { return !n.disabled && n.offsetParent !== null; });
-      if (!f.length) return;
-      var first = f[0], last = f[f.length - 1], at = doc.activeElement;
-      if (e.shiftKey && (at === first || !inside(host, at))) { e.preventDefault(); last.focus(); }
-      else if (!e.shiftKey && (at === last || !inside(host, at))) { e.preventDefault(); first.focus(); }
-    }
-
     function renderHead() {
       var badge = byId('modsBadge');
       if (badge) badge.textContent = String(model.mods.length);
@@ -2363,7 +2360,6 @@ var modsTab = (function () {
         openGroupsOf(selectedMod());
         reveal = '';
       }
-      renderFilesTitle();
       renderHead();
       renderList();
       renderDetail();
@@ -2454,9 +2450,19 @@ var modsTab = (function () {
     function onResult(d) {
       var action = str(d.action), data = d.data && typeof d.data === 'object' ? d.data : {};
       var message = str(d.message || data.message), ok = d.ok === true || data.ok === true;
-      /* The Files view's reads: answered to the modal only, never to the busy state or the status line. */
+      /* The Files view's reads: answered to the inspector only, never to the busy state or the status line. */
+      if (action === 'modTile') {
+        var uri = ok && str(data.uri);
+        if (tileJob) {
+          tileCache.set(tileJob, uri || '');
+          var item = tileBoxes.get(tileJob);
+          if (item) item.plates.forEach(function (plate) { paintTile(plate, uri); });
+        }
+        tileJob = null; pumpTiles(); return true;
+      }
       if (has(READS, action)) { onFilesResult(action, ok, message, data); return true; }
       if (action === 'content') { onContentResult(ok, message, data); return true; }
+      if (ok && (action === 'rescan' || action === 'install')) tileCache.clear();
       var wasQuiet = quiet && action === 'rescan';
       quiet = false;
       setBusy('');
@@ -2504,19 +2510,10 @@ var modsTab = (function () {
       on('modsRoot', 'keydown', function (e) {
         if (e.key === 'Enter' || e.key === ' ') { if (e.preventDefault) e.preventDefault(); act('openFolder'); }
       });
-      /* Browse files, Publish and Uninstall are built into the details pane's hero card (renderHero), which wires
-         their clicks (onFilesClick, onUninstallClick); there is nothing to bind to them here. */
       on('modsMapBtn', 'click', function () { openMap(byId('modsMapBtn')); });
       on('modsMapModal', 'keydown', onModalKey);
       on('modsMapModal', 'mousedown', function (e) { if (e.target === byId('modsMapModal')) closeMap(); });
       on('modsRefreshBtn', 'click', function () { refresh(); });
-      on('modsFilesModal', 'keydown', onFilesKey);
-      /* While the Files modal is open, Escape and Tab from anywhere in the page are its own, as the
-         expanded Decl Text modal's Escape is (a key from inside reaches the modal's listener). */
-      if (doc.addEventListener) doc.addEventListener('keydown', function (e) {
-        if (fm.open && !inside(byId('modsFilesModal'), e.target)) onFilesKey(e);
-      });
-      on('modsFilesModal', 'mousedown', function (e) { if (e.target === byId('modsFilesModal')) closeFiles(); });
       on('modsAttnBtn', 'click', function () { setAttnOnly(!attnOnly); });
       on('modsFilter', 'input', function () { filter = str(byId('modsFilter').value); renderList(); });
       on('modsList', 'keydown', onListKey);

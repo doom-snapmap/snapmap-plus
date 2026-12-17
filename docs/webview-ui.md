@@ -518,24 +518,11 @@ under a name until DOOM restarts; `modsound.h` `sh_modsound_restart_banks`), the
 "Restart DOOM to hear the new <bank>." (once per bank), and the mod's details keep that line
 (`restartBanks`) until the restart.
 
-**Scripts.** A mod whose build carries scripts (the builder block's `scripts` member, read without
-running them) says so on its row ("3.6 MB, runs scripts") and in a Scripts section: Files (a link
-that opens the Files view on its `scripts\` folder), then one plain line per thing they drive
-("Drives props/door_switch when it spawns and every frame.", the events spawn, think, damage,
-death, anim and remove said as "when it spawns", "every frame", "when it takes damage", "when it
-dies", "on its animation events", "when it is removed"), "Answers the Script node named
-"switch_used": a wire into one runs the script.", "Fires the Script node named "open_door"; wire
-what should happen to its On Fired.", and, when a name is built while running, "Some names are set
-while the map runs, so they are not listed here." A Script log section shows the state of its
-scripts in the current or last Play ("Running in this Play.", "They start when the Play begins.",
-"They ran in the last Play.", "They run when you play a map that uses this mod.", or the stop line),
-the log's newest lines (the scripts' `print` and `warn`, and the line saying why they stopped; the
-host answers the last 1,000 each second, and above them "The newest 1,000 lines of N; Copy log copies
-them all." when there are more; the log itself keeps every line, cleared when the next Play starts),
-Copy log (it asks the host for the whole log and says "Copied N lines of the script log.") and the
-note "The log keeps every line of the current or last Play: the scripts' print and warn lines, and
-the line that says why they stopped. This window shows the newest lines; Copy log copies them all.
-The next Play starts it again." While a script is stopped, its stop
+**Scripts.** Scripted mods show their Lua file count in the identity row. Overview describes what
+the scripts drive and when they run. Console shows the current or last Play state and the newest
+1,000 log lines. View scripts opens Files at `scripts/`. Copy log requests every line of the
+current or last run, including the reason a script stopped. The next Play clears the log.
+While a script is stopped, its stop
 line ("Script stopped: <mod>, scripts\<file>.lua line <n>: <what went wrong>. <what to do>.") is the
 row's state (a red glyph, the line as the hover and the details sentence) until the next Play; the
 mod stays usable, so it is not "needs attention". A build that fails on a script shows the script's
@@ -587,7 +574,7 @@ written where it is raised; the window adds the next step only for the causes it
 Files view's paths show; an author never needs it.
 `tests/mods_tab_test.js` and `tests/modui_test.c` check every text a player reads against that list.
 
-**List pane.** The header shows a count, the attention filter when needed, the labeled **Workshop**
+**List pane.** The header shows a count, the attention filter when needed, the package-shaped **Workshop**
 button with its update dot, Refresh and Install. The **Map > Installed Mods** menu item
 (`modsMapBtn`) opens the map dialog. The filter matches name, folder and organizing folder.
 Install accepts multiple ZIPs or mod folders' `mod.json` files in a single Open dialog. The
@@ -658,52 +645,25 @@ placement or asset reference. `map` follows **Use in this map**. **Choices betwe
 conflicts between current rows for declaration fields, binary replacements, CVars and exclusive
 script hooks. Removing a row takes its entries out of this list.
 
-**Details pane.** A selection starts at the top of the pane. The identity section shows the name,
-then a warning and cause when the mod needs attention or a script stopped. A metadata line shows the
-author, Toybox row count, scripts, Workshop presence, file count and size as applicable. It precedes the
-description, folder path and any shared-file hint. The hint is informational. The two mods stay separate.
-A ready mod offers **Publish to the Workshop** or **Publish update** (`modsPublishBtn`). The other actions
-are Browse files (`modsFilesBtn`), Open folder (`openFolder`
-with the row's `key`) and, apart on the right, Uninstall (`modsUninstallBtn`, a quiet danger button). A mod
-that needs attention keeps Browse files and Open folder, and its third action reads **Remove from computer**
-(the same button and the same dry run, muted with no danger hue, `mods-remove-folder`); its confirmation is
-headed "Remove <name> from this computer?", its two notes say "Removes the folder from this computer." and
-end "Removing it:" (never "the mod" or "Uninstalling:": nothing is installed), and its button says Remove from
-computer; its progress line reads "Removing the folder..." and its result "Removed <name> from this computer.
-Its folder was moved to the Recycle Bin..." (the backend's rule is the entry's `loaded`). So a folder Snapmap+
-cannot build can always be opened or sent to the Recycle Bin from the tab. A folder under `mods\` that is
-no mod and holds no file at any depth is listed the same way with the cause "This folder is empty."
-(`modlibrary.h` `SH_MS_EMPTY_FOLDER`). Then the
-This map card (above), and the cards, each an `st-card` with an icon and its `data-section`:
+**Mod Details.** Open folder and Uninstall (Remove folder for a failed build) live in the
+header. Ready mods also offer Publish to the Workshop or Publish update. The identity row shows the
+mod name, Workshop and map membership, author, folder, size and content counts. Build warnings,
+missing files, restart notices and script errors appear above the tabs.
 
-- **What it adds**: its Toybox rows by name (`editorRowNames`), or "Adds no Toybox rows.".
-- **Scripts** (a mod with scripts): its state and Open scripts (the Files view at `scripts/`), then the
-  **Script log** card.
-- **What it changes in the game** (`facts`, only for a built mod): the game files it edits, in
-  words ("Edits 2 game files; a map that uses this mod gets the game's text with these edits.", one
-  line per file: fields set and removed, list entries added, named entries added or replaced,
-  entries added and removed), the game files a received folder replaces, the encounters it lists,
-  the game sound banks it loads with this session's state, and its editor tweaks (on this computer
-  only); else "Changes nothing of the game; it only adds.".
-- **What it borrows from the game** (`borrows`): a count that opens to the game files it reads from
-  the install, named by the game file, with the note that game files are never stored or uploaded.
-- **Console settings**: the cvars it needs and the commands run when it is used and no longer used,
-  then "Every player needs Snapmap+ to play a map that uses this mod." (for a folder of editor tweaks
-  only, `facts.editorOnly`, "Changes only this computer's editor; maps made with it need nothing.").
-- **Warnings** (a warn-tinted card): the builder's warnings in plain words (`warnings`); a warning never
-  makes a mod need attention. **Not carried by a published map** lists what a published map's content lacks.
-- **Sharing**: how many of the player's published maps use it.
-
-The hero's actions are Publish, Browse files, Open folder and Uninstall (Remove from computer on a mod that
-needs attention). Use in this map, Remove from map
-and Update are the This map card's. Refresh is the one action that builds: there is no Rebuild. Use in this map
-sends `mapAddMod` (no dry run: it deletes nothing). With nothing selected the pane explains how mods
-work.
+- **Overview** opens by default. This map shows the current placement or whole-map state. For a
+  gameplay mod with nothing to place, Use in this map adds it or previews removal. A placed mod
+  has a Remove from map button. Toybox items open their declarations in Files. Each tile carries
+  its display name, category, file, entityDef and previewImage. The read-only modTile worker
+  resolves pictures from the selected bundle or installed resources. Tiles sharing a picture
+  reuse the result by salt and image name. Capabilities & technical details groups scripts, modules,
+  changed and borrowed files, console settings and published-map use.
+- **Files** shows the folder tree, filter and read-only inspector side by side.
+- **Console** appears on scripted mods and shows their status and scrollable log.
 
 **Map modal.** **Map > Installed Mods** uses the same `.st-modal` shell as Workshop. The close button
-stays in the header. Hairlines separate Map details, Choices between mods, Who can play it and Mods
-in this map within a scrolling body. Get from Workshop is neutral. Remove from map takes the danger
-color on hover or keyboard focus. Removal and uninstall previews pin Cancel and the final destructive
+stays in the header. Cards group Map details, Choices between mods, Who can play it and Mods
+in this map. A missing mod's **Get from Workshop** button names the mod in its tooltip. Remove from map previews the changes.
+Removal and uninstall previews pin Cancel and the final destructive
 action below the scrolling consequences. Cancel has initial focus and returns to the originating
 row or pane. Tab stays inside `#modsMapModal`. Escape and the backdrop close the dialog and restore
 focus to its opener. Map details lists the name, publication state, mod count, total size and last save.
@@ -725,10 +685,8 @@ and "Used now: <name>" when the mod in use is not the one the select shows; a ch
 confirmation shows, with exactly two buttons (Cancel, and Remove from map or Uninstall). A map left with
 no mods reads "This map uses no mods now; it plays without Snapmap+."
 
-**Files modal (read-only).** Files opens the selected mod's folder in the standard modal at the
-expanded declaration editor's size (`#modsFilesModal`; Escape and the backdrop close it, Tab stays
-inside, focus returns to the opener; every render keeps focus inside). Its head is the mod's name
-and the details pane's sentence. On the left, a filter and the folder as a tree with the Prefabs
+**Files tab (read-only).** Opening a tile or script switches the selected mod's inline
+inspector to Files and selects the requested path. On the left, a filter and the folder as a tree with the Prefabs
 primitives (a folder holding only one folder shown as one row; a folder above `mods/` keeps its own
 row; the paths here are the files' paths in the mod folder, `materials/x.decl`); a file row carries one glyph at
 most: the triangle when the cause names it, else the `gamepad-2` glyph for the game's own bytes. On
@@ -880,7 +838,7 @@ offer answered.
 | `mapAddMod` | Enable a gameplay mod with nothing to place. The backend checks the same eligibility for `sh_mods map add`. The next save records `map` and publishing pins that unit. |
 | `chooseRegistry` | `"<slot>\t<salt>"` (an empty salt clears): the open map's choice of the mod that decides that slot, of any kind (a field, `binary/<path>`, `cvar/<name>`, `hook/<name>`). |
 | `mapRemoveModPreview`, `mapRemoveMod` | The dry run and the removal of a mod from the open map: its placed entities in one undo step, the wires and timeline references to them, then its row, and with the last mod the search tag. With placed entities the row goes only once the editor's delete has committed and the map holds none of the mod's objects; objects still there keep their row. |
-| `uninstallPreview`, `uninstall` | The dry run and the uninstall of the one folder `arg` names: the open map cleaned of the mod, its undo history cleared, the folder moved to the Recycle Bin, the rescan. Another folder of the same mod stays. Any folder the list shows can be named: a mod that is not built, and an empty folder that is no mod (the tab words both as Remove from computer). |
+| `uninstallPreview`, `uninstall` | The dry run and the uninstall of the one folder `arg` names: the open map cleaned of the mod, its undo history cleared, the folder moved to the Recycle Bin, the rescan. Another folder of the same mod stays. Any folder the list shows can be named: a mod that is not built, and an empty folder that is no mod (the tab words both as Remove folder). |
 | `modFiles`, `modFileText` | The Files view's reads (no fresh document follows). |
 | `editorIds` | Reads native property sheet and property IDs for a selected Editor def in the Assets Workbench (no fresh document follows). |
 | `openFile` | `"<folder>\t<path below it>"`: the host opens one file of the mod folder in the program Windows opens it with (Windows' Open with dialog for a kind with none); answered by the host, nothing reaches the backend. |
@@ -892,30 +850,37 @@ offer answered.
 | `workshop` | Sends `subscribe`, `unsubscribe`, `update`, `copy`, `edit` or `publish` through `sh_ws_ui`. File work runs off the game thread. Changes to what serves finish with the game-side apply step. |
 | `workshopRead` | Sends `sync`, `list`, `browse`, `detail`, `linkStart`, `linkPoll` or `unsubscribePreview`. Replies carry the requested data without a fresh Mods document. |
 
-**Workshop.** The labeled button opens `#modsWorkshopModal`. Subscribed, Browse and This PC share
+**Workshop.** The package button opens `#modsWorkshopModal`. Subscribed, Browse and This PC share
 a single-line header. Check for updates stays beside Close and spins during sync. A fixed tab strip
 and a scrollable body remain in place while requests run. Status appears in the header on tabs.
 Only detail, publish and unsubscribe have action footers. The window serializes requests.
 
 - **Subscribed** shows size and relevant ownership, local copy, update or warning information in
-  hairline-separated rows. Update is a neutral button. More offers the applicable local actions
+  bordered rows with cover thumbnails and status pills. Visible rows reuse cached covers or load
+  missing artwork from the listing when the Workshop is idle. Update downloads the new release. More offers the applicable local actions
   and Unsubscribe. Arrows, Home and End move through the menu. Escape returns to More and Tab
   continues to the next control. A separate section names published maps that predate an update.
-- **Browse** supports Enter, Search and inline Clear. Each result has a 112x63 cover or placeholder,
+- **Browse** supports category filters, Enter, Search and inline Clear. Each result has a 112x63 cover or placeholder,
   a title, summary, author, subscriber count and up to three tags. Subscribe and the quiet Subscribed
   indicator occupy the same column. The cover and title open detail with all tags, a 16:9 stage and,
   for multiple images, arrow keys, a counter and a 56x32 filmstrip. Back restores the originating row.
   Unsubscribe previews affected maps and objects before confirmation.
 - **This PC** offers account linking, including code and link copy actions and a new code on expiry.
-  A linked PC shows a quiet sync note. Manage key opens Settings > Workshop & Publishing.
+  A linked PC shows its linked status in the account card. Manage key opens Settings > Workshop & Publishing.
 - **Publish** opens with the folder, file count and size, Name (required, 100 characters),
   Description (500 characters), removable tags and category shortcuts. Enter or comma adds a
   custom tag. Backspace in an empty input removes the last tag. On updates a quiet detail read
   can fill an empty, untouched description or tag list for the same draft. The first of up to
-  eight 88x50 thumbnails is the cover. Selecting another promotes it. The footer shows upload progress.
+  eight screenshots is the cover. Its preview sits beside the four-column thumbnail grid
+  and above it in narrow dialogs. Selecting another thumbnail promotes it. The footer shows upload progress.
 
-The tab-delimited publish argument starts with `publish`, folder key, label and notes. New clients
-append `@listing`, name, description and comma-separated tags, then screenshot paths in cover order.
+The tab-delimited publish argument starts with `publish`, folder key, label and notes. The listing fields are
+`@listing`, name, description and comma-separated tags. Every owned listing requests detail on open.
+A complete media response enables gallery editing and preloads the remote slots. The client sends
+`@media` followed by ordered `remote:<key>` slots and local paths. An empty marked gallery removes
+all images. After publishing, the backend reads the current gallery, deletes removed images, uploads
+local files and signs an order update when the cover or sequence changes. Without the marker it
+only appends new uploads. A new salt discards remote references from the previous listing.
 Notes and description escape backslashes, tabs and newlines. Legacy requests omit the listing group.
 Listing edits are saved in the local `mod.json` before upload. A changed descriptor triggers a locked
 rebuild and a refreshed Mods document. The release request includes `name`, `summary` and `tags`

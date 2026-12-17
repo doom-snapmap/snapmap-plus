@@ -153,7 +153,7 @@ test('the list answer: subscriptions, notices, the published maps behind, and wh
   assert.deepEqual(ws.normList(null), {linked: false, notices: [], subs: [], published: [], owned: {}});
 });
 
-test('Subscribed: calm hairline rows with inline updates and per-row More (...) popup menu', () => {
+test('Subscribed: bordered rows with inline updates and per-row More (...) popup menu', () => {
   const t = make();
   t.p.nodes.modsWorkshopBtn.click();
   assert.equal(t.p.nodes.modsWorkshopModal.style.display, 'flex');
@@ -166,7 +166,7 @@ test('Subscribed: calm hairline rows with inline updates and per-row More (...) 
   assert.ok(rows[1].textContent.indexOf('Yours') >= 0 && rows[1].textContent.indexOf('Manual updates') < 0);
   const updBtn = rows[0].button('Update');
   assert.ok(updBtn);
-  assert.doesNotMatch(updBtn.className, /\bprimary\b|\bicon\b/);
+  assert.match(updBtn.className, /\bprimary\b/);
   assert.match(updBtn.title, /Update Crates \(4\.0 MB\)/);
   assert.equal(rows[1].button('Update'), null);
   /* Check for updates is a header action. */
@@ -268,8 +268,8 @@ test('browse and subscribe; one request at a time', () => {
   assert.equal(rows[0].button('Subscribed'), null);
   assert.equal(rows[0].querySelector('.mods-ws-subbed').tagName, 'span');
   assert.match(rows[0].textContent, /by Jo/);
-  assert.equal(t.host.querySelectorAll('.primary').length, 0);
-  assert.equal(rows[1].button('Subscribe').querySelector('svg'), null);
+  assert.ok(t.host.button('Search').className.includes('primary'));
+  assert.ok(rows[1].button('Subscribe').querySelector('svg'));
   rows[1].button('Subscribe').click();
   assert.equal(t.posts[t.posts.length - 1].arg, 'subscribe\tnewmod01\tDoors');
   assert.equal(t.ui.state().busy, 'subscribe');
@@ -339,7 +339,7 @@ test('listing edits use the raw name, validate limits, normalize tags and preser
   const t = listing({key: 'Props', salt: 'props001', name: 'Fallback', rawName: 'Crates', files: 3612,
                      size: 2048, tags: ['Props', 'props', 'Sound__FX'], description: 'A crate.'});
   const publish = t.host.button('Publish to the Workshop');
-  assert.match(cls(t, 'mods-ws-intro')[0].textContent, /Props 3,612 files 2 KB/);
+  assert.match(cls(t, 'mods-pub-heading')[0].textContent, /Props .*3,612 files .*2 KB/);
   assert.equal(field(t, 'Name').value, 'Crates');
   assert.equal(field(t, 'Name').maxLength, 100);
   assert.equal(field(t, 'Description').value, 'A crate.');
@@ -379,6 +379,27 @@ test('tag limit leaves removal and existing quick picks available', () => {
   t.host.button('props').click();
   assert.equal(selectedTags(t).length, 12);
   assert.equal(t.host.button('props').getAttribute('aria-pressed'), 'true');
+});
+test('owned listings load sorted remote slots before allowing gallery changes', () => {
+  const mod = {key: 'Demons', salt: 'demons07', description: 'Local description', tags: ['props']};
+  const images = ['one', 'two'].map((name, i) => ({key: 'workshop/demons07/' + name + '.png', position: i, url: '/' + name}));
+  const t = listing(mod);
+  assert.equal(t.posts.at(-1).arg, 'detail\tdemons07');
+  assert.equal(t.host.button('Add screenshots').disabled, true);
+  answer(t, true, '', {detail: {id: mod.salt, media: images.slice().reverse()}});
+  assert.deepEqual(t.ui.state().pubImages.map(i => i.key), images.map(i => i.key));
+  cls(t, 'mods-ws-shot-pick')[1].click();
+  t.host.button('Publish update').click();
+  assert.ok(t.posts.at(-1).arg.endsWith('\t@media\tremote:' + images[1].key + '\tremote:' + images[0].key));
+  const empty = listing(mod);
+  answer(empty, true, '', {detail: {id: mod.salt, media: [images[0]]}});
+  cls(empty, 'mods-ws-shot-del')[0].click();
+  empty.host.button('Publish update').click();
+  assert.ok(empty.posts.at(-1).arg.endsWith('\t@media'));
+  const failed = listing(mod);
+  answer(failed, false, 'Offline');
+  failed.host.button('Publish update').click();
+  assert.ok(!failed.posts.at(-1).arg.includes('@media'));
 });
 test('update backfills only missing untouched fields and ignores replies for a closed draft', () => {
   const mod = {key: 'Demons', name: 'Local', salt: 'demons07'};
@@ -522,6 +543,22 @@ test('the window: one stable header with sync and close, three tabs and no foote
   assert.equal(t.p.nodes.modsWorkshopModal.style.display, 'none');
   assert.equal(t.ui.state().open, false);
 });
+test('Subscribed loads missing covers for visible rows and preserves the focused row', () => {
+  const t = make();
+  t.ui.open('subscribed');
+  answer(t, true, '', LIST);
+  const body = t.host.querySelector('.mods-ws-body'), rows = body.querySelectorAll('.mods-ws-row');
+  body.getBoundingClientRect = () => ({top: 0, bottom: 100});
+  rows[0].getBoundingClientRect = () => ({top: 15, bottom: 80});
+  rows[1].getBoundingClientRect = () => ({top: 110, bottom: 180});
+  body.dispatch('scroll');
+  assert.equal(t.posts.at(-1).arg, 'detail\twkshop01');
+  const requests = t.posts.length;
+  answer(t, true, '', {detail: {id: 'wkshop01', media: [{url: '/media/art.png', position: 0}]}});
+  assert.ok(rows[0].querySelector('.mods-ws-thumb-img'));
+  assert.equal(t.host.querySelector('.mods-ws-row'), rows[0]);
+  assert.equal(t.posts.length, requests);
+});
 test('Subscribed: one update action, shadowed copy, progress and centered empty states', () => {
   const states = ['available', 'downloading', 'newer', 'unpublished', 'removed', 'shadowed', 'waiting', 'current'];
   const list = Object.assign({}, LIST, {subs: states.map((st, i) => ({
@@ -532,11 +569,11 @@ test('Subscribed: one update action, shadowed copy, progress and centered empty 
   t.ui.open('subscribed');
   answer(t, true, '', list);
   const rows = t.host.all(c => (' ' + c.className + ' ').indexOf(' mods-ws-row ') >= 0);
-  assert.equal(cls(t, 'st-pill').length, 0);
-  ['Update available', 'Downloading', 'Needs a newer Snapmap+', 'No longer on the Workshop', 'Removed', 'Local copy in mods',
+  assert.ok(cls(t, 'st-pill').length >= rows.length);
+  ['Update available', 'Downloading', 'Needs newer Snapmap+', 'No longer on the Workshop', 'Removed', 'Local copy in mods',
     'Waiting', 'Yours'].forEach((text, i) => assert.ok(rows[i].querySelector('.st-dot-meta').textContent.includes(text), text));
   assert.ok(rows[0].button('Update'));
-  assert.equal(rows[0].button('Update').querySelector('svg'), null);
+  assert.ok(rows[0].button('Update').querySelector('svg'));
   assert.deepEqual(rows[5].buttons().map(b => b.label()).filter(Boolean), ['Unsubscribe...']);
   rows[5].button('Unsubscribe...').click();
   answer(t, true, '', {id: 'mod00005', name: 'Mod 5', shadowed: true, maps: []});
@@ -680,7 +717,7 @@ test('Workshop Mod Detail: clicking browse row opens screenshot gallery with fil
   answer(t, true, '', {browse: {mods: [{id: 'newmod01', name: 'Doors Pack', tags, summary: 'Custom doors.', head_seq: 4, subscribers: 42,
                                         cover: '/media/newmod01/1.png'}], cursor: ''}});
   const row = t.host.all(c => (' ' + c.className + ' ').indexOf(' mods-ws-mod ') >= 0)[0];
-  assert.deepEqual(cls(t, 'mods-ws-tag').map(c => c.textContent), ['double-doors', 'gameplay', 'props']);
+  assert.deepEqual(row.querySelectorAll('.mods-ws-tag').map(c => c.textContent), ['double-doors', 'gameplay', 'props']);
   row.all(c => (' ' + c.className + ' ').indexOf(' mods-ws-thumb-btn ') >= 0)[0].click();
   assert.equal(t.ui.state().page, 'detail');
   assert.equal(t.posts[t.posts.length - 1].arg, 'detail\tnewmod01');
@@ -712,7 +749,7 @@ test('Workshop Mod Detail: clicking browse row opens screenshot gallery with fil
   /* Subscribe button is primary in footer; Back returns to Browse */
   const foot = cls(t, 'st-modal-foot-actions')[0];
   assert.match(foot.button('Subscribe').className, /\bprimary\b/);
-  assert.equal(foot.button('Subscribe').querySelector('svg'), null);
+  assert.ok(foot.button('Subscribe').querySelector('svg'));
   assert.equal(cls(t, 'mods-ws-sync-btn').length, 0);
   assert.equal(cls(t, 'st-modal-body')[0].button('Back'), null);
   cls(t, 'st-modal-head')[0].button('Back').click();
@@ -725,7 +762,7 @@ test('Publish screenshots strip: pick, promote to cover, remove, max 8 limit, an
   answer(t, true, '', LINKED);
   t.ui.publish({key: 'Crates', salt: 'crates01', name: 'Crates'});
   answer(t, true, '', LINKED);
-  t.host.button('+ Add').click();
+  t.host.button('Add screenshots').click();
   assert.deepEqual(t.posts[t.posts.length - 1], {cmd: 'modsWorkshopPickImages', maxCount: 8});
   t.ui.onImagesPicked({ok: true, images: [
     {path: 'C:\\shots\\a.png', name: 'a.png', bytes: 1200, dataUrl: 'data:image/jpeg;base64,AAA'},
@@ -737,6 +774,8 @@ test('Publish screenshots strip: pick, promote to cover, remove, max 8 limit, an
   /* clicking slot 2 promotes b.png to Cover (index 0) */
   cls(t, 'mods-ws-shot-pick')[1].click();
   assert.deepEqual(t.ui.state().pubImages.map(x => x.name), ['b.png', 'a.png']);
+  assert.equal(cls(t, 'mods-pub-cover')[0].src, 'data:image/jpeg;base64,BBB');
+  assert.equal(cls(t, 'mods-ws-shot-pick')[0].getAttribute('aria-current'), 'true');
   /* Publish sends trailing image paths in Cover-first order */
   t.host.button('Publish to the Workshop').click();
   assert.equal(t.posts[t.posts.length - 1].arg, 'publish\tCrates\t\t\t@listing\tCrates\t\t\tC:\\shots\\b.png\tC:\\shots\\a.png');
@@ -748,10 +787,10 @@ test('Publish screenshots strip: pick, promote to cover, remove, max 8 limit, an
   const eight = [];
   for (let i = 0; i < 8; i++) eight.push({path: 'C:\\s\\' + i + '.png', name: i + '.png', bytes: 100, dataUrl: 'data:image/jpeg;base64,X'});
   t.ui.onImagesPicked({ok: true, images: eight, skipped: 0});
-  assert.equal(t.host.button('+ Add'), null, '8 images hides + Add');
+  assert.equal(t.host.button('Add screenshots'), null, '8 images hides + Add');
   cls(t, 'mods-ws-shot-del')[0].click();
   assert.equal(t.ui.state().pubImages.length, 7);
-  assert.ok(t.host.button('+ Add'), 'removing an image restores + Add');
+  assert.ok(t.host.button('Add screenshots'), 'removing an image restores + Add');
   /* close() clears pubImages and late onImagesPicked while closed is ignored */
   t.ui.close();
   assert.equal(t.ui.state().pubImages.length, 0);

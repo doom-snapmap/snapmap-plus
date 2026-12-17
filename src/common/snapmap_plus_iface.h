@@ -441,10 +441,11 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call);
 #define SH_MODS_ACT_WORKSHOP           30    /* arg: "<verb>\t<fields>": subscribe, unsubscribe, update, copy, edit, publish (any thread) */
 #define SH_MODS_ACT_WORKSHOP_READ      31    /* arg: "<verb>\t<fields>": list, browse, detail, linkStart, linkPoll, sync, unsubscribePreview (any thread, no list follows) */
 /* Action 32 retired. */
+#define SH_MODS_ACT_TILE               33    /* arg: "<folder>\t<previewImage>": one Toybox thumbnail (read only) */
 static inline int sh_mods_worker_action(int action)
 {
     return action == SH_MODS_ACT_INSTALL || action == SH_MODS_ACT_NEW_MOD || action == SH_MODS_ACT_RESCAN ||
-           action == SH_MODS_ACT_KEY || action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT ||
+           action == SH_MODS_ACT_KEY || action == SH_MODS_ACT_TILE || action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT ||
            action == SH_MODS_ACT_CONTENT || action == SH_MODS_ACT_WORKSHOP || action == SH_MODS_ACT_WORKSHOP_READ;
 }
 

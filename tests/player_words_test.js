@@ -110,6 +110,11 @@ for (const f of fs.readdirSync(pages).filter(n => /\.js$/.test(n))) {
     }
 }
 
+/* Gallery messages are read in the publish form even when the listing has no screenshots. */
+const workshop = fs.readFileSync(path.join(pages, 'mods_workshop.js'), 'utf8');
+for (const m of workshop.matchAll(/'((?:Existing screenshots|Loading existing Workshop screenshots)[^']*)'/g))
+    check('mods_workshop.js', lineOf(workshop, m.index), m[1], 'gallery status');
+
 /* The scanner itself: a banned word in a sink is caught, a log line is not. */
 const probe = 'pub_notice("This map uses the salt abc."); pub_print("MODS: hash 1234");';
 let caught = 0;

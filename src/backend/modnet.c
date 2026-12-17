@@ -2313,14 +2313,14 @@ static int mn_request_bytes(const char *method, const char *route, const char *c
     size_t got = 0;
     mn_req q;
     double t0;
-    int code, post;
+    int code, has_body;
     if (!r) r = &local;
     mn_begin(r, &t0);
     if (resp) *resp = NULL;
     if (rlen) *rlen = 0;
-    post = method && !strcmp(method, "POST");
-    if (!method || (!post && strcmp(method, "GET")) || !route || route[0] != '/' || !resp || (len && !body) ||
-        (!post && len) || (post && (!content_type || !content_type[0])))
+    has_body = method && (!strcmp(method, "POST") || !strcmp(method, "PUT"));
+    if (!method || (!has_body && strcmp(method, "GET") && strcmp(method, "DELETE")) || !route || route[0] != '/' || !resp || (len && !body) ||
+        (!has_body && len) || (has_body && (!content_type || !content_type[0])))
         return mn_end(r, t0, mn_fail(r, MODNET_E_ARG, NULL));
     if (signer) {
         sh_mb_sha256_hex(body ? body : "", len, sha);
@@ -2331,9 +2331,10 @@ static int mn_request_bytes(const char *method, const char *route, const char *c
         }
     }
     memset(&q, 0, sizeof q);
-    q.verb = post ? L"POST" : L"GET";
+    q.verb = !strcmp(method, "POST") ? L"POST" : !strcmp(method, "PUT") ? L"PUT" :
+             !strcmp(method, "DELETE") ? L"DELETE" : L"GET";
     q.route = route;
-    q.content_type = post ? content_type : NULL;
+    q.content_type = has_body ? content_type : NULL;
     q.body = (const unsigned char *)(body ? body : "");
     q.body_len = len;
     q.headers = headers;
@@ -2355,8 +2356,8 @@ static int mn_request_bytes(const char *method, const char *route, const char *c
 int modnet_json(const char *method, const char *route, const char *body, size_t len, const modnet_signer *signer,
                 unsigned timeout_ms, char **resp, size_t *rlen, const modnet_io *io, modnet_result *r)
 {
-    int post = method && !strcmp(method, "POST");
-    return mn_request_bytes(method, route, post ? "application/json" : NULL, body, len, signer, timeout_ms, 0,
+    int has_body = method && (!strcmp(method, "POST") || !strcmp(method, "PUT"));
+    return mn_request_bytes(method, route, has_body ? "application/json" : NULL, body, len, signer, timeout_ms, 0,
                             resp, rlen, io, r);
 }
 

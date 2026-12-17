@@ -20,7 +20,7 @@ var modsWorkshop = (function () {
     return result;
   }
   var SUB_STATUS = {
-    newer: 'Needs a newer Snapmap+. Run the installer to update.',
+    newer: 'Needs newer Snapmap+',
     unpublished: 'No longer on the Workshop. Your installed copy stays on this PC.',
     removed: 'Removed from the Workshop and turned off on this PC.',
     waiting: 'Waiting to download', downloading: 'Downloading', applying: 'Update will load in the editor or menus.'
@@ -89,7 +89,7 @@ var modsWorkshop = (function () {
   function normSub(s) {
     s = obj(s) || {};
     return {id: str(s.id), name: str(s.name) || str(s.id), release: num(s.release), size: num(s.size),
-            author: authorName(s.author), headBytes: num(s.headBytes), state: str(s.state), sentence: str(s.sentence),
+            cover: str(s.cover), author: authorName(s.author), headBytes: num(s.headBytes), state: str(s.state), sentence: str(s.sentence),
             owned: s.owned === true, updateAvailable: s.updateAvailable === true};
   }
   function normPublished(p) {
@@ -141,7 +141,7 @@ var modsWorkshop = (function () {
 
   function create(env) {
     var doc = env.document, byId = env.byId;
-    var st = {open: false, page: 'subscribed', list: normList(null), known: false, busy: '', browse: null, query: '',
+    var st = {open: false, page: 'subscribed', list: normList(null), known: false, busy: '', browse: null, query: '', category: '', covers: {},
               link: null, confirm: null, publishMod: null, opener: null, closeBtn: null,
               status: '', tone: '', errVerb: '', focusKey: '', busyFocus: '', bodyEl: null, renderedPage: '', queryDraft: null,
               browseReturn: '', confirmFrom: '', draft: null, pubImages: [], pubProgress: null, publishTargetKey: '', pubProgEls: null,
@@ -180,6 +180,9 @@ var modsWorkshop = (function () {
       if (label) { b.title = label; b.setAttribute('aria-label', label); }
       b.disabled = !!st.busy;
       b.setAttribute('data-fk', fkCtx + '|' + text);
+      var glyph = {'Update': 'download', 'Subscribe': 'plus', 'Search': 'search', 'Unsubscribe...': 'trash-2',
+                   'Copy link': 'copy', 'Copy code': 'copy', 'Publish update': 'upload', 'Publish to the Workshop': 'upload'}[text];
+      if (glyph) b.appendChild(icon(glyph));
       b.addEventListener('click', fn);
       return b;
     }
@@ -194,7 +197,7 @@ var modsWorkshop = (function () {
       return b;
     }
     function subscribedBadge() {
-      var status = el('span', 'mods-ws-subbed');
+      var status = el('span', 'st-pill accent mods-ws-subbed');
       status.appendChild(icon('check'));
       status.appendChild(el('span', '', 'Subscribed'));
       return status;
@@ -242,7 +245,7 @@ var modsWorkshop = (function () {
       }
       var r = {verb: verb, quiet: !!quietly, m: m, draft: draft};
       if (pending) {
-        if (quietly && !draft && (pending.m.arg === m.arg || queue.some(function (q) { return q.m.arg === m.arg; }))) return true;
+        if (quietly && !draft && ((!pending.coverId && pending.m.arg === m.arg) || queue.some(function (q) { return q.m.arg === m.arg; }))) return true;
         queue.push(r);
       } else post(r);
       return true;
@@ -301,6 +304,7 @@ var modsWorkshop = (function () {
       ov.setAttribute('aria-hidden', on ? 'false' : 'true');
     }
     function open(page, opener) {
+      coverAttempts.clear();
       st.open = true;
       if (st.busy) {
         st.status = BUSY_TEXT[st.busy] || '';
@@ -320,7 +324,7 @@ var modsWorkshop = (function () {
       overlay(true);
       render();
       refreshList();
-      if (st.page === 'browse' && !st.browse) { st.browseFailed = false; st.browseErr = ''; send('browse', [st.query], true); }
+      if (st.page === 'browse' && !st.browse) { st.browseFailed = false; st.browseErr = ''; send('browse', browseFields(), true); }
       if (st.closeBtn && st.closeBtn.focus) st.closeBtn.focus();
     }
     function close() {
@@ -352,7 +356,7 @@ var modsWorkshop = (function () {
       st.page = page;
       st.focusKey = focusKey || 'tab:' + page;
       if (!st.busy) { st.status = ''; st.tone = ''; st.errVerb = ''; }
-      if (page === 'browse' && !st.browse) { st.browseFailed = false; st.browseErr = ''; send('browse', [st.query], true); }
+      if (page === 'browse' && !st.browse) { st.browseFailed = false; st.browseErr = ''; send('browse', browseFields(), true); }
       render();
     }
     function pageTitle() {
@@ -374,7 +378,7 @@ var modsWorkshop = (function () {
       var h = el('div', 'st-modal-head' + (tabPage ? '' : ' mods-ws-subpage'));
       if (st.page === 'detail' || st.page === 'unsubscribe') {
         var detail = st.page === 'detail';
-        var back = button('Back', 'st-btn ghost mods-ws-back', detail ? function () {
+        var back = button('Back', 'st-btn mods-ws-back', detail ? function () {
           go('browse', st.browseReturn);
         } : cancelUnsubscribe, 'Back to ' + (detail ? 'Browse' : PAGES[st.confirmFrom] || 'mod details'));
         back.appendChild(icon('arrow-left'));
@@ -385,11 +389,18 @@ var modsWorkshop = (function () {
       var t = el('div', 'st-modal-title', title);
       t.id = 'modsWorkshopTitle';
       t.title = title;
-      h.appendChild(t);
+      if (st.page === 'publish' && st.publishMod) {
+        var heading = el('div', 'mods-pub-heading');
+        var m = st.publishMod;
+        heading.appendChild(t);
+        heading.appendChild(el('div', 'st-note', [m.key, num(m.files).toLocaleString('en-US') + (m.files === 1 ? ' file' : ' files'), formatSize(m.size),
+          'Only changed files are uploaded'].join(' \u00b7 ')));
+        h.appendChild(heading);
+      } else h.appendChild(t);
       var actions = el('div', 'mods-ws-actions');
       if (tabPage) {
         statusLine(h);
-        var sync = iconButton('refresh-cw', 'ghost mods-ws-sync-btn' + (st.busy === 'sync' ? ' spinning' : ''), function () {
+        var sync = iconButton('refresh-cw', 'mods-ws-sync-btn' + (st.busy === 'sync' ? ' spinning' : ''), function () {
           if (!st.busy) send('sync', []);
         }, 'Check for updates', 'sync');
         // Keep keyboard focus on the control throughout a check.
@@ -400,7 +411,7 @@ var modsWorkshop = (function () {
         }
         actions.appendChild(sync);
       }
-      var x = iconButton('x', 'ghost mods-ws-close', close, 'Close Workshop');
+      var x = iconButton('x', 'mods-ws-close', close, 'Close Workshop');
       x.disabled = false;
       x.title = 'Close (Esc)';
       x.setAttribute('data-fk', 'close');
@@ -499,6 +510,10 @@ var modsWorkshop = (function () {
       st.bodyEl = body;
       st.renderedPage = st.page;
       if (scroll) body.scrollTop = scroll;
+      if (st.page === 'subscribed') {
+        body.addEventListener('scroll', function () { readVisibleCover(body); }, {passive: true});
+        readVisibleCover(body);
+      }
       if (st.openMenuId) {
         var trigger = findKey(host, 'more:' + st.openMenuId);
         if (trigger) placeMenu(trigger, trigger.parentNode.querySelector('.mods-ws-more-menu'));
@@ -518,7 +533,8 @@ var modsWorkshop = (function () {
 
     /* ---- Subscribed: single hairline-divided list with per-row More (...) popup menu */
     function menuItem(text, cls, fn) {
-      var b = el('button', cls || '', text);
+      var b = el('button', 'btn st-btn ' + (cls || ''), text);
+      if (cls === 'danger') b.appendChild(icon('trash-2'));
       b.type = 'button';
       b.setAttribute('role', 'menuitem');
       b.disabled = !!st.busy;
@@ -542,6 +558,36 @@ var modsWorkshop = (function () {
       }
       return SUB_STATUS[s.state] || s.sentence;
     }
+    function coverImage(host, cover) {
+      var cov = mediaUrl(cover, st.storeOrigin);
+      if (cov) {
+        var img = el('img', 'mods-ws-thumb-img');
+        img.src = cov;
+        img.alt = '';
+        host.appendChild(img);
+      } else {
+        var ph = el('span', 'mods-ws-thumb-empty');
+        ph.appendChild(icon('package'));
+        host.appendChild(ph);
+      }
+    }
+    /* Heads carry release state. Read missing artwork for visible rows only,
+       one detail at a time, whenever the Workshop request channel is idle. */
+    var coverAttempts = new Set();
+    function readVisibleCover(body) {
+      if (!body || !body.getBoundingClientRect || body !== st.bodyEl || !st.open ||
+          st.page !== 'subscribed' || st.busy || pending) return;
+      var view = body.getBoundingClientRect(), rows = body.querySelectorAll('.mods-ws-row');
+      for (var i = 0; i < rows.length; i++) {
+        var row = rows[i], id = row.getAttribute('data-id');
+        if (coverAttempts.has(id) || st.covers[id] || row.querySelector('.mods-ws-thumb-img')) continue;
+        var bounds = row.getBoundingClientRect();
+        if (bounds.bottom <= view.top || bounds.top >= view.bottom) continue;
+        coverAttempts.add(id);
+        post({verb: 'detail', quiet: true, coverId: id, m: request('detail', [id])});
+        return;
+      }
+    }
     function subRow(s) {
       fkCtx = 'sub:' + s.id;
       var row = el('div', 'mods-ws-row');
@@ -549,6 +595,9 @@ var modsWorkshop = (function () {
       row.setAttribute('data-id', s.id);
       row.setAttribute('data-state', s.state);
 
+      var plate = el('div', 'mods-ws-thumb-btn');
+      coverImage(plate, s.cover || st.covers[s.id]);
+      row.appendChild(plate);
       var main = el('div', 'mods-ws-sub-main');
       var name = el('span', 'mods-ws-name', s.name);
       name.title = s.name;
@@ -557,21 +606,25 @@ var modsWorkshop = (function () {
       var meta = el('div', 'st-dot-meta mods-ws-meta-line');
       var sz = formatSize(s.size);
       if (sz) meta.appendChild(el('span', '', sz));
-      if (s.owned && s.state !== 'shadowed') meta.appendChild(el('span', '', 'Yours'));
+      if (s.owned) meta.appendChild(el('span', 'st-pill', 'Yours'));
       else if (s.author) meta.appendChild(el('span', '', 'by ' + s.author));
       var status = subStatus(s);
-      if (status) meta.appendChild(el('span', s.updateAvailable ? 'mods-ws-update' : 'mods-ws-sentence', status));
+      if (status) {
+        var badge = el('span', 'st-pill ' + (s.updateAvailable ? 'accent mods-ws-update' : s.state === 'newer' ? 'warn' : ''), status);
+        if (s.sentence) badge.title = s.sentence;
+        meta.appendChild(badge);
+      }
       if (meta.firstChild) main.appendChild(meta);
       row.appendChild(main);
 
       var side = el('div', 'mods-ws-sub-side');
       if (s.updateAvailable) {
-        side.appendChild(button('Update', 'st-btn mods-ws-update-btn', function () { send('update', [s.id]); },
+        side.appendChild(button('Update', 'primary st-btn mods-ws-update-btn', function () { send('update', [s.id]); },
           'Update ' + s.name + (s.headBytes ? ' (' + formatSize(s.headBytes) + ')' : '')));
       }
 
       var wrap = el('div', 'mods-ws-more-wrap');
-      var moreBtn = el('button', 'btn icon icon-button ghost mods-ws-more-btn');
+      var moreBtn = el('button', 'btn icon icon-button mods-ws-more-btn');
       moreBtn.type = 'button';
       moreBtn.title = 'More actions for ' + s.name;
       moreBtn.setAttribute('aria-label', 'More actions for ' + s.name);
@@ -658,7 +711,7 @@ var modsWorkshop = (function () {
         body.appendChild(emptyState('package', 'No subscriptions yet', EMPTY_SUBSCRIBED, goBrowse));
       }
       if (st.list.subs.length) {
-        var list = el('div', 'mods-ws-subs');
+        var list = el('div', 'settings-group-card mods-ws-subs');
         list.setAttribute('role', 'list');
         st.list.subs.forEach(function (s) { list.appendChild(subRow(s)); });
         body.appendChild(list);
@@ -696,6 +749,13 @@ var modsWorkshop = (function () {
       tags.forEach(function (tag) { group.appendChild(el('span', 'mods-ws-tag', tag)); });
       parent.appendChild(group);
     }
+    function cacheCovers(page) {
+      page.mods.forEach(function (m) { if (m.cover) st.covers[m.id] = m.cover; });
+    }
+    function browseFields(cursor) {
+      if (st.category) return [st.query, cursor || '', st.category];
+      return cursor ? [st.query, cursor] : [st.query];
+    }
     function renderBrowse(body) {
       var bar = el('div', 'st-toolbar mods-ws-searchbar');
       var form = el('div', 'search-field mods-ws-search');
@@ -716,9 +776,9 @@ var modsWorkshop = (function () {
           return;
         }
         st.query = str(input.value).trim(); st.queryDraft = null; st.browse = null; st.browseFailed = false; st.browseErr = '';
-        send('browse', [st.query]);
+        send('browse', browseFields());
       }
-      var reset = iconButton('x', 'ghost mods-ws-clear', function () {
+      var reset = iconButton('x', 'mods-ws-clear', function () {
         input.value = '';
         st.queryDraft = '';
         reset.hidden = true;
@@ -735,14 +795,21 @@ var modsWorkshop = (function () {
       form.appendChild(reset);
       bar.appendChild(form);
       fkCtx = 'browse';
-      bar.appendChild(button('Search', 'st-btn', search, 'Search the Workshop'));
+      bar.appendChild(button('Search', 'st-btn primary', search, 'Search the Workshop'));
       fkCtx = '';
       body.appendChild(bar);
+      var choices = el('div', 'mods-ws-tags mods-ws-choices');
+      [''].concat(CATEGORIES).forEach(function (tag) {
+        var chip = button(tag || 'All', 'mods-ws-tag', function () { st.category = tag; search(); });
+        chip.setAttribute('aria-pressed', String(st.category === tag));
+        choices.appendChild(chip);
+      });
+      body.appendChild(choices);
       if (!st.browse) {
         if (st.browseFailed) {
           fkCtx = 'browseErr';
           var retryBrowse = button('Retry', 'st-btn', function () {
-            st.browseFailed = false; st.browseErr = ''; render(); send('browse', [st.query], true);
+            st.browseFailed = false; st.browseErr = ''; render(); send('browse', browseFields(), true);
           }, 'Try reading the Workshop again');
           fkCtx = '';
           body.appendChild(emptyState('triangle-alert', 'Could not reach the Workshop',
@@ -760,7 +827,7 @@ var modsWorkshop = (function () {
       }
       var subscribed = {};
       st.list.subs.forEach(function (s) { subscribed[s.id] = true; });
-      var list = el('div', 'mods-ws-results');
+      var list = el('div', 'settings-group-card mods-ws-results');
       list.setAttribute('role', 'list');
       st.browse.mods.forEach(function (m) {
         fkCtx = 'res:' + m.id;
@@ -773,17 +840,7 @@ var modsWorkshop = (function () {
         thumb.title = 'View details for ' + m.name;
         thumb.setAttribute('aria-label', 'View details for ' + m.name);
         thumb.setAttribute('data-fk', fkCtx + '|thumb');
-        var cov = mediaUrl(m.cover, st.storeOrigin);
-        if (cov) {
-          var img = el('img', 'mods-ws-thumb-img');
-          img.src = cov;
-          img.alt = '';
-          thumb.appendChild(img);
-        } else {
-          var ph = el('span', 'mods-ws-thumb-empty');
-          ph.appendChild(icon('package'));
-          thumb.appendChild(ph);
-        }
+        coverImage(thumb, m.cover);
         thumb.addEventListener('click', function () { showDetail(m, thumb); });
         row.appendChild(thumb);
 
@@ -804,7 +861,7 @@ var modsWorkshop = (function () {
 
         var side = el('div', 'mods-ws-res-side');
         if (subscribed[m.id]) side.appendChild(subscribedBadge());
-        else side.appendChild(button('Subscribe', 'st-btn mods-ws-sub-btn', function () { send('subscribe', [m.id, m.name]); },
+        else side.appendChild(button('Subscribe', 'primary st-btn mods-ws-sub-btn', function () { send('subscribe', [m.id, m.name]); },
           'Subscribe to ' + m.name + ' and download it in the background'));
         row.appendChild(side);
         list.appendChild(row);
@@ -814,7 +871,7 @@ var modsWorkshop = (function () {
       if (st.browse.cursor) {
         var more = el('div', 'mods-ws-more');
         more.appendChild(button('Load more', 'st-btn', function () {
-          send('browse', [st.query, st.browse.cursor]);
+          send('browse', browseFields(st.browse.cursor));
         }, 'The next page of the Workshop'));
         body.appendChild(more);
       }
@@ -892,11 +949,12 @@ var modsWorkshop = (function () {
       }
 
       var meta = el('div', 'st-dot-meta');
+      if (d.release) meta.appendChild(el('span', '', 'Release ' + d.release));
       if (d.author) meta.appendChild(el('span', '', 'by ' + d.author));
       meta.appendChild(el('span', '', plural(d.subscribers, 'subscriber')));
       wrap.appendChild(meta);
 
-      if (d.summary) wrap.appendChild(el('p', 'mods-ws-detail-summary', d.summary));
+      if (d.summary) wrap.appendChild(el('p', 'settings-group-card mods-ws-detail-summary', d.summary));
       else if (!st.detail && !st.detailFailed) wrap.appendChild(el('div', 'mods-ws-muted', 'Reading mod details...'));
       showTags(wrap, d.tags);
       body.appendChild(wrap);
@@ -964,9 +1022,10 @@ var modsWorkshop = (function () {
       }, Math.max(2, seconds) * 1000);
     }
     function renderAccount(body) {
-      var wrap = el('div', 'mods-ws-account');
+      var wrap = el('div', 'settings-group-card mods-ws-account');
+      wrap.appendChild(el('h3', 'mods-ws-key-title', 'Workshop account'));
       if (st.list.linked) {
-        var linked = el('div', 'mods-ws-account-intro', 'This PC is linked');
+        var linked = el('div', 'st-pill ok mods-ws-account-intro', 'This PC is linked');
         linked.appendChild(icon('check'));
         wrap.appendChild(linked);
         wrap.appendChild(el('div', 'st-note', 'Subscriptions sync automatically across your linked computers.'));
@@ -987,7 +1046,7 @@ var modsWorkshop = (function () {
         fkCtx = '';
       }
 
-      var key = el('div', 'mods-ws-key-foot');
+      var key = el('div', 'settings-group-card mods-ws-key-foot');
       var kc = el('div', 'mods-ws-key-copy');
       kc.appendChild(el('div', 'mods-ws-key-title', 'Publishing key'));
       kc.appendChild(el('div', 'st-note', 'Back it up before reinstalling Windows or moving to another PC so you can update your published mods.'));
@@ -997,8 +1056,8 @@ var modsWorkshop = (function () {
         if (env.openSettings) env.openSettings('publishing');
       }, 'Open Settings at Workshop & Publishing'));
       fkCtx = '';
-      wrap.appendChild(key);
       body.appendChild(wrap);
+      body.appendChild(key);
     }
     function codePanel() {
       var p = el('div', 'mods-ws-code-panel');
@@ -1068,13 +1127,27 @@ var modsWorkshop = (function () {
 
     /* ---- Publish / Publish update: flat form + optional screenshots strip (up to 8) */
     function renderScreenshotsField(host, unlinked) {
-      var disabled = !!st.busy || !!unlinked;
-      var f = el('div', 'mods-ws-field mods-ws-media');
+      var disabled = !!st.busy || !!unlinked || waitingForListing();
+      var f = el('div', 'settings-group-card mods-ws-field mods-ws-media');
       var row = el('div', 'mods-ws-field-head');
       row.appendChild(el('span', 'mods-ws-label', 'Screenshots'));
       row.appendChild(el('span', 'mods-ws-opt', '(optional)'));
       f.appendChild(row);
 
+      if (waitingForListing()) f.appendChild(el('div', 'st-note', 'Loading existing Workshop screenshots...'));
+      else if (ownedRelease(st.publishMod.salt) && st.draft.checked && !st.draft.mediaLoaded)
+        f.appendChild(el('div', 'st-note', 'Existing screenshots could not be loaded. New images will be appended.'));
+      var cover = st.pubImages[0];
+      var coverUrl = cover && (cover.url || cover.dataUrl);
+      var layout = f.appendChild(el('div', 'mods-pub-media-layout'));
+      if (coverUrl) {
+        var frame = layout.appendChild(el('div', 'mods-pub-cover-frame'));
+        var preview = el('img', 'mods-pub-cover');
+        preview.src = coverUrl;
+        preview.alt = 'Workshop cover';
+        frame.appendChild(preview);
+        frame.appendChild(el('span', 'st-pill solid mods-ws-shot-cap', 'Cover'));
+      }
       var strip = el('div', 'mods-ws-shots');
       strip.setAttribute('role', 'group');
       strip.setAttribute('aria-label', 'Screenshots');
@@ -1085,11 +1158,12 @@ var modsWorkshop = (function () {
         pick.type = 'button';
         pick.disabled = disabled;
         pick.title = idx === 0 ? 'Workshop cover: ' + img.name : 'Set ' + img.name + ' as Workshop cover';
+        if (idx === 0) pick.setAttribute('aria-current', 'true');
         pick.setAttribute('aria-label', pick.title);
         pick.setAttribute('data-fk', 'shot:' + idx);
-        if (img.dataUrl) {
+        if (img.url || img.dataUrl) {
           var im = el('img');
-          im.src = img.dataUrl;
+          im.src = img.url || img.dataUrl;
           im.alt = img.name || ('Screenshot ' + (idx + 1));
           pick.appendChild(im);
         } else {
@@ -1120,12 +1194,13 @@ var modsWorkshop = (function () {
         });
         box.appendChild(del);
         slot.appendChild(box);
-        if (idx === 0) slot.appendChild(el('span', 'mods-ws-shot-cap', 'Cover'));
+        if (idx === 0 && !coverUrl) slot.appendChild(el('span', 'st-pill accent mods-ws-shot-cap', 'Cover'));
         strip.appendChild(slot);
       });
 
       if (st.pubImages.length < MAX_IMAGES) {
-        var add = el('button', 'mods-ws-shot-add', '+ Add');
+        var add = el('button', 'btn mods-ws-shot-add', 'Add screenshots');
+        add.appendChild(icon('plus'));
         add.type = 'button';
         add.disabled = disabled;
         add.title = 'Add PNG, JPEG, or WebP screenshots';
@@ -1137,7 +1212,7 @@ var modsWorkshop = (function () {
         strip.appendChild(add);
       }
 
-      f.appendChild(strip);
+      layout.appendChild(strip);
       f.appendChild(el('div', 'st-note', 'Up to 8 PNG, JPEG or WebP images, 4 MB each. Select an image to make it the cover.'));
       host.appendChild(f);
     }
@@ -1221,7 +1296,7 @@ var modsWorkshop = (function () {
     /* Do not queue an update with empty fields while their published values are in flight. */
     function waitingForListing() {
       var d = st.draft;
-      return d && !d.checked && ownedRelease(st.publishMod.salt) && d.needsListing;
+      return !!(d && !d.checked && ownedRelease(st.publishMod.salt));
     }
     function requestListing() {
       var m = st.publishMod, draft = st.draft;
@@ -1268,7 +1343,7 @@ var modsWorkshop = (function () {
         var full = draft.tags.length >= MAX_TAGS;
         draft.tags.forEach(function (tag) {
           var chip = el('span', 'mods-ws-tag', tag);
-          var remove = iconButton('x', 'ghost mods-ws-untag', function () {
+          var remove = iconButton('x', 'mods-ws-untag', function () {
             toggle(tag);
             input.focus();
           }, 'Remove tag ' + tag, 'untag:' + tag);
@@ -1341,14 +1416,9 @@ var modsWorkshop = (function () {
         nl.appendChild(button('Link this PC', 'st-btn small', function () { go('account'); }));
         body.appendChild(nl);
       }
-      var intro = el('div', 'mods-ws-intro');
-      var meta = el('div', 'st-dot-meta');
-      meta.appendChild(el('span', 'mods-ws-folder', m.key));
-      if (m.files) meta.appendChild(el('span', '', m.files.toLocaleString('en-US') + (m.files === 1 ? ' file' : ' files')));
-      if (m.size) meta.appendChild(el('span', '', formatSize(m.size)));
-      intro.appendChild(meta);
-      intro.appendChild(el('div', 'st-note', release ? 'Only changed files are uploaded.' : 'New Workshop listing'));
-      body.appendChild(intro);
+      var listing = el('section', 'settings-group-card mods-pub-listing');
+      listing.appendChild(el('h3', 'mods-ws-key-title', 'Listing details'));
+      body.appendChild(listing);
       var name = el('input');
       name.type = 'text';
       name.id = 'modsWorkshopName';
@@ -1358,7 +1428,7 @@ var modsWorkshop = (function () {
       name.maxLength = 100;
       name.disabled = disabled;
       var nameLimit = el('span', 'mods-ws-count');
-      publishField(body, name.id, 'Name', nameLimit).appendChild(name);
+      publishField(listing, name.id, 'Name', nameLimit).appendChild(name);
       var desc = el('textarea');
       desc.id = 'modsWorkshopDescription';
       desc.setAttribute('data-fk', 'publish:description');
@@ -1368,14 +1438,15 @@ var modsWorkshop = (function () {
       desc.disabled = disabled;
       desc.placeholder = 'Describe what this mod adds to a map.';
       var counter = el('span', 'mods-ws-count');
-      publishField(body, desc.id, 'Description', counter).appendChild(desc);
-      var commitTag = publishTags(body, draft, disabled);
+      publishField(listing, desc.id, 'Description', counter).appendChild(desc);
+      var commitTag = publishTags(listing, draft, disabled);
       renderScreenshotsField(body, unlinked || disabled);
       fkCtx = 'publish';
       acts.appendChild(button('Cancel', 'st-btn', close));
       var pubBtn = button(release ? 'Publish update' : 'Publish to the Workshop', 'st-btn primary', function () {
         if (!commitTag()) return;
-        var paths = st.pubImages.map(function (img) { return img.path; });
+        var paths = st.pubImages.map(function (img) { return img.kind === 'remote' ? 'remote:' + img.key : img.path; });
+        if (draft.mediaLoaded) paths.unshift('@media');
         st.publishTargetKey = m.key;
         st.pubProgress = {active: true, stage: 'packaging', doneBytes: 0, totalBytes: 0,
                           doneFiles: 0, totalFiles: 0, mediaDone: 0, mediaTotal: paths.length, label: ''};
@@ -1448,6 +1519,24 @@ var modsWorkshop = (function () {
       if (!r.quiet) { verb = r.verb; st.busy = ''; }
       if (str(data.store)) st.storeOrigin = str(data.store).replace(/\/+$/, '');
       if (r.quiet) {
+        if (r.coverId) {
+          var detail = ok && data.detail && normDetail(data, st.storeOrigin);
+          if (detail && detail.id === r.coverId) {
+            var cover = detail.cover || (detail.media[0] && detail.media[0].url);
+            if (cover) {
+              st.covers[r.coverId] = cover;
+              if (st.bodyEl && st.page === 'subscribed') {
+                var rows = st.bodyEl.querySelectorAll('.mods-ws-row');
+                for (var i = 0; i < rows.length; i++) if (rows[i].getAttribute('data-id') === r.coverId) {
+                  var plate = rows[i].querySelector('.mods-ws-thumb-btn');
+                  clear(plate); coverImage(plate, cover);
+                }
+              }
+            }
+          }
+          readVisibleCover(st.bodyEl);
+          return true;
+        }
         if (r.draft) {
           // Never let an old request or a new poll overwrite work in progress.
           var draft = r.draft;
@@ -1455,6 +1544,13 @@ var modsWorkshop = (function () {
             var listing = ok && data.detail && normDetail(data, st.storeOrigin);
             draft.checked = true;
             if (listing && listing.id === st.publishMod.salt) {
+              if (Array.isArray(data.detail.media) && listing.media.length <= MAX_IMAGES &&
+                  listing.media.length === data.detail.media.length && listing.media.every(function (m) { return !!m.key; })) {
+                draft.mediaLoaded = true;
+                st.pubImages = listing.media.map(function (m) {
+                  return {kind: 'remote', key: m.key, url: mediaUrl(m.url, st.storeOrigin), name: m.key.split('/').pop()};
+                }).concat(st.pubImages).slice(0, MAX_IMAGES);
+              }
               if (!draft.description.trim() && !draft.editedDescription) draft.description = listing.summary;
               if (!draft.tags.length && !draft.editedTags) draft.tags = listing.tags;
             }
@@ -1474,6 +1570,7 @@ var modsWorkshop = (function () {
         }
         else if (has(data, 'browse')) {
           st.browse = normBrowse(data);
+          cacheCovers(st.browse);
           st.browseFailed = false;
           st.browseErr = '';
           if (st.tone === 'err' && st.errVerb === 'browse') { st.status = ''; st.tone = ''; st.errVerb = ''; }
@@ -1481,6 +1578,7 @@ var modsWorkshop = (function () {
         else if (has(data, 'detail')) {
           if (st.page === 'detail') {
             var det = normDetail(data, st.storeOrigin);
+            st.covers[det.id] = det.cover || (det.media[0] && det.media[0].url);
             if (!st.detailId || det.id === st.detailId) { st.detail = det; st.detailFailed = false; }
           }
         }
@@ -1509,6 +1607,7 @@ var modsWorkshop = (function () {
           st.browseFailed = false;
           st.browseErr = '';
           var page = normBrowse(data);
+          cacheCovers(page);
           var parts = str(r.m.arg).split('\t');
           if (parts[2] && st.browse) {
             var seen = {};
@@ -1679,7 +1778,6 @@ var modsWorkshop = (function () {
         st.publishMod = mod;
         st.draft = {name: str(mod.rawName).trim() || str(mod.name) || mod.key, description: str(mod.description),
                     tags: normTags(mod.tags), tagInput: '', tagError: '', requested: false};
-        st.draft.needsListing = !st.draft.description.trim() || !st.draft.tags.length;
         st.pubImages = [];
         st.pubProgress = null;
         open('publish', opener);

@@ -1191,6 +1191,9 @@ int main(int argc, char **argv)
     CHECK(bundle_has(doc, "alex.r2-imp", "\"salt\":\"alexrimp\",\"name\":\"R2 Imp copy\",\"author\":\"alex\""));
     CHECK(bundle_has(doc, "alex.r2-imp", "\"state\":\"ready\",\"cause\":\"\",\"editorRows\":2,\"folder\":\"alex.r2-imp\","
                                          "\"group\":\"\""));
+    CHECK(row_has(doc, "alex.r2-imp", "\"tiles\":[{"));
+    CHECK(row_has(doc, "alex.r2-imp", "\"previewImage\":\"materials/imp_icon\""));
+    CHECK(row_has(doc, "alex.r2-imp", "\"category\":\"demons\""));
     CHECK(row_has(doc, "alex.r2-imp", "\"editorRowNames\":[") && row_has(doc, "alex.r2-imp", "\"facts\":{\"adds\":"));
     CHECK(row_has(doc, "alex.r2-imp", "\"borrows\":{\"paths\":["));
     CHECK(!row_has(doc, "alex.r2-imp", "\"sameFilesAs\""));

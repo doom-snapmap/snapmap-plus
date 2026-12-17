@@ -11,6 +11,7 @@
 #include "../src/backend/imgpreview.c"
 #include "../src/backend/raw_deflate.h"
 #include "../src/backend/asset_inspect.h"
+#include "../src/backend/asset_export.h"
 #include "../src/backend/vt_channel.h"
 #define PSAPI_VERSION 2
 #include <psapi.h>
@@ -844,6 +845,39 @@ static void check_installed(const char *doom)
     sh_imgpreview_shutdown();
 }
 
+/* A bundle material maps to an authored TGA. An empty bundle uses the indexed
+ * stock fixture. Both results go through the same PNG reader as the inspector. */
+static unsigned char *tile_payload(void *ctx, const char *name, const char *ext, size_t *len)
+{
+    static const char material[] = "{\ndiffusemap tiles/custom.tga\n}\n";
+    static const unsigned char tga[] = {
+        0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 40, 12, 34, 56, 78
+    };
+    const void *src;
+    if (ctx && !strcmp(name, "tiles/material") && !strcmp(ext, ".decl")) {
+        src = material; *len = sizeof material - 1;
+    } else if (ctx && !strcmp(name, "tiles/custom.tga") && !strcmp(ext, ".tga")) {
+        src = tga; *len = sizeof tga;
+    } else return NULL;
+    unsigned char *bytes = malloc(*len);
+    if (bytes) memcpy(bytes, src, *len);
+    return bytes;
+}
+
+static void check_tile(int local)
+{
+    char *uri = sh_asset_tile_picture(local ? "tiles/material" : "textures/test/wall", tile_payload, local ? &local : NULL);
+    char *json = uri ? sh_textf("{\"uri\":%s}", uri) : NULL;
+    unsigned w = 0, h = 0;
+    unsigned char *px = png_pixels(json, &w, &h);
+    if (local) {
+        CHECK(px && w == 1 && h == 1 && px[0] == 56 && px[1] == 34 && px[2] == 12 && px[3] == 78);
+    } else {
+        CHECK(px && w == 4 && h == 2 && !memcmp(px, WALL_L0, sizeof WALL_L0));
+    }
+    free(px); free(json); free(uri);
+}
+
 int main(int argc, char **argv)
 {
     wchar_t tmp[MAX_PATH];
@@ -856,6 +890,8 @@ int main(int argc, char **argv)
 
     check_meta();
     check_channel();
+    check_tile(0);
+    check_tile(1);
     check_vt_channels();
     check_leaks();
     sh_imgpreview_shutdown();

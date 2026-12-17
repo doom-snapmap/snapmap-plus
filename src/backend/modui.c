@@ -395,6 +395,8 @@ int sh_modui_scripts(const char *salt, char *out, int out_cap, int *needed)
 /* ------------------------------------------------------------------ store model */
 
 /* What the document says about one store entry. */
+typedef struct mu_tile { const char *file; char *image, *category; } mu_tile;
+
 typedef struct mu_entry {
     const sh_ms_entry *e;
     const char *state;           /* active, unindexed, skipped */
@@ -406,6 +408,7 @@ typedef struct mu_entry {
     unsigned same_count;         /* how many of them */
     char **row_names;            /* its editor rows' display names (strings resolved, else the decl name) */
     char **row_defs;             /* each row's entityDef: what a placed entity of that row inherits */
+    mu_tile *tiles;
     int row_count;
     sh_json_object english;
 } mu_entry;
@@ -460,7 +463,9 @@ static void mu_model_free(mu_model *m)
     size_t i;
     int k;
     for (i = 0; m->entries && i < m->list.count; i++) {
-        for (k = 0; k < m->entries[i].row_count; k++) { free(m->entries[i].row_names[k]); free(m->entries[i].row_defs[k]); }
+        for (k = 0; k < m->entries[i].row_count; k++) { free(m->entries[i].row_names[k]); free(m->entries[i].row_defs[k]);
+            free(m->entries[i].tiles[k].image); free(m->entries[i].tiles[k].category); }
+        free(m->entries[i].tiles);
         free(m->entries[i].row_names);
         free(m->entries[i].row_defs);
         free(m->entries[i].cause);
@@ -577,6 +582,14 @@ static char *mu_strdup(const char *s)
 
 /* The editor rows of entry i: each snapEditorEntityDef file's display name (its displayNameTag through the bundle's
  * strings, then any installed mod's, else the decl name) and the entityDef a placed entity of it inherits. */
+static char *mu_decl_value(sh_dt_node *parent, const char *field)
+{
+    sh_dt_node *n = sh_dt_child(parent, field);
+    if (!n || !n->val || !n->val_n) return NULL;
+    if (n->val[0] == '"' && n->val_n >= 2) return sh_textn(n->val + 1, n->val_n - 2);
+    return sh_textn(n->val, n->val_n);
+}
+
 static void mu_entry_rows(mu_model *m, size_t i)
 {
     mu_entry *u = &m->entries[i];
@@ -585,7 +598,8 @@ static void mu_entry_rows(mu_model *m, size_t i)
     if (!e->loaded || !u->editor_rows) return;
     u->row_names = (char **)calloc((size_t)u->editor_rows, sizeof(char *));
     u->row_defs = (char **)calloc((size_t)u->editor_rows, sizeof(char *));
-    if (!u->row_names || !u->row_defs) return;
+    u->tiles = calloc(u->editor_rows, sizeof *u->tiles);
+    if (!u->tiles || !u->row_names || !u->row_defs) return;
     for (k = 0; k < e->bundle.file_count && u->row_count < u->editor_rows; k++) {
         const sh_mb_file *f = &e->bundle.files[k];
         char *path, *text = NULL, *tag = NULL, *def = NULL, *name = NULL, *c;
@@ -595,7 +609,36 @@ static void mu_entry_rows(mu_model *m, size_t i)
             text = (char *)sh_mb_read_file(path, (size_t)-1, NULL);
             free(path);
         }
-        if (text) sh_dt_tile_fields(text, strlen(text), &def, &tag);
+        mu_tile *tile = &u->tiles[u->row_count];
+        tile->file = f->path;
+        if (text) {
+            sh_dt_tile_fields(text, strlen(text), &def, &tag);
+            sh_dt *tree = sh_dt_parse(text, strlen(text), NULL, 0);
+            if (tree) {
+                sh_dt_node *root = sh_dt_root(tree);
+                sh_dt_node *edit = sh_dt_child(root, "edit");
+                tile->image = mu_decl_value(edit, "previewImage");
+                tile->category = mu_decl_value(sh_dt_child(edit, "editorMenuInfo"), "category");
+                if (!tile->category) {
+                    char *category = mu_decl_value(edit, "categoryNameTag");
+                    if (category) {
+                        tile->category = sh_mb_row_title(&u->english, e->salt, category);
+                        const char *prefix = "#str_snapentity_category_";
+                        if (!tile->category && mu_starts(category, prefix)) {
+                            tile->category = mu_strdup(category + strlen(prefix));
+                            for (char *p = tile->category; p && *p; p++) if (*p == '_') *p = ' ';
+                        }
+                        free(category);
+                    }
+                }
+                if (!tile->category) {
+                    char *parent = mu_decl_value(root, "inherit");
+                    if (parent && strchr(parent, '/')) tile->category = sh_textn(parent, strchr(parent, '/') - parent);
+                    free(parent);
+                }
+                sh_dt_free(tree);
+            }
+        }
         if (tag) name = sh_mb_row_title(&u->english, e->salt, tag);
         for (q = 0; tag && !name && q < m->list.count; q++)
             if (q != i && m->list.items[q].loaded) name = sh_mb_row_title(&m->entries[q].english, m->list.items[q].salt, tag);
@@ -1040,6 +1083,17 @@ static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, const
     for (i = 0; i < u->row_count; i++) {
         if (i) mu_putn(b, ",", 1);
         mu_str(b, u->row_names[i]);
+    }
+    mu_puts(b, "],\"tiles\":[");
+    for (i = 0; i < u->row_count; i++) {
+        mu_tile *tile = &u->tiles[i];
+        mu_puts(b, i ? ",{" : "{");
+        mu_kstr(b, "name", u->row_names[i], 1);
+        mu_kstr(b, "file", tile->file, 0);
+        mu_kstr(b, "entityDef", u->row_defs[i], 0);
+        mu_kstr(b, "previewImage", tile->image, 0);
+        mu_kstr(b, "category", tile->category, 0);
+        mu_puts(b, "}");
     }
     mu_putn(b, "]", 1);
     {
@@ -2314,6 +2368,7 @@ static const char *mu_action_name(int action)
     case SH_MODS_ACT_MAP_REMOVE_PREVIEW: return "mapRemoveModPreview";
     case SH_MODS_ACT_MAP_ADD: return "mapAddMod";
     case SH_MODS_ACT_CHOOSE: return "chooseRegistry";
+    case SH_MODS_ACT_TILE: return "modTile";
     case SH_MODS_ACT_FILES: return "modFiles";
     case SH_MODS_ACT_FILE_TEXT: return "modFileText";
     case SH_MODS_ACT_EDITOR_IDS: return "editorIds";
@@ -4468,6 +4523,53 @@ static void mu_put_file(mu_buf *b, int first, const char *path, unsigned long lo
 
 /* modFiles: every file of the folder and every game file its build reads from the install, each with its class,
  * whether it is the game's own bytes, which archive holds them, and the plain cause when the folder's cause names it. */
+#ifndef SH_MODUI_PURE
+#include "asset_export.h"
+/* Resolve only paths present in the built bundle. Author references commonly omit .decl
+ * or use .tga for the corresponding cooked .bimage. */
+static unsigned char *mu_tile_read(void *context, const char *name, const char *ext, size_t *len)
+{
+    const sh_ms_entry *entry = context;
+    size_t n = strlen(name);
+    if (mu_ends(name, ".tga") || mu_ends(name, ".png")) n -= 4;
+    else if (mu_ends(name, ".bimage")) n -= 7;
+    for (size_t i = 0; i < entry->bundle.file_count; i++) {
+        const sh_mb_file *file = &entry->bundle.files[i];
+        if (!file->path || file->stock || !mu_ends(file->path, ext)) continue;
+        if (!strcmp(ext, ".decl") && (!file->ptype || _stricmp(file->ptype, "material"))) continue;
+        if (_stricmp(file->path, name) && !(strlen(file->path) == n + strlen(ext) && !_strnicmp(name, file->path, n)) &&
+            !(file->pname && (!_stricmp(file->pname, name) || (strlen(file->pname) == n && !_strnicmp(file->pname, name, n))))) continue;
+        char *path = sh_mb_payload_path(entry->folder, file->path);
+        unsigned char *bytes = path ? sh_mb_read_file(path, !strcmp(ext, ".png") ? 1u << 20 : 32u << 20, len) : NULL;
+        free(path);
+        if (bytes) return bytes;
+    }
+    return NULL;
+}
+#endif
+
+static int mu_tile_picture(const char *arg)
+{
+    mu_buf b = {0};
+    char *uri = NULL;
+#ifndef SH_MODUI_PURE
+    const char *tab = arg ? strchr(arg, '\t') : NULL;
+    sh_ms_list list;
+    if (tab && tab[1] && sh_ms_enumerate(&list)) {
+        char *key = sh_textn(arg, tab - arg);
+        const sh_ms_entry *entry = key ? mu_entry_named(&list, key) : NULL;
+        if (entry && entry->loaded) uri = sh_asset_tile_picture(tab + 1, mu_tile_read, (void *)entry);
+        free(key);
+        sh_ms_list_free(&list);
+    }
+#endif
+    mu_result_head(&b, SH_MODS_ACT_TILE, uri != NULL, "");
+    mu_puts(&b, ",\"uri\":");
+    mu_puts(&b, uri ? uri : "\"\"");
+    free(uri);
+    return mu_result_tail(&b);
+}
+
 static int mu_files(const char *key)
 {
     const int action = SH_MODS_ACT_FILES;
@@ -5029,7 +5131,7 @@ int sh_modui_run(int action, const char *arg)
     if (action == SH_MODS_ACT_KEY) return mu_key_request(arg);
     if (!mu_on_main() && !sh_mods_worker_action(action)) return -1;
     /* Reading a mod's files needs no engine hook; every other action does. */
-    if (action != SH_MODS_ACT_FILES && action != SH_MODS_ACT_FILE_TEXT &&
+    if (action != SH_MODS_ACT_TILE && action != SH_MODS_ACT_FILES && action != SH_MODS_ACT_FILE_TEXT &&
         sh_feature_refusal(SH_FEATURE_MODS, note, sizeof note))
         return mu_simple_result(action, 0, note);
     switch (action) {
@@ -5072,6 +5174,8 @@ int sh_modui_run(int action, const char *arg)
         free(slot);
         return r;
     }
+    case SH_MODS_ACT_TILE:
+        return mu_tile_picture(arg);
     case SH_MODS_ACT_FILES:
         return mu_files(arg);
     case SH_MODS_ACT_FILE_TEXT:

@@ -225,7 +225,7 @@ int  modnet_units_digest(const char *const *units, size_t n, char out[MODNET_HAS
 /* The account and Workshop routes (docs: the store's product connector contract). These carry JSON both ways and
  * return the answer's body whole (malloc'd, NUL-terminated) in *resp for any 2xx status (r->status says which);
  * any other status is the MODNET_E_ code of mn_status_fail with the store's sentence. A signed request (`signer` not
- * NULL) signs the v2 transcript with modnet_unix_now(). `route` is the path with its query. GET and POST only. */
+ * NULL) signs the v2 transcript with modnet_unix_now(). `route` is the path with its query. GET, POST, PUT and DELETE. */
 int  modnet_json(const char *method, const char *route, const char *body, size_t len, const modnet_signer *signer,
                  unsigned timeout_ms, char **resp, size_t *rlen, const modnet_io *io, modnet_result *r);
 /* Signed or unsigned raw-bytes POST (e.g. Workshop screenshots): identical v2 signing and JSON response handling

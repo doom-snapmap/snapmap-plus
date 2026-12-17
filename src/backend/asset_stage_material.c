@@ -1191,6 +1191,80 @@ int sh_asset_bimage_rgba(const unsigned char *bim, size_t n, unsigned char **rgb
     return 1;
 }
 
+/* Sample an uncompressed true-colour TGA directly into the thumbnail. */
+static unsigned char *mat_tile_tga(const unsigned char *bytes, size_t len, unsigned *w, unsigned *h)
+{
+    if (!bytes || len < 18 || bytes[1] || bytes[2] != 2 || (bytes[16] != 24 && bytes[16] != 32)) return NULL;
+    unsigned sw = bytes[12] | (bytes[13] << 8), sh = bytes[14] | (bytes[15] << 8), stride = bytes[16] / 8;
+    size_t start = 18 + bytes[0];
+    if (!sw || !sh || start > len || (size_t)sw * sh > (len - start) / stride) return NULL;
+    mat_fit_size(sw, sh, 96, w, h);
+    unsigned char *pixels = malloc((size_t)*w * *h * 4);
+    if (!pixels) return NULL;
+    for (unsigned y = 0; y < *h; y++) {
+        unsigned sy = y * sh / *h;
+        if (!(bytes[17] & 32)) sy = sh - 1 - sy;
+        for (unsigned x = 0; x < *w; x++) {
+            unsigned sx = x * sw / *w;
+            if (bytes[17] & 16) sx = sw - 1 - sx;
+            const unsigned char *src = bytes + start + ((size_t)sy * sw + sx) * stride;
+            unsigned char *dst = pixels + ((size_t)y * *w + x) * 4;
+            dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0]; dst[3] = stride == 4 ? src[3] : 255;
+        }
+    }
+    return pixels;
+}
+
+char *sh_asset_tile_picture(const char *name, sh_tile_read read, void *context)
+{
+    size_t len = 0, png_len = 0;
+    unsigned char *material = read(context, name, ".decl", &len), *bytes, *pixels = NULL, *png = NULL;
+    char image[MAT_NAME_MAX];
+    unsigned w = 0, h = 0;
+    sh_text_buf uri = {0};
+    mat_bimage header;
+    mat_mip mip;
+    if (!material) sh_imgpreview_read_payload(SH_ASSET_MATERIAL, name, MAT_DECL_MAX, &material, &len);
+    strncpy_s(image, sizeof image, name, _TRUNCATE);
+    if (material) {
+        mat_decl decl;
+        if (mat_parse_decl(material, len, &decl)) {
+            for (int i = 0; CH_ALBEDO[i]; i++) {
+                const char *map = mat_get(&decl, CH_ALBEDO[i]);
+                if (map) { mat_map_name(map, image, sizeof image); break; }
+            }
+            free(decl.lines);
+        }
+        free(material);
+    }
+    bytes = read(context, image, ".png", &len);
+    if (bytes && len > 24 && !memcmp(bytes, "\x89PNG\r\n\x1a\n", 8)) {
+        mat_append_data_uri(&uri, bytes, len);
+    } else {
+        free(bytes);
+        bytes = read(context, image, ".tga", &len);
+        pixels = mat_tile_tga(bytes, len, &w, &h);
+        if (!pixels) {
+            free(bytes);
+            bytes = read(context, image, ".bimage", &len);
+            if (!bytes) {
+                sh_imgpreview_record record;
+                if (mat_find_image(0, image, &record))
+                    sh_imgpreview_read_payload(SH_ASSET_IMAGE, record.name, 32u << 20, &bytes, &len);
+            }
+            if (bytes && mat_bimage_header(bytes, len, &header) && mat_mip_at(bytes, len, BIM_MIP0, &mip) &&
+                mat_format_decodes(header.format))
+                pixels = mat_decode_sampled(bytes, header.format, &mip, 96, &w, &h);
+        }
+        if (pixels) png = mat_png(pixels, w, h, &png_len);
+        if (png) mat_append_data_uri(&uri, png, png_len);
+        free(png); free(pixels);
+    }
+    free(bytes);
+    if (uri.oom) { free(uri.p); return NULL; }
+    return uri.p;
+}
+
 int sh_asset_material_maps(int kind, const char *name, sh_asset_channel_ref *out, int max, sh_material_maps *maps)
 {
     int flags = kind_flags(kind), k = base_kind(kind), got = 0;

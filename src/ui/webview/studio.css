@@ -1430,7 +1430,7 @@
   .mods-status-icon.map { color: var(--accent); }
   .mods-row.selected .mods-status-icon.map { color: var(--accentStrongText); }
   .mods-status-icon.stop, .mods-status-icon.err { color: var(--sqErr); }
-  .btn.mods-ws-btn { position: relative; width: 76px; height: 28px; }
+  .btn.mods-ws-btn { position: relative; }
   .mods-ws-btn-dot { position: absolute; top: 3px; right: 3px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); pointer-events: none; }
   #panel-mods .left-pane { container-type: inline-size; }
   @container (max-width: 262px) {
@@ -1518,7 +1518,7 @@
   .mods-map-modal .st-modal-title { font-size: 15px; }
   .mods-map-modal .mods-map-close { color: var(--muted); }
   .mods-map-body { gap: 8px; font-size: 11.5px; line-height: 1.45; padding: 16px 20px; }
-  .mods-map-body .st-section { flex: none; gap: 4px; padding-bottom: 6px; }
+  .mods-map-body > .st-section { flex: none; gap: 4px; padding: 0 0 6px; border-top: 0; }
   .mods-map-body .st-section-title { color: var(--text); font-size: 12.5px; text-transform: none; letter-spacing: 0; }
   .mods-map-body .mods-field { align-items: baseline; padding: 0; font-variant-numeric: tabular-nums; }
   .mods-map-body .mods-field-label { flex-basis: 112px; overflow-wrap: anywhere; }
@@ -1527,7 +1527,7 @@
   .mods-map-body .mods-clash-kind { background: transparent; color: var(--muted); padding: 0; }
   .mods-map-body .mods-clash { max-width: 100%; width: 276px; }
   @media (min-width: 660px) {
-    .mods-map-body [data-section="map"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
+    .mods-map-body [data-section="map"] .mods-map-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 24px; }
     .mods-map-body [data-section="map"] .st-section-title { grid-column: 1 / -1; }
     .mods-map-body [data-section="map"] .mods-field-label { flex-basis: 85px; }
   }
@@ -1540,9 +1540,15 @@
   .mods-map-row .mods-row-sub { margin-left: 0; max-width: none; font-size: inherit; }
   .mods-map-row .mods-status-icon.map { color: var(--muted); }
   .mods-map-row .mods-status-icon.warn { color: var(--warnText); }
-  .mods-map-row .btn { flex: none; }
-  .mods-map-row .btn[data-ws-action] { flex: 0 1 auto; max-width: 38%; white-space: normal; height: auto;
-    min-height: 26px; padding-block: 4px; overflow-wrap: anywhere; }
+  .mods-map-actions { display: flex; flex: none; flex-wrap: wrap; gap: 8px; }
+  .mods-map-actions .btn { flex: none; height: 28px; white-space: nowrap; }
+  .mods-map-meta { display: block; }
+  .mods-map-meta > .mods-row-sub::after { content: "\00a0\00b7\00a0"; opacity: 0.6; }
+  .mods-map-meta > .mods-map-uses::before { content: none; }
+  @media (max-width: 590px) {
+    .mods-map-row { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+    .mods-map-actions { grid-column: 2; }
+  }
   .mods-map-uses, .mods-vanilla, .mods-audience-notice { color: var(--muted); overflow-wrap: anywhere; }
   .mods-audience-head { font-weight: 500; }
   .mods-consequences { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 5px; line-height: 1.45; }
@@ -1775,16 +1781,14 @@
   .ti-seg-btn:disabled { opacity: 0.5; cursor: default; }
 
   /* ==== Mod Details inspector (mods_tab.js renderDetail, renderInMap, renderRules, the script log) ==== */
-  /* Calm flat hairline sections directly on --panel (zero stacked bordered cards). Scoped to .mods-insp so
-     the map modal's sections keep their own layout. */
-  .mods-insp { gap: 0; padding: 14px 18px 20px; overflow-x: hidden; }
+  .mods-insp { gap: 0; padding: 0; overflow: auto; }
   .mods-insp > * { flex: none; min-width: 0; }
   .mods-insp .mods-section-head { margin: 0; color: var(--text); font-size: 11.5px; font-weight: 600; letter-spacing: 0; text-transform: none; }
   .mods-insp .mods-line { padding: 0; line-height: 1.45; overflow-wrap: anywhere; }
   .mods-insp .mods-line.muted { color: var(--muted); }
   .mods-insp .mods-note { margin: 0; }
   .mods-insp .st-note { font-size: 10.5px; }
-  /* Hero: clean 15px title, status pill ONLY when broken/stopped, quiet dot metadata, plain-text action bar. */
+  /* Identity stays above the active inspector. */
   .mods-hero { gap: 8px; }
   .mods-insp .mods-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
   .mods-insp .mods-detail-name { flex: 0 1 auto; min-width: 0; font-size: 15px; font-weight: 600; color: var(--text); line-height: 1.3; overflow-wrap: anywhere; }
@@ -1793,12 +1797,9 @@
   .mods-insp .mods-detail-sentence.stop { color: var(--dangerText); }
   .mods-insp .st-banner.mods-same { margin-top: 0; padding: 7px 10px; border-radius: 6px; }
   .mods-detail-desc { margin: 0; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+  .mods-ws-meta-line > .st-pill, .mods-scripts-meta > .st-pill { margin-left: 6px; }
+  .mods-ws-meta-line > .st-pill::before, .mods-scripts-meta > .st-pill::before { content: none; }
   .mods-hero-path { color: var(--muted); font-size: 10.5px; line-height: 1.4; opacity: 0.85; user-select: text; -webkit-user-select: text; }
-  .mods-hero-actions { gap: 6px; margin-top: 4px; }
-  .mods-hero-actions .btn { max-width: 100%; }
-  .mods-hero-actions .btn.ghost.mods-remove-folder { color: var(--muted); }
-  .mods-hero-actions .btn.ghost.mods-remove-folder:hover:not(:disabled),
-  .mods-hero-actions .btn.ghost.mods-remove-folder:focus-visible { color: var(--text); }
   .mods-btn-label { min-width: 0; }
   /* Hoisted warnings: calm tinted callout with zero outer double-border. */
   .mods-insp .mods-warncard { margin: 10px 0 4px; padding: 9px 12px; border: 0; border-radius: 6px; background: var(--warnBg); color: var(--warnText); gap: 4px; }
@@ -1853,22 +1854,20 @@
   .mods-ws-modal .st-modal-head.mods-ws-subpage { height: 54px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
   .mods-ws-modal .st-modal-title { flex: 1 1 auto; }
   .mods-ws-actions { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
-  .mods-ws-actions .btn.icon, .mods-ws-more-btn.btn { color: var(--muted); }
+  .mods-ws-actions .btn.icon, .mods-ws-more-btn.btn { color: var(--text); }
   .mods-ws-actions .btn.icon:hover, .mods-ws-more-btn.btn:hover, .mods-ws-more-btn.btn[aria-expanded="true"] {
     background: var(--panel2); border-color: var(--border); color: var(--text); }
   .mods-ws-modal .st-modal-head .st-modal-status { min-width: 0; max-width: 70%; overflow-wrap: anywhere;
     line-height: 15px; max-height: 30px; overflow-y: auto; text-align: right; user-select: text; }
   .mods-ws-modal .st-modal-status.err { color: var(--dangerText); }
   .mods-ws-modal .st-modal-status.ok, .mods-ws-modal .st-modal-status.busy { color: var(--muted); }
-  .mods-ws-modal .mods-ws-back { flex: none; margin-left: -8px; padding: 0 7px; }
+  .mods-ws-modal .mods-ws-back { flex: none; padding: 0 7px; }
   .mods-ws-back .ui-icon { order: -1; }
   .mods-ws-sync-btn.spinning .ui-icon { animation: mods-ws-spin 0.9s linear infinite; color: var(--infoText); }
   @keyframes mods-ws-spin { to { transform: rotate(360deg); } }
   .mods-ws-tabrow { flex: none; padding: 0 20px; border-bottom: 1px solid var(--border); }
-  .mods-ws-modal .st-modal-tabs { padding: 0; border-bottom: 0; gap: 4px; }
-  .mods-ws-modal .st-tabs .tab { flex: none; height: 35px; font-weight: 600; padding: 0 10px; justify-content: center; }
-  .mods-ws-modal .tab[data-page="subscribed"] { min-width: 108px; }
-  .mods-ws-modal .tab[data-page="account"] { width: 76px; }
+  .mods-ws-modal .st-modal-tabs { padding: 0; border-bottom: 0; gap: 22px; }
+  .mods-ws-modal .st-tabs .tab { flex: none; height: 35px; font-weight: 600; padding: 0; justify-content: flex-start; }
   .mods-ws-tab-count { color: var(--muted); font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; }
   .mods-ws-tab-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); flex: none; }
   .mods-ws-modal .st-modal-body { padding: 16px 20px 20px; gap: 14px; font-size: 12px; line-height: 1.45; }
@@ -1880,8 +1879,7 @@
 
   /* Flat rows keep the identity and the action aligned when a status wraps. */
   .mods-ws-subs, .mods-ws-results, .mods-ws-impact-list { flex: none; min-width: 0; }
-  .mods-ws-subs:first-child { margin-top: -12px; }
-  .mods-ws-row, .mods-ws-mod { display: flex; align-items: center; gap: 14px; padding: 12px 0; min-width: 0; }
+  .mods-ws-row, .mods-ws-mod { display: flex; align-items: center; gap: 14px; padding: 12px; min-width: 0; }
   .mods-ws-row + .mods-ws-row, .mods-ws-mod + .mods-ws-mod, .mods-ws-impact-row + .mods-ws-impact-row { border-top: 1px solid var(--border); }
   .mods-ws-sub-main, .mods-ws-res-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
   .mods-ws-name, .mods-ws-res-name, .mods-ws-map-name, .mods-ws-published .st-section-title, .mods-ws-key-title,
@@ -1909,7 +1907,6 @@
   .mods-ws-search .btn.mods-ws-clear { position: absolute; right: 3px; width: 22px; height: 22px; color: var(--muted); }
   .mods-ws-search .mods-ws-clear[hidden] { display: none; }
   .mods-ws-search .mods-ws-clear .ui-icon { width: 12px; height: 12px; }
-  .mods-ws-results { margin-top: -10px; }
   .mods-ws-thumb-btn { flex: none; width: 112px; height: 63px; padding: 0; border: 1px solid var(--border); border-radius: 5px;
     background: var(--panel2); overflow: hidden; display: flex; align-items: center; justify-content: center; cursor: pointer; }
   .mods-ws-thumb-btn:hover { border-color: var(--border2); }
@@ -1936,7 +1933,7 @@
   .mods-ws-stage { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 6px; background: var(--field); overflow: hidden; }
   .mods-ws-stage-img { width: 100%; height: 100%; object-fit: contain; display: block; }
   .mods-ws-stage .mods-ws-stage-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 30px; height: 30px;
-    border-radius: 50%; color: #fff; background: rgba(0,0,0,.64); border-color: transparent; opacity: 0; transition: opacity .15s; }
+    border-radius: 5px; background: var(--panel2); border-color: var(--border2); }
   .mods-ws-detail:hover .mods-ws-stage-nav, .mods-ws-detail:focus-within .mods-ws-stage-nav { opacity: 1; }
   .mods-ws-stage-prev { left: 10px; }
   .mods-ws-stage-next { right: 10px; }
@@ -1999,14 +1996,13 @@
   .mods-ws-choices button:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
   .mods-ws-choices button[aria-pressed="true"] { color: var(--selText); background: var(--sel); border-color: transparent; }
   .mods-ws-choices button:disabled { cursor: default; }
-  .mods-ws-publish .mods-ws-shots { gap: 4px; }
-  .mods-ws-publish .mods-ws-shot-cap { font-size: 11px; }
   .mods-ws-publish .mods-ws-shot-del:disabled { display: none; }
-  /* Publish screenshots strip: up to 8 x 88x50 (16:9) slots + dashed + Add tile. */
-  .mods-ws-shots { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; justify-content: flex-start; }
-  .mods-ws-shot-slot { display: flex; flex-direction: column; align-items: center; gap: 3px; width: 88px; flex: none; }
-  .mods-ws-shot { position: relative; width: 88px; height: 50px; border: 1px solid var(--border); border-radius: 5px;
+  .mods-ws-shots { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-items: start; }
+  .mods-ws-shots:only-child { grid-column: 1 / -1; width: min(100%, 456px); }
+  .mods-ws-shot-slot { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; }
+  .mods-ws-shot { position: relative; width: 100%; aspect-ratio: 16 / 9; border: 1px solid var(--border); border-radius: 5px;
     background: var(--panel2); overflow: hidden; }
+  .mods-ws-shot:has([aria-current="true"]) { border-color: var(--accent); }
   .mods-ws-shot-pick { width: 100%; height: 100%; padding: 0; border: 0; background: none; display: block; cursor: pointer; }
   .mods-ws-shot-pick:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   .mods-ws-shot-pick img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -2019,8 +2015,8 @@
   .mods-ws-shot-del:focus-visible { opacity: 0.95; }
   .mods-ws-shot-del:hover:not(:disabled), .mods-ws-shot-del:focus-visible { background: var(--dangerBg); color: var(--dangerText); border-color: transparent; }
   .mods-ws-shot-del .ui-icon { width: 11px; height: 11px; }
-  .mods-ws-shot-cap { font-size: 10px; color: var(--muted); line-height: 1.2; }
-  .mods-ws-shot-add { width: 88px; height: 50px; padding: 0; border: 1px dashed var(--border2); border-radius: 5px;
+  .mods-ws-shot-cap { font-size: 10px; line-height: 1.2; }
+  .mods-ws-shot-add { width: 100%; height: auto; aspect-ratio: 16 / 9; padding: 2px; border: 1px dashed var(--border2); border-radius: 5px;
     background: transparent; color: var(--muted); font: inherit; font-size: 11px; display: inline-flex; align-items: center;
     justify-content: center; gap: 4px; cursor: pointer; flex: none; }
   .mods-ws-shot-add:hover:not(:disabled) { border-color: var(--accent); color: var(--text); background: var(--panel2); }
@@ -2069,3 +2065,80 @@
   .settings-ws-status.accent { color: var(--accentStrongText); }
   #settingsModal [hidden] { display: none !important; }
   /* ==== end Settings: Mods, and Workshop & Publishing ==== */
+
+  /* Mod inspectors share Studio's header actions, section cards and tab controls. */
+  #panel-mods .right-pane { container-type: inline-size; }
+  #modsDetailActions[hidden] { display: none; }
+  @container (max-width: 540px) {
+    #modsDetailActions .btn:not(.primary) span { display: none; }
+    #modsDetailActions .btn:not(.primary) { width: 28px; padding: 0; justify-content: center; }
+  }
+  @container (max-width: 365px) {
+    #modsDetailActions .btn.primary span { display: none; }
+    #modsDetailActions .btn.primary { width: 28px; padding: 0; justify-content: center; }
+  }
+  :is(#panel-mods, #modsWorkshopModal, #modsMapModal) .btn.danger {
+    color: var(--dangerText); border-color: color-mix(in srgb, var(--danger) 45%, var(--border2)); }
+  :is(#panel-mods, #modsWorkshopModal, #modsMapModal) .btn.danger:hover {
+    color: var(--dangerText); background: var(--dangerBg); border-color: var(--danger); }
+  .mods-insp .mods-hero { padding: 14px 16px 10px; gap: 6px; }
+  .mods-insp > .mods-warncard { margin: 4px 16px; }
+  .mods-detail-tabs { padding: 0 12px; }
+  .mods-console-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .mods-console-dot.running { background: var(--ok); }
+  .mods-console-dot.stopped { background: var(--danger); }
+  .mods-insp > .mods-tab-body { flex: 1 1 0; min-height: 180px; overflow: auto; padding: 14px 16px;
+    display: flex; flex-direction: column; gap: 12px; }
+  .mods-tab-body > .settings-group-card { flex: none; padding: 12px; gap: 8px; border: 1px solid var(--border);
+    border-radius: 7px; background: var(--panel2); }
+  .mods-inmap .st-section-head { justify-content: flex-start; }
+  .mods-inmap .st-section-actions { margin-left: auto; }
+  .mods-inmap .st-section-head > svg { color: var(--accent); }
+  .mods-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(168px, 100%), 1fr)); gap: 8px; }
+  .mods-tiles .mods-tile { display: flex; justify-content: flex-start; gap: 8px; height: auto; min-height: 72px;
+    padding: 7px; text-align: left; background: var(--panel); white-space: normal; }
+  .mods-tile-plate { display: grid; place-items: center; flex: 0 0 56px; height: 56px; border-radius: 5px;
+    background: var(--field); color: var(--muted); border: 1px solid var(--border); overflow: hidden; }
+  .mods-tile-plate img { width: 100%; height: 100%; object-fit: contain; }
+  .mods-tile-plate .ui-icon { width: 22px; height: 22px; }
+  .mods-tile-caption { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+  .mods-tile-caption small { color: var(--muted); }
+  .mods-tech-body { padding: 0; gap: 0; }
+  .mods-tech-body > * { padding: 9px 0; border-top: 1px solid var(--border); }
+  .mods-view-files .mf-tree { flex: 0 0 36%; width: auto; min-width: 0; padding-top: 0; }
+  .mods-view-files .mf-file { padding-top: 0; }
+  .mods-view-console .mods-section { flex: 1 1 0; min-height: 220px; gap: 8px; }
+  .mods-view-console .mods-log { flex: 1 1 0; min-height: 180px; max-height: none; padding: 10px; font-size: 11.5px; }
+  :is(.mods-map-modal, .mods-ws-modal) .st-modal-head, .mods-ws-tabrow { background: var(--panel2); }
+  .mods-ws-more-menu .btn, .mods-map-row .btn, .mods-ws-modal .btn.st-btn, .mods-ws-shot-add {
+    display: inline-flex; justify-content: center; align-items: center; gap: 5px; }
+  .mods-ws-modal .btn .ui-icon, .mods-map-row .btn .ui-icon { order: -1; }
+  .mods-map-card, .mods-ws-detail-summary, .mods-ws-key-foot, .mods-ws-account,
+  .mods-pub-listing, .mods-ws-media { padding: 12px 14px; }
+  .mods-map-body .mods-map-card { gap: 5px; }
+  .mods-map-card .mods-audience-head, .mods-ws-account-intro.st-pill { align-self: flex-start; }
+  .mods-map-card .mods-audience-notice { padding: 8px; border: 1px solid var(--border); border-radius: 5px;
+    background: var(--field); font-family: Consolas, monospace; }
+  .mods-map-card .mods-map-row { padding: 6px 0; }
+  .mods-ws-thumb-btn { display: grid; place-items: center; }
+  .mods-ws-subbed { color: var(--accentStrongText); }
+  .mods-ws-account, .mods-ws-key-foot { flex: none; }
+  .mods-ws-key-foot { flex-direction: row; margin: 0; }
+  .mods-ws-key-title { margin: 0; }
+  .mods-ws-modal .mods-ws-publish { gap: 10px; padding-block: 12px; }
+  .mods-pub-listing, .mods-ws-media { padding-block: 10px; }
+  .mods-pub-listing { flex: none; gap: 8px; }
+  .mods-ws-media { container: publish-media / inline-size; }
+  .mods-pub-media-layout { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: 12px; align-items: start; }
+  .mods-pub-cover-frame { position: relative; width: min(208px, 100%); aspect-ratio: 16 / 9; }
+  .mods-pub-cover { display: block; width: 100%; height: 100%; object-fit: contain;
+    border: 1px solid var(--border); background: var(--field); border-radius: 5px; }
+  .mods-pub-cover-frame .mods-ws-shot-cap { position: absolute; bottom: 5px; left: 5px; }
+  @container publish-media (max-width: 590px) {
+    .mods-pub-media-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  }
+  @container publish-media (max-width: 420px) {
+    .mods-ws-shots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .mods-ws-shot-add { flex-direction: column; }
+  .mods-ws-media .mods-ws-shot-del { opacity: 1; }

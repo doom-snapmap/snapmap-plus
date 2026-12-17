@@ -302,6 +302,8 @@ static int g_browse_gets, g_detail_gets, g_media_posts, g_media_fail;
 static int g_account_forbid, g_sync_delay_ms, g_fail_unit_503;
 static int g_probe_update, g_seen_progress, g_refetched;
 static size_t g_media_len;
+static int g_gallery_reads, g_gallery_deletes, g_gallery_puts;
+static char g_gallery_order[256];
 static char g_browse_path[256], g_media_ct[128], g_release_body[2048], g_live_progress[512];
 
 static int srv_route(SOCKET s, const char *method, const char *path, const char *body, size_t len)
@@ -407,6 +409,30 @@ static int srv_route(SOCKET s, const char *method, const char *path, const char 
                           "\"media\":[{\"key\":\"k1\",\"url\":\"/media/" SALT "/1.png\",\"position\":0}]}");
         return 1;
     }
+    if (!strncmp(path, "/workshop/mods/", 15) && strstr(path, "/media")) {
+        if (!strcmp(method, "GET")) {
+            ++g_gallery_reads;
+            sprintf_s(out, sizeof out, "{\"media\":[{\"key\":\"workshop/%.8s/a.png\"},{\"key\":\"workshop/%.8s/b.png\"}]}",
+                      path + 15, path + 15);
+            stub_json(s, 200, out);
+            return 1;
+        }
+        if (!strstr(g_stub.head, "X-Publisher-Key: ") || !strstr(g_stub.head, "X-Publisher-Signature: ")) {
+            stub_json(s, 401, "{\"error\":\"unsigned\"}");
+            return 1;
+        }
+        if (!strcmp(method, "DELETE") && (strstr(path, "/media/a.png") || strstr(path, "/media/b.png"))) {
+            ++g_gallery_deletes;
+            stub_json(s, 200, "{}");
+            return 1;
+        }
+        if (!strcmp(method, "PUT") && strstr(path, "/media/order")) {
+            ++g_gallery_puts;
+            strncpy_s(g_gallery_order, sizeof g_gallery_order, body, len);
+            stub_json(s, 200, "{}");
+            return 1;
+        }
+    }
     if (!strcmp(method, "POST") && !strncmp(path, "/workshop/mods/", 15) && strstr(path, "/media")) {
         const char *ct = strstr(g_stub.head, "Content-Type: ");
         g_media_posts++;
@@ -421,7 +447,8 @@ static int srv_route(SOCKET s, const char *method, const char *path, const char 
         }
         if (!strstr(g_stub.head, "X-Publisher-Signature: ")) { stub_json(s, 401, "{\"error\":\"unsigned\"}"); return 1; }
         if (g_media_fail) { stub_json(s, 413, "{\"error\":\"too_large\"}"); return 1; }
-        stub_send_ex(s, 201, "application/json", "{\"key\":\"k1\",\"url\":\"/media/x.png\",\"position\":0}", 46, 0);
+        sprintf_s(out, sizeof out, "{\"key\":\"workshop/%.8s/new.png\"}", path + 15);
+        stub_send_ex(s, 201, "application/json", out, strlen(out), 0);
         return 1;
     }
     if (!strcmp(method, "POST") && !strncmp(path, "/workshop/mods/", 15) && strstr(path, "/releases")) {
@@ -1360,6 +1387,25 @@ static void test_media_and_detail(void)
         CHECK(strstr(g_release_body, "\"summary\":\"\"") && strstr(g_release_body, "\"tags\":[]"));
         CHECK(sh_mb_load_folder(folder, &built) && !strcmp(built.name, "Mine") && (!built.extra || !strstr(built.extra, "\"tags\"")));
         sh_mb_free(&built);
+        free(msg); free(members); msg = members = NULL;
+    }
+
+    /* Without the loaded-gallery marker the preceding publishes only append. */
+    CHECK(!g_gallery_reads && !g_gallery_deletes && !g_gallery_puts);
+    CHECK(ui(SH_WS_UI_CHANGE, "publish\tMine\t\t\t@listing\tMine\t\t\t@media\ta\tb\tc\td\te\tf\tg\th\ti",
+             &msg, &members, &changed) == 0 && !changed && !g_gallery_reads);
+    free(msg); free(members); msg = members = NULL;
+    {
+        char expected[256], salt[9];
+        strcpy_s(salt, sizeof salt, g_release_salt);
+        sprintf_s(arg, sizeof arg, "publish\tMine\t\t\t@listing\tMine\t\t\t@media\t%s\tremote:workshop/%s/b.png", png, salt);
+        CHECK(ui(SH_WS_UI_CHANGE, arg, &msg, &members, &changed) == 1);
+        CHECK(g_gallery_reads == 1 && g_gallery_deletes == 1 && g_gallery_puts == 1);
+        sprintf_s(expected, sizeof expected, "{\"keys\":[\"workshop/%s/new.png\",\"workshop/%s/b.png\"]}", salt, salt);
+        CHECK(!strcmp(g_gallery_order, expected));
+        free(msg); free(members); msg = members = NULL;
+        CHECK(ui(SH_WS_UI_CHANGE, "publish\tMine\t\t\t@listing\tMine\t\t\t@media", &msg, &members, &changed) == 1);
+        CHECK(g_gallery_reads == 2 && g_gallery_deletes == 3 && g_gallery_puts == 1);
         free(msg); free(members); msg = members = NULL;
     }
 

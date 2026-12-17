@@ -76,12 +76,12 @@ class FakeNode {
 }
 const IDS = ['modsList', 'modsStatus', 'modsBadge', 'modsAttnBtn', 'modsRoot', 'modsDetail', 'modsMissingBanner', 'modsFilter', 'modsInstallBtn',
              'modsRefreshBtn',
-             'modsMapBtn', 'modsMapModal', 'modsMapHost', 'modsFilesModal', 'modsFilesHost',
+             'modsMapBtn', 'modsMapModal', 'modsMapHost', 'modsDetailActions',
              'menuScriptedMaps', 'menuScriptedMapsLabel', 'menuScriptedMapsNote'];
 /* Ids the page no longer carries: its controls that moved (the folder button, the Use button, the scripts checkbox and
    the content box) and every control removed before them. #modsInMap and the selected mod's buttons (#modsFilesBtn,
    #modsUninstallBtn, #modsPublishBtn) are built by the tab in the details pane. */
-const BUILT = ['modsFilesBtn', 'modsUninstallBtn', 'modsPublishBtn'];
+const BUILT = ['modsTabPanel', 'modsTabFiles', 'modsTabOverview', 'modsTabConsole', 'modsUninstallBtn', 'modsPublishBtn'];
 const GONE = ['modsRebuildBtn', 'modsRemoveBtn', 'modsMap', 'modsMapHead', 'modsDetailHead', 'modsRescanBtn', 'modsVerifyOneBtn', 'modsPaletteBtn',
               'modsPruneBtn', 'modsShadows', 'modsRemoved', 'modsRemovedText', 'modsEmptyBtn', 'modsMigrateBtn', 'modsVerifyBtn',
               'modsFolderBtn', 'modsUseBtn', 'modsScriptedMaps', 'modsScriptedMapsLabel', 'modsScriptedMapsNote', 'modsContent', 'modsInMap',
@@ -301,14 +301,13 @@ function harness(opts) {
     let found = null;
     const walk = n => { n.children.forEach(c => { if (!found && c.id === id) found = c; if (!found) walk(c); }); };
     walk(nodes.modsDetail);
+    walk(nodes.modsDetailActions);
     return found;
   };
-  /* h.nodes.modsFilesBtn and the like: the button the details pane holds now (null when nothing is selected) */
+  /* h.nodes.modsTabFiles and the like: the button the details pane holds now (null when nothing is selected) */
   BUILT.forEach(id => Object.defineProperty(nodes, id, {get: () => byId(id), enumerable: false}));
   nodes.modsMapModal.style.display = 'none';
   nodes.modsMapModal.appendChild(nodes.modsMapHost);
-  nodes.modsFilesModal.style.display = 'none';
-  nodes.modsFilesModal.appendChild(nodes.modsFilesHost);
   const sent = [], toasts = [], menus = [];
   const saved = [];   /* what a page that still wrote mods.collapsed_groups would have saved */
   /* The document: the page's body, the element with focus, and its own keydown listeners. */
@@ -372,9 +371,9 @@ function withMapMods(list) { const d = clone(v4); d.map.mods = list; return d; }
 /* The In this map block of the selected mod: its state, texts and buttons. */
 function inMap(h) {
   const box = h.nodes.modsDetail.all('mods-inmap')[0];
-  const stNode = box.all('mods-inmap-status')[0] || box.all('mods-line')[0];
+  const stNode = box.all('mods-inmap-status')[0] || box.all('mods-section-head')[0];
   return {box, state: box.getAttribute('data-state'), head: stNode ? stNode.textContent : '',
-          buttons: box.tags('button').filter(b => !/\bmods-switch\b/.test(b.className))};
+          toggle: box.tags('input')[0], buttons: box.tags('button')};
 }
 
 /* ---- the model -------------------------------------------------------------------------------- */
@@ -672,27 +671,18 @@ test('details: calm flat sections, quiet ready state, hoisted warnings, collapse
   assert.equal(d.all('mods-detail-sentence').length, 0, 'no Ready to use prose');
   assert.equal(d.children[0].getAttribute('data-section'), 'identity');
   assert.match(d.children[0].className, /\bst-section\b.*\bmods-hero\b/);
-  assert.deepEqual(d.children.map(n => n.getAttribute('data-section')),
-                   ['identity', 'inmap', 'adds', 'technical'], 'flat top-level sections');
+  assert.deepEqual(h.nodes.modsTabPanel.children.map(n => n.getAttribute('data-section')),
+                   ['inmap', 'adds', 'technical'], 'Overview cards');
   assert.equal(d.all('mods-detail-desc')[0].textContent, v4.mods[0].description);
   assert.equal(d.all('mods-hero-path')[0].textContent, 'alex.r2-imp');
   assert.ok(d.all('mods-hero-meta')[0].textContent.indexOf('by alex') >= 0, 'author in quiet dot meta');
   assert.ok(d.all('mods-hero-meta')[0].textContent.indexOf('13 files (1.8 MB)') >= 0);
-  /* plain-text hero buttons without decorative icons; Uninstall is muted-at-rest ghost danger */
-  const heroBtns = d.all('mods-hero-actions')[0].tags('button');
-  assert.deepEqual(heroBtns.map(b => b.textContent), ['Browse files', 'Open folder', 'Uninstall']);
-  assert.ok(heroBtns.every(b => b.tags('svg').length === 0), 'no decorative icons on standard text buttons');
-  assert.equal(heroBtns[2].id, 'modsUninstallBtn');
-  assert.match(heroBtns[2].className, /\bghost\b.*\bdanger\b/, 'Uninstall is quiet destructive');
-  /* Toybox rows are calm neutral chips (no terracotta mk-str) */
-  assert.equal(section(h, 'adds').textContent, 'What it adds Imp (R2) Imp (R2, caged)');
-  assert.ok(section(h, 'adds').all('mk-str').length === 0, 'Toybox chips are neutral, not terracotta');
-  /* Technical details collapsed by default, containing only non-empty sub-groups */
-  const tech = section(h, 'technical');
-  assert.ok(tech, 'Technical details disclosure');
-  const det = tech.tags('details')[0];
-  assert.ok(det && !det.open, 'collapsed by default');
-  assert.match(det.tags('summary')[0].textContent, /^Technical details -- /);
+  const actions = h.nodes.modsDetailActions.tags('button');
+  assert.deepEqual(actions.map(b => b.textContent), ['Open folder', 'Uninstall']);
+  assert.ok(actions.every(b => b.tags('svg').length === 1));
+  assert.match(actions[1].className, /danger/);
+  assert.equal(section(h, 'adds').all('mods-tile').length, 2);
+  assert.equal(section(h, 'technical').all('mods-section-head')[0].textContent, 'Capabilities & technical details');
   const ch = section(h, 'changes');
   assert.match(ch.textContent, /^What it changes in the game Edits 2 game files; a map that uses this mod gets the game's text with these edits\./);
   assert.match(ch.textContent, /entitydef\/player\/ coop : +3 fields set/);
@@ -709,8 +699,9 @@ test('details: calm flat sections, quiet ready state, hoisted warnings, collapse
   h.ui.select('Arena Gates');
   assert.equal(d.children[0].getAttribute('data-section'), 'identity');
   assert.equal(d.children[1].getAttribute('data-section'), 'warnings', 'warnings hoisted right under hero');
-  assert.equal(d.children[2].getAttribute('data-section'), 'inmap');
+  assert.equal(h.nodes.modsTabPanel.children[0].getAttribute('data-section'), 'inmap');
   assert.match(section(h, 'requirements').textContent, /Needs g_useImageBlackList +0 g_useResourceBlackList +0/);
+  assert.equal(section(h, 'requirements').all('settings-group-card').length, 0, 'syntax tokens contain only text');
   assert.match(section(h, 'requirements').textContent, /Commands when used echo gates on Commands when no longer used echo gates off/);
   assert.match(section(h, 'changes').textContent, /Loads the game's sfx_vega sounds, which SnapMap leaves out, for a map that uses it\. sfx_vega : loaded \(41 ms\)/);
   assert.equal(section(h, 'warnings').textContent, 'Warnings ' + v4.mods[1].warnings[0]);
@@ -719,6 +710,22 @@ test('details: calm flat sections, quiet ready state, hoisted warnings, collapse
   assert.equal(section(h, 'changes'), undefined);
   assert.equal(section(h, 'borrows'), undefined);
   assert.equal(section(h, 'technical'), undefined);
+});
+test('Toybox tiles share their preview and open their own declaration inline', () => {
+  const doc = clone(v4), h = harness();
+  const b = doc.mods[0];
+  b.tiles = ['first', 'second'].map(name => ({name, category: 'demons', previewImage: 'materials/imp',
+    file: 'decls/snapeditorentitydef/' + name + '.decl'}));
+  shown(h, doc);
+  h.ui.select(b.key);
+  const tiles = h.nodes.modsDetail.all('mods-tile');
+  assert.equal(tiles.length, 2);
+  assert.equal(h.sent.filter(m => m.action === 'modTile').length, 1);
+  h.ui.onMessage({kind: 'modsActionResult', action: 'modTile', data: {ok: true, uri: 'data:image/png;base64,AQ=='}});
+  assert.ok(tiles.every(t => t.tags('img').length === 1));
+  tiles[1].click();
+  assert.equal(h.ui.state().files.want, b.tiles[1].file);
+  assert.equal(h.nodes.modsTabFiles.getAttribute('aria-selected'), 'true');
 });
 test('details: the same-files hint is informational', () => {
   const h = live();
@@ -735,8 +742,8 @@ test('details: a mod that cannot be used says what is wrong and what to do, plai
   const s = h.nodes.modsDetail.all('mods-detail-sentence')[0];
   assert.match(s.className, /warn/);
   assert.match(s.textContent, /^This mod could not be built: .*; fix that in its folder and press Refresh\.$/);
-  assert.deepEqual(h.nodes.modsDetail.children.map(n => n.getAttribute('data-section')),
-                   ['identity', 'inmap'], 'no derived facts or empty sections for an unbuilt mod');
+  assert.deepEqual(h.nodes.modsTabPanel.children.map(n => n.getAttribute('data-section')),
+                   ['inmap'], 'no derived facts or empty sections for an unbuilt mod');
   assert.deepEqual(h.nodes.modsDetail.all('mods-detail-pills')[0].children.map(n => n.textContent), ['Needs attention']);
   assert.match(h.nodes.modsDetail.all('mods-detail-pills')[0].children[0].className, /\bwarn\b/);
   assert.ok(!h.nodes.modsPublishBtn, 'a mod that needs attention offers no Publish');
@@ -755,20 +762,18 @@ test('a folder refused before anything was built says Not built, never a count o
   const meta = d.all('mods-hero-meta')[0].textContent;
   assert.ok(meta.indexOf('Not built') >= 0, 'the details say Not built');
   assert.ok(!/0 files|0 B/.test(d.textContent + h.nodes.modsList.textContent), 'no "0 files (0 B)" and no "0 B" for a folder that is only not built');
-  const btns = d.all('mods-hero-actions')[0].tags('button');
-  assert.deepEqual(btns.map(b => b.textContent), ['Browse files', 'Open folder', 'Remove from computer']);
-  assert.ok(btns.every(b => b.tags('svg').length === 0), 'plain text, no icons');
-  assert.equal(btns[2].id, 'modsUninstallBtn');
-  assert.match(btns[2].className, /\bghost\b/);
-  assert.ok(!/\bdanger\b|\bprimary\b/.test(btns[2].className), 'calm and muted: no danger hue on a folder that serves nothing');
-  btns[1].click();
+  const btns = h.nodes.modsDetailActions.tags('button');
+  assert.deepEqual(btns.map(b => b.textContent), ['Open folder', 'Remove folder']);
+  assert.ok(btns.every(b => b.tags('svg').length === 1));
+  assert.match(btns[1].className, /danger/);
+  btns[0].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'openFolder', arg: 'Broken Barrels'});
   /* its progress lines speak of the folder too; a built mod's keep the uninstall wording */
   assert.equal(h.ui.busyText('uninstallPreview', 'Broken Barrels'), 'Reading what removing it changes...');
   assert.equal(h.ui.busyText('uninstall', 'Broken Barrels'), 'Removing the folder...');
   assert.equal(h.ui.busyText('uninstall', 'bare-hands'), 'Uninstalling...');
   assert.equal(h.ui.busyText('rescan', 'Broken Barrels'), 'Reading your mods and building what changed...');
-  btns[2].click();
+  btns[1].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'uninstallPreview', arg: 'Broken Barrels'});
   assert.equal(h.nodes.modsMapHost.all('modal-title')[0].textContent, 'Remove Broken Barrels from this computer?');
   /* the confirmation speaks of a folder throughout: nothing is installed, so nothing is uninstalled */
@@ -780,7 +785,7 @@ test('a folder refused before anything was built says Not built, never a count o
   assert.match(modsTab.uninstallHead({}, true), /^The folder can be restored .* Removing it:$/);
   const items = h.nodes.modsMapHost.tags('li').map(n => n.textContent);
   assert.equal(items[items.length - 1], 'Moves its folder, Broken Barrels, to the Windows Recycle Bin.');
-  assert.equal(modalButtons(h)[1].textContent, 'Remove from computer');
+  assert.equal(modalButtons(h)[1].textContent, 'Remove folder');
   modalButtons(h)[1].click();
   assert.equal(rowOf(h, 'Broken Barrels'), undefined, 'the folder is gone from the list');
   /* the rule is the state and the two zeroes together, whatever the cause */
@@ -793,7 +798,7 @@ test('a folder refused before anything was built says Not built, never a count o
   assert.equal(modsTab.carriedText(N({key: 'a', state: 'ready', files: 1, size: 2100})), '1 file (2.1 KB)');
   /* a ready mod keeps Uninstall */
   h.ui.select('Arena Gates');
-  assert.deepEqual(h.nodes.modsDetail.all('mods-hero-actions')[0].tags('button').map(b => b.textContent).slice(-2), ['Open folder', 'Uninstall']);
+  assert.deepEqual(h.nodes.modsDetailActions.tags('button').map(b => b.textContent).slice(-2), ['Open folder', 'Uninstall']);
 });
 test('a folder with no mod in it and no file says it is empty, and offers the same two folder actions', () => {
   const doc = clone(v4);
@@ -807,7 +812,7 @@ test('a folder with no mod in it and no file says it is empty, and offers the sa
   assert.equal(d.all('mods-detail-sentence')[0].textContent, 'This folder is empty.');
   assert.ok(d.textContent.indexOf('Run the Snapmap+ installer') < 0);
   assert.ok(d.all('mods-hero-meta')[0].textContent.indexOf('Not built') >= 0);
-  assert.deepEqual(d.all('mods-hero-actions')[0].tags('button').map(b => b.textContent).slice(-2), ['Open folder', 'Remove from computer']);
+  assert.deepEqual(h.nodes.modsDetailActions.tags('button').map(b => b.textContent).slice(-2), ['Open folder', 'Remove folder']);
 });
 test('a notice is about the map it was raised on: another map, or the map closing, clears the status line', () => {
   const h = harness();
@@ -877,7 +882,7 @@ test('In this map: out of the map, a mod with objects to place only says to plac
   const im = inMap(h);
   assert.equal(im.state, 'out');
   assert.equal(im.head, 'Not in this map');
-  assert.equal(im.box.all('mods-section-head')[0].textContent, 'This map');
+  assert.equal(im.box.all('mods-section-head')[0].textContent, 'Not in this map');
   assert.deepEqual(im.box.all('mods-line').map(n => n.textContent), ['Place its objects from the Toybox; the map then carries their pieces.']);
   assert.deepEqual(im.buttons, [], 'it has Toybox rows to place: no Use in this map');
   assert.equal(im.box.all('mods-inmap-actions').length, 0, 'no actions row at all');
@@ -901,25 +906,24 @@ test('In this map: Use in this map only for a mod with nothing to place; it send
   const im = inMap(h);
   assert.equal(im.state, 'out');
   assert.deepEqual(im.box.all('mods-line').map(n => n.textContent), ['It has nothing to place, so a map uses it as a whole.']);
-  assert.deepEqual(im.buttons.map(b => b.textContent), ['Use in this map']);
-  assert.equal(im.buttons[0].disabled, false);
-  assert.equal(im.buttons[0].title, 'Use this mod in the whole open map; the map carries what the mod changes in it when you save');
-  assert.match(im.buttons[0].className, /\bprimary\b/, 'the block\'s one action is its primary button');
-  im.buttons[0].click();
+  assert.equal(im.toggle.getAttribute('role'), 'switch');
+  assert.equal(im.toggle.getAttribute('aria-label'), 'Use in this map');
+  assert.equal(im.toggle.checked, false);
+  im.toggle.dispatch('change');
   assert.deepEqual(h.sent.filter(m => m.cmd === 'modsAction').slice(-1)[0], {cmd: 'modsAction', action: 'mapAddMod', arg: 'bare-hands'});
   assert.equal(h.toasts.pop().text, 'Bare Hands is now used by the whole of Hell Guard Arena; save the map to keep it.');
   const after = inMap(h);
   assert.equal(after.state, 'map', 'the document drives it');
   assert.equal(after.head, 'The whole map uses it');
-  assert.deepEqual(after.buttons.map(b => b.textContent), ['Remove from map']);
+  assert.equal(after.toggle.checked, true);
   assert.equal(iconOf(rowOf(h, 'bare-hands')), 'map');
   const busy = harness();
   shown(busy, d);
   busy.ui.select('bare-hands');
-  assert.equal(inMap(busy).buttons[0].disabled, false);
+  assert.equal(inMap(busy).toggle.disabled, false);
   busy.nodes.modsRefreshBtn.click();
   assert.equal(busy.ui.state().busy, 'rescan');
-  assert.equal(inMap(busy).buttons[0].disabled, true, 'held while another action runs');
+  assert.equal(inMap(busy).toggle.disabled, true, 'held while another action runs');
 });
 test('In this map: a mod used as a whole, or whose objects the map places, can be removed from the map; the dry run drives it', () => {
   const h = live();
@@ -927,10 +931,8 @@ test('In this map: a mod used as a whole, or whose objects the map places, can b
   let im = inMap(h);
   assert.equal(im.state, 'map');
   assert.equal(im.head, 'The whole map uses it');
-  assert.deepEqual(im.buttons.map(b => b.textContent), ['Remove from map']);
-  assert.match(im.buttons[0].className, /\bghost\b.*\bdanger\b/);
-  assert.equal(im.buttons[0].title, 'Remove Bare Hands and everything that uses it from this map');
-  im.buttons[0].click();
+  assert.equal(im.toggle.checked, true);
+  im.toggle.dispatch('change');
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'mapRemoveModPreview', arg: 'bare-hands'});
   assert.equal(h.ui.state().modal.page, 'confirm');
   assert.equal(h.nodes.modsMapHost.all('modal-title')[0].textContent, 'Remove Bare Hands from Hell Guard Arena?');
@@ -938,14 +940,14 @@ test('In this map: a mod used as a whole, or whose objects the map places, can b
   modalButtons(h)[0].click();
   assert.equal(h.ui.state().modal.open, false, 'started from the details pane: Cancel closes the dialog');
   h.ui.select('bare-hands');
-  inMap(h).buttons[0].click();
+  inMap(h).toggle.dispatch('change');
   modalButtons(h)[1].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'mapRemoveMod', arg: 'bare-hands'});
   assert.equal(h.ui.state().modal.open, false, 'started from the details pane: the dialog closes');
   assert.match(h.toasts.pop().text, /^Removed Bare Hands from Hell Guard Arena: 0 objects deleted\./);
   im = inMap(h);
   assert.equal(im.state, 'out');
-  assert.deepEqual(im.buttons.map(b => b.textContent), ['Use in this map'], 'nothing to place: it can be used again');
+  assert.equal(im.toggle.checked, false);
   /* the objects the map places */
   h.ui.select('alex.r2-imp');
   im = inMap(h);
@@ -996,7 +998,7 @@ test('In this map: an editor tweak is never in a map, whatever the map lists', (
     h.ui.select('Editor Grid');
     const im = inMap(h);
     assert.equal(im.state, 'editorOnly');
-    assert.equal(im.head, 'Not used by maps');
+    assert.equal(im.head, 'Editor-only mod');
     assert.deepEqual(im.box.all('mods-line').map(n => n.textContent), ["It changes only this computer's editor; a map never carries it."]);
     assert.deepEqual(im.buttons, []);
     assert.equal(iconOf(rowOf(h, 'Editor Grid')), 'ok', 'no map glyph on its row');
@@ -1025,7 +1027,7 @@ test('In this map: a mod is matched to the map by its salt without case, then by
     assert.equal(iconOf(rowOf(h, key)), 'map', key);
     h.ui.select(key);
     assert.equal(inMap(h).state, 'objects', key);
-    assert.deepEqual(inMap(h).buttons.map(b => b.textContent), ['Remove from map']);
+    assert.equal(inMap(h).buttons[0].textContent, 'Remove from map');
   }
   /* the folder fallback: an entry without a salt names the mod's folder */
   const byKey = withMapMods([mapRow({key: 'Arena Gates', salt: '', name: 'Arena Gates', usesMap: true})]);
@@ -1062,15 +1064,10 @@ test('In this map: flat section after hero and hoisted warnings, consistent acro
       assert.match(hero.className, /\bst-section\b.*\bmods-hero\b/, b.name);
       assert.equal(hero.all('mods-detail-head').length, 1);
       if (b.sameFilesAs) assert.equal(hero.all('mods-same').length, 1, 'the same-files hint is the hero\'s');
-      const imIdx = kids.findIndex(n => n.id === 'modsInMap');
-      assert.ok(imIdx >= 1, b.name + ': This map follows hero and any hoisted warnings');
-      const box = kids[imIdx];
-      assert.equal(box.className, 'st-section mods-section mods-inmap');
-      assert.equal(box.getAttribute('data-section'), 'inmap');
+      const box = h.nodes.modsTabPanel.children[0];
+      assert.equal(box.id, 'modsInMap');
+      assert.match(box.className, /settings-group-card/);
       assert.ok(box.getAttribute('data-state'), b.name);
-      assert.equal(kids.filter(n => n.id === 'modsInMap').length, 1, 'one block');
-      assert.equal(box.children[0].className, 'st-section-head');
-      assert.equal(box.children[0].all('mods-section-head')[0].textContent, 'This map');
       assert.equal(box.children[0].all('st-pill').length, 0, 'no duplicate state pill in This map head');
     }
   }
@@ -1144,7 +1141,7 @@ test('details: a folder of editor tweaks only has no map action', () => {
   assert.equal(section(h, 'requirements'), undefined, 'no empty Console settings section');
   assert.match(section(h, 'changes').textContent, /Tweaks 1 editor file on this computer only/);
   h.ui.select('alex.r2-imp');
-  assert.deepEqual(inMap(h).buttons.map(b => b.textContent), ['Remove from map']);
+  assert.equal(inMap(h).buttons[0].textContent, 'Remove from map');
   assert.equal(section(h, 'requirements'), undefined, 'no empty Console settings section');
   h.ui.select('Arena Gates');
   assert.ok(section(h, 'requirements').textContent.includes(modsTab.NEEDS_NOTE));
@@ -1158,7 +1155,7 @@ test('details colour: own paths, game files, edit counts, settings and Toybox ro
   assert.equal(modsTab.valueClass('on'), 'mk-str');
   const h = live();
   h.ui.select('alex.r2-imp');
-  assert.equal(section(h, 'adds').all('mods-rows-item').length, 2, 'Toybox rows render as calm neutral chips');
+  assert.equal(section(h, 'adds').all('mods-tile').length, 2, 'Toybox tiles');
   assert.equal(section(h, 'adds').all('mk-str').length, 0, 'Toybox rows use neutral text, not terracotta string hue');
   assert.ok(section(h, 'changes').all('mk-set').length >= 1, 'what an edit sets');
 });
@@ -1205,7 +1202,7 @@ test('the header and the details head: the buttons the tab has, and no others', 
   assert.equal(h.nodes.modsRoot.dispatch('keydown', {key: 'a'}).defaultPrevented, false);
   assert.deepEqual(h.sent, [{cmd: 'modsAction', action: 'openFolder'}, {cmd: 'modsAction', action: 'openFolder'}], 'Enter and Space, no other key');
   h.ui.select('campaign-interactables\\doors');
-  h.nodes.modsDetail.all('mods-open-folder')[0].click();
+  h.nodes.modsDetailActions.all('mods-open-folder')[0].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'openFolder', arg: 'campaign-interactables\\doors'});
   /* the hero's buttons are held while the tab is busy */
   h.ui.select('alex.r2-imp');
@@ -1364,15 +1361,15 @@ test('a choice between mods can be cleared; Remove from map is the one wording',
 test('Use in this map and back, from the block; the backend answers a mod that is used or not installed', () => {
   const h = live(withMapMods(v4.map.mods.filter(r => r.salt !== 'barehand')));
   h.ui.select('bare-hands');
-  inMap(h).buttons[0].click();
+  inMap(h).toggle.dispatch('change');
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'mapAddMod', arg: 'bare-hands'});
   assert.match(h.toasts.pop().text, /^Bare Hands is now used by the whole of Hell Guard Arena; save the map to keep it\.$/);
-  assert.deepEqual(inMap(h).buttons.map(b => b.textContent), ['Remove from map']);
-  inMap(h).buttons[0].click();
+  assert.equal(inMap(h).toggle.checked, true);
+  inMap(h).toggle.dispatch('change');
   assert.equal(h.ui.state().modal.page, 'confirm');
   modalButtons(h)[1].click();
   assert.equal(h.ui.state().modal.open, false, 'started from the details pane: the dialog closes');
-  assert.deepEqual(inMap(h).buttons.map(b => b.textContent), ['Use in this map']);
+  assert.equal(inMap(h).toggle.checked, false);
   h.ui.act('mapAddMod', 'no such mod');
   assert.deepEqual(h.toasts.pop(), {text: 'no such mod is not installed.', kind: 'err'});
   h.ui.act('mapAddMod', 'bare-hands');
@@ -1448,15 +1445,14 @@ test('the Files modal: the folder tree with the salt in its paths, one glyph per
   const h = harness({store: standIn(v4, FOLDERS)});
   h.ui.show();
   h.ui.select('alex.r2-imp');
-  h.nodes.modsFilesBtn.click();
-  assert.equal(h.nodes.modsFilesModal.style.display, 'flex');
+  h.nodes.modsTabFiles.click();
+  assert.equal(h.nodes.modsTabFiles.getAttribute('aria-selected'), 'true');
   assert.deepEqual(h.sent.filter(m => m.action === 'modFiles'), [{cmd: 'modsAction', action: 'modFiles', arg: 'alex.r2-imp'}]);
   const st = h.ui.state();
   assert.equal(st.busy, '', 'a read never holds the page busy');
   assert.equal(st.files.selected, 'assets/generated/decls/entitydef/mods/alexrimp/broken.decl', 'the file a problem names first');
-  const host = h.nodes.modsFilesHost;
-  assert.equal(host.all('modal-title')[0].textContent, 'R2 Imp copy');
-  assert.equal(host.all('mf-state')[0].textContent, modsTab.READY_TEXT);
+  const host = h.nodes.modsTabPanel;
+  assert.equal(host.getAttribute('role'), 'tabpanel');
   const names = host.all('mf-list')[0].all('pf-fname').map(n => n.textContent);
   assert.ok(names.indexOf('mods/alexrimp') >= 0, 'the Files view shows the salt in its paths');
   const pane = host.all('mf-file')[0];
@@ -1469,9 +1465,9 @@ test('the Files modal: the folder tree with the salt in its paths, one glyph per
   h.ui.selectFile('assets/models/monsters/imp/imp.lwo');
   assert.deepEqual(host.all('mf-meta')[0].children.map(n => n.textContent),
                    ["A game file under this mod's own name", "from the game's campaign and multiplayer files", '2.0 KB']);
-  h.nodes.modsFilesModal.dispatch('keydown', {key: 'Escape'});
-  assert.equal(h.nodes.modsFilesModal.style.display, 'none');
-  assert.equal(activeElement, h.nodes.modsFilesBtn);
+  h.nodes.modsTabOverview.click();
+  assert.equal(h.ui.state().files.open, false);
+  assert.equal(activeElement, h.nodes.modsTabOverview);
 });
 test('a built mesh shows the model name supplied by the backend for copying', () => {
   const folders = clone(FOLDERS);
@@ -1481,9 +1477,9 @@ test('a built mesh shows the model name supplied by the backend for copying', ()
   const h = harness({store: standIn(v4, folders)});
   h.ui.show();
   h.ui.select('alex.r2-imp');
-  h.nodes.modsFilesBtn.click();
+  h.nodes.modsTabFiles.click();
   h.ui.selectFile(mesh);
-  const pane = h.nodes.modsFilesHost.all('mf-file')[0];
+  const pane = h.nodes.modsTabPanel.all('mf-file')[0];
   const label = pane.tags('label')[0], field = label.tags('input')[0];
   assert.equal(label.textContent, 'Model name');
   assert.equal(field.readOnly, true);
@@ -1493,21 +1489,21 @@ test('a built mesh shows the model name supplied by the backend for copying', ()
   field.dispatch('focus');
   assert.equal(selected, true);
   h.ui.selectFile(IMP);
-  assert.equal(h.nodes.modsFilesHost.all('mf-file')[0].tags('input').length, 0);
+  assert.equal(h.nodes.modsTabPanel.all('mf-file')[0].tags('input').length, 0);
 });
 test('the Files view: Open in editor hands a file of the folder to the system', () => {
   const h = harness({store: standIn(v4, FOLDERS)});
   h.ui.show();
   h.ui.select('alex.r2-imp');
-  h.nodes.modsFilesBtn.click();
+  h.nodes.modsTabFiles.click();
   h.ui.selectFile(IMP);
-  const open = h.nodes.modsFilesHost.all('mf-open')[0];
+  const open = h.nodes.modsTabPanel.all('mf-open')[0];
   assert.equal(open.textContent, 'Open in editor');
   open.click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'openFile', arg: 'alex.r2-imp\t' + IMP});
   assert.equal(h.ui.state().busy, '', 'opening a file never holds the page');
   h.ui.selectFile('assets/models/monsters/imp/imp.lwo');
-  assert.equal(h.nodes.modsFilesHost.all('mf-open').length, 0, 'a game file the folder does not hold has nothing to open');
+  assert.equal(h.nodes.modsTabPanel.all('mf-open').length, 0, 'a game file the folder does not hold has nothing to open');
 });
 test('the Files view model: classes, sources and the tree', () => {
   const d = modsTab.normFiles({key: 'k', files: [{path: 'b\\x.decl', kind: 'text', class: 'mystery', container: 'mars', game: 'yes'},
@@ -1549,7 +1545,8 @@ test('the header fits at the minimum pane width', () => {
   const min = Number(panel.match(/data-min-before="(\d+)"[^>]*data-split-label="Mods"/)[1]);
   const buttons = (head.match(/<button /g) || []).length;
   assert.equal(buttons, 4, 'attention, Workshop, Refresh, Install; map mods live in the Map menu');
-  const workshop = px(rule('.btn.mods-ws-btn'), /width: (\d+)px/);
+  const workshop = button;
+  assert.match(head, /btn icon icon-button mods-ws-btn/);
   assert.ok(2 * inset + headGap + workshop + (buttons - 1) * (button + gap) <= min, 'four buttons fit in a ' + min + ' px pane');
 });
 /* ---- mod scripts ------------------------------------------------------------------------------ */
@@ -1598,19 +1595,21 @@ test('details: merged Scripts section and script log, Copy log tooltip note', ()
   const h = harness({store: standIn(v4), every: t.every, cancel: t.cancel, copy: x => copied.push(x)});
   h.ui.show();
   h.ui.select(DOORS);
+  const capabilities = section(h, 'technical');
+  h.nodes.modsTabConsole.click();
   const sc = section(h, 'scripts');
   assert.ok(sc, 'merged Scripts section');
   assert.equal(section(h, 'scriptLog'), undefined, 'script log merged into Scripts section');
   const openScripts = sc.all('mods-scripts-open')[0];
-  assert.equal(openScripts.textContent, 'Open scripts');
+  assert.equal(openScripts.textContent, 'View scripts');
   const copyBtn = sc.tags('button').find(b => b.textContent === 'Copy log');
   assert.ok(copyBtn, 'Copy log button in Scripts header');
   assert.equal(copyBtn.title, modsTab.SCRIPT_LOG_NOTE, 'note moved to Copy log tooltip');
   assert.ok(sc.textContent.indexOf(modsTab.SCRIPT_LOG_NOTE) < 0, 'no 3-line prose note cluttering the log');
   assert.match(sc.textContent, /2 files/);
-  assert.match(sc.textContent, /They ran in the last Play\./);
-  assert.match(sc.textContent, /Drives props\/door_switch when it spawns and every frame\./);
-  assert.match(sc.textContent, /Answers the Script node named "switch_used"/);
+  assert.match(sc.textContent, /Ended/);
+  assert.match(capabilities.textContent, /Drives props\/door_switch when it spawns and every frame\./);
+  assert.match(capabilities.textContent, /Answers the Script node named "switch_used"/);
   assert.match(sc.textContent, /Reading the log\.\.\./);
   const ask = h.sent.filter(m => m.cmd === 'modsScripts');
   assert.ok(ask.length >= 1 && ask[ask.length - 1].salt === 'doorsx8q', 'the selected mod\'s log is asked for');
@@ -1619,7 +1618,7 @@ test('details: merged Scripts section and script log, Copy log tooltip note', ()
                                              total: 2, full: false, log: ['door: switch 1 of 3', 'door: switch 2 of 3']}});
   const sc2 = section(h, 'scripts');
   assert.match(sc2.textContent, /door: switch 1 of 3 door: switch 2 of 3/);
-  assert.match(sc2.textContent, /Running in this Play\./);
+  assert.match(sc2.textContent, /Running/);
   assert.doesNotMatch(sc2.textContent, /The newest/);
   /* Copy log asks the host for the whole log and copies what comes back */
   sc2.tags('button').find(b => b.textContent === 'Copy log').click();
@@ -1655,7 +1654,7 @@ test('details: merged Scripts section and script log, Copy log tooltip note', ()
   assert.match(section(h, 'scripts').textContent, new RegExp(modsTab.SCRIPT_LOG_EMPTY.replace('.', '\\.')));
   assert.equal(section(h, 'scripts').tags('button').find(b => b.textContent === 'Copy log').disabled, true);
   /* Files: the Files view opens on the mod's scripts folder */
-  section(h, 'scripts').tags('button').find(b => b.textContent === 'Open scripts').click();
+  section(h, 'scripts').tags('button').find(b => b.textContent === 'View scripts').click();
   assert.equal(h.ui.state().files.open, true);
   assert.equal(h.ui.state().files.want, 'scripts/');
   /* a mod without scripts has no Scripts section */
@@ -1691,8 +1690,9 @@ test('a mod with scripts says so in its row and its merged section; there is no 
   const h = live();
   assert.match(rowOf(h, DOORS).textContent, /runs scripts/);
   h.ui.select(DOORS);
-  assert.ok(section(h, 'scripts'), 'the merged Scripts section');
-  assert.deepEqual(section(h, 'scripts').tags('button').map(b => b.textContent), ['Open scripts', 'Copy log']);
+  h.nodes.modsTabConsole.click();
+  assert.ok(section(h, 'scripts'));
+  assert.deepEqual(section(h, 'scripts').tags('button').map(b => b.textContent), ['View scripts', 'Copy log']);
   assert.ok(!section(h, 'about'), 'no About section: the hero says it');
   assert.ok(!/scriptsShortText|PLACE_KEEP_TEXT|placeText|Came with the map|Scripts run only inside this map/.test(source), 'the places\' words are gone');
   assert.ok(!('scriptsShortText' in modsTab) && !('PLACE_KEEP_TEXT' in modsTab) && !('placeText' in modsTab));
@@ -1729,10 +1729,10 @@ test('the Files view: a script is named as one, its text read with Lua colours',
   h.ui.openFiles(DOORS, 'scripts/');
   assert.equal(h.ui.state().files.selected, 'scripts/door.lua');
   assert.equal(declAsked, 0, 'a script is not read as a decl');
-  const code = h.nodes.modsFilesHost.all('tk-cmt');
+  const code = h.nodes.modsTabPanel.all('tk-cmt');
   assert.equal(code.length, 1);
   assert.equal(code[0].textContent, '-- a comment');
-  assert.ok(h.nodes.modsFilesHost.tags('button').some(b => b.textContent === 'Open in editor'), 'Open in editor on a .lua');
+  assert.ok(h.nodes.modsTabPanel.tags('button').some(b => b.textContent === 'Open in editor'), 'Open in editor on a .lua');
 });
 test('the Entities tab: a Script node offers its mod\'s names and says when no script uses its name', () => {
   const mods = modsTab.normalize(v4).mods;
@@ -1826,8 +1826,7 @@ test('page contract', () => {
   const actions = head.slice(head.indexOf('<div class="panel-actions">'));
   for (const id of ['modsAttnBtn', 'modsRefreshBtn'])
     assert.match(actions, new RegExp('<button type="button" class="btn icon icon-button( mods-attn)?" id="' + id + '"'), id + ' is a panel icon button');
-  assert.match(actions, /class="btn st-btn mods-ws-btn" id="modsWorkshopBtn" aria-haspopup="dialog" aria-controls="modsWorkshopModal">Workshop<span [^>]*id="modsWorkshopDot"/,
-               'Workshop has a visible text label, a dialog target and an update indicator');
+  assert.match(actions, /class="btn icon icon-button mods-ws-btn" id="modsWorkshopBtn"[^>]*aria-label="Workshop"[^>]*>.*href="#icon-package".*id="modsWorkshopDot"/);
   assert.match(actions, /<button type="button" class="btn icon icon-button" id="modsInstallBtn"/, 'Install is a neutral toolbar action');
   assert.deepEqual((actions.match(/id="(mods\w+Btn)"/g) || []).map(s => s.slice(4, -1)), ['modsAttnBtn', 'modsWorkshopBtn', 'modsRefreshBtn', 'modsInstallBtn'],
                    'the header\'s buttons, in order: Install last, map mods moved to Map menu');
@@ -1843,7 +1842,7 @@ test('page contract', () => {
   assert.ok(!/modsScripted/.test(html + standin), 'the old checkbox is gone from the page');
   assert.match(panel, /id="modsRefreshBtn" title="Refresh: after you change a mod's files, build them again and bring the change into the game"/);
   const detailHead = panel.slice(panel.indexOf('<span class="panel-title">Mod Details</span>'), panel.indexOf('id="modsDetail"'));
-  assert.deepEqual(detailHead.match(/<button /g), null, 'the details head is the title alone; the mod\'s buttons are its hero card\'s');
+  assert.match(detailHead, /id="modsDetailActions"/);
   assert.ok(!/migrat|verify/i.test(panel), 'no Migrate and no Verify in the tab');
   assert.match(html, /id="modsList" role="listbox" tabindex="0"/);
   assert.equal(html.split('<script src="mods_tab.js"></script>').length, 2, 'one module tag');
@@ -2041,8 +2040,8 @@ test('the Files view: why a file is included, the files that lead to it, and a f
   const h = harness({store: standIn(v4, folders)});
   h.ui.show();
   h.ui.select('alex.r2-imp');
-  h.nodes.modsFilesBtn.click();
-  const host = h.nodes.modsFilesHost;
+  h.nodes.modsTabFiles.click();
+  const host = h.nodes.modsTabPanel;
   h.ui.selectFile(IMP);
   let why = host.all('mf-why')[0];
   assert.equal(why.tags('summary')[0].textContent, 'Why included');
@@ -2109,24 +2108,25 @@ test('the Workshop: Publish in the details pane, Get <name> from the Workshop on
   assert.match(pub.className, /\bprimary\b/, 'Publish button is primary blue');
   assert.match(h.nodes.modsUninstallBtn.className, /\bmods-uninstall\b/, 'Uninstall uses the shared muted destructive action style');
   assert.equal(pub.textContent, 'Publish to the Workshop');
-  assert.equal(h.nodes.modsDetail.all('mods-hero-actions')[0].tags('button')[0], pub, 'Publish leads the hero\'s buttons');
+  assert.equal(h.nodes.modsDetailActions.tags('button').at(-1), pub);
   pub.click();
   assert.deepEqual(calls.pop(), ['publish', {
     key: imp.key, salt: imp.salt, name: imp.name, rawName: imp.name, description: imp.description, tags: imp.tags,
     files: imp.files, size: imp.size, editorRows: imp.editorRows, modules: imp.modules
   }]);
   h.ui.select('Arena Gates');
-  assert.ok(h.nodes.modsDetail.all('mods-hero-meta')[0].textContent.indexOf('On Workshop') >= 0);
+  assert.ok(h.nodes.modsDetail.all('mods-detail-head')[0].textContent.indexOf('On Workshop') >= 0);
   assert.equal(h.nodes.modsPublishBtn.textContent, 'Publish update');
   h.ui.select('Broken Barrels');
   assert.ok(!h.nodes.modsPublishBtn, 'a mod that needs attention is not published');
   h.ui.openMap();
-  const get = modalButtons(h).find(b => b.textContent === 'Get Spiked Walls from the Workshop');
+  const get = modalButtons(h).find(b => b.textContent === 'Get from Workshop');
   assert.ok(get, 'the missing mod offers the Workshop');
-  assert.ok(get.className.includes('st-btn') && !get.className.includes('primary'));
+  assert.equal(get.title, 'Get Spiked Walls from the Workshop');
+  assert.ok(get.className.includes('st-btn') && get.className.includes('primary'));
   get.click();
   assert.deepEqual(calls.pop(), ['subscribe', 'joguards', 'Spiked Walls']);
-  assert.ok(!modalButtons(h).some(b => /from the Workshop/.test(b.textContent) && b !== get), 'only the missing mod offers it');
+  assert.equal(modalButtons(h).filter(b => b.textContent === 'Get from Workshop').length, 1, 'only the missing mod offers it');
   /* the Workshop's answers go to its window, not the tab's status */
   assert.equal(h.ui.onMessage({kind: 'modsActionResult', action: 'workshop', data: {ok: true, message: 'x'}}), true);
   assert.deepEqual(calls.pop(), ['result']);
@@ -2152,7 +2152,7 @@ test('inline missing-mod recovery banner, off-tab repaint (#100 #4), and unnamed
   assert.equal(h.nodes.modsMissingBanner.hidden, false);
   const inlineBtn = h.nodes.modsMissingBanner.tags('button')[0];
   assert.equal(inlineBtn.textContent, 'Get Spiked Walls from the Workshop');
-  assert.doesNotMatch(inlineBtn.className, /\bprimary\b/);
+  assert.match(inlineBtn.className, /\bprimary\b/);
   inlineBtn.click();
   assert.deepEqual(calls, [['subscribe', 'joguards', 'Spiked Walls'], ['open', 'subscribed']]);
   /* after subscribing, repaint hides the banner */
@@ -2167,14 +2167,14 @@ test('inline missing-mod recovery banner, off-tab repaint (#100 #4), and unnamed
   h.ui.hide();
   h.ui.onMessage({kind: 'mods', data: unnamedDoc});
   h.ui.openMap();
-  const unnamedBtn = modalButtons(h).find(b => b.textContent === 'Get from the Workshop');
+  const unnamedBtn = modalButtons(h).find(b => b.title === 'Get from the Workshop');
   assert.ok(unnamedBtn, 'unnamed missing mod uses clean label without sentinel text');
   unnamedBtn.click();
   assert.deepEqual(calls.pop(), ['subscribe', 'ab12cd34', ''], 'never persists sentinel name');
   /* repaint while off Mods tab still repaints open This map modal */
   wsBusy = true;
   h.ui.repaint();
-  const unnamedAfter = modalButtons(h).find(b => b.textContent === 'Get from the Workshop');
+  const unnamedAfter = modalButtons(h).find(b => b.title === 'Get from the Workshop');
   assert.equal(unnamedAfter.disabled, true, 'off-tab repaint updates open This map modal buttons');
 });
 
@@ -2193,9 +2193,9 @@ test('Open in editor allows only safe text/asset extensions and content read fai
   const h = harness({store: standIn(v4, folders)});
   h.ui.show();
   h.ui.select('alex.r2-imp');
-  h.nodes.modsFilesBtn.click();
+  h.nodes.modsTabFiles.click();
   h.ui.selectFile('tools/helper.ps1');
-  assert.equal(h.nodes.modsFilesHost.all('mf-open').length, 0, 'executable script extension hides Open in editor');
+  assert.equal(h.nodes.modsTabPanel.all('mf-open').length, 0, 'executable script extension hides Open in editor');
 
   /* A failed content read clears loading and records content.error for Settings. */
   const h2 = harness();

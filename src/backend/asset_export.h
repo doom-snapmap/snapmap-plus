@@ -50,6 +50,11 @@ unsigned char *sh_asset_png_encode(const unsigned char *px, unsigned w, unsigned
  * only in the virtual texture, 0 when it draws none. */
 int sh_asset_media_image(int kind, const char *name, char *image, size_t image_cap, char *material, size_t material_cap);
 
+/* A Toybox thumbnail reads the selected bundle first, then the installed resource catalog.
+ * Returns a JSON-quoted PNG URI (caller frees), or NULL for a missing picture. */
+typedef unsigned char *(*sh_tile_read)(void *context, const char *name, const char *extension, size_t *len);
+char *sh_asset_tile_picture(const char *name, sh_tile_read read, void *context);
+
 /* asset_stage_material.c: face 0 of mip 0 of a .bimage as tightly packed RGBA (caller frees). Returns 1, 0 when
  * the record is not a readable image, or -1 when its pixel format is one the Workbench does not decode. */
 int sh_asset_bimage_rgba(const unsigned char *bim, size_t n, unsigned char **rgba, unsigned *w, unsigned *h,

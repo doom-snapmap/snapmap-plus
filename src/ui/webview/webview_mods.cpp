@@ -92,7 +92,7 @@ static const wchar_t *ui_mods_action_name(int action) { return sh_mods_message::
 /* The Files view's reads change nothing, so no fresh document follows them. */
 static bool ui_mods_read_only(int action)
 {
-    return action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT || action == SH_MODS_ACT_CONTENT ||
+    return action == SH_MODS_ACT_TILE || action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT || action == SH_MODS_ACT_CONTENT ||
            action == SH_MODS_ACT_KEY || action == SH_MODS_ACT_EDITOR_IDS || action == SH_MODS_ACT_WORKSHOP_READ;
 }
 
