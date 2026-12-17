@@ -40,9 +40,6 @@ static int g_engine_bound;
 static char *(*g_key_action)(const char *arg);
 static char *(*g_key_status)(void);
 
-static sh_modscope_reasons_fn g_reason_source;
-static void (*g_reason_release)(struct sh_unit_reason *reasons, size_t count);
-
 static sh_modscope_tick_hooks g_tick_hooks;
 static sh_modscope_ui_hooks   g_ui_hooks;
 
@@ -337,20 +334,6 @@ void sh_modscope_get_key(char *(**action)(const char *arg), char *(**status)(voi
 {
     if (action) *action = g_key_action;
     if (status) *status = g_key_status;
-}
-
-void sh_modscope_set_reason_source(sh_modscope_reasons_fn source,
-                                   void (*release)(struct sh_unit_reason *reasons, size_t count))
-{
-    g_reason_source = source;
-    g_reason_release = release;
-}
-
-void sh_modscope_get_reason_source(sh_modscope_reasons_fn *source,
-                                   void (**release)(struct sh_unit_reason *reasons, size_t count))
-{
-    if (source) *source = g_reason_source;
-    if (release) *release = g_reason_release;
 }
 
 void sh_modscope_set_tick_hooks(const sh_modscope_tick_hooks *hooks)

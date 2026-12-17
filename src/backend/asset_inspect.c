@@ -67,13 +67,41 @@ void sh_asset_json_record(sh_text_buf *out, const sh_imgpreview_record *rec)
     sh_asset_json_key(out, "stored", 1);   json_uint(out, rec->csz);
 }
 
+static sh_asset_mod_fn mod_inspect;
+__declspec(thread) const sh_asset_local *sh_asset_source;
+void sh_asset_register_mod(sh_asset_mod_fn fn) { mod_inspect = fn; }
+
+int sh_asset_record(int kind, const char *name, size_t max, sh_imgpreview_record *rec, unsigned char **bytes, size_t *len)
+{
+    if (sh_asset_source) {
+        int rc = sh_asset_source->record(kind, name, max, rec, bytes, len);
+        if (rc != SH_IMGPREVIEW_READ_MISSING) return rc;
+    }
+    return sh_imgpreview_read_record(kind, name, max, rec, bytes, len);
+}
+
+int sh_asset_lookup(int kind, const char *name, sh_imgpreview_record *rec)
+{
+    if (sh_asset_source) {
+        int rc = sh_asset_source->record(kind, name, 0, rec, NULL, NULL);
+        if (rc != SH_IMGPREVIEW_READ_MISSING) return rc == SH_IMGPREVIEW_READ_OK;
+    }
+    return sh_imgpreview_lookup(kind, name, rec);
+}
+
+int sh_asset_has(int kind, const char *name)
+{
+    sh_imgpreview_record rec;
+    return sh_asset_source ? sh_asset_lookup(kind, name, &rec) : sh_imgpreview_has(kind, name);
+}
+
 int sh_asset_read(const sh_asset_request *req, size_t max_bytes, sh_imgpreview_record *rec,
                   unsigned char **bytes, size_t *len, char *why, size_t why_cap)
 {
     sh_imgpreview_record local;
     if (!rec) rec = &local;
     if (max_bytes > SH_ASSETS_READ_MAX) max_bytes = SH_ASSETS_READ_MAX;
-    switch (sh_imgpreview_read_record(req->kind, req->name, max_bytes, rec, bytes, len)) {
+    switch (sh_asset_record(req->kind, req->name, max_bytes, rec, bytes, len)) {
     case SH_IMGPREVIEW_READ_OK:
         return 1;
     case SH_IMGPREVIEW_READ_TOO_LARGE:
@@ -276,7 +304,10 @@ static int inspect(sh_asset_request *req, const char *args, sh_text_buf *out, ch
     size_t before = out->n;
     int ok = 0;
     __try {
-        ok = fn(req, out, why, why_cap);
+        if (sh_json_object_get(&parsed, "modPreview"))
+            ok = mod_inspect ? mod_inspect(req, fn, out, why, why_cap)
+                             : sh_asset_fail(why, why_cap, "This build cannot preview local mod files.");
+        else ok = fn(req, out, why, why_cap);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         ok = sh_asset_fail(why, why_cap, "The %s stage failed while reading this asset.", stage->id);
     }

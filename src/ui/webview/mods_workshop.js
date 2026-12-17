@@ -197,10 +197,14 @@ var modsWorkshop = (function () {
       return b;
     }
     function subscribedBadge() {
-      var status = el('span', 'st-pill accent mods-ws-subbed');
-      status.appendChild(icon('check'));
-      status.appendChild(el('span', '', 'Subscribed'));
-      return status;
+      var b = el('button', 'btn st-btn mods-ws-subbed');
+      b.type = 'button';
+      b.disabled = true;
+      b.title = 'Subscribed';
+      b.setAttribute('aria-label', 'Subscribed');
+      b.appendChild(icon('check'));
+      b.appendChild(el('span', '', 'Subscribed'));
+      return b;
     }
     function emptyState(iconName, heading, copyText, actionBtn) {
       var wrap = el('div', 'mods-ws-empty');
@@ -850,12 +854,11 @@ var modsWorkshop = (function () {
         name.title = m.name;
         name.setAttribute('data-fk', fkCtx + '|name');
         name.addEventListener('click', function () { showDetail(m, name); });
-        main.appendChild(name);
+        var titleRow = main.appendChild(el('div', 'mods-ws-res-title'));
+        titleRow.appendChild(name);
+        if (m.author) titleRow.appendChild(el('span', 'mods-ws-author', 'by ' + m.author));
+        titleRow.appendChild(el('span', 'mods-ws-subscribers', plural(m.subscribers, 'subscriber')));
         if (m.summary) main.appendChild(el('div', 'mods-ws-res-summary', m.summary));
-        var meta = el('div', 'st-dot-meta mods-ws-res-meta');
-        if (m.author) meta.appendChild(el('span', '', 'by ' + m.author));
-        meta.appendChild(el('span', '', plural(m.subscribers, 'subscriber')));
-        main.appendChild(meta);
         showTags(main, m.tags.slice(0, 3));
         row.appendChild(main);
 
@@ -1025,10 +1028,9 @@ var modsWorkshop = (function () {
       var wrap = el('div', 'settings-group-card mods-ws-account');
       wrap.appendChild(el('h3', 'mods-ws-key-title', 'Workshop account'));
       if (st.list.linked) {
-        var linked = el('div', 'st-pill ok mods-ws-account-intro', 'This PC is linked');
-        linked.appendChild(icon('check'));
-        wrap.appendChild(linked);
-        wrap.appendChild(el('div', 'st-note', 'Subscriptions sync automatically across your linked computers.'));
+        var linked = wrap.appendChild(el('div', 'mods-ws-linked'));
+        linked.appendChild(el('div', 'mods-ws-account-intro', 'This PC is linked'));
+        linked.appendChild(el('div', 'st-note', 'Subscriptions sync automatically across your linked computers.'));
       } else if (st.link && st.link.code) {
         wrap.appendChild(codePanel());
       } else {
@@ -1342,7 +1344,8 @@ var modsWorkshop = (function () {
         count.textContent = draft.tags.length + ' / ' + MAX_TAGS;
         var full = draft.tags.length >= MAX_TAGS;
         draft.tags.forEach(function (tag) {
-          var chip = el('span', 'mods-ws-tag', tag);
+          var chip = el('span', 'mods-ws-tag');
+          chip.appendChild(el('span', '', tag));
           var remove = iconButton('x', 'mods-ws-untag', function () {
             toggle(tag);
             input.focus();
@@ -1351,7 +1354,7 @@ var modsWorkshop = (function () {
           chip.appendChild(remove);
           selected.appendChild(chip);
         });
-        input.placeholder = full ? '12 tags selected' : 'Type a tag and press Enter';
+        input.placeholder = draft.tags.length ? '' : 'Type a tag and press Enter';
         input.readOnly = full && !input.value;
         error.textContent = draft.tagError;
         Array.prototype.forEach.call(choices.children, function (choice) {

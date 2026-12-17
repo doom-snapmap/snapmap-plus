@@ -600,7 +600,7 @@
   function frameCamera(S) {
     var b = S.bounds;
     S.cam.target = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2];
-    S.cam.distance = Math.max(S.radius * 2.25, 32);
+    S.cam.distance = Math.max(S.radius * (S.primaryWire ? 2.95 : 2.25), 32);
     S.cam.yaw = 0.75; S.cam.pitch = 0.48;
     markDirty(S);
   }
@@ -796,7 +796,7 @@
         var id = S.ctx.request('inspect', {action: 'material_tex', args: {material: entry.name, size: TEX_SIZE}}, function (res) {
           S.texInFlight--;
           if (res.ok && res.data && res.data.uri) loadImage(S, entry, res.data.uri, res.data.pages || null);
-          else if (/virtual texture/i.test(res.error || '')) { S.previewQueue.push(entry); nextPreview(S); }
+          else if (!S.ctx.localFile && /virtual texture/i.test(res.error || '')) { S.previewQueue.push(entry); nextPreview(S); }
           else { entry.state = 'none'; entry.why = res.error || ''; S.ctx.refreshInspector(); }
           pumpTextures(S);
         });
@@ -1120,8 +1120,14 @@
       el.appendChild(tog('tpose', 'T-Pose', 'Show the bind pose instead of the animation'));
     }
     el.appendChild(h('span', {cls: 'tl-tool-sep'}));
-    el.appendChild(h('button', {type: 'button', cls: 'btn tl-tool', title: 'Frame the whole model again (Home)',
-      'data-ab-model': 'reset', text: 'Reset Camera', onclick: function () { frameCamera(S); }}));
+    var reset = h('button', {type: 'button', cls: 'btn tl-tool', title: 'Frame the whole model again (Home)',
+      'data-ab-model': 'reset', text: 'Reset Camera', onclick: function () { frameCamera(S); }});
+    if (S.ctx.localFile) {
+      reset.className = 'btn icon icon-button tl-tool';
+      reset.setAttribute('aria-label', 'Reset camera');
+      reset.innerHTML = S.ctx.iconSvg('rotate-ccw');
+    }
+    el.appendChild(reset);
   }
   function buildTransport(S, host) {
     if (!host || S.profile === 'space') return;
@@ -1245,7 +1251,9 @@
     frameCamera(S);
     wantTextures(S);
     syncToolbar(S);
-    if (!S.mesh && !S.primaryWire && !S.rig && !S.tags.length) showMessage(S, 'Nothing to draw', 'This asset holds no geometry or skeleton.');
+    if (S.ctx.localFile && d.anim && !S.rig)
+      showMessage(S, 'Skeleton unavailable', d.skeleton ? 'Playback needs ' + d.skeleton + '.' : 'This clip has no matching skeleton.');
+    else if (!S.mesh && !S.primaryWire && !S.rig && !S.tags.length) showMessage(S, 'Nothing to draw', 'This asset holds no geometry or skeleton.');
     else if (!S.gl) showMessage(S, '3D view unavailable', 'This view needs WebGL2. The details are in the inspector.');
     else showMessage(S, '', '');
     if (d.emptyMesh && S.ui.note) S.ui.note.textContent = 'No mesh: tags only';
@@ -1374,7 +1382,7 @@
       if (m.surfaces.length > 24) list.appendChild(h('li', {cls: 'ab-model-surf-more', text: (m.surfaces.length - 24) + ' more surfaces'}));
       kids.push(list);
     }
-    if (m && !m.points && m.idx.length) {
+    if (!S.ctx.localFile && m && !m.points && m.idx.length) {
       var hasModal = typeof S.ctx.openMaterialPicker === 'function';
       function openTry() {
         if (hasModal) {

@@ -803,6 +803,8 @@ static void test_retired_places(const char *fixture, const char *tmp)
     CHECK(sh_ms_enumerate(&list) && list.count == 1 && find_entry(&list, "top") && !find_entry(&list, "maps\\X") &&
           !find_entry(&list, "maps\\Hell Arena\\Y"));
     sh_ms_list_free(&list);
+    CHECK(sh_ms_inspect("maps\\X", 0, &list) && !list.count);
+    sh_ms_list_free(&list);
     /* The scan builds the root's mod and leaves mods\maps\ untouched. */
     CHECK(sh_ms_sync_pending() == 1);
     CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.salted == 1 && ss.rebuilt == 1 && ss.folders == 1 && ss.failed == 0);
@@ -1361,6 +1363,14 @@ static void test_work_folder_names(const char *tmp)
     make_small_mod(dir, "hidden");
     CHECK(sh_ms_enumerate(&list) && list.count == 2);
     CHECK(find_entry(&list, "doom.old-school") && find_entry(&list, "my.staging-area"));
+    sh_ms_list_free(&list);
+    CHECK(sh_ms_inspect("doom.old-school", 1, &list) && list.count == 1);
+    sh_ms_list_free(&list);
+    CHECK(sh_ms_inspect("top.old-4242", 0, &list) && !list.count);
+    sh_ms_list_free(&list);
+    CHECK(sh_ms_inspect("top.staging-17", 1, &list) && !list.count);
+    sh_ms_list_free(&list);
+    CHECK(sh_ms_inspect(".hidden", 0, &list) && !list.count);
     sh_ms_list_free(&list);
 }
 

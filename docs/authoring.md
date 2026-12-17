@@ -169,8 +169,7 @@ its kind>.`
 - A published map carries the files of your mod that what it places reaches. A script reaches every file it names
   in a call or in any string, written out. When a script builds a name while it runs (`"effects/boss_" .. n`),
   say so once with `uses("effects/boss_")`: the start of a path in your mod's folder. Every file under it then
-  travels with the script. The Files view shows, for each file, **Why included**, and marks a file no published
-  map would carry.
+  travels with the script.
 
 ### A sound's event name
 

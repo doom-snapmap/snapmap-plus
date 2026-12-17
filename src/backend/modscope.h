@@ -15,8 +15,6 @@ extern "C" {
 
 struct sh_modserve_refresh;
 struct sh_modmanifest_row;
-struct sh_mb_bundle;
-struct sh_unit_reason;
 
 /* One console line (no newline). */
 typedef void (*sh_modscope_line_fn)(void *context, const char *line);
@@ -216,15 +214,6 @@ void sh_modscope_set_view_source(sh_modscope_view_fn source, void (*release)(cha
  * product binds sh_modpin_row_rule_view (modpin.h), released as the view source releases. Unbound, a local row serves
  * its rule content whether the map turns its rules on or not. */
 void sh_modscope_set_rule_view_source(sh_modscope_view_fn source);
-
-/* Where the Files view finds why each file of a mod travels with a map (modunit.h sh_unit_reasons): the product
- * binds sh_unit_reasons and sh_unit_reasons_free. Unbound, the view says nothing of it. */
-typedef int (*sh_modscope_reasons_fn)(const struct sh_mb_bundle *bundle, const char *folder,
-                                      struct sh_unit_reason **out, char **why);
-void sh_modscope_set_reason_source(sh_modscope_reasons_fn source,
-                                   void (*release)(struct sh_unit_reason *reasons, size_t count));
-void sh_modscope_get_reason_source(sh_modscope_reasons_fn *source,
-                                   void (**release)(struct sh_unit_reason *reasons, size_t count));
 
 /* The publishing key's Settings requests (SH_MODS_ACT_KEY) and its state in the list document ("publishingKey"),
  * modclaim.h modclaim_key_action and modclaim_key_status_json: each answer malloc'd. Unbound, neither is offered. */

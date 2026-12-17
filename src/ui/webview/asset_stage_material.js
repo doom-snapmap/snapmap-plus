@@ -399,7 +399,7 @@
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, c.width, c.height);
     if (!tex) return;
-    var glow = glowStrength(ctx) > 0 && st.channel !== 'emissive' ? emissiveTex(ctx) : null;
+    var glow = !(ctx.localFile && st.surface === 'tile' && !st.grid) && glowStrength(ctx) > 0 && st.channel !== 'emissive' ? emissiveTex(ctx) : null;
     if (st.surface === 'tile') drawTile(ctx, g, tex, glow);
     else draw3d(ctx, g, tex, glow);
   }
@@ -418,12 +418,20 @@
   function tileGeometry(ctx) {
     var st = ctx.mat, c = st.canvas, map = mapping(ctx);
     var per = rampPeriods(rectOf(ctx), previewRate(st, map));
+    if (ctx.localFile && !st.grid && albedoTex(ctx)) {
+      var t = albedoTex(ctx), scale = Math.min(c.width / t.w, c.height / t.h) * st.zoom;
+      return {tw:t.w * scale, th:t.h * scale};
+    }
     var pxPerUnit = c.width / (SURFACE_UNITS / st.zoom);
     return {tw: per.x * pxPerUnit, th: per.y * pxPerUnit, per: per, pxPerUnit: pxPerUnit};
   }
   function drawTile(ctx, g, tex, glow) {
     var st = ctx.mat, c = st.canvas, geo = tileGeometry(ctx);
     var ox = c.width / 2 - st.uv.u * geo.tw, oy = c.height / 2 - st.uv.v * geo.th;
+    if (ctx.localFile && !st.grid) {
+      g.drawImage(texCanvas(tex), ox - geo.tw / 2, oy - geo.th / 2, geo.tw, geo.th);
+      return;
+    }
     fillPattern(g, texCanvas(tex), tex, geo, ox, oy, c.width, c.height, st.channel === 'lit' && nearest(ctx));
     if (glow && st.channel !== 'emissive') {
       var gc = st.glowCanvas || (st.glowCanvas = makeCanvas(c.width, c.height));
@@ -647,7 +655,7 @@
     parts.push('Tile ' + rateText(ctx));
     parts.push('Bloom ' + round3(previewBloom(st, mapping(ctx))));
     parts.push('UV ' + uvText(st));
-    st.statusText.textContent = parts.join(', ');
+    st.statusText.textContent = ctx.localFile ? dims : parts.join(', ');
     if (st.uvOut) st.uvOut.textContent = uvText(st);
   }
   function updateToolbar(ctx) {
@@ -732,6 +740,11 @@
     ctx.setApplyState(patch);
   }
   function slideUv(st, du, dv) {
+    if (st.localFile && st.surface === 'tile' && !st.grid) {
+      st.uv.u = clamp(st.uv.u + du, -0.5, 0.5);
+      st.uv.v = clamp(st.uv.v + dv, -0.5, 0.5);
+      return;
+    }
     st.uv.u = frac(st.uv.u + du);
     st.uv.v = frac(st.uv.v + dv);
   }
@@ -857,7 +870,7 @@
       : map.ramp === 'none' ? 'Apply removes the tiling override: one repeat every ' + map.rampConst + ' units.'
       : rect && rect.w !== rect.h ? 'This texture is ' + rect.w + ' x ' + rect.h + ', so the rate is aspect-corrected to fit one undistorted copy.'
       : 'Distance between texture repeats on the surface.';
-    rateCap.appendChild(el('span', {className: 'why'}, rateWhy));
+    if (!ctx.localFile) rateCap.appendChild(el('span', {className: 'why'}, rateWhy));
     rateField.appendChild(rateCap);
     card.appendChild(rateField);
 
@@ -889,7 +902,7 @@
          : map.canApply ? 'Tiling and bloom are written by Virtual Mapping. Choose it under Apply to selection to carry them into the map.'
          : 'This material applies by name and keeps its own tiling and bloom.')
       : 'Preview only: ' + (ctx.type === 'decal' ? 'decals' : 'images') + ' are used through materials.';
-    card.appendChild(el('p', {className: 'ab-description'}, note));
+    if (!ctx.localFile) card.appendChild(el('p', {className: 'ab-description'}, note));
 
     on(ctx, rateIn, 'input', function () {
       st.rate = rates[clamp(parseInt(rateIn.value, 10) || 0, 0, rates.length - 1)];
@@ -1037,8 +1050,9 @@
       ctx.mat = ctx.mat || newState(ctx);
       var st = ctx.mat, ui = {surfaces: []};
       SURFACES.forEach(function (s) {
+        if (ctx.localFile && s.id === 'mesh') return;
         var b = el('button', {type: 'button', className: 'btn tl-tool', 'data-ab-material-surface': s.id,
-          'aria-pressed': String(s.id === st.surface), title: s.title}, s.label);
+          'aria-pressed': String(s.id === st.surface), title: s.title}, ctx.localFile && s.id === 'tile' ? '2D' : s.label);
         on(ctx, b, 'click', function () { setSurface(ctx, s.id); });
         ui.surfaces.push(b);
         host.appendChild(b);
@@ -1066,6 +1080,11 @@
       host.appendChild(grid);
       var reset = el('button', {type: 'button', className: 'btn tl-tool', 'data-ab-material': 'reset',
         title: 'Reset the zoom, the tiling offset, the view and the light'}, 'Reset View');
+      if (ctx.localFile) {
+        reset.className = 'btn icon icon-button tl-tool';
+        reset.setAttribute('aria-label', 'Reset view');
+        reset.innerHTML = ctx.iconSvg('rotate-ccw');
+      }
       on(ctx, reset, 'click', function () { resetView(ctx); });
       host.appendChild(reset);
       st.ui = ui;
@@ -1182,7 +1201,7 @@
     if (!validChannel(chan)) chan = 'lit';
     var grid = !!pref(ctx, prefKey(ctx, 'grid'), false);
     var declOpen = !!pref(ctx, prefKey(ctx, 'declOpen'), false);
-    return {surface: surf, channel: chan, face: 'cross', grid: grid, zoom: 1, uv: {u: 0, v: 0}, yaw: 0.62, pitch: 0.42,
+    return {localFile: !!ctx.localFile, surface: surf, channel: chan, face: 'cross', grid: grid, zoom: 1, uv: {u: 0, v: 0}, yaw: 0.62, pitch: 0.42,
       lightYaw: -0.55, lightPitch: 0.62, rate: undefined, bloom: undefined, rect: null, meta: null,
       tex: {}, info: {}, pending: {}, failed: {}, derived: {}, listeners: [], inspOff: [], frame: 0, draws: 0,
       dragging: false, declOpen: declOpen, focus: null};

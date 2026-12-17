@@ -68,6 +68,10 @@ int  sh_ms_entry_matches(const sh_ms_entry *entry, const char *spec);
  * is listed unloaded or refused with its cause. Returns 1 when the root could be read (an absent root is an
  * empty list). */
 int  sh_ms_enumerate(sh_ms_list *out);
+/* Inspect one exact store-relative folder for a read-only preview. A missing folder gives an empty list.
+ * With load_bundle=0 only folder identity and any recorded build failure are needed. No duplicate resolution
+ * is done here: use sh_ms_enumerate for serving, validation and modifications. */
+int  sh_ms_inspect(const char *name, int load_bundle, sh_ms_list *out);
 void sh_ms_list_free(sh_ms_list *list);
 
 /* The walk every reader of the store shares (enumeration, the scan, the serving index), so they agree on what

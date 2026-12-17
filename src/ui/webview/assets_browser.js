@@ -1187,7 +1187,7 @@
       + '<div class="tl-toolbar ab-toolbar" role="toolbar" aria-label="Asset stage">'
       + '<div class="ab-stage-tools" data-ab="tools"></div><span class="spacer"></span>'
       + '<button type="button" class="btn tl-tool" data-ab="inspBtn" aria-pressed="true" aria-controls="abInspector"'
-      + ' title="Show or hide the inspector">Inspector</button></div>'
+      + ' title="Show or hide the inspector">' + iconSvg('sliders') + 'Inspector</button></div>'
       + '<div class="tl-stage">'
       + '<div class="ab-stage-col"><div class="ab-stage-canvas" data-ab="canvas"></div>'
       + '<div class="ab-transport" data-ab="transport" hidden></div></div>'
@@ -1901,7 +1901,14 @@
       var row = m.rows[Number(target.dataset.row)];
       if (row && row.kind === 'file') { abSelect(m, row.type, row.path); abPickAsset(m); }
     });
-    tree.addEventListener('keydown', function(e){ abOnKey(m, e); });
+    /* Clicking another row can leave the same tree focused and still matching
+       :focus-visible after arrow navigation. Keep the cursor for the next key. */
+    tree.addEventListener('pointerdown', function(){ tree.setAttribute('data-pointer', ''); });
+    tree.addEventListener('blur', function(){ tree.removeAttribute('data-pointer'); });
+    tree.addEventListener('keydown', function(e){
+      tree.removeAttribute('data-pointer');
+      abOnKey(m, e);
+    });
     m.el('q').addEventListener('keydown', function(e){ abOnKey(m, e); });
     m.el('insp').addEventListener('focusin', function(e){
       if (e.target.matches('[data-ab="path"]')) e.target.select();

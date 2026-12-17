@@ -121,6 +121,9 @@ the individual reason, when available.
 
 The Assets tab and the entity's Apply asset dialog each own a workspace.
 Their open folders, filters, keyboard cursor and selected asset are independent.
+The asset tree shows its focus outline during keyboard navigation and clears it on pointer clicks.
+Throughout Studio, nested rows keep their icons and labels indented while hover and selection
+extend to the left edge of the list.
 The shared splitter saves a width fraction to `assets.tab_split` or
 `assets.modal_split` on a completed drag or keyboard resize. Double-click restores 40%.
 
@@ -570,8 +573,7 @@ rescan).
 **Vocabulary.** Nothing a player reads names a salt, a hash, a build number, "bundle", "key",
 "pointer", "surface", "legacy" or "migrate". Each cause, warning and result is one plain sentence
 written where it is raised; the window adds the next step only for the causes it knows one for
-(`mu_plain_cause`: a short list of the builder's and the store's own causes, kept in step with them by `modui_test`). The mod's salt reaches the page only as `salt`, which the
-Files view's paths show; an author never needs it.
+(`mu_plain_cause`: a short list of the builder's and the store's own causes, kept in step with them by `modui_test`). The page labels the mod's stable identifier as ID in Mod Details.
 `tests/mods_tab_test.js` and `tests/modui_test.c` check every text a player reads against that list.
 
 **List pane.** The header shows a count, the attention filter when needed, the package-shaped **Workshop**
@@ -585,7 +587,8 @@ keyboard focus outline. Each mod has its own Open folder action in the details p
 
 The list has **Your mods** (the root of `mods\`), a Prefabs folder row (caret, title, count) that closes for
 the session, holding the organizing folders of `mods\` first (their own caret rows, `group`) and then the mods
-at the top. Inside a group the rows are sorted by display name without case, then by folder. A closed group
+at the top. All mod names use regular weight. Organizing folders use medium weight.
+Inside a group the rows are sorted by display name without case, then by folder. A closed group
 with a mod that needs attention shows the triangle on its row; a filter, the attention filter and
 selecting a mod inside open it. Each row is one status glyph, the mod's name and its size (a mod has no
 version). A folder refused before anything was built (`state` `attention` with `files` and `size` both 0:
@@ -640,19 +643,20 @@ A pinned row adds "The map holds its own published copy of this mod." The **This
 follows the identity and warning sections. Use in this map is neutral when the pane already offers
 Publish. Remove from map takes the danger color on hover or keyboard focus.
 
-**Why included** identifies the object or asset and the path to the file. `support` follows any
-placement or asset reference. `map` follows **Use in this map**. **Choices between mods** lists
+**Choices between mods** lists
 conflicts between current rows for declaration fields, binary replacements, CVars and exclusive
 script hooks. Removing a row takes its entries out of this list.
 
 **Mod Details.** Open folder and Uninstall (Remove folder for a failed build) live in the
 header. Ready mods also offer Publish to the Workshop or Publish update. The identity row shows the
-mod name, Workshop and map membership, author, folder, size and content counts. Build warnings,
-missing files, restart notices and script errors appear above the tabs.
+mod name and green On Workshop text for an owned release. The line below shows the file count, size and ID.
+A third line holds the description. Long descriptions end in an ellipsis and hovering reveals the full text.
+Reserving that line keeps the tabs aligned with Entity State. Build warnings, missing files,
+restart notices and script errors appear just below the tabs.
 
 - **Overview** opens by default. This map shows the current placement or whole-map state. For a
   gameplay mod with nothing to place, Use in this map adds it or previews removal. A placed mod
-  has a Remove from map button. Toybox items open their declarations in Files. Each tile carries
+  has a Remove from map button. Selecting a Toybox item opens actions in the grid. Copy entity ID copies its full entity definition name. An item without a definition offers Copy name. View declaration opens the tile's file. Each tile carries
   its display name, category, file, entityDef and previewImage. The read-only modTile worker
   resolves pictures from the selected bundle or installed resources. Tiles sharing a picture
   reuse the result by salt and image name. Capabilities & technical details groups scripts, modules,
@@ -662,7 +666,7 @@ missing files, restart notices and script errors appear above the tabs.
 
 **Map modal.** **Map > Installed Mods** uses the same `.st-modal` shell as Workshop. The close button
 stays in the header. Cards group Map details, Choices between mods, Who can play it and Mods
-in this map. A missing mod's **Get from Workshop** button names the mod in its tooltip. Remove from map previews the changes.
+in this map. Who can play it shows the audience in blue text. A missing mod's **Get from Workshop** button names the mod in its tooltip. Remove from map previews the changes.
 Removal and uninstall previews pin Cancel and the final destructive
 action below the scrolling consequences. Cancel has initial focus and returns to the originating
 row or pane. Tab stays inside `#modsMapModal`. Escape and the backdrop close the dialog and restore
@@ -685,23 +689,25 @@ and "Used now: <name>" when the mod in use is not the one the select shows; a ch
 confirmation shows, with exactly two buttons (Cancel, and Remove from map or Uninstall). A map left with
 no mods reads "This map uses no mods now; it plays without Snapmap+."
 
-**Files tab (read-only).** Opening a tile or script switches the selected mod's inline
-inspector to Files and selects the requested path. On the left, a filter and the folder as a tree with the Prefabs
-primitives (a folder holding only one folder shown as one row; a folder above `mods/` keeps its own
-row; the paths here are the files' paths in the mod folder, `materials/x.decl`); a file row carries one glyph at
-most: the triangle when the cause names it, else the `gamepad-2` glyph for the game's own bytes. On
-the right: the path once, the file's class as one phrase ("New file", "Your edit of a game file", "A
-game file under this mod's own name", "A game file SnapMap cannot see on its own", "Replaces a game
-file", "An editor tweak, on this computer only", "About the mod: ..." for `mod.json`, "Not part of
-the mod; Snapmap+ ignores it" for a file the build does not hold), where a game file comes from, Open
-in editor for a file the folder holds (`openFile`: the host hands it to the program Windows opens it
-with), and a text file's text in the declaration editor primitive, read-only (`mod.json` without the
-part Snapmap+ writes). The plain cause naming the file is shown in the Entity State problem strip.
-The reads and Open in editor never set the page's busy state.
+**Files tab (read-only).** The tree mirrors the local mod folder, including empty
+folders and ordinary dotfiles. It skips `.build`, `.builds`, `.git` and reparse points.
+An asset that only lives in a DOOM archive has no row. A local copy still appears.
+View declaration selects an available local declaration. View scripts filters the tree.
+
+Folders start closed on each visit and switch between the same closed and open icons as
+Assets. Files share the Assets icon and color for their resource type, with path and
+extension fallbacks for unbuilt files. A warning triangle marks a problem on the right.
+Hovering a file or folder shows only its path relative to the mod. Filtering opens matching
+folders and updates their right-aligned counts. The header and tab retain the whole
+folder's totals. Clearing the filter restores the folder choices. The right pane shows the highlighted
+read-only code without a header or footer. Only a loaded local text file with a supported
+extension gets the Open in editor icon. It uses the prefab preview's legend button style,
+stays inside both scrollbars and sends `openFile` to use the Windows file association.
+File reads and Open in editor leave the page available.
 
 **Creating a mod.** Authors create mod folders directly under `%LOCALAPPDATA%\snapmap-plus\mods\` (or run
 `sh_mods new "<name>"` in the console to generate a working example crate) and press **Refresh** in the
-Mods tab. An author never needs the salt: there is no Copy mod id, and Refresh builds what is in the folder.
+Mods tab. Refresh builds the contents of the folder.
 
 **The status line is about the map it was raised on.** The document's `map.session` is the host's number
 for the current opening of the current map (`modscope.h` `sh_modscope_map_session`: it moves when a map is
@@ -774,6 +780,7 @@ Per entry of `mods`:
 | `"salt"` | string | The mod's identity (its `snapmap-plus.salt`); "" before its first build. The Files view shows paths in the mod folder and does not need it. |
 | `"name"`, `"author"`, `"description"` | string | The author's part of `mod.json` (a folder that is not built is named by its `mod.json` when that parses). |
 | `"size"`, `"files"` | number | The carried bytes and files (game files read from the install not counted). Both 0 for a folder that is not built; with `state` `attention` the page says "Not built". |
+| `"folderSize"`, `"folderFiles"` | number | Bytes and files on disk using the Files tree exclusions. Workshop continues to use the build totals. |
 | `"tags"` | array of strings | Up to 12 normalized Workshop tags in author order. An unavailable or untagged mod has an empty array. |
 | `"state"` | string | `ready` or `attention`. |
 | `"cause"` | string | For `attention`: one plain sentence saying what is wrong and what to do. |
@@ -808,17 +815,17 @@ description, and `noticeRoom`, the remaining UTF-8 byte budget for the mapper's 
 `cvar` or `hook`, `what` the file, the cvar or the hook the slot is about, `value` what a mod asks for a
 cvar).
 
-For a built static mesh in a mod's namespace, the Files view shows **Model name**. Selecting
-the field highlights the full cooked request for copying into `renderModelInfo.model`. The
-backend supplies it as `modelName` on that file in the `modFiles` response.
+The Files pane hosts the Assets workbench for binary previews. Images and mapped
+virtual textures use the material view. Meshes, collision shapes, skeletons and
+animation clips use the model view. A built static mesh can also supply `modelName`
+for **Copy model name**, ready to paste into `renderModelInfo.model`. A sound bank
+opens the waveform and variant controls. Its playback runs in the WebView.
 
-The Files view's `modFiles` answer carries `whyKnown` and, per file of the mod's build, `why`:
-`{root, roots, via}`. `root` is what a map must place for the file to travel with it (an object's file
-name without its extension, `map` for what the mod gives every map that uses it, empty when nothing
-reaches the file), `roots` how many of the mod's objects keep it, and `via` the files that lead to it,
-each naming the next. The pane shows it as a collapsed **Why included** with one sentence and the chain
-of files; a file nothing reaches opens by itself as **Not carried by a published map**, with the
-`uses("<name>")` line that fixes it.
+For a texture square or sound bank, filter the material or event list under the
+preview. **View declaration** opens the matching local file. **Inspector** temporarily
+replaces the file tree, and **Files** brings it back. Expanding the preview gives it
+the full width. Changing files or leaving the tab unmounts the stage and drops
+outstanding replies, including thumbnail requests.
 
 ### Actions
 
@@ -861,15 +868,14 @@ Only detail, publish and unsubscribe have action footers. The window serializes 
   and Unsubscribe. Arrows, Home and End move through the menu. Escape returns to More and Tab
   continues to the next control. A separate section names published maps that predate an update.
 - **Browse** supports category filters, Enter, Search and inline Clear. Each result has a 112x63 cover or placeholder,
-  a title, summary, author, subscriber count and up to three tags. Subscribe and the quiet Subscribed
-  indicator occupy the same column. The cover and title open detail with all tags, a 16:9 stage and,
+  a title followed by the author and subscriber count, a two-line summary and up to three plain colored tags. The disabled Subscribed button uses a green check and muted text in the Subscribe column. The cover and title open detail with all tags, a 16:9 stage and,
   for multiple images, arrow keys, a counter and a 56x32 filmstrip. Back restores the originating row.
   Unsubscribe previews affected maps and objects before confirmation.
 - **This PC** offers account linking, including code and link copy actions and a new code on expiry.
-  A linked PC shows its linked status in the account card. Manage key opens Settings > Workshop & Publishing.
+  The account card groups green link status text with the subscription sync note. Manage key opens Settings > Workshop & Publishing.
 - **Publish** opens with the folder, file count and size, Name (required, 100 characters),
   Description (500 characters), removable tags and category shortcuts. Enter or comma adds a
-  custom tag. Backspace in an empty input removes the last tag. On updates a quiet detail read
+  custom tag. The input shows its hint only when the list is empty. Backspace in an empty input removes the last tag. On updates a quiet detail read
   can fill an empty, untouched description or tag list for the same draft. The first of up to
   eight screenshots is the cover. Its preview sits beside the four-column thumbnail grid
   and above it in narrow dialogs. Selecting another thumbnail promotes it. The footer shows upload progress.

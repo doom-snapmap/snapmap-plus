@@ -978,8 +978,7 @@ These backend files share the work:
   pointers, below. Its `container` operation (`sh_mb_stock_container`) names
   the archive that holds a pointer's source, `snap_gameresources`,
   `gameresources` or a loose file, by the row's name, hashing only a name both
-  archives hold; the Mods tab's Files view says from it where a game file comes
-  from, and `mod.json` does not record it.
+  archives hold. The archive name is absent from `mod.json`.
 - `modcmd.c` is the `sh_mods` console command. It dispatches the serving verbs
   (`status`, `rescan`, `palette rebuild`, `held`) to `modserve_engine.c` (a rescan runs
   the rebuild rule first) and owns `build`, `install`, `list` and `verify`.
@@ -1082,12 +1081,25 @@ These backend files share the work:
   folder's state, conflicts with their winners, the game files mods replace
   and verification, it prints as `sh_mods doctor [verify]` (see
   [WebView UI](webview-ui.md#mods-tab)). Its Files view reads only:
-  `modFiles` lists a folder's files (walked on disk, dot folders skipped) and
-  the game files its build reads from the install, each with its class
-  (`f->cls`), whether it is the game's own bytes and their archive, and the
-  plain cause when the folder's cause names the file; `modFileText` answers
-  one text file of at most 1 MiB of UTF-8 inside the folder (`mod.json`
-  without the part Snapmap+ writes). Neither is followed by a fresh document.
+  `modFiles` walks the selected folder and returns physical files and empty
+  leaf folders (`emptyDirs`). It skips `.build`, `.builds`, `.git` and reparse points.
+  The list document uses the same walk for `folderFiles` and `folderSize`, separately
+  from the build totals `files` and `size`. A sorted path index matches build records
+  to files on disk, including author paths under `editor/native/`. Matches supply
+  the class, resource type (`assetType`) and static model alias when present. Archive-only
+  records add no rows. Files named by a problem keep its plain-language cause.
+  `sh_ms_inspect` resolves the selected
+  folder under the same directory rules as the store walk. `modFileText` reads one UTF-8
+  file directly, skipping bundle loading and library enumeration. For `mod.json` it
+  returns the author's portion. Neither read requests a new Mods document.
+  A `previewId` in the Files response identifies a native index of previewable
+  files from that walk. The asset worker checks the ID and relative path on
+  each request. A new walk replaces the index. During one request, the shared
+  stages resolve the mod's own records first and can still read dependencies
+  such as a stock skeleton from game archives. A local sound bank is indexed
+  separately from the game's banks. The material view uses local declarations
+  to locate rectangles in a `.mega2` square and decodes only the pages needed
+  at the requested resolution. See `asset_stage_local.c` and `mod_file_preview.js`.
   `sh_mods new` (`newMod` in `mods_message.h`) creates an example mod folder from the console.
   The rows a map save writes are resolved through `sh_modserve_row_build`
   (the resolver modui.c binds). The `content` answer (`mu_content`) reports
@@ -6484,12 +6496,8 @@ proof or engine call. It is what a local row serves in Play (see
 [The Play view of a local row](#the-play-view-of-a-local-row)). A Refresh
 leaves the graph whole (`sh_unit_warm`, bound as the store's build listener,
 `sh_ms_set_build_listener`), so the first Play and the first pin after it read
-nothing. `sh_unit_reasons` says why each file of a build travels, for the
-Files view: the first root whose unit keeps it (the objects a map can place,
-then the map root), how many roots keep it, and the files from that root's own
-file down to the one that names it (a bank is led to by the file that posts
-its event); a file no unit keeps has no root, which is the file a published
-map would not carry. A manifest says `"format":2`
+nothing. `sh_unit_reasons` traces which roots keep each file and which files lead to it.
+The Files tab skips this analysis. A manifest says `"format":2`
 and its root's kind (`entity`, `toybox`, `module`, `asset`, `map`). That is
 the one unit format: the content cache does not compose a manifest of any
 other (`mc_unit_load`), and its row stands in for the unit as for one that is

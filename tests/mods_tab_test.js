@@ -37,6 +37,11 @@ class FakeNode {
     this.disabled = false; this.title = ''; this.value = ''; this.scrolledIntoView = 0; this.type = ''; this.id = '';
   }
   get firstChild() { return this.children[0] || null; }
+  after(node) {
+    const siblings = this.parentNode.children;
+    siblings.splice(siblings.indexOf(this) + 1, 0, node);
+    node.parentNode = this.parentNode;
+  }
   appendChild(c) { if (c.parentNode) c.parentNode.removeChild(c); c.parentNode = this; this.children.push(c); return c; }
   removeChild(c) { const i = this.children.indexOf(c); if (i >= 0) { this.children.splice(i, 1); c.parentNode = null; } return c; }
   set textContent(v) { this.children.forEach(c => { c.parentNode = null; }); this.children = []; this.text = String(v); }
@@ -53,7 +58,8 @@ class FakeNode {
   click() { if (!this.disabled) this.dispatch('click'); }
   focus() { activeElement = this; }
   scrollIntoView() { this.scrolledIntoView++; }
-  /* The focusable controls a modal's Tab trap asks for (the one selector mods_tab.js uses). */
+  querySelector(sel) { return this.all(sel.slice(1))[0] || null; }
+  /* The focusable controls a modal's Tab trap asks for. */
   querySelectorAll(sel) {
     const tags = sel.split(',').map(t => t.trim()).filter(t => /^[a-z]+$/.test(t));
     const out = [];
@@ -190,6 +196,7 @@ function standIn(initial, folders, kept) {
         data.name = str(mb.name);
         data.cause = str(mb.cause);
         data.files = JSON.parse(JSON.stringify(fo.files));
+        data.previewId = fo.previewId || 0;
       } else {
         var ent = fo.files.filter(function (f) { return f.path === fp; })[0];
         if (!ent) { ok = false; msg = "The mod's folder does not hold this file; it is read from your install."; }
@@ -322,9 +329,9 @@ function harness(opts) {
     post: m => { sent.push(m); if (opts.store && (m.cmd === 'modsAction' || m.cmd === 'modsList')) opts.store(m).forEach(r => ui.onMessage(r)); },
     toast: (t, k) => toasts.push({text: t, kind: k}),
     /* the tab uses no menu of its own any more; one that is passed in and called shows in menus */
-    tokens: opts.tokens, menu: (x, y, items) => menus.push({x, y, items}), copy: opts.copy,
+    assetType: opts.assetType, tokens: opts.tokens, menu: (x, y, items) => menus.push({x, y, items}), copy: opts.copy,
     every: opts.every, cancel: opts.cancel, saveSetting: opts.saveSetting, changed: opts.changed,
-    watch: opts.watch, workshop: opts.workshop
+    watch: opts.watch, workshop: opts.workshop, preview: opts.preview
   });
   ui.bind();
   return {ui, nodes, sent, toasts, saved, menus, doc};
@@ -437,6 +444,7 @@ test('only the failed mod text borrows hidden entity styling, including when sel
     assert.equal(rowOf(h, 'alex.r2-imp').all('mods-row-dim').length, 0);
   }
   assert.match(css, /\.entity-item\.hidden-ent \{ color: var\(--muted\); font-style: italic;/);
+  assert.match(css, /\.mods-row-name \{[^}]*font-weight: 400;/);
   assert.match(css, /\.mods-row-dim \{ font-style: italic; \}/);
   assert.match(css, /\.mods-row-dim \.mods-row-name \{ color: var\(--muted\);/);
   assert.match(css, /\.mods-row\.selected \.mods-row-name \{ color: var\(--selText\);/);
@@ -489,7 +497,8 @@ test('the vocabulary: no salt, hash, bundle, key, pointer, surface, legacy, migr
   const h = live();
   const salts = v4.mods.map(b => b.salt);
   const check = where => {
-    const t = readable(h);
+    const id = h.nodes.modsDetail.all('mods-hero-id')[0];
+    const t = id ? readable(h).replace(id.textContent, '') : readable(h);
     assert.ok(!BANNED.test(t), where + ': ' + (t.match(BANNED) || [''])[0]);
     salts.forEach(s => assert.ok(t.indexOf(s) < 0, where + ': the salt ' + s));
   };
@@ -511,7 +520,7 @@ test('the vocabulary: no salt, hash, bundle, key, pointer, surface, legacy, migr
                modsTab.EDITOR_ONLY_NOTE, modsTab.folderRuleText('Crate Pack'), modsTab.NOTHING_CHANGED_TEXT,
                modsTab.EDITOR_TWEAKS_TEXT, modsTab.SCRIPTED_MAPS_LABEL, modsTab.SCRIPTED_MAPS_NOTE]
     .concat(Object.values(modsTab.MAP_STATE), Object.values(modsTab.MAP_LINES),
-            Object.values(modsTab.FILE_CLASSES), Object.values(modsTab.FILE_SOURCES), Object.values(modsTab.SCOPE),
+            Object.values(modsTab.SCOPE),
             Object.values(modsTab.UNINSTALL_HEAD));
   own.forEach(t => assert.ok(!BANNED.test(t), t));
   assert.equal(modsTab.MAP_LEVEL_TEXT, undefined, 'the map-level and nothing-placed texts are gone');
@@ -529,7 +538,9 @@ test('the vocabulary holds in every state of a mod and the open map, in the list
     for (const b of modsTab.normalize(d).mods) {
       h.ui.select(b.key);
       states[h.nodes.modsDetail.all('mods-inmap')[0].getAttribute('data-state')] = true;
-      texts.push(h.nodes.modsDetail.textContent);
+      const id = h.nodes.modsDetail.all('mods-hero-id')[0];
+      assert.equal(id.textContent, 'ID ' + b.salt);
+      texts.push(h.nodes.modsDetail.textContent.replace(id.textContent, ''));
     }
     texts.push(h.nodes.modsList.textContent, h.nodes.menuScriptedMapsLabel.textContent, h.nodes.menuScriptedMapsNote.textContent);
   }
@@ -673,10 +684,13 @@ test('details: calm flat sections, quiet ready state, hoisted warnings, collapse
   assert.match(d.children[0].className, /\bst-section\b.*\bmods-hero\b/);
   assert.deepEqual(h.nodes.modsTabPanel.children.map(n => n.getAttribute('data-section')),
                    ['inmap', 'adds', 'technical'], 'Overview cards');
-  assert.equal(d.all('mods-detail-desc')[0].textContent, v4.mods[0].description);
-  assert.equal(d.all('mods-hero-path')[0].textContent, 'alex.r2-imp');
-  assert.ok(d.all('mods-hero-meta')[0].textContent.indexOf('by alex') >= 0, 'author in quiet dot meta');
-  assert.ok(d.all('mods-hero-meta')[0].textContent.indexOf('13 files (1.8 MB)') >= 0);
+  assert.equal(d.all('mods-hero-id')[0].textContent, 'ID alexrimp');
+  assert.equal(d.all('mods-detail-head')[0].all('mods-hero-id').length, 0);
+  assert.deepEqual(d.all('mods-hero-meta')[0].children.map(n => n.textContent), ['13 files (1.8 MB)', 'ID alexrimp']);
+  const desc = d.all('mods-detail-desc')[0];
+  assert.equal(desc.textContent, v4.mods[0].description);
+  assert.equal(desc.title, desc.textContent);
+  assert.match(css, /\.mods-detail-desc \{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis;/);
   const actions = h.nodes.modsDetailActions.tags('button');
   assert.deepEqual(actions.map(b => b.textContent), ['Open folder', 'Uninstall']);
   assert.ok(actions.every(b => b.tags('svg').length === 1));
@@ -698,7 +712,12 @@ test('details: calm flat sections, quiet ready state, hoisted warnings, collapse
   /* console settings, commands, and hoisted warnings above This map */
   h.ui.select('Arena Gates');
   assert.equal(d.children[0].getAttribute('data-section'), 'identity');
-  assert.equal(d.children[1].getAttribute('data-section'), 'warnings', 'warnings hoisted right under hero');
+  assert.equal(d.children[1].getAttribute('role'), 'tablist', 'the tabs follow the identity even with warnings');
+  assert.ok(d.children[1].className.split(' ').includes('st-tabs'));
+  assert.match(css, /\.st-tabs \{[^}]*border-bottom: 1px solid var\(--border\);/);
+  assert.match(css, /\.mods-detail-tabs \{[^}]*margin-inline: var\(--pane-inline\);/);
+  assert.doesNotMatch(css, /\.mods-detail-tabs \{[^}]*border-bottom:/);
+  assert.ok(d.children.indexOf(section(h, 'warnings')) < d.children.indexOf(h.nodes.modsTabPanel));
   assert.equal(h.nodes.modsTabPanel.children[0].getAttribute('data-section'), 'inmap');
   assert.match(section(h, 'requirements').textContent, /Needs g_useImageBlackList +0 g_useResourceBlackList +0/);
   assert.equal(section(h, 'requirements').all('settings-group-card').length, 0, 'syntax tokens contain only text');
@@ -711,10 +730,11 @@ test('details: calm flat sections, quiet ready state, hoisted warnings, collapse
   assert.equal(section(h, 'borrows'), undefined);
   assert.equal(section(h, 'technical'), undefined);
 });
-test('Toybox tiles share their preview and open their own declaration inline', () => {
-  const doc = clone(v4), h = harness();
+test('Toybox actions copy the entity ID and open the selected declaration on request', () => {
+  const copied = [];
+  const doc = clone(v4), h = harness({copy: text => copied.push(text)});
   const b = doc.mods[0];
-  b.tiles = ['first', 'second'].map(name => ({name, category: 'demons', previewImage: 'materials/imp',
+  b.tiles = ['first', 'second'].map(name => ({name, entityDef: 'mods/alexrimp/' + name, category: 'demons', previewImage: 'materials/imp',
     file: 'decls/snapeditorentitydef/' + name + '.decl'}));
   shown(h, doc);
   h.ui.select(b.key);
@@ -723,7 +743,15 @@ test('Toybox tiles share their preview and open their own declaration inline', (
   assert.equal(h.sent.filter(m => m.action === 'modTile').length, 1);
   h.ui.onMessage({kind: 'modsActionResult', action: 'modTile', data: {ok: true, uri: 'data:image/png;base64,AQ=='}});
   assert.ok(tiles.every(t => t.tags('img').length === 1));
+  tiles[0].click();
+  assert.equal(tiles[0].getAttribute('aria-expanded'), 'true');
   tiles[1].click();
+  assert.equal(tiles[0].getAttribute('aria-expanded'), 'false');
+  assert.equal(h.nodes.modsTabOverview.getAttribute('aria-selected'), 'true');
+  const buttons = h.nodes.modsDetail.all('mods-tile-actions')[0].tags('button');
+  buttons[0].click();
+  assert.deepEqual(copied, ['mods/alexrimp/second']);
+  buttons[1].click();
   assert.equal(h.ui.state().files.want, b.tiles[1].file);
   assert.equal(h.nodes.modsTabFiles.getAttribute('aria-selected'), 'true');
 });
@@ -1063,7 +1091,9 @@ test('In this map: flat section after hero and hoisted warnings, consistent acro
       const hero = kids[0];
       assert.match(hero.className, /\bst-section\b.*\bmods-hero\b/, b.name);
       assert.equal(hero.all('mods-detail-head').length, 1);
-      if (b.sameFilesAs) assert.equal(hero.all('mods-same').length, 1, 'the same-files hint is the hero\'s');
+      assert.equal(hero.all('mods-detail-desc')[0].textContent, b.description);
+      assert.equal(kids[1].getAttribute('role'), 'tablist');
+      if (b.sameFilesAs) assert.equal(h.nodes.modsDetail.all('mods-same').length, 1);
       const box = h.nodes.modsTabPanel.children[0];
       assert.equal(box.id, 'modsInMap');
       assert.match(box.className, /settings-group-card/);
@@ -1441,7 +1471,30 @@ const FOLDERS = {'alex.r2-imp': {files: [
   {path: 'assets/generated/decls/entitydef/player/coop.decl', size: 300, kind: 'text', class: 'edit', game: false,
    container: '', inFolder: true, cause: ''}],
   texts: {'mod.json': '{\r\n  "name": "R2 Imp copy"\r\n}\r\n', [IMP]: '{\r\n\tinherit = "ai/demon/imp";\r\n}\r\n'}}};
-test('the Files modal: the folder tree with the salt in its paths, one glyph per file, the text read-only', () => {
+test('Files closes binary previews on hide and restores the selected file on return', () => {
+  const folders = clone(FOLDERS), events = [];
+  const mod = folders['alex.r2-imp'];
+  mod.previewId = 42;
+  mod.files.push({path:'test.bnk', kind:'binary', inFolder:true});
+  const h = harness({store:standIn(v4, folders), preview(pane, file, id) {
+    events.push([file.path, id]);
+    return () => events.push('close');
+  }});
+  h.ui.show();
+  h.ui.select('alex.r2-imp');
+  h.nodes.modsTabFiles.click();
+  const select = path => h.nodes.modsTabPanel.all('mf-item').find(n => n.title === path).click();
+  select('test.bnk');
+  assert.deepEqual(events, [['test.bnk', 42]]);
+  h.ui.hide();
+  assert.equal(events[1], 'close');
+  h.ui.show();
+  assert.deepEqual(events[2], ['test.bnk', 42]);
+  select('mod.json');
+  assert.equal(events[3], 'close');
+  assert.ok(!h.sent.some(m => m.action === 'modFileText' && m.arg.endsWith('test.bnk')));
+});
+test('Files shows local paths with semantic icons and read-only text', () => {
   const h = harness({store: standIn(v4, FOLDERS)});
   h.ui.show();
   h.ui.select('alex.r2-imp');
@@ -1453,22 +1506,107 @@ test('the Files modal: the folder tree with the salt in its paths, one glyph per
   assert.equal(st.files.selected, 'assets/generated/decls/entitydef/mods/alexrimp/broken.decl', 'the file a problem names first');
   const host = h.nodes.modsTabPanel;
   assert.equal(host.getAttribute('role'), 'tabpanel');
-  const names = host.all('mf-list')[0].all('pf-fname').map(n => n.textContent);
+  const tree = host.all('mf-list')[0];
+  assert.ok(tree.all('pf-folder-head').length);
+  assert.match(css, /\.mf-list \{ padding: 3px 0 8px;/, 'the rows span the filter width');
+  assert.equal(tree.all('pf-open').length, 0, 'all folders start closed, including the path to a file with a warning');
+  assert.equal(tree.all('mf-g')[0].getAttribute('aria-label'), 'A file in this folder has a problem');
+  assert.equal(tree.all('mf-g')[0].title, '', 'folder icons inherit the path tooltip');
+  const expandTo = path => {
+    while (!tree.all('mf-item').some(r => r.getAttribute('data-path') === path)) {
+      const folder = tree.all('pf-folder-head').find(n => path.startsWith(n.title + '/') && n.getAttribute('aria-expanded') === 'false');
+      assert.ok(folder, path);
+      folder.click();
+    }
+  };
+  expandTo(IMP);
+  const names = tree.all('pf-fname').map(n => n.textContent);
   assert.ok(names.indexOf('mods/alexrimp') >= 0, 'the Files view shows the salt in its paths');
   const pane = host.all('mf-file')[0];
-  assert.equal(pane.all('prob')[0].textContent, 'This mod could not be built: the file is empty; fix that in its folder and press Refresh.');
-  assert.equal(pane.all('mf-meta')[0].children[0].textContent, 'Not part of the mod; Snapmap+ ignores it');
+  assert.match(tree.all('mf-item').find(n => n.getAttribute('aria-selected') === 'true').all('mf-g')[0].getAttribute('aria-label'), /the file is empty/);
+  assert.deepEqual(pane.children, pane.all('mf-editor'));
+  assert.equal(pane.all('mf-meta').length, 0);
+  const folder = host.all('pf-folder-head')[0];
+  assert.equal(folder.children.at(-1).className, 'pf-fcount');
+  assert.match(css, /\.mf-list \.pf-fcount \{ margin-left: auto; font-variant-numeric: tabular-nums;/);
   h.ui.selectFile(IMP);
+  assert.equal(host.all('pf-folder-head')[0], folder, 'switching to another visible file preserves the tree');
+  assert.deepEqual(host.all('mf-item').filter(r => r.getAttribute('aria-selected') === 'true').map(r => r.getAttribute('data-path')), [IMP]);
   const ta = host.all('mf-file')[0].all('code-editor')[0].tags('textarea')[0];
   assert.equal(ta.readOnly, true);
   assert.equal(ta.value, '{\n\tinherit = "ai/demon/imp";\n}\n');
-  h.ui.selectFile('assets/models/monsters/imp/imp.lwo');
-  assert.deepEqual(host.all('mf-meta')[0].children.map(n => n.textContent),
-                   ["A game file under this mod's own name", "from the game's campaign and multiplayer files", '2.0 KB']);
+  assert.ok(!st.files.data.files.some(f => f.path.endsWith('.lwo')), 'ignore archive-only rows from older hosts');
+  assert.equal(h.nodes.modsTabFiles.all('st-pill')[0].textContent, '4');
+  assert.equal(h.nodes.modsDetail.all('mods-hero-meta')[0].firstChild.textContent, '4 files (2.3 KB)');
+  assert.equal(host.all('mf-meta').length, 0);
+  for (const row of tree.all('mf-item')) {
+    assert.equal(row.title, row.getAttribute('data-path'));
+    assert.ok(row.all('mf-g').every(icon => !icon.title), 'glyphs inherit the file path');
+  }
   h.nodes.modsTabOverview.click();
   assert.equal(h.ui.state().files.open, false);
   assert.equal(activeElement, h.nodes.modsTabOverview);
+  h.nodes.modsTabFiles.click();
+  assert.equal(h.nodes.modsTabPanel.all('pf-open').length, 0, 'a new Files visit resets expansion');
+  const filter = h.nodes.modsTabPanel.all('mf-filter')[0];
+  filter.value = 'imp_copy';
+  filter.dispatch('input');
+  assert.ok(h.nodes.modsTabPanel.all('pf-open').length);
+  filter.value = '';
+  filter.dispatch('input');
+  assert.equal(h.nodes.modsTabPanel.all('pf-open').length, 0);
 });
+test('Files counts disk entries, preserves empty folders and looks up icons through the Assets catalog', () => {
+  const key = 'alex.r2-imp';
+  const data = clone(v4);
+  const mod = data.mods.find(b => b.key === key);
+  Object.assign(mod, {folderFiles: 3, folderSize: 300});
+  const h = harness({assetType: id => id === 'module' ? {icon: 'layers', tone: 'module'} : null});
+  h.ui.show();
+  h.ui.onMessage({kind:'mods', data});
+  h.ui.select(key);
+  const count = () => h.nodes.modsTabFiles.all('st-pill')[0].textContent;
+  assert.equal(count(), '3');
+  assert.equal(h.nodes.modsDetail.all('mods-hero-meta')[0].firstChild.textContent, '3 files (300 B)');
+  h.nodes.modsTabFiles.click();
+  h.ui.onMessage({kind:'modsActionResult', action:'modFiles', ok:true, data:{key, emptyDirs:['empty', '.build/tmp'], files:[
+    {path: 'mod.json', kind:'text', size:100}, {path: 'map-modules/arena.decl', kind:'text', size:200},
+    {path: 'notes.txt', kind:'text', size:10}, {path: 'on_disk.bimage', game:true, inFolder:true, size:40},
+    {path: '.build/manifest.json'}, {path: 'native/stock.decl', inFolder:false}
+  ]}});
+  const tree = h.nodes.modsTabPanel.all('mf-list')[0];
+  assert.equal(count(), '4');
+  assert.equal(h.nodes.modsDetail.all('mods-hero-meta')[0].firstChild.textContent, '4 files (350 B)');
+  assert.equal(rows(h).find(r => r.getAttribute('data-key') === key).all('mods-row-sub')[0].textContent, modsTab.subText({...mod,folderSize:350}));
+  assert.deepEqual(tree.all('pf-folder-head').map(n => n.title), ['empty', 'map-modules']);
+  assert.equal(tree.all('pf-fcount')[0].textContent,'0');
+  const folder = () => tree.all('pf-folder-head')[1];
+  assert.equal(folder().all('tree-icon')[0].tags('use')[0].getAttribute('href'), '#icon-folder');
+  folder().click();
+  assert.equal(folder().all('tree-icon')[0].tags('use')[0].getAttribute('href'), '#icon-folder-open');
+  const row = tree.all('mf-item').find(n => n.title === 'map-modules/arena.decl');
+  assert.equal(row.firstChild.className, 'ab-icon ab-module');
+  assert.equal(row.firstChild.tags('use')[0].getAttribute('href'), '#icon-layers');
+  for (const item of tree.all('mf-item')) assert.equal(item.firstChild.tags('svg').length, 1);
+  const filter = h.nodes.modsTabPanel.all('mf-filter')[0];
+  filter.value = 'arena'; filter.dispatch('input');
+  assert.equal(count(), '4');
+  assert.equal(tree.all('mf-item').length, 1);
+});
+test('file kinds honor module paths, resource types and unbuilt author paths', () => {
+  for (const [path,expected] of [
+    ['map-modules/palettes/mega_blessed/arena.bmodel','module'], ['maps/modules/hall.decl','module'],
+    ['decls/snapeditorentitydef/tile.decl','snapDef'], ['entity.decl',''],
+    ['native/generated/decls/entityDef/test.decl','entityDef'], ['entities/door.decl','entityDef'],
+    ['meshes/door.bmodel','bmodel'], ['collision/door.bmodel','clipmodel'], ['meshes/demon.bmd6skl','skeleton'],
+    ['images/icon.bimage','image'], ['effects/flash.decl','fx'], ['materials/armor.decl','material'],
+    ['decls/hands_subweb/gauss.decl','animation'], ['decls/propitem/pickup.decl','inventory'],
+    ['decls/weapon/chain.decl','weapon'], ['decls/aiBehavior/foo.decl','ai'], ['sounds/loop.bnk','sound']
+  ]) assert.equal(modsTab.fileAssetType({path}),expected,path);
+  assert.equal(modsTab.fileAssetType({path:'example.decl',assetType:'projectileImpactEffect'}),'impact');
+  assert.equal(modsTab.fileAssetType({path:'example.decl',assetType:'handsSubweb'}),'animation');
+});
+
 test('a built mesh shows the model name supplied by the backend for copying', () => {
   const folders = clone(FOLDERS);
   const mesh = 'meshes/models/cabinet.bmodel';
@@ -1498,17 +1636,54 @@ test('the Files view: Open in editor hands a file of the folder to the system', 
   h.nodes.modsTabFiles.click();
   h.ui.selectFile(IMP);
   const open = h.nodes.modsTabPanel.all('mf-open')[0];
-  assert.equal(open.textContent, 'Open in editor');
+  assert.equal(open.getAttribute('aria-label'), 'Open in editor');
+  assert.equal(open.tags('svg').length, 1);
+  assert.equal(open.parentNode, h.nodes.modsTabPanel.all('mf-editor')[0]);
   open.click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'openFile', arg: 'alex.r2-imp\t' + IMP});
   assert.equal(h.ui.state().busy, '', 'opening a file never holds the page');
   h.ui.selectFile('assets/models/monsters/imp/imp.lwo');
   assert.equal(h.nodes.modsTabPanel.all('mf-open').length, 0, 'a game file the folder does not hold has nothing to open');
 });
+test('Files shows only the editor for loaded text, with no action while waiting or on a failed or binary read', () => {
+  const h = harness();
+  h.ui.show();
+  h.ui.onMessage({kind: 'mods', data: v4});
+  const key = 'alex.r2-imp';
+  const reply = (action, data, ok = true) => h.ui.onMessage({kind: 'modsActionResult', action, ok, data});
+  const pane = () => h.nodes.modsTabPanel.all('mf-file')[0];
+  const pending = () => {
+    assert.equal(pane().getAttribute('aria-busy'), 'true');
+    assert.equal(pane().children.length, 0);
+  };
+  h.ui.openFiles(key, 'mod.json', 'Old creation hint');
+  pending();
+  reply('modFiles', {key, files: FOLDERS[key].files.concat([{path: 'cover.png', kind: 'binary', inFolder: true}])});
+  pending();
+  reply('modFileText', {key, path: IMP, text: 'stale'});
+  pending();
+  reply('modFileText', {key, path: 'mod.json', text: '{}', productBlock: true});
+  assert.equal(pane().getAttribute('aria-busy'), 'false');
+  assert.equal(pane().children.length, 1);
+  assert.equal(pane().firstChild, pane().all('mf-editor')[0]);
+  assert.equal(pane().all('mf-open').length, 1);
+  h.ui.selectFile(IMP);
+  pending();
+  reply('modFileText', {key, path: IMP, message: 'File unavailable.'}, false);
+  assert.equal(pane().all('mods-error').length, 1);
+  assert.equal(pane().all('mf-open').length, 0);
+  h.ui.selectFile('cover.png');
+  assert.equal(pane().all('mf-open').length, 0);
+  h.ui.selectFile(IMP);
+  pending();
+  reply('modFileText', {key, path: IMP, text: ''});
+  assert.equal(pane().all('mf-editor').length, 1);
+  assert.equal(pane().all('mf-open').length, 1);
+});
 test('the Files view model: classes, sources and the tree', () => {
   const d = modsTab.normFiles({key: 'k', files: [{path: 'b\\x.decl', kind: 'text', class: 'mystery', container: 'mars', game: 'yes'},
                                                   {path: ''}, {path: 'a.json', kind: 'text', class: 'descriptor'}]});
-  assert.deepEqual(d.files.map(f => [f.path, f.cls, f.container, f.game, f.text]), [['a.json', 'descriptor', '', false, true], ['b/x.decl', '', '', false, true]]);
+  assert.deepEqual(d.files.map(f => [f.path, f.cls, f.text]), [['a.json', 'descriptor', true], ['b/x.decl', '', true]]);
   const t = modsTab.fileTree([{path: 'assets/generated/decls/entitydef/mods/k/a.decl', cause: 'x'},
                               {path: 'assets/generated/decls/material/mods/k/c.decl', cause: ''}], '');
   assert.equal(t.dirs[0].name, 'assets/generated/decls');
@@ -1589,6 +1764,19 @@ test('a stopped script is the row\'s state until the next Play; it is not attent
   assert.equal(modsTab.statusInfo(modsTab.normalize(data).mods.find(b => b.key === DOORS)).tone, 'stop');
   h.ui.setAttentionOnly(true);
   assert.ok(!keys(h).includes(DOORS), 'the attention filter keeps the mods that cannot be used');
+});
+test('Console shows only the script count until a Play runs, including after status changes', () => {
+  const h = live();
+  h.ui.select(DOORS);
+  h.nodes.modsTabConsole.click();
+  for (const [status, label] of [['waiting'], ['running', 'Running'], ['stopped', 'Stopped'], ['ended', 'Ended'], ['none'], [null]]) {
+    const mods = status ? [{salt: 'doorsx8q', status}] : [];
+    h.ui.onMessage({kind: 'modsScripts', data: {salt: 'doorsx8q', mods, total: 0, log: []}});
+    const meta = section(h, 'scripts').all('mods-scripts-meta')[0];
+    assert.equal(meta.firstChild.textContent, '2 files');
+    assert.deepEqual(meta.all('st-pill').map(node => node.textContent), label ? [label] : []);
+    if (!label) assert.equal(meta.children.length, 1);
+  }
 });
 test('details: merged Scripts section and script log, Copy log tooltip note', () => {
   const t = timers(), copied = [];
@@ -1709,7 +1897,6 @@ test('the Files view: a script is named as one, its text read with Lua colours',
   const f = modsTab.normFiles({files: [{path: 'scripts/door.lua', kind: 'text', 'class': 'add', size: 9},
                                        {path: 'assets/generated/decls/entitydef/mods/doorsx8q/x.decl', kind: 'text', 'class': 'add', size: 9}]});
   assert.equal(f.files[1].cls, 'script');
-  assert.equal(modsTab.fileMeta(f.files[1])[0], modsTab.FILE_CLASSES.script);
   assert.equal(f.files[0].cls, 'add');
   const toks = modsTab.luaTokens('api = 1 -- note\nlocal s = "a\\"b" .. [[long]]\nif x then return nil end --[[ c\n]] 0x1F');
   const kinds = toks.map(t => t.type + (t.isKey ? ':key' : '') + (t.isBool ? ':bool' : ''));
@@ -1732,7 +1919,7 @@ test('the Files view: a script is named as one, its text read with Lua colours',
   const code = h.nodes.modsTabPanel.all('tk-cmt');
   assert.equal(code.length, 1);
   assert.equal(code[0].textContent, '-- a comment');
-  assert.ok(h.nodes.modsTabPanel.tags('button').some(b => b.textContent === 'Open in editor'), 'Open in editor on a .lua');
+  assert.ok(h.nodes.modsTabPanel.tags('button').some(b => b.getAttribute('aria-label') === 'Open in editor'), 'Open in editor on a .lua');
 });
 test('the Entities tab: a Script node offers its mod\'s names and says when no script uses its name', () => {
   const mods = modsTab.normalize(v4).mods;
@@ -2030,43 +2217,16 @@ test('choices between mods: one row per conflict, its kind as a badge, the mods 
   assert.ok(!/\b(salt|hash|bundle|unit|cvar|decl)\b/i.test(host.all('mods-note').map(n => n.textContent).join(' ')),
             'the note is in plain words');
 });
-test('the Files view: why a file is included, the files that lead to it, and a file no map would carry', () => {
+test('Files opens the code plane directly for files with existing inclusion metadata', () => {
   const folders = clone(FOLDERS);
-  const files = folders['alex.r2-imp'].files;
-  files.find(f => f.path === IMP).why = {root: 'entities/imp_copy', roots: 3, via: ['decls\\snapeditorentitydef\\imp_row.decl', 'entities/imp_copy.decl']};
-  files.find(f => f.path === 'mod.json').why = null;
-  const lwo = files.find(f => f.path === 'assets/models/monsters/imp/imp.lwo');
-  lwo.why = {root: '', roots: 0, via: []};
+  folders['alex.r2-imp'].files.find(f => f.path === IMP).why = {root: 'entities/imp_copy', roots: 3, via: []};
   const h = harness({store: standIn(v4, folders)});
   h.ui.show();
-  h.ui.select('alex.r2-imp');
-  h.nodes.modsTabFiles.click();
-  const host = h.nodes.modsTabPanel;
-  h.ui.selectFile(IMP);
-  let why = host.all('mf-why')[0];
-  assert.equal(why.tags('summary')[0].textContent, 'Why included');
-  assert.ok(!why.open, 'collapsed until asked for');
-  assert.equal(why.all('mf-why-text')[0].textContent, "A map gets this file when it places entities/imp_copy, and with 2 more of the mod's objects.");
-  assert.deepEqual(why.all('mf-why-chain')[0].tags('li').map(n => n.textContent),
-                   ['decls/snapeditorentitydef/imp_row.decl', 'entities/imp_copy.decl', IMP]);
-  h.ui.selectFile('assets/models/monsters/imp/imp.lwo');
-  why = host.all('mf-why')[0];
-  assert.equal(why.tags('summary')[0].textContent, 'Not carried by a published map');
-  assert.ok(why.open, 'a file no map would carry says so without being asked');
-  assert.equal(why.all('mf-why-text')[0].textContent,
-               'Nothing a map places reaches this file, so a published map does not carry it. Name it in the file that uses it, or add uses("assets/models/monsters/imp/imp") to one of the mod\'s scripts.');
-  assert.equal(why.all('mf-why-chain').length, 0);
-  h.ui.selectFile('mod.json');
-  assert.equal(host.all('mf-why').length, 0, 'a file that is no part of a build says nothing');
-  /* the model: what every map gets, and a document that says nothing */
-  assert.equal(modsTab.whyIncluded({path: 'scripts/all.lua', why: {root: 'map', roots: 1, via: []}}).text,
-               'Use in this map includes this file for the whole map.');
-  assert.equal(modsTab.whyIncluded({path: 'decls/a.decl', why: {root: 'support', roots: 1, via: []}}).text,
-               "A map gets this file whenever it uses an object or asset from this mod.");
-  assert.equal(modsTab.whyIncluded({path: 'a.decl', why: null}), null);
-  assert.equal(modsTab.normFiles({files: [{path: 'a.decl'}]}).files[0].why, null);
+  h.ui.openFiles('alex.r2-imp', IMP);
+  const pane = h.nodes.modsTabPanel.all('mf-file')[0];
+  assert.equal(pane.all('mf-why').length, 0);
+  assert.equal(pane.firstChild, pane.all('mf-editor')[0]);
 });
-
 
 test('Who can play it: SnapMap without a mod or a Snapmap+ feature, else Snapmap+ with the description notice', () => {
   const vanilla = modsTab.normMap({entities: 3, name: 'Plain', mods: [], vanilla: true, audience: 'snapmap', uses: []});

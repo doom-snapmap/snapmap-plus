@@ -28,11 +28,31 @@ typedef struct sh_asset_request {
     const char           *stage;
     const char           *action;
     const sh_json_object *args;
+    const wchar_t        *bank;       /* selected local bank, or NULL for installed audio */
+    unsigned              event_id;   /* bank event, including events without a named decl */
 } sh_asset_request;
 
 /* Appends exactly one JSON value to `out` and returns 1, or writes one plain sentence into `why` and
  * returns 0. Runs on a frontend worker thread; must not touch engine state. */
 typedef int (*sh_asset_action_fn)(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap);
+
+/* Local sources are scoped to one inspection on the asset worker. They cannot
+ * change catalog reads on other threads, exports or an unrelated Assets tab. */
+typedef struct sh_asset_local {
+    int (*record)(int, const char *, size_t, sh_imgpreview_record *, unsigned char **, size_t *);
+    const char *(*clip)(const char *skeleton, size_t *cursor);
+    int (*texture)(const char *material, unsigned edge, sh_text_buf *out);
+} sh_asset_local;
+typedef int (*sh_asset_mod_fn)(sh_asset_request *, sh_asset_action_fn, sh_text_buf *, char *, size_t);
+void sh_asset_register_mod(sh_asset_mod_fn fn);
+extern __declspec(thread) const sh_asset_local *sh_asset_source;
+int sh_asset_lookup(int kind, const char *name, sh_imgpreview_record *rec);
+int sh_asset_has(int kind, const char *name);
+int sh_asset_record(int kind, const char *name, size_t max, sh_imgpreview_record *rec, unsigned char **bytes, size_t *len);
+int sh_asset_bank_list(const wchar_t *path, void (*emit)(void *, unsigned), void *ctx);
+int sh_asset_material_rect(const char *text, size_t len, char *family, size_t cap, int rect[4]);
+int sh_asset_channel_png(sh_text_buf *out, const char *name, const char *channel, unsigned char *rgba,
+                         unsigned w, unsigned h, unsigned sw, unsigned sh, unsigned mip);
 
 typedef struct sh_asset_action {
     const char         *name;

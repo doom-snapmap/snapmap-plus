@@ -43,13 +43,13 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
     var b = document.getElementById('prefabLoadBtn'); if (!b) return;
     if (!selectedPrefabName) return;
     if (selectedPrefabKind === 'modules') {
-      b.textContent = 'Place in Blueprint';
+      b.querySelector('span').textContent = 'Place in Blueprint';
       var can = !edMode.known || !!edMode.blueprint;
       b.disabled = !can;
       b.setAttribute('title', can ? 'Place these modules in the map: they appear under the cursor to position, Space places them'
                                   : 'Switch to Blueprint mode (Tab in the editor) to place a module prefab');
     } else {
-      b.textContent = 'Load / Place';
+      b.querySelector('span').textContent = 'Load / Place';
       b.disabled = false; b.removeAttribute('title');
     }
   }

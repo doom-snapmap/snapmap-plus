@@ -402,7 +402,7 @@ sized:
     free(raw);
 }
 
-static au_index *au_build(const wchar_t *root)
+static au_index *au_build_at(const wchar_t *root, const wchar_t *bank)
 {
     au_index *x = (au_index *)calloc(1, sizeof *x);
     au_vec objs = { NULL, 0, 0, sizeof(au_obj), 0 }, media = { NULL, 0, 0, sizeof(au_media), 0 };
@@ -411,9 +411,10 @@ static au_index *au_build(const wchar_t *root)
     x->refs = 1;
     x->root = sh_wtextf(L"%ls", root);
     if (!x->root) { au_index_free(x); return NULL; }
-    au_list_dir(x, x->root, "", "");
+    if (bank) au_add_file(x, x->root, bank, "", "");
+    else au_list_dir(x, x->root, "", "");
     /* Scan every locale subdirectory under base/sound/soundbanks/pc/. */
-    subpat = sh_wtextf(L"%ls\\*", x->root);
+    subpat = bank ? NULL : sh_wtextf(L"%ls\\*", x->root);
     if (subpat) {
         WIN32_FIND_DATAW fd;
         HANDLE h = FindFirstFileW(subpat, &fd);
@@ -473,7 +474,7 @@ static au_index *au_build(const wchar_t *root)
     x->media = (au_media *)media.p; x->nmedia = media.n;
     qsort(x->objs, x->nobjs, sizeof *x->objs, au_obj_cmp);
     qsort(x->media, x->nmedia, sizeof *x->media, au_media_cmp);
-    au_load_catalog(x);
+    if (!bank) au_load_catalog(x);
     return x;
 }
 
@@ -491,7 +492,7 @@ static au_index *au_acquire(char *why, size_t why_cap)
     if (g_au_index && _wcsicmp(g_au_index->root, root) == 0) { x = g_au_index; InterlockedIncrement(&x->refs); }
     ReleaseSRWLockShared(&g_au_lock);
     if (!x) {
-        au_index *built = au_build(root), *old = NULL;
+        au_index *built = au_build_at(root, NULL), *old = NULL;
         if (!built) { free(root); sh_asset_fail(why, why_cap, AU_WHY_NO_FOLDER); return NULL; }
         AcquireSRWLockExclusive(&g_au_lock);
         if (g_au_index && _wcsicmp(g_au_index->root, root) == 0) {
@@ -991,14 +992,45 @@ static void au_event_json(sh_text_buf *out, const au_index *x, const char *event
 /* Shared by both actions: the index, the event the row names and its resolution. */
 typedef struct au_job { au_index *x; char event[512]; au_resolved *r; int is_decl; } au_job;
 
+/* A bank in the author folder has its original event IDs. Keep its index
+ * isolated from the installed one, even when the two share media IDs. */
+static au_index *au_local_bank(const wchar_t *path)
+{
+    wchar_t *dir = _wcsdup(path);
+    wchar_t *slash = dir ? wcsrchr(dir, L'\\') : NULL;
+    au_index *x = NULL;
+    if (slash) {
+        *slash = 0;
+        x = au_build_at(dir, slash + 1);
+    }
+    free(dir);
+    return x;
+}
+
+int sh_asset_bank_list(const wchar_t *path, void (*emit)(void *, unsigned), void *ctx)
+{
+    au_index *x = au_local_bank(path);
+    if (!x) return 0;
+    for (size_t i = 0; i < x->nobjs; ++i)
+        if (x->objs[i].type == 4) emit(ctx, x->objs[i].id);
+    int count = (int)x->nmedia;
+    au_release(x);
+    return count;
+}
+
 static int au_begin(const sh_asset_request *req, au_job *job, char *why, size_t why_cap)
 {
     memset(job, 0, sizeof *job);
     if (!req->name || !req->name[0]) return sh_asset_fail(why, why_cap, "Choose a sound first.");
-    job->x = au_acquire(why, why_cap);
+    job->x = req->bank ? au_local_bank(req->bank) : au_acquire(why, why_cap);
     if (!job->x) return 0;
     job->r = (au_resolved *)malloc(sizeof *job->r);
     if (!job->r) { au_release(job->x); job->x = NULL; return sh_asset_fail(why, why_cap, AU_WHY_NO_MEMORY); }
+    if (req->bank) {
+        strncpy_s(job->event, sizeof job->event, req->name, _TRUNCATE);
+        au_resolve(job->x, req->event_id, job->r);
+        return 1;
+    }
     /* A sound decl starts the event the engine derives from its name; a row that is a Wwise event (no decl) is
      * that event, whatever it is called (pause, Set_State_...), when the banks file it. */
     {
@@ -1477,7 +1509,7 @@ static int audio_waveform(const sh_asset_request *req, sh_text_buf *out, char *w
     sh_asset_arg_int(req, "variant", 0, AU_VARIANTS_MAX - 1, &variant);
     sh_asset_arg_int(req, "buckets", AU_BUCKETS_MIN, AU_BUCKETS_MAX, &buckets);
     sh_asset_arg_string(req, "locale", want_locale, sizeof want_locale);
-    has_direct_wem = sh_asset_arg_int(req, "wemId", 1, 0xFFFFFFFFll, &direct_wem);
+    has_direct_wem = !req->bank && sh_asset_arg_int(req, "wemId", 1, 0xFFFFFFFFll, &direct_wem);
     memset(&job, 0, sizeof job);
     memset(&vi, 0, sizeof vi);
     if (has_direct_wem) {

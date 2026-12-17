@@ -265,9 +265,13 @@ test('browse and subscribe; one request at a time', () => {
   assert.equal(rows[1].all(c => c.tagName === 'img').length, 0);
   assert.equal(rows[1].all(c => (' ' + c.className + ' ').indexOf(' mods-ws-thumb-empty ') >= 0).length, 1);
   assert.ok(rows[0].textContent.indexOf('Subscribed') >= 0 && !rows[0].button('Subscribe'));
-  assert.equal(rows[0].button('Subscribed'), null);
-  assert.equal(rows[0].querySelector('.mods-ws-subbed').tagName, 'span');
+  const subscribed = rows[0].button('Subscribed');
+  assert.equal(subscribed.disabled, true);
+  assert.equal(subscribed.querySelector('use').getAttribute('href'), '#icon-check');
+  assert.doesNotMatch(subscribed.className, /st-pill/);
   assert.match(rows[0].textContent, /by Jo/);
+  assert.deepEqual(rows[0].querySelector('.mods-ws-res-title').children.map(c => c.textContent),
+                   ['Crates', 'by Jo', '2 subscribers']);
   assert.ok(t.host.button('Search').className.includes('primary'));
   assert.ok(rows[1].button('Subscribe').querySelector('svg'));
   rows[1].button('Subscribe').click();
@@ -318,7 +322,10 @@ test('Link this PC: the code shows and the window asks until the browser finishe
   answer(t, true, 'This computer is linked to your Workshop account.', {linked: true});
   assert.equal(t.timers[0].fn, null, 'the poll stops');
   answer(t, true, '', Object.assign({}, LIST, {linked: true}));
-  assert.ok(t.host.textContent.indexOf('This PC is linked') >= 0);
+  const linked = t.host.querySelector('.mods-ws-linked');
+  assert.equal(linked.firstChild.textContent, 'This PC is linked');
+  assert.equal(linked.querySelector('.st-pill'), null);
+  assert.ok(linked.querySelector('.st-note'));
 });
 
 function field(t, id, value) {
@@ -369,6 +376,14 @@ test('listing edits use the raw name, validate limits, normalize tags and preser
   field(t, 'Tags', 'Custom Tag');
   publish.click();
   assert.equal(t.posts.at(-1).arg, 'publish\tProps\t\t\t@listing\tStage props\tOne\\nTwo\\tThree\\\\four\tgameplay,custom-tag');
+});
+test('only the empty tag field shows its hint', () => {
+  const t = listing({key: 'Props', tags: ['props']});
+  assert.equal(field(t, 'Tags').placeholder, '');
+  cls(t, 'mods-ws-untag')[0].click();
+  assert.equal(field(t, 'Tags').placeholder, 'Type a tag and press Enter');
+  t.host.button('audio').click();
+  assert.equal(field(t, 'Tags').placeholder, '');
 });
 test('tag limit leaves removal and existing quick picks available', () => {
   const t = listing({key: 'Props', tags: ['audio', ...Array.from({length: 11}, (_, i) => 'a' + i)]});

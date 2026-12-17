@@ -294,15 +294,31 @@ var assetsWorkbench = (function () {
     if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
     return (n / 1048576).toFixed(1) + ' MB';
   }
-  function renderDecl(canvas, ctx, data) {
-    var text = String(data.text || '');
-    var lines = Math.max(1, text.split('\n').length - (/\n$/.test(text) ? 1 : 0));   // a final newline ends a line
+  function numberedDecl(text, body) {
+    var lines = Math.max(1, text.split('\n').length - (/\n$/.test(text) ? 1 : 0));
     var gutter = '';
     for (var i = 1; i <= lines; i++) gutter += i + '\n';
-    var body = text.length <= DECL_HIGHLIGHT_MAX ? ctx.highlight(text) : esc(text);
-    canvas.innerHTML = '<div class="ab-decl" role="region" aria-label="Declaration text">'
-      + '<pre class="ab-decl-gutter" aria-hidden="true">' + gutter + '</pre>'
+    return '<div class="ab-decl" role="region" aria-label="Declaration text">'
+      + '<div class="ce-gutter"><pre class="ab-decl-gutter" aria-hidden="true">' + gutter + '</pre></div>'
       + '<pre class="ab-decl-text" tabindex="0">' + body + '</pre></div>';
+  }
+  function bindDeclScroll(host) {
+    var text = host.querySelector && host.querySelector('.ce-gutter + .ab-decl-text');
+    if (!text) return;
+    var gutter = text.previousElementSibling;
+    function sync() {
+      gutter.firstElementChild.style.transform = 'translateY(' + (-text.scrollTop) + 'px)';
+    }
+    text.addEventListener('scroll', sync);
+    if (typeof ResizeObserver === 'function') new ResizeObserver(function () {
+      gutter.style.setProperty('--ce-scroll-height', (text.offsetHeight - text.clientHeight) + 'px');
+      sync();
+    }).observe(text);
+  }
+  function renderDecl(canvas, ctx, data) {
+    var text = String(data.text || '');
+    canvas.innerHTML = numberedDecl(text, text.length <= DECL_HIGHLIGHT_MAX ? ctx.highlight(text) : esc(text));
+    bindDeclScroll(canvas);
   }
   var declStage = {
     fallback: true,
@@ -531,7 +547,8 @@ var assetsWorkbench = (function () {
     return wrap;
   }
 
-  return {selectDeclaration: selectDeclaration, registerStage: registerStage, unregisterStage: unregisterStage, getStage: getStage,
+  return {numberedDecl: numberedDecl, bindDeclScroll: bindDeclScroll,
+    selectDeclaration: selectDeclaration, registerStage: registerStage, unregisterStage: unregisterStage, getStage: getStage,
     listStages: listStages, pickStage: pickStage, createWorkbench: createWorkbench,
     buildCombo: buildCombo, hexDump: hexDump, formatBytes: formatBytes, esc: esc};
 })();

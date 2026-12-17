@@ -12,6 +12,7 @@
 
 #include "../src/backend/imgpreview.c"
 #include "../src/backend/asset_inspect.h"
+#include "../src/backend/modpreview.h"
 
 static int failures;
 #define CHECK(expr) do { \
@@ -750,6 +751,48 @@ static void check_installed(const char *dir)
     wcscpy_s(g_root, MAX_PATH, keep);
 }
 
+/* Local previews must resolve the original event and media in the selected
+ * bank, without leaking into subsequent requests against the install. */
+static void check_mod_files(void)
+{
+    wchar_t dir[MAX_PATH];
+    char folder[4 * MAX_PATH], args[512];
+    mu_disk_file files[] = {{"test.bnk",0,NULL}, {"sounds/test_sound.decl",0,NULL}};
+    int ok;
+    path_in(dir, MAX_PATH, L"");
+    CHECK(WideCharToMultiByte(CP_UTF8,0,dir,-1,folder,sizeof folder,NULL,NULL)>0);
+    sh_modpreview_install();
+    unsigned generation = sh_modpreview_publish(folder,files,2);
+    CHECK(generation != 0);
+    sprintf_s(args,sizeof args,"{\"modPreview\":%u,\"modFile\":\"test.bnk\",\"modList\":1}",generation);
+    char *out = slot(SH_ASSETS_INSPECT,SH_ASSET_SOUND,"test.bnk","info",args,&ok);
+    CHECK(ok && out && strstr(out,"sounds/test_sound.decl") && num(out,"clips")==4);
+    sh_iface_text_free(out);
+    sprintf_s(args,sizeof args,"{\"modPreview\":%u,\"modFile\":\"test.bnk\",\"modItem\":%u,\"variant\":0}",generation,fnv("play_test_sound"));
+    out = wave("test_sound",args,&ok);
+    CHECK(ok && out && strstr(out,"\"decoded\":true") && num(out,"sampleRate")==48000);
+    sh_iface_text_free(out);
+    CHECK(!sh_asset_source);
+    sh_modpreview_publish(NULL,NULL,0);
+    out = wave("test_sound",args,&ok);
+    CHECK(!ok && out && strstr(out,"Reopen Files"));
+    sh_iface_text_free(out);
+    sprintf_s(args,sizeof args,"{\"modPreview\":%u,\"modFile\":\"../test.bnk\",\"modList\":1}",
+              sh_modpreview_publish(folder,files,2));
+    out=slot(SH_ASSETS_INSPECT,SH_ASSET_SOUND,"test.bnk","info",args,&ok);
+    CHECK(!ok);
+    sh_iface_text_free(out);
+    sh_modpreview_publish(NULL,NULL,0);
+    out=info("play_test_sound",&ok);
+    CHECK(ok && out && num(out,"variantTotal")==2);
+    sh_iface_text_free(out);
+
+    int rect[4]; char family[64];
+    const char *decl="{\nlandpagefile \"virtual-textures/metal\"\nvirtualmapping { 0.25, 0.125, 0.5, 0.25 }\n}";
+    CHECK(sh_asset_material_rect(decl,strlen(decl),family,sizeof family,rect));
+    CHECK(!strcmp(family,"virtual-textures/metal") && rect[0]==122880 && rect[3]==30720);
+}
+
 int main(int argc, char **argv)
 {
     wchar_t tmp[MAX_PATH];
@@ -758,6 +801,7 @@ int main(int argc, char **argv)
     CreateDirectoryW(g_root, NULL);
     make_install();
     check_synthetic();
+    check_mod_files();
     remove_install();
     sh_imgpreview_shutdown();
 

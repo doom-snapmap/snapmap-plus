@@ -138,12 +138,7 @@
     if (g.text === undefined) return '<div class="ab-stage-empty"><p>Reading the declaration...</p></div>';
     var text = g.text;
     if (g.hl === null) g.hl = text.length <= HIGHLIGHT_MAX ? ctx.highlight(text) : esc(text);
-    var lines = Math.max(1, text.split('\n').length - (/\n$/.test(text) ? 1 : 0)), gutter = '';
-    for (var i = 1; i <= lines; i++) gutter += i + '\n';
-    var body = g.hits.length ? markHtml(g.hl, g.hits, g.hit) : g.hl;
-    return '<div class="ab-decl" role="region" aria-label="Declaration text">'
-      + '<pre class="ab-decl-gutter" aria-hidden="true">' + gutter + '</pre>'
-      + '<pre class="ab-decl-text" tabindex="0">' + body + '</pre></div>';
+    return assetsWorkbench.numberedDecl(text, g.hits.length ? markHtml(g.hl, g.hits, g.hit) : g.hl);
   }
   function searchCount(ctx) {
     var g = state(ctx), ui = g.ui || {};
@@ -478,8 +473,10 @@
         var rows = q(g.root, 'idrows');
         if (rows) rows.innerHTML = idRows(ctx);
       });
-    } else if (g.view === 'source') g.root.innerHTML = declHtml(ctx);
-    else g.root.innerHTML = stripHtml(ctx, false) + declHtml(ctx);
+    } else {
+      g.root.innerHTML = (g.view === 'source' ? '' : stripHtml(ctx, false)) + declHtml(ctx);
+      assetsWorkbench.bindDeclScroll(g.root);
+    }
   }
   function pref(ctx, key, def) { return ctx && typeof ctx.getPref === 'function' ? ctx.getPref(key, def) : def; }
   function savePref(ctx, key, val) { if (ctx && typeof ctx.setPref === 'function') ctx.setPref(key, val); }

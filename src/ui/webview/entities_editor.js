@@ -70,13 +70,13 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
   // Cache gutter sizes; only scrollbar appearance changes them.
   var preGutterH = -1, preGutterV = -1;
   function refreshDeclScroll() {
-    var ta = $('declText'), pre = $('codeEditor').querySelector('pre');
+    var ta = $('declText'), ed = $('codeEditor'), pre = ed.querySelector('pre');
     var hsb = ta.offsetHeight - ta.clientHeight;   // horizontal scrollbar height (0 when absent; border:none)
     var vsb = ta.offsetWidth  - ta.clientWidth;    // vertical scrollbar width    (0 when absent)
     if (hsb !== preGutterH || vsb !== preGutterV) {
       preGutterH = hsb; preGutterV = vsb;
-      pre.style.paddingBottom = (6 + hsb) + 'px';   // 6px/8px = the .code-editor pre/textarea base padding
-      pre.style.paddingRight  = (8 + vsb) + 'px';
+      ed.style.setProperty('--ce-scroll-height', hsb + 'px');
+      ed.style.setProperty('--ce-scroll-width', vsb + 'px');
     }
     pre.scrollTop = ta.scrollTop; pre.scrollLeft = ta.scrollLeft;
     $('declGutter').style.transform = 'translateY(' + (-ta.scrollTop) + 'px)';
@@ -780,6 +780,7 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
   function initEntitiesEditor() {
     if (typeof document === 'undefined') return;
   var taEl = $('declText');
+  if (typeof ResizeObserver === 'function') new ResizeObserver(refreshDeclScroll).observe(taEl);
   taEl.addEventListener('input', function(e){
     refreshDecl(); updateDirty();
     var ch = e.data;

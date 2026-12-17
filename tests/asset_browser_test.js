@@ -224,6 +224,14 @@ for (const m of [tab, modal]) {
     assert(!/ab-workbench|tl-insp-splitter|tl-inspector|tl-toolbar/.test(m.host.innerHTML));
     assert(!m.wb);
   }
+  const tree = m.el('tree');
+  tree.events.pointerdown();
+  assert.equal(tree.attrs['data-pointer'], '');
+  key(m,'ArrowDown');
+  assert.equal(tree.attrs['data-pointer'], undefined);
+  tree.events.pointerdown();
+  tree.events.blur();
+  assert.equal(tree.attrs['data-pointer'], undefined);
   assert.equal(m.rows.length, all.length + 1);
   assert.equal(m.rows.at(-1).kind, 'group');
   assert.equal(m.rows.at(-1).label, 'Gameplay & Logic');
@@ -406,6 +414,8 @@ for (const t of sandbox.AB_TYPES.concat([sandbox.AB_FAVORITES])) {
 }
 /* Check icon colors on the normal, hovered and selected backgrounds in both Studio themes. */
 const css = fs.readFileSync(path.join(path.dirname(HTML),'studio.css'),'ascii');
+assert.match(css, /\.ab-tree:focus-visible:not\(\[data-pointer\]\) \.kb \{ outline: 1px solid var\(--accent\)/);
+assert.doesNotMatch(css, /\.ab-tree:focus-within \.kb/, 'mouse clicks must not leave a keyboard outline or quick actions');
 function luminance(hex) {
   const rgb = hex.match(/\w\w/g).map(pair => parseInt(pair,16) / 255)
     .map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
@@ -806,6 +816,33 @@ sandbox.onMessage({kind:'assetResult', id:dreq.id, op:'declText', ok:true, data:
   source:'campaign', patched:true, bytes:28, binary:false, encoding:'utf-8', text:'edit = {\n\tdamage = 5;\n}\n'}});
 assert(tab.el('canvas').innerHTML.includes('<pre class="ab-decl-gutter" aria-hidden="true">1\n2\n3\n</pre>'));
 assert(tab.el('canvas').innerHTML.includes('damage = 5;'));
+assert(tab.el('canvas').innerHTML.includes('<div class="ce-gutter"><pre class="ab-decl-gutter"'));
+{
+  const original = sandbox.ResizeObserver;
+  let resize, scroll, mask;
+  const numbers = {style: {}};
+  const gutter = {firstElementChild: numbers, style: {setProperty(name, val) {
+    assert.equal(name, '--ce-scroll-height');
+    mask = val;
+  }}};
+  const text = {offsetHeight: 160, clientHeight: 144, scrollTop: 36, previousElementSibling: gutter,
+    addEventListener(event, fn) { assert.equal(event, 'scroll'); scroll = fn; }};
+  sandbox.ResizeObserver = class {
+    constructor(fn) { resize = fn; }
+    observe(node) { assert.equal(node, text); }
+  };
+  wb.bindDeclScroll({querySelector: () => text});
+  resize();
+  assert.equal(mask, '16px');
+  assert.equal(numbers.style.transform, 'translateY(-36px)');
+  text.scrollTop = 123;
+  scroll();
+  assert.equal(numbers.style.transform, 'translateY(-123px)');
+  text.clientHeight = 160;
+  resize();
+  assert.equal(mask, '0px');
+  sandbox.ResizeObserver = original;
+}
 assert.equal(tab.wb.info().badge, 'Campaign, patched');
 inspect(tab, 'table', 'tables/<odd>');
 dreq = drain().find(m => m.cmd === 'assetRequest' && m.op === 'declText');

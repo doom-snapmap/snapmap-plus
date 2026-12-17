@@ -599,7 +599,7 @@ static void test_workshop_transport(void)
             free(zbuf);
         }
     }
-    CHECK(modnet_json("PUT", "/workshop/heads", NULL, 0, NULL, 0, &resp, NULL, NULL, &r) == MODNET_E_ARG);
+    CHECK(modnet_json("PATCH", "/workshop/heads", NULL, 0, NULL, 0, &resp, NULL, NULL, &r) == MODNET_E_ARG);
     CHECK(modnet_json("GET", "/x", "a", 1, NULL, 0, &resp, NULL, NULL, &r) == MODNET_E_ARG);
     modnet_set_clock(NULL);
     CHECK(modnet_unix_now() > 1700000000);

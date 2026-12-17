@@ -150,10 +150,9 @@ int main(int argc, char **argv)
     CHECK(strstr(html, "<span class=\"tl-tab-del\"") == NULL);
     CHECK(strstr(html, "<div class=\"ev-del\"") == NULL);
     CHECK(strstr(html, "<span class=\"pf-folder-del\"") == NULL);
-    CHECK(strstr(html,
-          "revertBtn.classList.toggle('icon-button', on);") != NULL);
-    CHECK(strstr(html,
-          "saveBtn.classList.toggle('icon-button', on);") != NULL);
+    CHECK(strstr(html, ".focus-head :is(#revertBtn, #saveBtn) span { display: none; }") != NULL);
+    CHECK(strstr(html, "href=\"#icon-undo-2\"></use></svg><span>Revert</span>") != NULL);
+    CHECK(strstr(html, "href=\"#icon-save\"></use></svg><span>Save</span>") != NULL);
     CHECK(strstr(html, "id=\"camLockChk\"") != NULL);
     CHECK(strstr(html, "class=\"camera\"") == NULL);
     CHECK(strstr(html, ".camera {") == NULL);

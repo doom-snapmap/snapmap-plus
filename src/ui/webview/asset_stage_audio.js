@@ -251,6 +251,7 @@
     play(ctx, fromStart);
   }
   function native(ctx) {
+    if (ctx.localFile) { message(ctx, 'No recording', 'This event has no playable preview.'); return; }
     var a = st(ctx);
     if (a.mode === 'native') { stopAll(ctx, false); return; }
     ++a.playSeq;
@@ -327,7 +328,7 @@
         message(ctx, 'Plugin / impulse data', e.data.why || 'This bank entry holds plugin data, not a playable sound recording.');
         a.baseNote = e.data.pluginData.headerSummary || '';
       } else {
-        message(ctx, 'No waveform for this variant', (e.data.why || 'It could not be decoded.') + ' Use Play in game to hear it.');
+        message(ctx, 'No waveform for this variant', (e.data.why || 'It could not be decoded.') + (ctx.localFile ? '' : ' Use Play in game to hear it.'));
         if (e.data.sampleRate && e.data.channels) {
           a.baseNote = (e.data.codec || '') + ', ' + rateWord(e.data.sampleRate) + ', ' + channelWord(e.data.channels).toLowerCase()
             + (e.data.duration ? ', ' + secs(e.data.duration) : '');
@@ -678,7 +679,7 @@
     var a = st(ctx);
     if (!res.ok) {
       a.infoError = res.error || 'This sound could not be read.';
-      message(ctx, 'No waveform', a.infoError + ' Use Play in game to hear it.');
+      message(ctx, 'No waveform', a.infoError + (ctx.localFile ? '' : ' Use Play in game to hear it.'));
       note(ctx, '');
       sync(ctx);
       ctx.refreshInspector();
@@ -689,7 +690,8 @@
     fillVariants(ctx);
     ctx.refreshHeader();
     if (variants(a).length) { load(ctx, 0); ctx.refreshInspector(); return; }
-    if (!a.info.found) message(ctx, 'Not in the sound banks', 'This sound names no event in the game\'s sound banks, so there is nothing to draw.');
+    if (ctx.localFile) message(ctx, 'No recording', a.info.actions === 0 ? 'This event stops or changes other sounds.' : 'This event has no recorded clip.');
+    else if (!a.info.found) message(ctx, 'Not in the sound banks', 'This sound names no event in the game\'s sound banks, so there is nothing to draw.');
     else if (a.info.silentSources) message(ctx, 'Made by the game as it plays', 'This sound is generated at run time, so there is no recording to draw. Use Play in game to hear it.');
     else message(ctx, 'No recording', 'This event plays no recorded audio' + (a.info.actions === 0 ? ' (it stops or changes other sounds).' : '.'));
     sync(ctx);
@@ -728,14 +730,14 @@
     var a = st(ctx), info = a.info, ui = a.ui;
     var sandbox = node('section', 'ab-card ab-audio-sandbox');
     sandbox.appendChild(node('h3', '', 'Audition sandbox'));
-    sandbox.appendChild(node('p', 'ab-description', 'Volume and pitch affect the preview only. Place and Apply use the original sound.'));
+    if (!ctx.localFile) sandbox.appendChild(node('p', 'ab-description', 'Volume and pitch affect the preview only. Place and Apply use the original sound.'));
     sandbox.appendChild(field('Preview volume ', Math.round(a.volume * 100), '', 0, 150, 5, function (v) {
       a.volume = v;
       savePref(ctx, 'audio.volume', v);
       if (a.gain) a.gain.gain.value = v;
       if (a.mode === 'native') ctx.post({cmd: 'soundPreviewParams', volume: a.volume, speed: a.speed});
     }));
-    sandbox.appendChild(field('Pitch / speed ', Math.round(a.speed * 100), 'At a different speed, Copy Lua snippet adds a mod WAV example.', 50, 150, 5, function (v) {
+    sandbox.appendChild(field('Pitch / speed ', Math.round(a.speed * 100), ctx.localFile ? '' : 'At a different speed, Copy Lua snippet adds a mod WAV example.', 50, 150, 5, function (v) {
       rebase(ctx);
       a.speed = v;
       savePref(ctx, 'audio.speed', v);
@@ -750,7 +752,7 @@
     ui.native._shIconKey = 'play';
     ui.native.addEventListener('click', function () { native(ctx); });
     ui.note = node('p', 'ab-audio-note', a.note || '');
-    ingame.appendChild(ui.native);
+    if (!ctx.localFile) ingame.appendChild(ui.native);
     ingame.appendChild(ui.note);
     sandbox.appendChild(ingame);
     el.appendChild(sandbox);

@@ -78,8 +78,8 @@ log('');
 function applyFix() {
   var hsb = ta.offsetHeight - ta.clientHeight;   // horizontal scrollbar height (0 when absent)
   var vsb = ta.offsetWidth  - ta.clientWidth;    // vertical scrollbar width    (0 when absent)
-  pre.style.paddingBottom = (6 + hsb) + 'px';
-  pre.style.paddingRight  = (8 + vsb) + 'px';
+  pre.style.bottom = hsb + 'px';
+  pre.style.right = vsb + 'px';
 }
 function measureFixed(label, text) {
   ta.value = text;

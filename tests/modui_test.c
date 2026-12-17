@@ -796,27 +796,6 @@ static void load_map_naming(const char *salt, const char *build, const char *nam
     sh_modmanifest_list_free(&rows);
 }
 
-/* A source for why each file travels (modunit.h sh_unit_reasons): entities/twin.decl is its own root, and nothing
- * reaches any other file. */
-static int fake_reasons(const struct sh_mb_bundle *bundle, const char *folder, struct sh_unit_reason **out, char **why)
-{
-    sh_unit_reason *r = (sh_unit_reason *)calloc(bundle->file_count + 1, sizeof *r);
-    size_t i;
-    (void)folder;
-    if (why) *why = NULL;
-    if (!r) return 0;
-    for (i = 0; i < bundle->file_count; i++)
-        if (!strcmp(bundle->files[i].path, "entities/twin.decl")) { r[i].root = _strdup("entities/twin"); r[i].roots = 1; }
-    *out = r;
-    return 1;
-}
-static void fake_reasons_free(struct sh_unit_reason *r, size_t count)
-{
-    size_t i;
-    for (i = 0; r && i < count; i++) free(r[i].root);
-    free(r);
-}
-
 /* A hand-made mod folder (no builder block): one entity decl; the first Refresh gives the folder its salt. */
 static void put_fresh_mod(const char *folder, const char *name, const char *leaf, const char *body)
 {
@@ -1913,24 +1892,17 @@ int main(int argc, char **argv)
     printf("-- the Files view: the folder's files, mod.json without the part Snapmap+ writes\n");
     {
         char arg[200];
+        int scans = sh_ms_test_enumerations();
+        _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\twin_a\\empty", g_root);
+        CreateDirectoryA(path, NULL);
         doc = run_doc(SH_MODS_ACT_FILES, "twin_a");
         CHECK(has(doc, "\"ok\":true") && has(doc, "\"key\":\"twin_a\",\"name\":\"Twin A\",\"cause\":\"\""));
         CHECK(has(doc, "\"path\":\"mod.json\"") && has(doc, "\"class\":\"descriptor\""));
         CHECK(has(doc, "\"path\":\"entities/twin.decl\""));   /* the Files view's paths are the author's: no salt */
-        CHECK(has(doc, "\"whyKnown\":false") && !has(doc, "\"why\":{"));   /* no source bound: nothing is said */
-        free(doc);
-        /* why each file travels with a map, from the bound source: the root a map places and the files that lead
-         * to it; the descriptor, which is no file of a build, says nothing */
-        sh_modui_set_reason_source(fake_reasons, fake_reasons_free);
-        doc = run_doc(SH_MODS_ACT_FILES, "twin_a");
-        CHECK(has(doc, "\"whyKnown\":true"));
-        CHECK(has(doc, "\"path\":\"entities/twin.decl\"") && has(doc, "\"why\":{\"root\":\"entities/twin\",\"roots\":1,\"via\":[]}"));
-        {
-            const char *desc = doc ? strstr(doc, "\"path\":\"mod.json\"") : NULL, *end = desc ? strchr(desc, '}') : NULL;
-            const char *why = desc ? strstr(desc, "\"why\":{") : NULL;
-            CHECK(desc && end && (!why || why > end));
-        }
-        sh_modui_set_reason_source(NULL, NULL);
+        CHECK(!has(doc, "\"whyKnown\"") && !has(doc, "\"why\":{"));
+        CHECK(has(doc, "\"emptyDirs\":[\"empty\"]") && !has(doc, ".build/"));
+        CHECK(has(doc, "\"assetType\":\"entityDef\"") && !has(doc, "\"inFolder\":false"));
+        RemoveDirectoryA(path);
         free(doc);
         _snprintf_s(arg, sizeof arg, _TRUNCATE, "twin_a\tmod.json");
         doc = run_doc(SH_MODS_ACT_FILE_TEXT, arg);
@@ -1939,6 +1911,14 @@ int main(int argc, char **argv)
         doc = run_doc(SH_MODS_ACT_FILE_TEXT, "twin_a\t..\\x.json");
         CHECK(has(doc, "\"ok\":false,\"message\":\"That file is not inside the mod's folder.\""));
         free(doc);
+        doc = run_doc(SH_MODS_ACT_FILE_TEXT, "twin_a\\..\\twin_b\tmod.json");
+        CHECK(has(doc, "\"ok\":false"));
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_FILES, "twin_a\\entities");
+        CHECK(has(doc, "\"ok\":false"));
+        free(doc);
+        CHECK(sh_ms_test_enumerations() == scans);
+        printf("  Files list and text reads: %d library enumerations\n", sh_ms_test_enumerations() - scans);
     }
 
     doc = run_doc(SH_MODS_ACT_EDITOR_IDS, "unknown/unknown");
@@ -1997,6 +1977,29 @@ int main(int argc, char **argv)
         doc = list_doc();
         CHECK(bundle_has(doc, "Packs\\\\twin_c", "\"folder\":\"twin_c\",\"group\":\"Packs\""));
         union_add(doc);
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_FILES, "Packs\\twin_c");
+        CHECK(has(doc, "\"path\":\"entities/twin.decl\""));
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_FILE_TEXT, "Packs\\twin_c\tmod.json");
+        CHECK(has(doc, "\"ok\":true") && has(doc, "Twin C"));
+        free(doc);
+        mt_write(grp, "notes.txt", "first read");
+        mt_write(grp, ".git\\config", "internal");
+        mt_write(grp, ".editorconfig", "root = true");
+        doc = list_doc();
+        CHECK(row_has(doc, "Packs\\\\twin_c", "\"folderFiles\":4,"));
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_FILES, "Packs\\twin_c");
+        CHECK(has(doc, "\"path\":\"notes.txt\"") && has(doc, "\"path\":\".editorconfig\""));
+        CHECK(!has(doc, ".git/") && !has(doc, ".build/") && !has(doc, "\"inFolder\":false"));
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_FILE_TEXT, "Packs\\twin_c\tnotes.txt");
+        CHECK(has(doc, "\"text\":\"first read\""));
+        free(doc);
+        mt_write(grp, "notes.txt", "external edit");
+        doc = run_doc(SH_MODS_ACT_FILE_TEXT, "Packs\\twin_c\tnotes.txt");
+        CHECK(has(doc, "\"text\":\"external edit\""));
         free(doc);
     }
 

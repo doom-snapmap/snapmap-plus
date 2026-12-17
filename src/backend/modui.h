@@ -21,7 +21,6 @@ typedef sh_modscope_script_info sh_modui_script_info;
 typedef sh_modscope_engine      sh_modui_engine;
 typedef sh_modscope_map_info    sh_modui_map_info;
 typedef sh_modscope_view_fn     sh_modui_view_fn;
-typedef sh_modscope_reasons_fn  sh_modui_reasons_fn;
 
 #define SH_MODUI_SCRIPT_NONE        SH_MODSCOPE_SCRIPT_NONE
 #define SH_MODUI_SCRIPT_RUNNING     SH_MODSCOPE_SCRIPT_RUNNING
@@ -95,7 +94,6 @@ int  sh_modui_slot(struct sh_iface *self, struct sh_mods_call *call);
 #define sh_modui_note_changed         sh_modscope_note_changed
 #define sh_modui_set_key              sh_modscope_set_key
 #define sh_modui_set_view_source      sh_modscope_set_view_source
-#define sh_modui_set_reason_source    sh_modscope_set_reason_source
 #define sh_modui_scope_refresh        sh_modscope_refresh
 #define sh_modui_prefab_finished      sh_modscope_prefab_finished
 #define sh_modui_scripted_maps_allowed sh_modscope_scripted_maps_allowed

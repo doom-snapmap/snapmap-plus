@@ -102,6 +102,7 @@
 #include "megapreview.h"
 #include "modvt.h"
 #include "imgpreview.h"
+#include "modpreview.h"
 #include "prefabpreview.h"
 #include "grid_room_asset.h"
 #include "soundpreview.h"
@@ -389,8 +390,6 @@ static void install_features(const sig_result *results, size_t db)
     /* and in Play a map's own mods serve what a published copy would carry (modserve.h, the Play view) */
     sh_modscope_set_view_source(sh_modpin_row_view, sh_modpin_view_free);
     sh_modscope_set_rule_view_source(sh_modpin_row_rule_view);
-    /* and the Files view says what each file of a mod travels with */
-    sh_modscope_set_reason_source(sh_unit_reasons, sh_unit_reasons_free);
     /* the mod a map chose for a hook only one handler answers is asked first */
     sh_script_set_hook_choice(script_hook_choice);
     sh_sdk_runtime_install();                         /* the script calls that play them */
@@ -684,6 +683,7 @@ static void install_features(const sig_result *results, size_t db)
     sh_megapreview_install(results, db, g_doom_base);
     /* Load installed-resource indexes for file-based image previews and catalogs. */
     sh_imgpreview_install();
+    sh_modpreview_install();
     /* Start bounded prefab geometry previews using the installed-resource index. */
     sh_prefabpreview_set_module_source(preview_module_source);
     sh_prefabpreview_install();

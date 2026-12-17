@@ -13,7 +13,6 @@
 #include "modcache.h"
 #include "modauthor.h"  /* sh_ma_engine_name: a Toybox row's entityDef in the engine's spelling */
 #include "modpin.h"     /* sh_modpin_row_differs: Update only when the installed version changes what a map serves */
-#include "modunit.h"    /* sh_unit_reason: why a file of a mod travels with a map */
 #include "map_cvars.h"  /* sh_map_cvar_same: two values a cvar reads alike */
 #include "feature_health.h"
 #include "modbundle.h"
@@ -603,14 +602,16 @@ static void mu_entry_rows(mu_model *m, size_t i)
     for (k = 0; k < e->bundle.file_count && u->row_count < u->editor_rows; k++) {
         const sh_mb_file *f = &e->bundle.files[k];
         char *path, *text = NULL, *tag = NULL, *def = NULL, *name = NULL, *c;
+        mu_tile *tile;
         if (!f->ptype || _stricmp(f->ptype, "snapEditorEntityDef") || f->cls == SH_MB_CLASS_EDITOR) continue;
+        tile = &u->tiles[u->row_count];
         if (!f->stock && (path = sh_mb_payload_path(e->folder, f->path)) != NULL) {
             for (c = path; *c; c++) if (*c == '/') *c = '\\';
             text = (char *)sh_mb_read_file(path, (size_t)-1, NULL);
+            /* A generated tile has no declaration the author can open. */
+            if (text && !strstr(path, "\\.build\\")) tile->file = f->path;
             free(path);
         }
-        mu_tile *tile = &u->tiles[u->row_count];
-        tile->file = f->path;
         if (text) {
             sh_dt_tile_fields(text, strlen(text), &def, &tag);
             sh_dt *tree = sh_dt_parse(text, strlen(text), NULL, 0);
@@ -1032,12 +1033,22 @@ static void mu_put_borrows(mu_buf *b, const sh_mb_bundle *bd)
     mu_putn(b, "}", 1);
 }
 
+/* Folder totals describe the explorer. The build totals still describe publishing. */
+#include "modpreview.h"
+typedef struct mu_disk {
+    mu_disk_file *v;
+    size_t n, cap;
+    unsigned long long bytes;
+} mu_disk;
+static void mu_walk(const char *abs, mu_disk *d, mu_buf *empty_dirs);
+
 /* One row of the tab: one mod folder (payload v4, docs/webview-ui.md). */
 static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, const mu_entry *u)
 {
     const sh_ms_entry *e = u->e;
     const sh_mb_bundle *bd = &e->bundle;
     int ok = u->admitted && !u->cause;
+    mu_disk disk = {0};
     size_t k;
     int i;
     mu_putn(b, "{", 1);
@@ -1051,6 +1062,9 @@ static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, const
     mu_kstr(b, "author", e->loaded && bd->author ? bd->author : "", 0);
     mu_knum(b, "size", e->loaded ? bd->total_size : 0, 0);
     mu_knum(b, "files", e->loaded ? bd->file_count - bd->stock_count : 0, 0);
+    mu_walk(e->folder, &disk, NULL);
+    mu_knum(b, "folderFiles", disk.n, 0);
+    mu_knum(b, "folderSize", disk.bytes, 0);
     mu_kstr(b, "state", ok ? "ready" : "attention", 0);
     mu_kstr(b, "cause", ok || !u->cause ? "" : u->cause, 0);
     mu_knum(b, "editorRows", (unsigned)u->editor_rows, 0);
@@ -4348,26 +4362,24 @@ static int mu_text_kind(const char *path)
     return 0;
 }
 
-typedef struct mu_disk_file { char *path; unsigned long long size; } mu_disk_file;
-typedef struct mu_disk { mu_disk_file *v; size_t n, cap; } mu_disk;
-
-/* Every file under `abs` (UTF-8), with its path below the mod folder ('/'),
- * at any depth (a heap list of folders still to read, no recursion). Dot
- * folders and files (.builds, .git) and reparse points are skipped. */
+/* Walk the physical tree. The list only needs totals, so it never allocates a path
+ * per file. The explorer also records empty leaf folders and the files' names. */
 typedef struct mu_walk_dir { char *abs, *rel; } mu_walk_dir;
 
-static void mu_walk(const char *abs, const char *rel, mu_disk *d)
+static void mu_walk(const char *abs, mu_disk *d, mu_buf *empty_dirs)
 {
     mu_walk_dir *todo = NULL;
+    int comma = 0;
     size_t n = 0, cap = 0;
-    if (!(todo = (mu_walk_dir *)malloc(sizeof *todo))) return;
+    if (!abs || !(todo = (mu_walk_dir *)malloc(sizeof *todo))) return;
     cap = 1;
     todo[0].abs = _strdup(abs);
-    todo[0].rel = _strdup(rel);
+    todo[0].rel = _strdup("");
     if (!todo[0].abs || !todo[0].rel) { free(todo[0].abs); free(todo[0].rel); free(todo); return; }
     n = 1;
     while (n) {
         mu_walk_dir dir = todo[--n];
+        int empty = 1;
         char *pattern = sh_textf("%s\\*", dir.abs);
         WIN32_FIND_DATAW fd;
         HANDLE h = pattern ? mu_find_first(pattern, &fd) : INVALID_HANDLE_VALUE;
@@ -4375,7 +4387,17 @@ static void mu_walk(const char *abs, const char *rel, mu_disk *d)
         if (h != INVALID_HANDLE_VALUE) {
             do {
                 char *name, *crel, *cabs;
-                if (fd.cFileName[0] == L'.' || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+                unsigned long long size = ((unsigned long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+                if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
+                    !wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") ||
+                    !_wcsicmp(fd.cFileName, L".build") || !_wcsicmp(fd.cFileName, L".builds") ||
+                    !_wcsicmp(fd.cFileName, L".git")) continue;
+                empty = 0;
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !empty_dirs) {
+                    d->bytes += size;
+                    d->n++;
+                    continue;
+                }
                 if (!(name = sh_mb_utf8(fd.cFileName))) continue;
                 crel = sh_textf("%s%s%s", dir.rel, dir.rel[0] ? "/" : "", name);
                 cabs = sh_textf("%s\\%s", dir.abs, name);
@@ -4400,11 +4422,17 @@ static void mu_walk(const char *abs, const char *rel, mu_disk *d)
                 }
                 if (d->n < d->cap) {
                     d->v[d->n].path = crel;
-                    d->v[d->n].size = ((unsigned long long)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+                    d->v[d->n].size = size;
+                    d->v[d->n].built = NULL;
                     d->n++;
                 } else free(crel);
             } while (FindNextFileW(h, &fd));
             FindClose(h);
+            if (empty_dirs && empty && dir.rel[0]) {
+                if (comma) mu_putn(empty_dirs, ",", 1);
+                mu_str(empty_dirs, dir.rel);
+                comma = 1;
+            }
         }
         free(dir.abs);
         free(dir.rel);
@@ -4480,49 +4508,48 @@ static const sh_ms_entry *mu_entry_named(const sh_ms_list *l, const char *key)
     return NULL;
 }
 
-/* "why": what a map must place for the file to travel with it (the root: an object's file name, "map" for what the
- * mod gives every map that uses it, "" when nothing reaches it), how many roots keep it, and the files that lead to
- * it from the root, each naming the next. */
-static void mu_put_why(mu_buf *b, const sh_mb_bundle *bd, const sh_unit_reason *why)
+/* Only the walk creates rows. Build records may annotate an existing row, never add one. */
+static int mu_disk_path_cmp(const void *a, const void *b)
 {
-    size_t k;
-    mu_puts(b, ",\"why\":{");
-    mu_kstr(b, "root", why->root ? why->root : "", 1);
-    mu_knum(b, "roots", why->roots, 0);
-    mu_puts(b, ",\"via\":[");
-    for (k = 0; k < why->via_count; k++) {
-        if (k) mu_putn(b, ",", 1);
-        mu_str(b, why->via[k] < bd->file_count ? bd->files[why->via[k]].path : "");
-    }
-    mu_puts(b, "]}");
+    return _stricmp(((const mu_disk_file *)a)->path, ((const mu_disk_file *)b)->path);
 }
 
-static void mu_put_file(mu_buf *b, int first, const char *path, unsigned long long size, int in_folder,
-                        const sh_mb_file *f, const char *cause, const sh_mb_bundle *bd, const sh_unit_reason *why)
+static void mu_match_files(mu_disk *d, const sh_mb_bundle *bd)
 {
-    char where[32] = "";
+    if (!d->n) return;
+    qsort(d->v, d->n, sizeof *d->v, mu_disk_path_cmp);
+    for (size_t i = 0; i < bd->file_count; i++) {
+        const sh_mb_file *f = &bd->files[i];
+        mu_disk_file key = { f->path };
+        mu_disk_file *entry = bsearch(&key, d->v, d->n, sizeof *d->v, mu_disk_path_cmp);
+        if (!entry && !_strnicmp(f->path, "native/", 7)) {
+            key.path = sh_textf("editor/%s", f->path);
+            if (key.path) entry = bsearch(&key, d->v, d->n, sizeof *d->v, mu_disk_path_cmp);
+            free(key.path);
+        }
+        if (entry) entry->built = f;
+    }
+}
+
+static void mu_put_file(mu_buf *b, int first, const mu_disk_file *entry, const char *cause)
+{
+    const char *path = entry->path;
+    const sh_mb_file *f = entry->built;
     int descriptor = !_stricmp(path, "mod.json") || !_stricmp(path, "package.json");
-    /* The archive's name: one of the game's own few (modstock.h). */
-    if (f && f->stock && f->stock_source) sh_mb_stock_container(f->stock_source, f->blob, where, sizeof where);
     if (!first) mu_putn(b, ",", 1);
     mu_putn(b, "{", 1);
     mu_kstr(b, "path", path, 1);
     if (f && sh_ma_static_model_alias(f->request))
         mu_kstr(b, "modelName", f->request, 0);
-    mu_knum(b, "size", size, 0);
+    mu_knum(b, "size", entry->size, 0);
     mu_kstr(b, "kind", mu_text_kind(path) ? "text" : "binary", 0);
     mu_kstr(b, "class", descriptor ? "descriptor" : f ? mu_class_name(f) : "", 0);
-    mu_kbool(b, "game", f && f->stock, 0);
-    mu_kstr(b, "container", where, 0);
-    mu_kbool(b, "inFolder", in_folder, 0);
+    if (f && f->ptype) mu_kstr(b, "assetType", f->ptype, 0);
+    mu_kbool(b, "inFolder", 1, 0);
     mu_kstr(b, "cause", cause, 0);
-    /* an editor tweak stays on this computer: it travels with no map */
-    if (f && why && f->cls != SH_MB_CLASS_EDITOR && f->cls != SH_MB_CLASS_NONE) mu_put_why(b, bd, why);
     mu_putn(b, "}", 1);
 }
 
-/* modFiles: every file of the folder and every game file its build reads from the install, each with its class,
- * whether it is the game's own bytes, which archive holds them, and the plain cause when the folder's cause names it. */
 #ifndef SH_MODUI_PURE
 #include "asset_export.h"
 /* Resolve only paths present in the built bundle. Author references commonly omit .decl
@@ -4555,12 +4582,14 @@ static int mu_tile_picture(const char *arg)
 #ifndef SH_MODUI_PURE
     const char *tab = arg ? strchr(arg, '\t') : NULL;
     sh_ms_list list;
-    if (tab && tab[1] && sh_ms_enumerate(&list)) {
+    if (tab && tab[1]) {
         char *key = sh_textn(arg, tab - arg);
-        const sh_ms_entry *entry = key ? mu_entry_named(&list, key) : NULL;
-        if (entry && entry->loaded) uri = sh_asset_tile_picture(tab + 1, mu_tile_read, (void *)entry);
+        if (key && sh_ms_inspect(key, 1, &list)) {
+            const sh_ms_entry *entry = mu_entry_named(&list, key);
+            if (entry && entry->loaded) uri = sh_asset_tile_picture(tab + 1, mu_tile_read, (void *)entry);
+            sh_ms_list_free(&list);
+        }
         free(key);
-        sh_ms_list_free(&list);
     }
 #endif
     mu_result_head(&b, SH_MODS_ACT_TILE, uri != NULL, "");
@@ -4577,35 +4606,17 @@ static int mu_files(const char *key)
     const sh_ms_entry *e;
     mu_disk d;
     mu_buf b;
-    size_t i, k;
-    int first = 1;
-    unsigned char *seen;
+    size_t i;
     const char *cause;
     char *plain;
-    sh_unit_reason *reasons = NULL;
-    size_t nreasons = 0;
-    sh_modscope_reasons_fn reason_source = NULL;
-    void (*reason_release)(struct sh_unit_reason *reasons, size_t count) = NULL;
-    sh_modscope_get_reason_source(&reason_source, &reason_release);
     if (!key || !key[0]) return mu_simple_result(action, 0, "Select a mod to see its files.");
-    if (!sh_ms_enumerate(&l)) return mu_simple_result(action, 0, "Snapmap+ cannot read your mods folder. Check that it exists and is not locked, then press Refresh.");
+    if (!sh_ms_inspect(key, 1, &l)) return mu_simple_result(action, 0, "Snapmap+ cannot read your mods folder. Check that it exists and is not locked, then press Refresh.");
     e = mu_entry_named(&l, key);
     if (!e || !e->folder) { sh_ms_list_free(&l); return mu_simple_result(action, 0, "That mod is no longer installed."); }
     memset(&d, 0, sizeof d);
-    mu_walk(e->folder, "", &d);
-    seen = (unsigned char *)calloc(e->loaded && e->bundle.file_count ? e->bundle.file_count : 1, 1);
     cause = mu_entry_cause(e);
     plain = mu_plain_cause(e, cause);
     if (!plain) plain = _strdup("");
-    if (reason_source && e->loaded && sh_ms_entry_usable(e) && e->bundle.file_count) {
-        char *why = NULL;
-        nreasons = e->bundle.file_count;
-        if (!reason_source(&e->bundle, e->folder, &reasons, &why)) {
-            mu_log("files: %s: what each file travels with could not be traced: %s", e->name, why ? why : "");
-            reasons = NULL;
-        }
-        free(why);
-    }
     memset(&b, 0, sizeof b);
     mu_result_head(&b, action, 1, "");
     mu_kstr(&b, "key", e->name, 0);
@@ -4615,35 +4626,17 @@ static int mu_files(const char *key)
         free(name);
     }
     mu_kstr(&b, "cause", plain ? plain : "", 0);
-    mu_kbool(&b, "whyKnown", reasons != NULL, 0);
-    mu_key(&b, "files", 0);
-    mu_putn(&b, "[", 1);
-    for (i = 0; i < d.n; i++) {
-        const sh_mb_file *f = NULL;
-        for (k = 0; e->loaded && k < e->bundle.file_count && !f; k++)
-            if (!_stricmp(e->bundle.files[k].path, d.v[i].path) || (!_strnicmp(d.v[i].path, "editor/native/", 14) &&
-                !_stricmp(e->bundle.files[k].path, d.v[i].path + 7))) { f = &e->bundle.files[k]; if (seen) seen[k] = 1; }
-        mu_put_file(&b, first, d.v[i].path, d.v[i].size, 1, f, mu_file_cause(cause, d.v[i].path)[0] && plain ? plain : "",
-                    &e->bundle, f && reasons ? &reasons[f - e->bundle.files] : NULL);
-        first = 0;
-    }
-    /* Game files the folder does not hold ("inFolder": false): read from the install. */
-    for (k = 0; e->loaded && k < e->bundle.file_count; k++) {
-        const sh_mb_file *f = &e->bundle.files[k];
-        if (seen && seen[k]) continue;
-        if (!f->stock && !_strnicmp(f->path, "decls/snapeditorentitydef/", 26)) {
-            char *path = sh_mb_payload_path(e->folder, f->path);
-            int compiled = path && strstr(path, "\\.build\\tile-");
-            free(path);
-            if (compiled) continue;
-        }
-        mu_put_file(&b, first, f->path, f->size, 0, f, mu_file_cause(cause, f->path)[0] && plain ? plain : "", &e->bundle,
-                    reasons ? &reasons[k] : NULL);
-        first = 0;
-    }
+    mu_puts(&b, ",\"emptyDirs\":[");
+    mu_walk(e->folder, &d, &b);
+    if (e->loaded) mu_match_files(&d, &e->bundle);
     mu_putn(&b, "]", 1);
-    if (reasons && reason_release) reason_release(reasons, nreasons);
-    free(seen);
+#ifndef SH_MODUI_PURE
+    mu_knum(&b, "previewId", sh_modpreview_publish(e->folder, d.v, d.n), 0);
+#endif
+    mu_puts(&b, ",\"files\":[");
+    for (i = 0; i < d.n; i++)
+        mu_put_file(&b, !i, &d.v[i], plain && mu_file_cause(cause, d.v[i].path)[0] ? plain : "");
+    mu_putn(&b, "]", 1);
     free(plain);
     mu_disk_free(&d);
     sh_ms_list_free(&l);
@@ -4700,7 +4693,7 @@ static int mu_file_text(const char *arg)
     key = sh_textn(arg, (size_t)(tab - arg));
     rel = _strdup(tab + 1);
     if (!key || !rel) { free(key); free(rel); return -1; }
-    if (!mu_rel_ok(rel) || !mu_text_kind(rel) || !sh_ms_enumerate(&l)) {
+    if (!mu_rel_ok(rel) || !mu_text_kind(rel) || !sh_ms_inspect(key, 0, &l)) {
         rc = mu_simple_result(action, 0, !mu_rel_ok(rel) ? "That file is not inside the mod's folder."
                                          : !mu_text_kind(rel) ? "This file is binary; it has no text to show."
                                          : "Snapmap+ cannot read your mods folder. Check that it exists and is not locked, then press Refresh.");

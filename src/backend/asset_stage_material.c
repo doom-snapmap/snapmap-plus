@@ -525,14 +525,14 @@ static int mat_find_image(int flags, const char *name, sh_imgpreview_record *rec
 {
     char alt[MAT_NAME_MAX];
     if (!name[0]) return 0;
-    if (sh_imgpreview_lookup(SH_ASSET_IMAGE | flags, name, rec)) return 1;
+    if (sh_asset_lookup(SH_ASSET_IMAGE | flags, name, rec)) return 1;
     if (ends_with_i(name, ".tga")) {
         strncpy_s(alt, sizeof alt, name, _TRUNCATE);
         alt[strlen(alt) - 4] = 0;
     } else {
         _snprintf_s(alt, sizeof alt, _TRUNCATE, "%s.tga", name);
     }
-    return sh_imgpreview_lookup(SH_ASSET_IMAGE | flags, alt, rec);
+    return sh_asset_lookup(SH_ASSET_IMAGE | flags, alt, rec);
 }
 
 /* The first key of a channel whose value names an installed image. */
@@ -565,7 +565,7 @@ static int mat_vm_rect(const char *v, int *xywh)
 {
     double w, h, x, y;
     if (!v || sscanf_s(v, " { %lf , %lf , %lf , %lf }", &w, &h, &x, &y) != 4) return 0;
-    if (w <= 0 || h <= 0 || x < 0 || y < 0) return 0;
+    if (!(w > 0 && h > 0 && x >= 0 && y >= 0 && x + w <= 1.000001 && y + h <= 1.000001)) return 0;
     xywh[0] = (int)(x * 245760.0 + 0.5); xywh[1] = (int)(y * 245760.0 + 0.5);
     xywh[2] = (int)(w * 245760.0 + 0.5); xywh[3] = (int)(h * 245760.0 + 0.5);
     return xywh[2] > 0 && xywh[3] > 0;
@@ -602,6 +602,36 @@ static int mat_pages_stem(const char *value, char *out, size_t cap)
     return 1;
 }
 
+int sh_asset_material_rect(const char *text, size_t len, char *family, size_t cap, int rect[4])
+{
+    mat_decl d;
+    if (!mat_parse_decl((const unsigned char *)text, len, &d)) return 0;
+    int ok = mat_pages_stem(mat_get(&d, "landpagefile"), family, cap) &&
+             mat_vm_rect(mat_get(&d, "virtualmapping"), rect);
+    free(d.lines);
+    return ok;
+}
+
+int sh_asset_channel_png(sh_text_buf *out, const char *name, const char *channel, unsigned char *rgba,
+                         unsigned w, unsigned h, unsigned sw, unsigned sh, unsigned mip)
+{
+    size_t bytes = 0;
+    unsigned char *png = mat_png(rgba, w, h, &bytes);
+    if (!png) return 0;
+    sh_text_append_str(out, "{\"formatName\":\"Mega2\",\"image\":");
+    sh_asset_json_string(out, name);
+    sh_asset_json_key(out, "channel", 1); sh_asset_json_string(out, channel);
+    sh_asset_json_key(out, "width", 1); json_uint(out, w);
+    sh_asset_json_key(out, "height", 1); json_uint(out, h);
+    sh_asset_json_key(out, "srcWidth", 1); json_uint(out, sw);
+    sh_asset_json_key(out, "srcHeight", 1); json_uint(out, sh);
+    sh_asset_json_key(out, "mip", 1); json_uint(out, mip);
+    sh_asset_json_key(out, "uri", 1); mat_append_data_uri(out, png, bytes);
+    sh_text_append_str(out, "}");
+    free(png);
+    return 1;
+}
+
 static int mat_vt_plane_of(const char *channel)
 {
     if (strcmp(channel, "full") == 0 || strcmp(channel, "albedo") == 0) return SH_VT_PLANE_ALBEDO;
@@ -631,7 +661,7 @@ static int mat_meta_material(const sh_asset_request *req, sh_text_buf *out, char
     unsigned char *bytes = NULL;
     size_t len = 0;
     int flags = kind_flags(req->kind);
-    if (!sh_imgpreview_lookup(SH_ASSET_MATERIAL | flags, req->name, &rec)) {
+    if (!sh_asset_lookup(SH_ASSET_MATERIAL | flags, req->name, &rec)) {
         /* An atlas-only row: no decl. When the VT channel reader is active, report all 5 PBR channels. */
         sh_vt_channel_info vti;
         int has_vt = sh_vt_channel_read(req->name, NULL, SH_VT_PLANE_ALBEDO, 0, NULL, NULL, NULL, &vti) == 1 && vti.available;
@@ -757,7 +787,7 @@ static int mat_meta_material(const sh_asset_request *req, sh_text_buf *out, char
             mat_json_ref(out, ln->key, ln->value, "video", name, listed);
         } else if (kl > 6 && strcmp(ln->key + kl - 6, "_table") == 0) {
             sh_imgpreview_record t;
-            int listed = sh_imgpreview_lookup(SH_ASSET_TABLE | flags, name, &t) && !t.hidden;
+            int listed = sh_asset_lookup(SH_ASSET_TABLE | flags, name, &t) && !t.hidden;
             if (!first) sh_text_append(out, ",", 1);
             first = 0;
             mat_json_ref(out, ln->key, ln->value, "table", listed ? t.name : name, listed);
@@ -816,7 +846,7 @@ static int mat_decal_sibling(int flags, const char *name, const char *suffix, sh
     int tga = ends_with_i(stem, ".tga");
     if (tga) stem[strlen(stem) - 4] = 0;
     _snprintf_s(cand, sizeof cand, _TRUNCATE, "%s%s%s", stem, suffix, tga ? ".tga" : "");
-    return sh_imgpreview_lookup(SH_ASSET_DECALATLAS | flags, cand, rec);
+    return sh_asset_lookup(SH_ASSET_DECALATLAS | flags, cand, rec);
 }
 static const struct { const char *channel, *suffix; } DECAL_SIBLINGS[] = {
     { "normal", "_local" }, { "specular", "_s" }, { "smoothness", "_pm" }, { "emissive", "_bloommask" }, { NULL, NULL }
@@ -1020,7 +1050,7 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
         int found = 0;
         if (k == SH_ASSET_DECALATLAS) {
             read_kind = SH_ASSET_DECALATLAS | flags;
-            found = sh_imgpreview_lookup(read_kind, image, &rec);
+            found = sh_asset_lookup(read_kind, image, &rec);
         }
         if (!found) {
             read_kind = SH_ASSET_IMAGE | flags;
@@ -1033,7 +1063,7 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
         unsigned char *bytes = NULL;
         size_t len = 0;
         mat_decl d;
-        if (!sh_imgpreview_lookup(SH_ASSET_MATERIAL | flags, req->name, &rec)) {
+        if (!sh_asset_lookup(SH_ASSET_MATERIAL | flags, req->name, &rec)) {
             int vtr = mat_emit_vt_channel(req->name, NULL, channel, (unsigned)edge, out, why, why_cap);
             if (vtr != 0) return vtr > 0;
             return sh_asset_fail(why, why_cap, "This texture lives in the virtual texture atlas; its channels are not separate images.");
@@ -1066,7 +1096,7 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
         strncpy_s(image, sizeof image, rec.name, _TRUNCATE);
     } else if (k == SH_ASSET_IMAGE || k == SH_ASSET_DECALATLAS) {
         read_kind = k | flags;
-        if (!sh_imgpreview_lookup(read_kind, req->name, &rec)) return sh_asset_fail(why, why_cap, "This asset is not in the game's files.");
+        if (!sh_asset_lookup(read_kind, req->name, &rec)) return sh_asset_fail(why, why_cap, "This asset is not in the game's files.");
         if (k == SH_ASSET_DECALATLAS && strcmp(channel, "albedo") && strcmp(channel, "alpha") && strcmp(channel, "full")) {
             int s = 0;
             for (; DECAL_SIBLINGS[s].channel; ++s) if (strcmp(DECAL_SIBLINGS[s].channel, channel) == 0) break;
@@ -1087,7 +1117,7 @@ static int material_channel(const sh_asset_request *req, sh_text_buf *out, char 
     mat_mip mip, cfaces[6];
     int is_cross = 0;
     int result = 0;
-    switch (sh_imgpreview_read_record(read_kind, image, SH_ASSETS_READ_MAX, &rec, &bim, &blen)) {
+    switch (sh_asset_record(read_kind, image, SH_ASSETS_READ_MAX, &rec, &bim, &blen)) {
     case SH_IMGPREVIEW_READ_OK: break;
     case SH_IMGPREVIEW_READ_TOO_LARGE: return sh_asset_fail(why, why_cap, "This image is too large to read here.");
     case SH_IMGPREVIEW_READ_FAILED: return sh_asset_fail(why, why_cap, "This image could not be read from the game's files.");
@@ -1272,7 +1302,7 @@ int sh_asset_material_maps(int kind, const char *name, sh_asset_channel_ref *out
     memset(maps, 0, sizeof *maps);
     if (!name || !out || max <= 0) return 0;
     if (k == SH_ASSET_DECALATLAS || k == SH_ASSET_IMAGE) {
-        if (!sh_imgpreview_lookup(kind, name, &rec)) return 0;
+        if (!sh_asset_lookup(kind, name, &rec)) return 0;
         strncpy_s(out[got].channel, sizeof out[got].channel, "albedo", _TRUNCATE);
         strncpy_s(out[got].image, sizeof out[got].image, rec.name, _TRUNCATE);
         got++;
@@ -1287,7 +1317,7 @@ int sh_asset_material_maps(int kind, const char *name, sh_asset_channel_ref *out
     }
     unsigned char *bytes = NULL;
     size_t len = 0;
-    if (sh_imgpreview_read_record(SH_ASSET_MATERIAL | flags, name, MAT_DECL_MAX, &rec, &bytes, &len) != SH_IMGPREVIEW_READ_OK) {
+    if (sh_asset_record(SH_ASSET_MATERIAL | flags, name, MAT_DECL_MAX, &rec, &bytes, &len) != SH_IMGPREVIEW_READ_OK) {
         free(bytes);
         return 0;
     }

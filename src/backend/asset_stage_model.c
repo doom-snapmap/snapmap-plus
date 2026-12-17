@@ -142,7 +142,7 @@ static int read_kind(int kind, const char *name, size_t max, sh_imgpreview_recor
 {
     *bytes = NULL; *len = 0;
     if (!name || !name[0]) return 0;
-    return sh_imgpreview_read_record(kind, name, max, rec, bytes, len) == SH_IMGPREVIEW_READ_OK;
+    return sh_asset_record(kind, name, max, rec, bytes, len) == SH_IMGPREVIEW_READ_OK;
 }
 
 /* ===================================================================================== decl lexer */
@@ -1646,7 +1646,7 @@ static int index_web_models(void)
         if (end) *end = 0;
         sh_imgpreview_record rec;
         char *txt = NULL; size_t len = 0;
-        if (!ends_with(name, ".md6anim") && sh_imgpreview_lookup(SH_ASSET_ANIMATION, name, &rec) &&
+        if (!ends_with(name, ".md6anim") && sh_asset_lookup(SH_ASSET_ANIMATION, name, &rec) &&
             strcmp(rec.type, "animWeb") == 0 && read_text(SH_ASSET_ANIMATION, name, &txt, &len, NULL)) {
             lx l = {txt, len, 0};
             if (web_models(&l)) {
@@ -1695,7 +1695,7 @@ static int find_animweb(const char *md6, char *out, size_t cap)
     sh_imgpreview_record rec;
     strip_ext(md6, cand, sizeof cand);
     for (int up = 0; up < 4 && cand[0]; ++up) {
-        if (sh_imgpreview_lookup(SH_ASSET_ANIMATION, cand, &rec) && rec.type && strcmp(rec.type, "animWeb") == 0) {
+        if (sh_asset_lookup(SH_ASSET_ANIMATION, cand, &rec) && rec.type && strcmp(rec.type, "animWeb") == 0) {
             strncpy_s(out, cap, rec.name ? rec.name : "", _TRUNCATE);
             return 1;
         }
@@ -1717,18 +1717,18 @@ static int find_collision(const char *model, char *out, size_t cap)
     if (_strnicmp(model, palette, pl) == 0 && ends_with(model, ".bmodel") && strchr(model + pl, '/')) {
         _snprintf_s(cand, sizeof cand, _TRUNCATE, "maps/modules/%.*s/_combo/world.bcm",
                     (int)(strlen(model) - pl - 7u), model + pl);
-        if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, cand, &rec) && rec.usz > 61) {
+        if (sh_asset_lookup(SH_ASSET_CLIPMODEL, cand, &rec) && rec.usz > 61) {
             strncpy_s(out, cap, rec.name ? rec.name : "", _TRUNCATE);
             return 1;
         }
     }
-    if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, model, &rec) && rec.usz > 61) {
+    if (sh_asset_lookup(SH_ASSET_CLIPMODEL, model, &rec) && rec.usz > 61) {
         strncpy_s(out, cap, rec.name ? rec.name : "", _TRUNCATE);
         return 1;
     }
     strip_ext(model, cand, sizeof cand);
     strncat_s(cand, sizeof cand, ".bcm", _TRUNCATE);
-    if (sh_imgpreview_lookup(SH_ASSET_CLIPMODEL, cand, &rec) && rec.usz > 61) {
+    if (sh_asset_lookup(SH_ASSET_CLIPMODEL, cand, &rec) && rec.usz > 61) {
         strncpy_s(out, cap, rec.name ? rec.name : "", _TRUNCATE);
         return 1;
     }
@@ -1800,7 +1800,7 @@ static void fill_rig(target *t)
     if (t->mesh[0] && !t->skins[0]) {
         char stem[MS_NAME];
         strip_ext(t->mesh, stem, sizeof stem);
-        if (sh_imgpreview_has(SH_ASSET_SKIN, stem)) strncpy_s(t->skins, sizeof t->skins, stem, _TRUNCATE);
+        if (sh_asset_has(SH_ASSET_SKIN, stem)) strncpy_s(t->skins, sizeof t->skins, stem, _TRUNCATE);
     }
     if (t->md6[0] && !t->animweb[0]) find_animweb(t->md6, t->animweb, sizeof t->animweb);
 }
@@ -1809,7 +1809,7 @@ static void fill_rig(target *t)
 static int resolve(const sh_asset_request *req, target *t, char *why, size_t why_cap)
 {
     memset(t, 0, sizeof *t);
-    if (!sh_imgpreview_lookup(req->kind, req->name, &t->rec))
+    if (!sh_asset_lookup(req->kind, req->name, &t->rec))
         return sh_asset_fail(why, why_cap, "This asset is not in the game's files.");
     strncpy_s(t->type, sizeof t->type, t->rec.type ? t->rec.type : "", _TRUNCATE);
     const char *name = t->rec.name;
@@ -1819,14 +1819,16 @@ static int resolve(const sh_asset_request *req, target *t, char *why, size_t why
     if (!t->rec.usz && (strcmp(t->type, "md6Def") == 0 || strcmp(t->type, "skeleton") == 0 || strcmp(t->type, "anim") == 0 ||
                         strcmp(t->type, "skins") == 0 || strcmp(t->type, "animWeb") == 0 || strcmp(t->type, "articulatedFigure") == 0))
         return sh_asset_fail(why, why_cap, "This declaration is empty: the game keeps nothing under this name.");
-    if (strcmp(t->type, "md6Def") == 0) {
+    if (strcmp(t->type, "baseModel") == 0) {
+        strncpy_s(t->mesh, sizeof t->mesh, name, _TRUNCATE);
+    } else if (strcmp(t->type, "md6Def") == 0) {
         if (!load_md6def(t, name)) return sh_asset_fail(why, why_cap, "This model's declaration names no mesh the viewer can read.");
     } else if (strcmp(t->type, "skeleton") == 0) {
         char stem[MS_NAME];
         strncpy_s(t->skeleton, sizeof t->skeleton, name, _TRUNCATE);
         strip_ext(name, stem, sizeof stem);
         strncat_s(stem, sizeof stem, ".md6mesh", _TRUNCATE);
-        if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, stem)) strncpy_s(t->mesh, sizeof t->mesh, stem, _TRUNCATE);
+        if (sh_asset_has(SH_IMGPREVIEW_BASEMODEL_KIND, stem)) strncpy_s(t->mesh, sizeof t->mesh, stem, _TRUNCATE);
     } else if (strcmp(t->type, "anim") == 0) {
         unsigned char *b = NULL; size_t n = 0;
         strncpy_s(t->clip, sizeof t->clip, name, _TRUNCATE);
@@ -1841,7 +1843,7 @@ static int resolve(const sh_asset_request *req, target *t, char *why, size_t why
             char stem[MS_NAME];
             strip_ext(t->skeleton, stem, sizeof stem);
             strncat_s(stem, sizeof stem, ".md6mesh", _TRUNCATE);
-            if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, stem)) strncpy_s(t->mesh, sizeof t->mesh, stem, _TRUNCATE);
+            if (sh_asset_has(SH_IMGPREVIEW_BASEMODEL_KIND, stem)) strncpy_s(t->mesh, sizeof t->mesh, stem, _TRUNCATE);
         }
     } else if (strcmp(t->type, "animWeb") == 0 || strcmp(t->type, "articulatedFigure") == 0 || strcmp(t->type, "skins") == 0) {
         if (!read_text(req->kind, name, &txt, &len, NULL)) return sh_asset_fail(why, why_cap, "This asset could not be read from the game's files.");
@@ -1849,7 +1851,7 @@ static int resolve(const sh_asset_request *req, target *t, char *why, size_t why
             char mesh[MS_NAME];
             strncpy_s(t->skins, sizeof t->skins, name, _TRUNCATE);
             _snprintf_s(mesh, sizeof mesh, _TRUNCATE, "%s.md6mesh", name);
-            if (sh_imgpreview_has(SH_IMGPREVIEW_BASEMODEL_KIND, mesh)) strncpy_s(t->mesh, sizeof t->mesh, mesh, _TRUNCATE);
+            if (sh_asset_has(SH_IMGPREVIEW_BASEMODEL_KIND, mesh)) strncpy_s(t->mesh, sizeof t->mesh, mesh, _TRUNCATE);
         } else {
             char md6[MS_NAME] = "";
             lx l = { txt, len, 0 };
@@ -2106,7 +2108,7 @@ static void emit_related(sh_text_buf *o, const target *t, const ms_mesh *m, cons
         sh_text_append(o, "{", 1); sh_asset_json_key(o, "type", 0); sh_asset_json_string(o, TYPE); \
         j_str(o, "path", NAME); j_str(o, "label", LABEL); sh_text_append(o, "}", 1); } } while (0)
     if (t->md6[0] && _stricmp(t->md6, t->rec.name) != 0) REL("model", t->md6, "Model");
-    if (t->skeleton[0] && _stricmp(t->skeleton, t->rec.name) != 0 && sh_imgpreview_has(SH_ASSET_SKELETON, t->skeleton)) REL("skeleton", t->skeleton, "Skeleton");
+    if (t->skeleton[0] && _stricmp(t->skeleton, t->rec.name) != 0 && sh_asset_has(SH_ASSET_SKELETON, t->skeleton)) REL("skeleton", t->skeleton, "Skeleton");
     if (t->skins[0] && _stricmp(t->skins, t->rec.name) != 0) REL("skin", t->skins, "Skins");
     if (collision && collision[0]) REL("clipmodel", collision, "Collision");
     if (t->animweb[0] && _stricmp(t->animweb, t->rec.name) != 0) REL("animation", t->animweb, "Animation web");
@@ -2116,7 +2118,7 @@ static void emit_related(sh_text_buf *o, const target *t, const ms_mesh *m, cons
             const char *mat = m->surf[i].material;
             int dup = !mat[0] || m->surf[i].hidden;
             for (uint32_t k = 0; k < i && !dup; ++k) dup = _stricmp(m->surf[k].material, mat) == 0;
-            if (dup || !sh_imgpreview_has(SH_ASSET_MATERIAL, mat)) continue;
+            if (dup || !sh_asset_has(SH_ASSET_MATERIAL, mat)) continue;
             REL("material", mat, "Material");
             shown++;
         }
@@ -2292,7 +2294,7 @@ static void web_add_path(web_clips *w, tk anim, const char *path)
     unsigned i = 0;
     while (i < w->count && !sh_path_eq(name, w->clips[i].anim) && !sh_path_eq(name, w->clips[i].name)) i++;
     if (i == w->count) {
-        if (!ends_with(name, ".md6anim") || !sh_imgpreview_has(SH_ASSET_ANIMATION, name)) return;
+        if (!ends_with(name, ".md6anim") || !sh_asset_has(SH_ASSET_ANIMATION, name)) return;
         if (!grow((void **)&w->clips, &w->cap, i + 1, sizeof(clip), UINT_MAX)) { w->failed = 1; return; }
         state_path **paths = realloc(w->paths, (i + 1u) * sizeof *paths);
         if (!paths) { w->failed = 1; return; }
@@ -2418,11 +2420,16 @@ static int model_anims(const sh_asset_request *req, sh_text_buf *out, char *why,
     unsigned listed = 0, missing = 0;
     if (t.clip[0]) emit_clip(out, &listed, t.clip, t.clip, NULL);
     for (unsigned i = 0; i < w.count; ++i) {
-        if (!sh_imgpreview_has(SH_ASSET_ANIMATION, w.clips[i].anim)) { missing++; continue; }
+        if (!sh_asset_has(SH_ASSET_ANIMATION, w.clips[i].anim)) { missing++; continue; }
         emit_clip(out, &listed, w.clips[i].name, w.clips[i].anim, w.paths[i]);
     }
     /* Without an md6Def's alias list (a skeleton or a lone clip), every clip filed under the rig's folder. */
-    if (!t.have_def && t.skeleton[0]) {
+    if (sh_asset_source && t.skeleton[0]) {
+        size_t cursor = 0;
+        const char *clip;
+        while (listed < MS_MAX_CLIPS && (clip = sh_asset_source->clip(t.skeleton, &cursor)) != NULL)
+            if (_stricmp(clip, t.clip)) emit_clip(out, &listed, clip, clip, NULL);
+    } else if (!t.have_def && t.skeleton[0]) {
         char root[MS_NAME];
         skeleton_clip_root(t.skeleton, root, sizeof root);
         size_t rl = strlen(root);
@@ -3170,6 +3177,7 @@ static int model_material_tex(const sh_asset_request *req, sh_text_buf *out, cha
     if (!sh_asset_arg_string(req, "material", mat, sizeof mat) || !mat[0])
         return sh_asset_fail(why, why_cap, "Choose a material to show on the model.");
     sh_asset_arg_int(req, "size", 16, 512, &size);
+    if (sh_asset_source && sh_asset_source->texture(mat, (unsigned)size, out)) return 1;
     if (read_kind(SH_ASSET_MATERIAL, mat, SH_ASSETS_DECL_MAX, &rec, &txt, &tl)) {
         char pages_stem[MS_NAME] = "";
         if (decl_pages_stem((const char *)txt, tl, pages_stem, sizeof pages_stem)) {
@@ -3181,7 +3189,7 @@ static int model_material_tex(const sh_asset_request *req, sh_text_buf *out, cha
             goto done;
         }
     } else strncpy_s(img, sizeof img, mat, _TRUNCATE);
-    if (!sh_imgpreview_lookup(SH_ASSET_IMAGE, img, &rec) ||
+    if (!sh_asset_lookup(SH_ASSET_IMAGE, img, &rec) ||
         !read_kind(SH_ASSET_IMAGE, rec.name, SH_ASSETS_READ_MAX, NULL, &bim, &bl)) {
         /* Model materials in the SnapMap files are virtual-textured: their images were baked into the
          * virtual texture and ship no image row. The page shows those through the material preview. */
@@ -3701,7 +3709,7 @@ int sh_asset_model_export(int kind, const char *name, sh_export_model *out, char
                             if (used[i]) continue;
                             int pri = clip_priority(t->def.clips[i].name);
                             if (pass == 0 && pri >= 10) continue;
-                            if (!sh_imgpreview_has(SH_ASSET_ANIMATION, t->def.clips[i].anim)) { used[i] = 1; continue; }
+                            if (!sh_asset_has(SH_ASSET_ANIMATION, t->def.clips[i].anim)) { used[i] = 1; continue; }
                             used[i] = 1;
                             if (extract_export_anim(t->def.clips[i].name, t->def.clips[i].anim, t->skeleton, &p->k,
                                                     &p->anims[p->nanims], &p->anim_bufs[p->nanims]))
@@ -3788,7 +3796,7 @@ static int compute_model_bounds_uncached(const char *asset_name, float out_bound
     if (!asset_name || !asset_name[0] || depth > 2) return 0;
     for (size_t ki = 0; ki < sizeof k_kinds / sizeof k_kinds[0]; ++ki) {
         int kind = k_kinds[ki];
-        if (!sh_imgpreview_lookup(kind, asset_name, &rec)) continue;
+        if (!sh_asset_lookup(kind, asset_name, &rec)) continue;
         if (!rec.usz || !rec.type || strcmp(rec.type, "_defaulted_") == 0) continue;
         if (strcmp(rec.type, "md6Def") == 0) {
             target t;
@@ -4000,7 +4008,7 @@ static int model_material_dims(const sh_asset_request *req, sh_text_buf *out, ch
         w = (unsigned)rw;
         h = (unsigned)rh;
     }
-    result = sh_imgpreview_read_record(SH_ASSET_MATERIAL | flags, req->name, SH_ASSETS_DECL_MAX, &rec, &txt, &tl);
+    result = sh_asset_record(SH_ASSET_MATERIAL | flags, req->name, SH_ASSETS_DECL_MAX, &rec, &txt, &tl);
     if (result == SH_IMGPREVIEW_READ_OK) {
         char pages_stem[MS_NAME] = "";
         tk decal = decl_decal_image((const char *)txt, tl);

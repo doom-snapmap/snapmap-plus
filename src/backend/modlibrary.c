@@ -953,7 +953,7 @@ static void ms_load_empty(sh_ms_list *l, const wchar_t *folder, const wchar_t *r
     e->refused = 1;
 }
 
-static void ms_load_entry(sh_ms_list *l, const wchar_t *folder, const wchar_t *rel)
+static void ms_load_entry(sh_ms_list *l, const wchar_t *folder, const wchar_t *rel, int load_bundle)
 {
     sh_ms_entry *e;
     char *why = NULL, *recorded = NULL, *unparsable = NULL;
@@ -971,8 +971,12 @@ static void ms_load_entry(sh_ms_list *l, const wchar_t *folder, const wchar_t *r
         l->count--;
         return;
     }
-    e->state = sh_mb_descriptor_state_why(e->folder, &why);
     recorded = sh_ms_build_cause(e->folder);
+    if (!load_bundle) {
+        if (recorded) { free(e->cause); e->cause = recorded; }
+        return;
+    }
+    e->state = sh_mb_descriptor_state_why(e->folder, &why);
     switch (e->state) {
     case SH_MB_DESC_FRESH:
         if (recorded) {
@@ -1159,6 +1163,45 @@ int sh_ms_walk(sh_ms_walk_fn fn, void *ctx)
     return 1;
 }
 
+/* Follow just the selected branch of the store walk. Check each real directory name before
+ * descending, so aliases, links, work folders and paths inside another mod cannot select a mod. */
+int sh_ms_inspect(const char *name, int load_bundle, sh_ms_list *out)
+{
+    wchar_t *root, *folder, *rel, *part;
+    if (!out) return 0;
+    memset(out, 0, sizeof *out);
+    if (!name || !name[0] || strpbrk(name, ":/*?")) return 1;
+    root = ms_wroot();
+    if (!root) return 0;
+    folder = ms_wjoin_utf8(root, name);
+    if (!folder) { free(root); return 0; }
+    if (ms_in_retired_area(folder, root)) goto done;
+    rel = folder + wcslen(root) + 1;
+    for (part = rel; ; ) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h;
+        wchar_t *sep = wcschr(part, L'\\');
+        if (sep) *sep = 0;
+        if (!*part || *part == L'.') break;
+        h = FindFirstFileExW(folder, FindExInfoBasic, &fd, FindExSearchNameMatch, NULL, 0);
+        if (h == INVALID_HANDLE_VALUE) break;
+        FindClose(h);
+        if (!ms_candidate(&fd) || _wcsicmp(fd.cFileName, part)) break;
+        if (!sep) {
+            if (ms_has_descriptor(folder)) ms_load_entry(out, folder, rel, load_bundle);
+            else if (load_bundle && ms_tree_has_file(folder) == 0) ms_load_empty(out, folder, rel);
+            break;
+        }
+        if (ms_has_descriptor(folder)) break;
+        *sep = L'\\';
+        part = sep + 1;
+    }
+done:
+    free(folder);
+    free(root);
+    return 1;
+}
+
 #ifdef SH_MODUI_TESTING
 static LONG g_test_enumerations;
 int sh_ms_test_enumerations(void) { return InterlockedCompareExchange(&g_test_enumerations, 0, 0); }
@@ -1180,7 +1223,7 @@ int sh_ms_enumerate(sh_ms_list *out)
     memset(&found, 0, sizeof found);
     memset(&empty, 0, sizeof empty);
     ms_find_mods(&found, root, L"", 1, &empty);
-    for (i = 0; i < found.count; i++) ms_load_entry(out, found.items[i].folder, found.items[i].rel);
+    for (i = 0; i < found.count; i++) ms_load_entry(out, found.items[i].folder, found.items[i].rel, 1);
     for (i = 0; i < empty.count; i++) ms_load_empty(out, empty.items[i].folder, empty.items[i].rel);
     ms_found_free(&found);
     ms_found_free(&empty);

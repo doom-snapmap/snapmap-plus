@@ -36,26 +36,7 @@ var modsTab = (function () {
                  'modFiles', 'modFileText', 'content'];
   /* The Files view's two reads change nothing: the host answers them without a fresh document. */
   var READS = {modFiles: true, modFileText: true};
-  /* What each file of a mod is to the game, as one phrase (the backend's "class"). */
-  var FILE_CLASSES = {
-    descriptor: 'About the mod: its name, requirements and Toybox text',
-    add: 'New file',
-    script: 'A script; it runs in the maps that use this mod',
-    borrow: "A game file under this mod's own name",
-    edit: 'Your edit of a game file',
-    replace: 'Replaces a game file',
-    editor: 'An editor tweak, on this computer only',
-    surface: 'A game file SnapMap cannot see on its own',
-    '': 'Not part of the mod; Snapmap+ ignores it'
-  };
-  var NOT_SERVED_TITLE = 'Snapmap+ builds a mod from mod.json and its folders (materials, meshes, scripts and the rest) when you press Refresh; this file is not in that build.';
-  /* Where a game file's bytes come from: the archive the install bridge matched. */
-  var FILE_SOURCES = {
-    gameresources: "from the game's campaign and multiplayer files",
-    snap_gameresources: "from the game's SnapMap files",
-    loose: 'from a file in your install',
-    '': 'from your install'
-  };
+  var FILE_CLASSES = ['descriptor', 'add', 'script', 'borrow', 'edit', 'replace', 'editor', 'surface'];
   /* How an author names their own files and strings: by the folder for what each is, never the salt
      (Refresh files them under the mod, modauthor.h). One sentence, where the author sees it. */
   function folderRuleText(folder) {
@@ -330,6 +311,8 @@ var modsTab = (function () {
     var state = has(STATES, b.state) ? b.state : 'attention';
     return {key: str(b.key), salt: str(b.salt), name: str(b.name), author: str(b.author),
             size: num(b.size), files: num(b.files), state: state, cause: str(b.cause),
+            folderFiles: num(b.folderFiles == null ? b.files : b.folderFiles),
+            folderSize: num(b.folderSize == null ? b.size : b.folderSize),
             editorRows: num(b.editorRows), modules: num(b.modules), folder: str(b.folder),
             /* the organizing folder it sits in under mods\ ("" at the top, and for a map's mods) */
             group: str(b.group),
@@ -621,12 +604,16 @@ var modsTab = (function () {
      would say the folder is empty when it is only not built. */
   var UNBUILT_TEXT = 'Not built';
   function unbuilt(b) { return b.state === 'attention' && b.files === 0 && b.size === 0; }
-  /* The files and bytes a mod carries, as the details pane says them. */
-  function carriedText(b) { return unbuilt(b) ? UNBUILT_TEXT : plural(b.files, 'file') + ' (' + formatSize(b.size) + ')'; }
+  /* The explorer counts physical files. Workshop uploads still use the build totals. */
+  function carriedText(b) {
+    if (unbuilt(b)) return UNBUILT_TEXT;
+    return plural(b.folderFiles == null ? b.files : b.folderFiles, 'file') + ' (' +
+           formatSize(b.folderSize == null ? b.size : b.folderSize) + ')';
+  }
   /* The row's second line: the size, and whether the mod runs scripts. */
   function subText(b) {
     if (unbuilt(b)) return UNBUILT_TEXT;
-    return formatSize(b.size) + (b.scripts ? ', runs scripts' : '');
+    return formatSize(b.folderSize == null ? b.size : b.folderSize) + (b.scripts ? ', runs scripts' : '');
   }
 
   /* One of the two states, its one-line cause (the icon's hover title) and the details sentence; a ready mod whose
@@ -761,44 +748,28 @@ var modsTab = (function () {
     return m;
   }
 
-  /* ---- the Files view: the backend's modFiles answer as the modal uses it */
+  /* ---- the Files view: the backend's modFiles answer */
   function normFile(f) {
     f = obj(f) || {};
-    var cls = typeof f['class'] === 'string' && has(FILE_CLASSES, f['class']) ? f['class'] : '';
+    var cls = FILE_CLASSES.indexOf(f['class']) >= 0 ? f['class'] : '';
     /* the mod's own .lua is one of its scripts (the builder files them as new files) */
     if (cls === 'add' && isScript(f.path)) cls = 'script';
-    var where = str(f.container), why = obj(f.why);
-    return {path: str(f.path).replace(/\\/g, '/'), size: num(f.size), text: f.kind === 'text', cls: cls, game: bool(f.game),
-            container: has(FILE_SOURCES, where) ? where : '', inFolder: f.inFolder !== false, cause: str(f.cause),
-            modelName: typeof f.modelName === 'string' ? f.modelName : '',
-            /* what a map must place for the file to travel with it, and the files that lead to it */
-            why: why ? {root: str(why.root), roots: num(why.roots),
-                        via: arr(why.via).map(function (p) { return str(p).replace(/\\/g, '/'); }).filter(function (p) { return p.length > 0; })} : null};
+    return {path: str(f.path).replace(/\\/g, '/'), size: num(f.size), text: f.kind === 'text', cls: cls,
+            assetType: str(f.assetType), cause: str(f.cause), modelName: str(f.modelName)};
+  }
+  function visiblePath(path) {
+    return path && !/(^|\/)\.(?:builds?|git)(?:\/|$)/i.test(path);
   }
   function normFiles(d) {
     d = obj(d) || {};
-    var files = arr(d.files).map(normFile).filter(function (f) { return f.path.length > 0; });
+    /* Older hosts also returned logical archive paths. Only local files belong in this tree. */
+    var files = arr(d.files).filter(function (f) { return f && f.inFolder !== false; })
+      .map(normFile).filter(function (f) { return visiblePath(f.path); });
     files.sort(function (a, b) { return cmp(a.path.toLowerCase(), b.path.toLowerCase()); });
-    return {key: str(d.key), name: str(d.name), cause: str(d.cause), files: files};
-  }
-  /* "Why included": the one sentence for a file's reason, and the chain of files that leads to it. A file nothing
-     reaches says how to fix that, in the words the closure-miss line uses. */
-  function whyIncluded(f) {
-    var w = f.why;
-    if (!w) return null;
-    var name = f.path.replace(/\.[^./]*$/, '');
-    if (!w.root) {
-      return {text: 'Nothing a map places reaches this file, so a published map does not carry it. Name it in the file that uses it, or add uses("' + name + '") to one of the mod\'s scripts.',
-              chain: [], missing: true};
-    }
-    var more = w.roots > 1 ? ', and with ' + (w.roots - 1) + ' more of the mod\'s objects' : '';
-    var text = w.root === 'support' ? "A map gets this file whenever it uses an object or asset from this mod."
-             : w.root === 'map' ? 'Use in this map includes this file for the whole map.'
-             : 'A map gets this file when it places ' + w.root + more + '.';
-    return {text: text, chain: w.via.concat([f.path]), missing: false};
+    return {key: str(d.key), name: str(d.name), cause: str(d.cause), files: files,
+            previewId: num(d.previewId), emptyDirs: normNames(d.emptyDirs).filter(visiblePath)};
   }
   function fileLeaf(path) { var s = str(path); return s.slice(s.lastIndexOf('/') + 1); }
-  /* A game file the mod carries unchanged: read-only, shown muted with the game glyph. */
   /* Keep in step with ui_mods_allowed_open_extension in webview_mods.cpp. */
   var OPEN_FILE_EXTS = {
     '.json': true, '.decl': true, '.lua': true, '.txt': true, '.md': true, '.cfg': true,
@@ -813,27 +784,60 @@ var modsTab = (function () {
     if (dot <= nameStart || dot + 1 >= p.length) return false;
     return !!OPEN_FILE_EXTS[p.slice(dot).toLowerCase()];
   }
-  function gameFile(f) { return f.game && f.cls !== 'edit'; }
-  /* The file's phrases under its path: what it is, where a game file comes from, the size of what has no text. */
-  function fileMeta(f) {
-    var out = [FILE_CLASSES[f.cls]];
-    if (f.game) out.push(FILE_SOURCES[f.container]);
-    if (!f.text || !f.inFolder) out.push(formatSize(f.size));
-    return out;
-  }
-  function gameTitle(f) {
-    return "The game's own file, " + FILE_SOURCES[f.container] + '. The mod does not carry it.';
+  /* Match the asset browser by resource type. Author folders and extensions also
+     work before a first build, or for a file that was added since Refresh. */
+  var ASSET_TYPES = {
+    snapmodule: 'module', snapeditorentitydef: 'snapDef', entitydef: 'entityDef',
+    md6def: 'model', basemodel: 'model', discreteanimation: 'model', staticparticlemodel: 'model',
+    cm: 'clipmodel', anim: 'animation', animweb: 'animation', hands_subweb: 'animation', handssubweb: 'animation',
+    articulatedfigure: 'skeleton', lightatlas: 'light', decalatlas: 'decal', transsortatlas: 'image',
+    snapcustomicon: 'icon', snaptileimage: 'icon', weaponreticle: 'icon', skins: 'skin', perks: 'perk',
+    statuseffect: 'statusEffect', inventoryitem: 'inventory', lootdrop: 'lootDrop',
+    snapaiencounter: 'encounter', snapaiencountertable: 'encounter', gameeventcallout: 'callout',
+    advancedscreenviewshake: 'screenShake', screenviewshake: 'screenShake', projectileimpacteffect: 'impact',
+    propitem: 'inventory', interaction: 'sync', entitydamage: 'damage', impactsounds: 'sound',
+    snapeditorsettings: 'snapDef', snapaiscore: 'ai',
+    syncinteractions: 'sync', gorewounds: 'gore', gorebehavior: 'gore', goregraph: 'gore', faction: 'ai'
+  };
+  var ASSET_FOLDERS = {
+    materials: 'material', meshes: 'model', animations: 'animation', effects: 'fx', particles: 'particle',
+    environments: 'env', sounds: 'sound', audio: 'sound', images: 'image', entities: 'entityDef',
+    editor: 'snapDef', 'virtual-textures': 'image', movies: 'swf', collision: 'clipmodel'
+  };
+  function fileAssetType(f) {
+    var path = f.path.toLowerCase(), folder = path.split('/')[0];
+    if (/^(?:map-modules\/|(?:(?:editor\/)?native\/)?(?:generated\/)?maps\/modules\/)/.test(path)) return 'module';
+    if (/^(?:collision\/)|\.bcm$/.test(path)) return 'clipmodel';
+    if (/^atlases\/decals\//.test(path)) return 'decal';
+    if (/^atlases\/lights\//.test(path)) return 'light';
+    if (/\.bmodel$/.test(path)) return 'bmodel';
+    if (/\.(?:bmd6skl|md6skl)$/.test(path)) return 'skeleton';
+    if (/\.(?:bmd6anim|md6anim)$/.test(path)) return 'animation';
+    if (/\.(?:bmd6model|dmodel|pmodel|lwo|glb|gltf|obj)$/.test(path)) return 'model';
+    if (/\.(?:wav|wem|ogg|bnk|mp3|flac)$/.test(path)) return 'sound';
+    if (/\.(?:bik|mp4|webm)$/.test(path)) return 'video';
+    if (/\.(?:bswf|swf)$/.test(path)) return 'swf';
+    if (/\.(?:png|jpg|jpeg|webp|tga|dds|bmp|mega2|pages)$/.test(path)) return 'image';
+    var decl = /(?:^|\/)decls\/([^/]+)\//.exec(path);
+    var type = (f.assetType || (decl && decl[1]) || '').toLowerCase();
+    if (has(ASSET_TYPES, type)) return ASSET_TYPES[type];
+    if (/^ai/.test(type)) return 'ai';
+    if (/^snappropertyinspector/.test(type)) return 'snapDef';
+    if (/\.bimage$/.test(path)) return 'image';
+    if (type && type !== 'file' && type !== 'script') return type;
+    if (/\.(?:decl|entities)$/.test(path) && has(ASSET_FOLDERS, folder)) return ASSET_FOLDERS[folder];
+    return '';
   }
   /* The folder tree of the files the filter keeps, with file and problem counts; a folder holding only one folder
      shows as one row ("cm/models/x"). */
-  function fileTree(files, query) {
+  function fileTree(files, query, emptyDirs) {
     var q = str(query).trim().toLowerCase();
-    function dir(name, path) { return {name: name, path: path, dirs: [], files: [], byName: {}, count: 0, attn: 0}; }
+    function dir(name, path) { return {name: name, path: path, dirs: [], files: [], byName: Object.create(null), count: 0, attn: 0}; }
     var root = dir('', '');
-    files.forEach(function (f) {
-      if (q && f.path.toLowerCase().indexOf(q) < 0) return;
-      var parts = f.path.split('/'), node = root, i;
-      for (i = 0; i < parts.length - 1; i++) {
+    function add(path, file) {
+      if (q && path.toLowerCase().indexOf(q) < 0) return;
+      var parts = path.split('/'), node = root, i;
+      for (i = 0; i < parts.length - (file ? 1 : 0); i++) {
         var k = parts[i].toLowerCase();
         if (!has(node.byName, k)) {
           node.byName[k] = dir(parts[i], (node.path ? node.path + '/' : '') + parts[i]);
@@ -841,8 +845,10 @@ var modsTab = (function () {
         }
         node = node.byName[k];
       }
-      node.files.push(f);
-    });
+      if (file) node.files.push(file);
+    }
+    files.forEach(function (f) { add(f.path, f); });
+    arr(emptyDirs).forEach(function (path) { add(path, null); });
     function finish(n) {
       n.dirs.forEach(finish);
       n.dirs.sort(function (a, b) { return cmp(a.name.toLowerCase(), b.name.toLowerCase()); });
@@ -873,9 +879,9 @@ var modsTab = (function () {
     var windowVisible = true, related = false, watching = false, needsPaint = false;
     var view = [], filter = '', attnOnly = false, lastError = '', rowNodes = {}, closedGroups = {};
     /* The inline Files view: the mod it shows, the last modFiles answer, the selected file and its text,
-       the filter, the folders opened or closed by hand, and the file and hint a new mod opens on. */
+       the filter, the folders opened or closed by hand, and the file to select on entry. */
     var fm = {open: false, key: '', data: null, loading: false, error: '', sel: '', text: null, asked: '', filter: '',
-              dirs: {}, want: '', hint: '', list: null, pane: null, visible: [], selNode: null};
+              dirs: {}, want: '', list: null, pane: null, visible: [], rows: new Map(), selNode: null};
     /* Map content on disk: the backend's content answer (the storage line and one line per map), and
        whether the next answer is the result of the Remove button. */
     var content = {storage: '', rows: [], known: false}, contentSweep = false, contentDue = false, contentLoading = false, contentError = '';
@@ -1402,7 +1408,12 @@ var modsTab = (function () {
       modal.opener = byId('modsUninstallBtn');
       act('uninstallPreview', b.key);
     }
-    function renderWarnings(box, b) {
+    function renderWarnings(box, b, info) {
+      if (info.tone !== 'ok') {
+        box.appendChild(banner(info.tone === 'stop' ? 'danger' : 'warn', 'triangle-alert', info.sentence,
+                               'mods-detail-sentence ' + info.tone));
+      }
+      if (b.sameFilesAs) box.appendChild(banner('info', 'circle-info', sameFilesText(b.sameFilesAs), 'mods-same'));
       b.restartBanks.forEach(function (bank) {
         box.appendChild(banner('warn', 'triangle-alert', 'Restart DOOM to hear the new ' + bank + '.')).className += ' mods-same';
       });
@@ -1446,7 +1457,7 @@ var modsTab = (function () {
         scriptLines(b.scripts).forEach(function (l) { scripts.appendChild(el('div', 'st-note', l.text)); });
         var actions = scripts.appendChild(el('div', 'st-toolbar'));
         var files = textButton('btn st-btn small', 'View in Files');
-        files.addEventListener('click', function () { openFiles(b.key, files, 'scripts/'); });
+        files.addEventListener('click', function () { openFiles(b.key, 'scripts/'); });
         var consoleBtn = textButton('btn st-btn small', 'Open Console');
         consoleBtn.addEventListener('click', function () { showTab('Console'); });
         actions.appendChild(files); actions.appendChild(consoleBtn);
@@ -1523,9 +1534,31 @@ var modsTab = (function () {
       img.src = uri; img.alt = '';
       plate.appendChild(img);
     }
+    function tileActions(b, tile, trigger) {
+      var actions = el('div', 'mods-tile-actions');
+      var reference = tile.entityDef || tile.name;
+      actions.appendChild(el('span', 'st-mono', reference));
+      var label = tile.entityDef ? 'Copy entity ID' : 'Copy name';
+      var copy = textButton('btn st-btn small', label, label + ' for ' + tile.name, 'copy');
+      copy.addEventListener('click', function () {
+        env.copy(reference);
+        env.toast(tile.entityDef ? 'Copied entity ID.' : 'Copied Toybox name.', 'ok');
+      });
+      actions.appendChild(copy);
+      if (tile.file) {
+        var view = textButton('btn st-btn small', 'View declaration', 'Show this item in Files', 'file-code');
+        view.addEventListener('click', function () { openFiles(b.key, tile.file); });
+        actions.appendChild(view);
+      }
+      actions.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { e.preventDefault(); trigger.click(); trigger.focus(); }
+      });
+      return actions;
+    }
     function renderTiles(box, b) {
       var card = flatSection(box, 'adds', 'Toybox items', 'settings-group-card');
       var grid = card.root.appendChild(el('div', 'mods-tiles'));
+      var active = null, actions = null;
       var tiles = b.tiles.length ? b.tiles : b.editorRowNames.map(function (name) { return {name: name}; });
       tiles.forEach(function (t) {
         var btn = el('button', 'btn mods-tile');
@@ -1541,7 +1574,20 @@ var modsTab = (function () {
         var caption = btn.appendChild(el('span', 'mods-tile-caption'));
         caption.appendChild(el('strong', '', t.name));
         caption.appendChild(el('small', '', t.category || 'Toybox object'));
-        btn.addEventListener('click', function () { openFiles(b.key, btn, t.file); });
+        btn.setAttribute('aria-expanded', 'false');
+        btn.title = 'Show actions for ' + t.name;
+        btn.addEventListener('click', function () {
+          if (active) {
+            active.setAttribute('aria-expanded', 'false');
+            grid.removeChild(actions);
+          }
+          active = active === btn ? null : btn;
+          if (!active) return;
+          actions = tileActions(b, t, btn);
+          btn.setAttribute('aria-expanded', 'true');
+          btn.after(actions);
+          actions.scrollIntoView({block: 'nearest'});
+        });
         grid.appendChild(btn);
       });
       pumpTiles();
@@ -1554,7 +1600,8 @@ var modsTab = (function () {
     function renderDetail() {
       var box = byId('modsDetail'), actions = byId('modsDetailActions');
       if (!box) return;
-      var b = selectedMod();
+      var b = selectedMod(), missing = byId('modsMissingBanner');
+      stopEditorResize();
       clear(box); clear(actions); tileBoxes.clear();
       if (actions) actions.hidden = !b;
       sl.box = sl.copy = null;
@@ -1563,14 +1610,15 @@ var modsTab = (function () {
         if (!fm.open || fm.key !== selectedKey) { activeTab = 'Overview'; fm.open = false; }
       }
       if (!b) {
+        if (missing && box.parentNode) box.parentNode.insertBefore(missing, box);
         box.className = 'panel-body placeholder';
         if (loaded && !lastError) detailEmpty(box, !model.mods.length);
         return;
       }
       if (activeTab === 'Console' && !b.scripts) activeTab = 'Overview';
       box.className = 'panel-body mods-side mods-insp';
-      renderHero(box, b);
-      renderWarnings(box, b);
+      var info = statusInfo(b);
+      renderHero(box, b, info);
       var tabs = box.appendChild(el('div', 'st-tabs mods-detail-tabs'));
       tabs.setAttribute('role', 'tablist');
       var names = b.scripts ? ['Overview', 'Files', 'Console'] : ['Overview', 'Files'];
@@ -1581,7 +1629,10 @@ var modsTab = (function () {
         tab.setAttribute('tabindex', activeTab === name ? '0' : '-1');
         tab.setAttribute('aria-selected', String(activeTab === name));
         tab.setAttribute('aria-controls', 'modsTabPanel');
-        if (name === 'Files' && b.files) tab.appendChild(pill(String(b.files)));
+        if (name === 'Files') {
+          fm.badge = tab.appendChild(pill(String(b.folderFiles)));
+          fm.badge.hidden = !b.folderFiles;
+        }
         if (name === 'Console') {
           var dot = el('span', 'mods-console-dot ' + (b.scriptRun ? b.scriptRun.status : ''));
           dot.title = scriptRunText(b.scriptRun);
@@ -1594,6 +1645,9 @@ var modsTab = (function () {
         });
         tabs.appendChild(tab);
       });
+      /* Variable-height notices follow the tabs so switching mods keeps the controls in place. */
+      if (missing) box.appendChild(missing);
+      renderWarnings(box, b, info);
       var body = box.appendChild(el('div', 'mods-tab-body mods-view-' + activeTab.toLowerCase()));
       body.id = 'modsTabPanel'; body.setAttribute('role', 'tabpanel');
       body.setAttribute('aria-labelledby', 'modsTab' + activeTab);
@@ -1606,36 +1660,24 @@ var modsTab = (function () {
       if (b.tiles.length || b.editorRows || b.editorRowNames.length) renderTiles(body, b);
       renderTechnicalDetails(body, b);
     }
-    function renderHero(box, b) {
-      var info = statusInfo(b), hero = el('section', 'st-section mods-hero');
+    function renderHero(box, b, info) {
+      var hero = el('section', 'st-section mods-hero');
       hero.setAttribute('data-section', 'identity');
       var head = el('div', 'mods-detail-head');
-      head.appendChild(el('span', 'mods-detail-name', title(b)));
+      head.appendChild(el('span', 'mods-detail-name', title(b))).title = title(b);
       if (info.tone !== 'ok') {
         var pills = el('span', 'mods-detail-pills');
         pills.appendChild(pill(info.label, info.tone === 'stop' ? 'danger' : 'warn'));
         head.appendChild(pills);
       }
       hero.appendChild(head);
-      if (info.tone !== 'ok') {
-        hero.appendChild(banner(info.tone === 'stop' ? 'danger' : 'warn', 'triangle-alert', info.sentence,
-                                'mods-detail-sentence ' + info.tone));
-      }
+      var meta = hero.appendChild(el('div', 'mods-hero-meta st-dot-meta'));
+      fm.summary = meta.appendChild(el('span', '', carriedText(b)));
+      if (b.salt) meta.appendChild(el('span', 'st-mono mods-hero-id', 'ID ' + b.salt));
+      var desc = hero.appendChild(el('p', 'mods-detail-desc', b.description));
+      if (b.description) desc.title = b.description;
       var release = env.workshop && b.state === 'ready' ? env.workshop.ownedRelease(b.salt) : 0;
-      var meta = el('div', 'st-dot-meta mods-hero-meta');
-      if (b.author) meta.appendChild(el('span', '', 'by ' + b.author));
-      if (b.editorRows > 0) meta.appendChild(el('span', '', plural(b.editorRows, 'Toybox item')));
-      if (b.scripts) meta.appendChild(el('span', '', plural(b.scripts.files, 'Lua script')));
-      if (release) head.appendChild(pill('On Workshop', 'ok'));
-      if (inMapState(stateOf(b))) head.appendChild(pill('In this map', 'accent'));
-      meta.appendChild(el('span', '', carriedText(b)));
-      hero.appendChild(meta);
-      if (b.description) hero.appendChild(el('p', 'mods-detail-desc', b.description));
-      var path = el('span', 'st-mono mods-hero-path', b.key);
-      path.setAttribute('data-section', 'files');
-      path.title = 'This mod is in the folder ' + b.key;
-      meta.appendChild(path);
-      if (b.sameFilesAs) hero.appendChild(banner('info', 'circle-info', sameFilesText(b.sameFilesAs), 'mods-same'));
+      if (release) head.appendChild(el('span', 'mods-workshop-status', 'On Workshop'));
 
       box.appendChild(hero);
       var bar = byId('modsDetailActions');
@@ -1669,14 +1711,15 @@ var modsTab = (function () {
     function logLines(b) { return sl.salt && b && sl.salt.toLowerCase() === b.salt.toLowerCase() ? sl.lines : null; }
     function renderScriptsMerged(box, b) {
       var c = flatSection(box, 'scripts', 'Console');
-      var stopped = !!(b.scriptRun && b.scriptRun.status === 'stopped');
+      var status = b.scriptRun && b.scriptRun.status;
+      var label = {running: 'Running', ended: 'Ended', stopped: 'Stopped'}[status];
       var smeta = el('span', 'st-dot-meta mods-scripts-meta');
       smeta.appendChild(el('span', '', plural(b.scripts.files, 'file')));
-      smeta.appendChild(pill(({running:'Running', ended:'Ended', stopped:'Stopped'})[(b.scriptRun || {}).status] || 'Waiting for Play', stopped ? 'danger' : ''));
+      if (label) smeta.appendChild(pill(label, status === 'stopped' ? 'danger' : ''));
       c.head.appendChild(smeta);
       var sf = textButton('btn st-btn small mods-scripts-open', 'View scripts', "Read this mod's scripts in the Files view");
       sf.id = 'modsScriptsBtn';
-      sf.addEventListener('click', function () { openFiles(b.key, sf, firstScript(b)); });
+      sf.addEventListener('click', function () { openFiles(b.key, firstScript(b)); });
       sectionActions(c, sf);
       var copy = textButton('btn st-btn small mods-log-copy', 'Copy log', SCRIPT_LOG_NOTE, 'copy');
       copy.addEventListener('click', function () {
@@ -1895,7 +1938,7 @@ var modsTab = (function () {
       if (m.audience) {
         var who = section(body, 'mapAudience', 'Who can play it');
         var aud = audienceText(m);
-        who.appendChild(el('div', 'st-pill accent mods-audience-head', aud.head));
+        who.appendChild(el('div', 'mods-audience-head', aud.head));
         who.appendChild(el('div', 'mods-line muted', aud.line));
         if (m.notice) who.appendChild(el('div', 'mods-audience-notice', m.notice));
       }
@@ -2022,7 +2065,7 @@ var modsTab = (function () {
       var m = actionMessage(action, arg);
       if (m) env.post(m);
     }
-    function openFiles(key, opener, want, hint) {
+    function openFiles(key, want) {
       if (!key) return;
       activeTab = 'Files';
       selectedKey = key;
@@ -2037,7 +2080,6 @@ var modsTab = (function () {
       fm.filter = /\/$/.test(str(want)) ? want : '';
       fm.dirs = {};
       fm.want = str(want);
-      fm.hint = str(hint);
       select(key);
       read('modFiles', key);
     }
@@ -2051,16 +2093,24 @@ var modsTab = (function () {
     }
     function selectFile(path) {
       var f = fileOf(path);
+      if (fm.sel === path && fm.text && fm.text.loading) return;
       fm.sel = path;
       fm.text = null;
       fm.asked = '';
-      if (f && f.text && f.inFolder) {
+      if (f && f.text) {
         fm.asked = path;
         fm.text = {loading: true};
-        read('modFileText', fm.key + '\t' + path);
       }
-      renderFileTree();
+      /* Keep the tree and its scroll position when switching between visible files. */
+      var row = fm.rows.get(path);
+      if (row) {
+        if (fm.selNode) markFile(fm.selNode, false);
+        markFile(row, true);
+        fm.selNode = row;
+        if (inside(fm.list, doc.activeElement)) focusIn(row);
+      } else renderFileTree();
       renderFilePane();
+      if (fm.asked) read('modFileText', fm.key + '\t' + path);
     }
     function filesTitle() {
       var b = null;
@@ -2103,41 +2153,50 @@ var modsTab = (function () {
       return false;
     }
     function focusIn(n) { if (n && n.focus) n.focus(); }
-    /* Folders on the selected file's path, and the first level, start open; a filter opens all. */
-    function dirOpen(d, depth) {
-      if (str(fm.filter).trim()) return true;
-      if (has(fm.dirs, d.path)) return fm.dirs[d.path];
-      return depth === 0 || (!!fm.sel && fm.sel.toLowerCase().indexOf(d.path.toLowerCase() + '/') === 0);
+    /* Open matches during filtering without changing the user's folder choices. */
+    function dirOpen(d) {
+      return !!str(fm.filter).trim() || (has(fm.dirs, d.path) && fm.dirs[d.path]);
     }
     function fileGlyph(cls, name, label) {
       var g = el('span', 'mf-g' + (cls ? ' ' + cls : ''));
       g.setAttribute('role', 'img');
       g.setAttribute('aria-label', label);
-      g.title = label;
       g.appendChild(icon(name));
       return g;
     }
-    function fileRow(f) {
-      var on = f.path === fm.sel;
-      var r = el('div', 'pf-item mf-item' + (gameFile(f) ? ' mf-ro' : '') + (on ? ' selected' : ''));
-      r.setAttribute('role', 'treeitem');
-      r.setAttribute('data-path', f.path);
+    function fileIcon(f) {
+      var id = fileAssetType(f), type = id && env.assetType && env.assetType(id);
+      var glyph = /\.json$/i.test(f.path) ? 'braces' : /\.(?:cfg|ini)$/i.test(f.path) ? 'settings'
+                : /\.(?:lua|decl|entities|glsl|fspv|vspv)$/i.test(f.path) ? 'file-code' : 'file';
+      var wrap = el('span', type ? 'ab-icon ab-' + type.tone : 'tree-icon');
+      wrap.appendChild(icon(type ? type.icon : glyph));
+      return wrap;
+    }
+    function markFile(r, on) {
+      r.className = r.className.replace(/ selected$/, '') + (on ? ' selected' : '');
       r.setAttribute('aria-selected', on ? 'true' : 'false');
       r.setAttribute('tabindex', on ? '0' : '-1');
+    }
+    function fileRow(f) {
+      var on = f.path === fm.sel;
+      var r = el('div', 'pf-item mf-item');
+      r.setAttribute('role', 'treeitem');
+      r.setAttribute('data-path', f.path);
+      markFile(r, on);
+      fm.rows.set(f.path, r);
       r.title = f.path;
+      r.appendChild(fileIcon(f));
       r.appendChild(el('span', 'mf-name', fileLeaf(f.path)));
-      /* One glyph at most: a problem, else the game's own file; the mod's own files have none. */
       if (f.cause) r.appendChild(fileGlyph('attn', 'triangle-alert', f.cause));
-      else if (gameFile(f)) r.appendChild(fileGlyph('', 'gamepad-2', gameTitle(f)));
       r.addEventListener('click', function () { selectFile(f.path); });
       if (on) fm.selNode = r;
       fm.visible.push(f.path);
       return r;
     }
-    function treeInto(box, node, depth) {
+    function treeInto(box, node) {
       node.files.forEach(function (f) { box.appendChild(fileRow(f)); });
       node.dirs.forEach(function (d) {
-        var open = dirOpen(d, depth);
+        var open = dirOpen(d);
         var fo = el('div', 'pf-folder' + (open ? ' pf-open' : ''));
         var head = el('div', 'pf-folder-head');
         head.setAttribute('role', 'treeitem');
@@ -2146,13 +2205,14 @@ var modsTab = (function () {
         var caret = el('span', 'pf-caret');
         caret.appendChild(icon('chevron-down'));
         head.appendChild(caret);
+        head.appendChild(el('span', 'tree-icon')).appendChild(icon(open ? 'folder-open' : 'folder'));
         head.appendChild(el('span', 'pf-fname', d.name));
-        head.appendChild(el('span', 'pf-fcount', String(d.count)));
         if (!open && d.attn) head.appendChild(fileGlyph('attn', 'triangle-alert', 'A file in this folder has a problem'));
         head.addEventListener('click', function () { fm.dirs[d.path] = !open; renderFileTree(); });
+        head.appendChild(el('span', 'pf-fcount', d.count.toLocaleString()));
         fo.appendChild(head);
         var body = el('div', 'pf-folder-body');
-        if (open) treeInto(body, d, depth + 1);
+        if (open) treeInto(body, d);
         fo.appendChild(body);
         box.appendChild(fo);
       });
@@ -2163,6 +2223,7 @@ var modsTab = (function () {
       var hadFocus = inside(box, doc.activeElement);
       clear(box);
       fm.visible = [];
+      fm.rows.clear();
       fillFileTree(box);
       if (hadFocus) focusIn(fm.selNode);
     }
@@ -2170,9 +2231,9 @@ var modsTab = (function () {
       fm.selNode = null;
       if (fm.loading) { box.appendChild(el('div', 'list-empty', 'Reading the files...')); return; }
       if (fm.error) { box.appendChild(el('div', 'list-empty mods-error', fm.error)); return; }
-      var root = fileTree(fm.data.files, fm.filter);
-      if (!root.count) { box.appendChild(el('div', 'list-empty', fm.data.files.length ? 'No file matches the filter.' : 'The folder holds no files.')); return; }
-      treeInto(box, root, 0);
+      var root = fileTree(fm.data.files, fm.filter, fm.data.emptyDirs);
+      if (!root.count && !root.dirs.length) { box.appendChild(el('div', 'list-empty', fm.filter ? 'No file matches the filter.' : 'The folder holds no files.')); return; }
+      treeInto(box, root);
     }
     /* Arrow keys walk the files shown. */
     function onFilesListKey(e) {
@@ -2184,7 +2245,22 @@ var modsTab = (function () {
     }
     /* The Decl Text editor primitive, read-only: line numbers, the highlighted text, and a
        read-only textarea above it for selection and copy. */
-    function codeEditor(text, label, script) {
+    var editorResize, closePreview;
+    function revealDeclaration(path) {
+      if (!fileOf(path)) return;
+      fm.filter = '';
+      byId('modsTabPanel').querySelector('.mf-filter').value = '';
+      for (var j = path.indexOf('/'); j >= 0; j = path.indexOf('/', j + 1)) fm.dirs[path.slice(0, j)] = true;
+      renderFileTree();
+      selectFile(path);
+      if (fm.selNode) fm.selNode.scrollIntoView({block:'nearest'});
+    }
+    function stopEditorResize() {
+      if (closePreview) { closePreview(); closePreview = null; }
+      if (editorResize) editorResize.disconnect();
+      editorResize = null;
+    }
+    function codeEditor(text, file) {
       var t = str(text).replace(/\r\n?/g, '\n');
       var ed = el('div', 'code-editor mf-editor');
       /* a final line break ends the last line; it does not start another */
@@ -2200,7 +2276,7 @@ var modsTab = (function () {
       pre.setAttribute('aria-hidden', 'true');
       var code = el('code');
       var toks = null;
-      try { toks = script ? luaTokens(t) : env.tokens ? env.tokens(t) : null; } catch (err) { toks = null; }
+      try { toks = isScript(file.path) ? luaTokens(t) : env.tokens ? env.tokens(t) : null; } catch (err) { toks = null; }
       if (toks && toks.length) {
         var last = 0;
         toks.forEach(function (tk) {
@@ -2219,7 +2295,7 @@ var modsTab = (function () {
       ta.setAttribute('readonly', 'readonly');
       ta.setAttribute('spellcheck', 'false');
       ta.setAttribute('wrap', 'off');
-      ta.setAttribute('aria-label', label);
+      ta.setAttribute('aria-label', 'Text of ' + fileLeaf(file.path));
       ta.value = t;
       ta.addEventListener('scroll', function () {
         pre.scrollTop = ta.scrollTop;
@@ -2227,87 +2303,62 @@ var modsTab = (function () {
         gl.style.transform = 'translateY(' + (-ta.scrollTop) + 'px)';
       });
       ed.appendChild(ta);
+      if (canOpenInEditor(file.path)) {
+        var open = el('button', 'pc-legend-btn icon-button mf-open');
+        open.type = 'button';
+        open.title = 'Open in editor';
+        open.setAttribute('aria-label', 'Open in editor');
+        open.appendChild(icon('external-link'));
+        open.addEventListener('click', function () { act('openFile', fm.key + '\t' + file.path); });
+        ed.appendChild(open);
+      }
+      /* Match the underlay to the textarea's usable viewport. Overlay scrollbars
+         occupy no layout space, but the button still needs to clear them. */
+      if (typeof ResizeObserver === 'function') {
+        editorResize = new ResizeObserver(function () {
+          var v = ta.offsetWidth - ta.clientWidth, h = ta.offsetHeight - ta.clientHeight;
+          var right = v || (ta.scrollHeight > ta.clientHeight ? 12 : 0);
+          var bottom = h || (ta.scrollWidth > ta.clientWidth ? 12 : 0);
+          ed.style.setProperty('--ce-scroll-height', h + 'px');
+          ed.style.setProperty('--ce-scroll-width', v + 'px');
+          if (open) {
+            open.style.right = (6 + right) + 'px';
+            open.style.bottom = (6 + bottom) + 'px';
+          }
+        });
+        editorResize.observe(ta);
+      }
       return ed;
-    }
-    function problemStrip(box, cause) {
-      if (!cause) return;
-      var bar = el('div', 'problems has mf-problems');
-      bar.setAttribute('role', 'list');
-      var p = el('div', 'prob');
-      p.setAttribute('role', 'listitem');
-      var sev = el('span', 'sev err');
-      sev.appendChild(icon('triangle-alert'));
-      p.appendChild(sev);
-      p.appendChild(el('span', '', cause));
-      bar.appendChild(p);
-      box.appendChild(bar);
     }
     function renderFilePane() {
       var pane = fm.pane;
       if (!pane) return;
+      stopEditorResize();
       clear(pane);
-      if (fm.loading || fm.error) return;
       var f = fileOf(fm.sel);
-      if (!f) { pane.appendChild(el('div', 'mf-binary', 'Select a file to see it.')); return; }
-      var head = el('div', 'mf-fhead');
-      var cut = f.path.lastIndexOf('/') + 1;
-      var path = el('div', 'mf-path');
-      if (cut > 0) path.appendChild(el('span', 'dir', f.path.slice(0, cut)));
-      path.appendChild(el('span', '', f.path.slice(cut)));
-      head.appendChild(path);
-      var meta = el('div', 'mf-meta');
-      fileMeta(f).forEach(function (m, i) {
-        var s = el('span', '', m);
-        if (i === 0 && !f.cls) s.title = NOT_SERVED_TITLE;
-        meta.appendChild(s);
-      });
-      head.appendChild(meta);
-      if (f.modelName) {
-        var model = el('label', 'ident-sub mf-hint');
+      var tx = f && fm.asked === f.path ? fm.text : null;
+      pane.setAttribute('aria-busy', fm.loading || (tx && tx.loading) ? 'true' : 'false');
+      if (fm.loading || fm.error || !f) return;
+      if (!f.text && fm.data.previewId && env.preview) {
+        if (!sl.visible || !windowVisible) { needsPaint = true; return; }
+        closePreview = env.preview(pane, f, fm.data.previewId, env, revealDeclaration);
+        if (closePreview) return;
+      }
+      if (!f.text && f.modelName) {
+        var model = el('label', 'ident-sub mf-model');
         model.appendChild(el('span', '', 'Model name'));
         var field = el('input', '');
         field.type = 'text';
         field.readOnly = true;
         field.value = f.modelName;
-        field.title = 'Use this name in renderModelInfo.model';
         field.addEventListener('focus', function () { field.select(); });
         model.appendChild(field);
-        head.appendChild(model);
+        pane.appendChild(model);
+      } else if (!f.text) {
+        pane.appendChild(el('div', 'mf-binary', 'No preview for ' + fileLeaf(f.path) + ' (' + formatSize(f.size) + ').'));
+      } else if (tx && !tx.loading) {
+        pane.appendChild(tx.error ? el('div', 'mf-binary mods-error', tx.error) : codeEditor(tx.text, f));
       }
-      /* The view is read-only: Open in editor hands a safe text or asset file of the folder to the system's editor. */
-      if (f.inFolder && canOpenInEditor(f.path)) {
-        var ed = el('button', 'btn mf-open', 'Open in editor');
-        ed.type = 'button';
-        ed.title = 'Open this file in your editor; press Refresh in the Mods tab after you save it';
-        ed.addEventListener('click', function () { act('openFile', fm.key + '\t' + f.path); });
-        head.appendChild(ed);
-      }
-      pane.appendChild(head);
-      var why = whyIncluded(f);
-      if (why) {
-        /* collapsed until asked for; open by itself for a file a published map would not carry */
-        var det = el('details', 'mf-why' + (why.missing ? ' mf-why-missing' : ''));
-        det.appendChild(el('summary', '', why.missing ? 'Not carried by a published map' : 'Why included'));
-        det.appendChild(el('div', 'mf-why-text', why.text));
-        if (why.chain.length > 1) {
-          var chain = el('ol', 'mf-why-chain');
-          why.chain.forEach(function (p) { chain.appendChild(el('li', '', p)); });
-          det.appendChild(chain);
-        }
-        if (why.missing) det.open = true;
-        pane.appendChild(det);
-      }
-      if (fm.hint && f.path === fm.want) pane.appendChild(el('div', 'mf-hint', fm.hint));
-      var tx = fm.text && fm.asked === f.path ? fm.text : null;
-      if (!f.text) pane.appendChild(el('div', 'mf-binary', 'A binary file: it has no text to show here.'));
-      else if (!f.inFolder) pane.appendChild(el('div', 'mf-binary', "The mod's folder does not hold this file; Snapmap+ reads it from your install."));
-      else if (!tx || tx.loading) pane.appendChild(el('div', 'mf-binary', 'Reading the file...'));
-      else if (tx.error) pane.appendChild(el('div', 'mf-binary mods-error', tx.error));
-      else {
-        if (tx.productBlock) pane.appendChild(el('div', 'mf-hint', "Snapmap+ manages the mod's ID."));
-        pane.appendChild(codeEditor(tx.text, 'Text of ' + fileLeaf(f.path), isScript(f.path)));
-      }
-      problemStrip(pane, (tx && tx.cause) || f.cause);
     }
     function onFilesResult(action, ok, message, data) {
       if (!fm.open) return;
@@ -2316,6 +2367,16 @@ var modsTab = (function () {
         fm.loading = false;
         if (!ok) { fm.error = message || 'The files could not be read.'; renderFiles(); return; }
         fm.data = normFiles(data);
+        var mod = selectedMod();
+        if (mod && mod.key === fm.key) {
+          mod.folderFiles = fm.data.files.length;
+          mod.folderSize = fm.data.files.reduce(function (bytes, f) { return bytes + f.size; }, 0);
+          var row = rowNodes[mod.key], sub = row && row.querySelector('.mods-row-sub');
+          if (sub) sub.textContent = subText(mod);
+          fm.summary.textContent = carriedText(mod);
+          fm.badge.textContent = String(mod.folderFiles);
+          fm.badge.hidden = !mod.folderFiles;
+        }
         var pick = fileOf(fm.want) ? fm.want : '';
         /* a folder asked for ("scripts/"): its file with a problem, else its first */
         if (!pick && /\/$/.test(fm.want)) {
@@ -2326,14 +2387,14 @@ var modsTab = (function () {
         fm.data.files.forEach(function (f) { if (!pick && f.cause) pick = f.path; });
         if (!pick && fileOf('mod.json')) pick = 'mod.json';
         if (!pick && fm.data.files.length) pick = fm.data.files[0].path;
-        renderFiles();
         if (pick) selectFile(pick);
+        else renderFiles();
         return;
       }
       /* modFileText: a refusal does not name its file, so it answers the file last asked for. */
       if ((data.key && data.key !== fm.key) || !fm.asked || (data && str(data.path) && str(data.path) !== fm.asked)) return;
-      fm.text = ok ? {text: str(data && data.text), productBlock: bool(data && data.productBlock), cause: str(data && data.cause)}
-                   : {error: message || 'The file could not be read.'};
+      fm.text = ok && typeof data.text === 'string' ? {text: data.text}
+              : {error: message || 'The file could not be read.'};
       renderFilePane();
     }
     function renderHead() {
@@ -2554,9 +2615,13 @@ var modsTab = (function () {
         if (contentDue && !waiting && !busy) askContent();
         syncScriptPoll();
       },
-      hide: function () { sl.visible = false; syncWatch(); syncScriptPoll(); },
+      hide: function () {
+        if (closePreview) { stopEditorResize(); needsPaint = true; }
+        sl.visible = false; syncWatch(); syncScriptPoll();
+      },
       setWindowVisible: function (on) {
         windowVisible = on;
+        if (!on && closePreview) { stopEditorResize(); needsPaint = true; }
         syncWatch();
         syncScriptPoll();
         if (on && sl.visible && needsPaint) { renderAll(); needsPaint = false; }
@@ -2591,7 +2656,7 @@ var modsTab = (function () {
       openMap: function () { openMap(); },
       closeMap: closeMap,
       busyText: busyText,
-      openFiles: function (key, want, hint) { openFiles(key, undefined, want, hint); },
+      openFiles: openFiles,
       closeFiles: closeFiles,
       selectFile: selectFile,
       openNewMod: function () { openNewMod(); },
@@ -2613,7 +2678,7 @@ var modsTab = (function () {
                 attentionOnly: attnOnly, closedGroups: Object.keys(closedGroups).filter(function (g) { return closedGroups[g]; }),
                 modal: {open: modal.open, page: modal.page, from: modal.from, preview: modal.preview},
                 files: {open: fm.open, key: fm.key, loading: fm.loading, error: fm.error, data: fm.data, selected: fm.sel,
-                        text: fm.text, want: fm.want, hint: fm.hint}};
+                        text: fm.text, want: fm.want}};
       }
     };
   }
@@ -2630,10 +2695,10 @@ var modsTab = (function () {
           inMapState: inMapState, usesText: usesText, placeable: placeable, NOT_IN_MAP_GLYPH: NOT_IN_MAP_GLYPH,
           EDITOR_TWEAKS_TEXT: EDITOR_TWEAKS_TEXT, NOTHING_CHANGED_TEXT: NOTHING_CHANGED_TEXT,
           changeLines: changeLines, slotText: slotText, CLASH_KINDS: CLASH_KINDS, normClash: normClash, clashText: clashText,
-          clashOption: clashOption, whyIncluded: whyIncluded, audienceText: audienceText, normMap: normMap, pathParts: pathParts, editParts: editParts, valueClass: valueClass, folderArg: folderArg,
+          clashOption: clashOption, audienceText: audienceText, normMap: normMap, pathParts: pathParts, editParts: editParts, valueClass: valueClass, folderArg: folderArg,
           PATH_TITLES: PATH_TITLES,
-          FILE_CLASSES: FILE_CLASSES, FILE_SOURCES: FILE_SOURCES, normFiles: normFiles,
-          fileTree: fileTree, fileMeta: fileMeta, canOpenInEditor: canOpenInEditor,
+          fileAssetType: fileAssetType, normFiles: normFiles,
+          fileTree: fileTree, canOpenInEditor: canOpenInEditor,
           scriptLines: scriptLines, scriptRunText: scriptRunText, scriptEntityInfo: scriptEntityInfo,
           luaTokens: luaTokens, SCRIPT_RUN_TEXT: SCRIPT_RUN_TEXT, SCRIPT_LOG_NOTE: SCRIPT_LOG_NOTE, SCRIPT_LOG_EMPTY: SCRIPT_LOG_EMPTY,
           SCRIPT_DYNAMIC_TEXT: SCRIPT_DYNAMIC_TEXT, SCRIPT_POLL_MS: SCRIPT_POLL_MS,
