@@ -366,10 +366,14 @@ static int on_refresh(void *context, const sh_modserve_refresh_item *it)
 
 /* What the serve listener records, as modserve_engine.c does. */
 static void listen(const char *request, const char *bundle_hash, const char *file_hash, const unsigned char *bytes,
-                   size_t length)
+                   size_t length, uint64_t source, uintptr_t text)
 {
     sh_modledger_ident id;
-    if (sh_modledger_ident_of(bundle_hash, file_hash, bytes, length, &id)) (void)sh_modledger_record(request, &id);
+    if (sh_modledger_ident_of(bundle_hash, file_hash, bytes, length, &id)) {
+        id.source = source;
+        id.text = text;
+        (void)sh_modledger_record(request, &id);
+    }
 }
 
 static int now_ident(const char *request, sh_modledger_ident *out)
@@ -436,6 +440,10 @@ static void test_anim_kind(const char *top)
 
     /* Served once with no map open: the ledger holds the root build's bytes. */
     CHECK(serve(AN_WALK) == 1 && serve(AN_IDLE) == 1);
+    sh_modserve_read_begin();
+    CHECK(sh_modledger_find(AN_WALK, &rec) && sh_modserve_source_current(rec.id.source, rec.id.text, rec.id.length));
+    CHECK(!sh_modserve_source_current(rec.id.source, rec.id.text + 1, rec.id.length));
+    sh_modserve_read_end();
     CHECK(sh_modledger_find(AN_WALK, &rec) && now_ident(AN_WALK, &now));
     CHECK(sh_modledger_decide(&rec, &now, 0, 1) == SH_MODLEDGER_KEEP);
     CHECK(rec.id.bundle == 0xbbbbbbbbbbbbbbbbull && rec.id.file == 0x3333333333333333ull);
@@ -445,6 +453,9 @@ static void test_anim_kind(const char *top)
     list[0] = h1;
     CHECK(sh_modserve_scope_set(list, 1, 1) >= 1);
     CHECK(sh_modserve_lookup(AN_WALK, &hit) && !strcmp(hit.bundle_hash, h1));
+    sh_modserve_read_begin();
+    CHECK(sh_modledger_find(AN_WALK, &rec) && !sh_modserve_source_current(rec.id.source, rec.id.text, rec.id.length));
+    sh_modserve_read_end();
     /* One anim waits for the map pass; settling it there leaves none (ADD-L6 K). */
     CHECK(sh_modserve_refresh_pending_anims() == 1);
     memset(&s, 0, sizeof s);

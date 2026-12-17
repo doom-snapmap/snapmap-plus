@@ -149,6 +149,8 @@ typedef struct sh_modvt_ops {
                                                           * square to[j] - 1 of the board record `record` holds: 1 placed,
                                                           * 0 refused (nothing changed), -1 faulted; NULL: no sharing */
     int (*pool_conflict)(void *context, int record);       /* another record owns the same physical cache key */
+    int (*held)(const char *type, const char *name, void **out, unsigned *state, unsigned *lifetime);
+                                                         /* find only, at the frame boundary */
 } sh_modvt_ops;
 
 typedef struct sh_modvt_result {
@@ -248,6 +250,13 @@ void sh_modvt_each_guest(sh_modvt_guest_fn fn, void *context);
 
 /* Correct the provider index and type of a parsed guest material. Returns 1 when rebound. */
 int sh_modvt_rebind_guest(const sh_modvt_ops *ops, void *material, int record, const char *name);
+
+/* A provider read can precede the parse on any thread. Mark the request only.
+ * The frame callback resolves its current provider and current native object. */
+void sh_modvt_served(const char *request);
+void sh_modvt_index_changed(void);
+int sh_modvt_collect_cached(sh_modvt_family **out);
+int sh_modvt_bind_pending(const sh_modvt_ops *ops);
 
 /* ------------------------------------------------------------------ the two detours */
 

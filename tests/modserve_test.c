@@ -3072,7 +3072,7 @@ static void test_kept_holds(void)
     /* The md6Def's mesh, skeleton and clip are raised; the web's clip does
      * not exist yet; what nothing kept names stays map-scoped. */
     CHECK(sh_modserve_holds_raise(&head, &h) == 1);
-    CHECK(h.roots == 2 && h.names == 6 && h.raised == 4 && h.lists == 6);
+    CHECK(h.roots == 2 && h.names == 6 && h.raised == 4 && h.lists == 6 && !h.reused);
     CHECK(mesh.level == 4 && skel.level == 4 && idle.level == 4 && bind.level == 4);
     CHECK(other.level == 1 && loose_clip.level == 1 && loose.level == 1 && wrong_type.level == 1);
     CHECK(strstr(h.first, "md6/mods/khmod000/body.md6mesh") && strstr(h.first, "md6/stock/body.md6skl") &&
@@ -3082,7 +3082,7 @@ static void test_kept_holds(void)
      * spelled as the engine folds it: the next run raises it. */
     clip.name = "MD6\\Stock/pickups_melee/chainsaw_pre_idle.md6anim"; clip.level = 1;
     anims[4] = &clip; la.count = 5;
-    CHECK(sh_modserve_holds_raise(&head, &h) == 1 && h.raised == 1 && clip.level == 4 &&
+    CHECK(sh_modserve_holds_raise(&head, &h) == 1 && h.reused && h.raised == 1 && clip.level == 4 &&
           !strcmp(h.first, clip.name));
     CHECK(wrong_type.level == 1 && other.level == 1);
     /* Nothing more to raise: a second run changes nothing. */
@@ -3093,7 +3093,15 @@ static void test_kept_holds(void)
     web.level = 1;
     clip2.name = "md6/stock/pickups-melee/chainsaw_pre_idle.md6anim"; clip2.level = 1;
     anims[5] = &clip2; la.count = 6;
-    CHECK(sh_modserve_holds_raise(&head, &h) == 1 && h.roots == 1 && h.raised == 0 && clip2.level == 1);
+    CHECK(sh_modserve_holds_raise(&head, &h) == 1 && !h.reused && h.roots == 1 && h.raised == 0 && clip2.level == 1);
+    /* A different root in the same slot, with the same number of held
+     * decls, must select its own needs even if the resource was reused. */
+    body.level = 1;
+    web.level = 4;
+    web.name = loose.name;
+    CHECK(sh_modserve_holds_raise(&head, &h) == 1 && !h.reused && h.roots == 1 && h.names == 1 &&
+          h.raised == 1 && loose_clip.level == 4 && clip2.level == 1);
+    web.name = "mods/khmod000/s/web";
     /* An unreadable list: the walk fails and nothing is raised. */
     li.entries = NULL; li.count = 2;
     web.level = 4;
@@ -3110,11 +3118,22 @@ static void test_kept_holds(void)
 #define HM_SPIRE "cooked/model/mods/hmmod000/models/spire.bmodel"
 #define HM_PEB   "cooked/model/mods/hmmod000/models/pebble.bmodel"
 
-typedef struct hm_seen { char order[1024]; int n; void *res[8]; } hm_seen;
+typedef struct hm_seen {
+    char order[1024];
+    int n;
+    void *res[8];
+    CRITICAL_SECTION *lock;
+    const void *nested;
+} hm_seen;
 static int hm_visit(void *context, const char *name, void *resource)
 {
     hm_seen *c = (hm_seen *)context;
     size_t at = strlen(c->order);
+    if (c->lock) CHECK(c->lock->RecursionCount == 0);
+    if (c->nested) {
+        sh_modserve_holds h;
+        CHECK(sh_modserve_holds_raise(c->nested, &h) && !h.reused && h.roots == 1 && h.names == 3);
+    }
     _snprintf_s(c->order + at, sizeof c->order - at, _TRUNCATE, "%s%s;", name, resource ? "" : "(new)");
     if (c->n < 8) c->res[c->n] = resource;
     c->n++;
@@ -3145,6 +3164,7 @@ static void test_held_models(void)
     sh_modserve_holds h;
     hm_seen seen;
     int kept = 0, depth, named;
+    CRITICAL_SECTION cs, *lock = &cs;
     printf("-- held models: the models a kept decl needs are loaded for the session while their files serve\n");
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
@@ -3168,7 +3188,9 @@ static void test_held_models(void)
     memset(&seen, 0, sizeof seen);
     CHECK(sh_modserve_maintain_models(&head, hm_visit, &seen, &h, &named) == 2 && !named);
     CHECK(!strcmp(seen.order, "mods/hmmod000/models/rock.lwo(new);mods/hmmod000/models/spire.lwo(new);"));
-    CHECK(h.roots == 1);
+    CHECK(h.roots == 1 && !h.reused);
+    InitializeCriticalSection(&cs);
+    sh_modserve_set_resource_lock(&lock);
 
     /* Loaded whole and held: nothing more to do, a second run calls nothing. */
     spire.name = "Mods/HMMOD000/models/spire.lwo"; spire.level = 4; spire.state = 0x60;
@@ -3179,12 +3201,28 @@ static void test_held_models(void)
         models[1] = &rock_model; models[2] = &spire; lm.count = 3;
         memset(&seen, 0, sizeof seen);
         CHECK(sh_modserve_maintain_models(&head, hm_visit, &seen, &h, &named) == 0 && named && !seen.order[0]);
-        CHECK(h.raised == 1 && stock.level == 4);
+        CHECK(h.reused && h.raised == 1 && stock.level == 4 && !cs.RecursionCount);
+
+        /* Same list and count, but a fresh late lookup and then a missing
+         * model in a reused slot. Check current levels and names every time. */
+        pebble.name = stock.name; pebble.level = 1;
+        models[0] = &pebble;
+        CHECK(sh_modserve_maintain_models(&head, hm_visit, &seen, &h, &named) == 0 && named && h.reused &&
+              h.raised == 1 && pebble.level == 4 && !cs.RecursionCount);
+        models[0] = &stock;
+        models[2] = &pebble;
+        seen.lock = &cs;
+        seen.nested = &head;
+        CHECK(sh_modserve_maintain_models(&head, hm_visit, &seen, &h, &named) == 1 && !named && h.reused &&
+              !seen.res[0] && !strcmp(seen.order, "mods/hmmod000/models/spire.lwo(new);"));
+        models[2] = &spire;
 
         /* The engine's default box (bit 2), at level 1: loaded again in place. */
         rock_model.level = 1; rock_model.state = 0x64;
         memset(&seen, 0, sizeof seen);
-        CHECK(sh_modserve_held_models(&head, hm_visit, &seen, &h) == 1 && seen.res[0] == &rock_model &&
+        seen.lock = &cs;
+        CHECK(sh_modserve_maintain_models(&head, hm_visit, &seen, &h, &named) == 1 && !named && h.reused &&
+              seen.res[0] == &rock_model &&
               !strcmp(seen.order, "mods/hmmod000/models/rock.lwo;"));
         /* A failed load (bit 0) the same way, even at level 4. */
         rock_model.level = 4; rock_model.state = 0x01;
@@ -3213,13 +3251,13 @@ static void test_held_models(void)
         sh_modserve_scope_enable(1);
         CHECK(sh_modserve_scope_set(NULL, 0, 1) >= 0);
         memset(&seen, 0, sizeof seen);
-        CHECK(sh_modserve_held_models(&head, hm_visit, &seen, &h) == 1);
+        CHECK(sh_modserve_held_models(&head, hm_visit, &seen, &h) == 1 && h.reused);
         CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) >= 0);
         memset(&seen, 0, sizeof seen);
-        CHECK(sh_modserve_held_models(&head, hm_visit, &seen, &h) == 0 && seen.order[0] == 0);
+        CHECK(sh_modserve_held_models(&head, hm_visit, &seen, &h) == 0 && !h.reused && seen.order[0] == 0);
         CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) >= 0);
         memset(&seen, 0, sizeof seen);
-        CHECK(sh_modserve_held_models(&head, hm_visit, &seen, &h) == 1);
+        CHECK(sh_modserve_held_models(&head, hm_visit, &seen, &h) == 1 && !h.reused);
         CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
         sh_modserve_scope_enable(0);
 
@@ -3231,11 +3269,13 @@ static void test_held_models(void)
         /* An unreadable list: the walk fails, nothing is called. */
         lm.entries = NULL; lm.count = 2;
         memset(&seen, 0, sizeof seen);
-        CHECK(sh_modserve_held_models(&head, hm_visit, &seen, &h) == -1 && seen.n == 0);
+        CHECK(sh_modserve_maintain_models(&head, hm_visit, &seen, &h, &named) == -1 && !named &&
+              seen.n == 0 && !cs.RecursionCount);
         lm.entries = models; lm.count = 3;
         CHECK(sh_modserve_held_models(NULL, hm_visit, &seen, &h) == -1);
     }
-    (void)pebble;
+    sh_modserve_set_resource_lock(NULL);
+    DeleteCriticalSection(&cs);
     sh_modserve_attrib_reset();
 }
 
@@ -5659,8 +5699,9 @@ static void test_serving_build_needs(void)
     list[0] = hplace;
     CHECK(sh_modserve_scope_set(list, 1, 1) >= 1);
     body.level = 4; ska.level = 1; skb.level = 1;
-    CHECK(sh_modserve_holds_raise(&head, &h) == 1);
+    CHECK(sh_modserve_holds_raise(&head, &h) == 1 && !h.reused);
     CHECK(skb.level == 4 && ska.level == 1);
+    CHECK(sh_modserve_holds_raise(&head, &h) == 1 && h.reused && !h.raised);
     CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 3);
     CHECK(step_index(&plan, "entityDef", "mods/c3mod000/dep") >= 0 &&
           step_index(&plan, "entityDef", "mods/c3mod000/dep") < step_index(&plan, "md6Def", "mods/c3mod000/body.md6"));
@@ -5670,7 +5711,7 @@ static void test_serving_build_needs(void)
     /* No map: the root folder's build answers. */
     CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
     ska.level = 1; skb.level = 1;
-    CHECK(sh_modserve_holds_raise(&head, &h) == 1);
+    CHECK(sh_modserve_holds_raise(&head, &h) == 1 && !h.reused);
     CHECK(ska.level == 4 && skb.level == 1);
     sh_modserve_scope_enable(0);
     sh_modserve_attrib_reset();
@@ -9435,6 +9476,80 @@ static void test_live_workshop_toybox_refresh(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
+static void test_placement_scope(void)
+{
+    static const fx_file files[] = {
+        { "generated/decls/entitydef/mods/placer00/a.decl", "entityDef a {}", -1,
+          "entityDef", "mods/placer00/a", "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/common\"}]", '1' },
+        { "generated/decls/snapeditorentitydef/mods/placer00/a.decl", "{ edit = { entityDef = \"mods/placer00/a\"; } }", -1,
+          "snapEditorEntityDef", "mods/placer00/a", "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/a\"}]", '2' },
+        { "generated/decls/entitydef/mods/placer00/b.decl", "entityDef b {}", -1,
+          "entityDef", "mods/placer00/b", "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/common\"}]", '3' },
+        { "generated/decls/snapeditorentitydef/mods/placer00/b.decl", "{ edit = { entityDef = \"mods/placer00/b\"; } }", -1,
+          "snapEditorEntityDef", "mods/placer00/b", "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/b\"}]", '4' },
+        { "generated/decls/entitydef/mods/placer00/common.decl", "entityDef common {}", -1,
+          "entityDef", "mods/placer00/common", NULL, '5' },
+    };
+    char top[MAX_PATH], root[MAX_PATH], hash[65], data[256], objects[5], *slash;
+    const char *list[] = { hash }, *names[] = { "mods/placer00/a", "mods/placer00/b" };
+    int mode = sh_modserve_scope_mode_get(), on = sh_modserve_scope_enabled(), misses = 0;
+    sh_modserve_gates gates;
+    sh_modserve_plan plan;
+    sh_modserve_preview p, child;
+    strcpy_s(top, sizeof top, g_root);
+    slash = strrchr(top, '\\');
+    if (slash) *slash = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\placing\\mods", top);
+    mkdirs(root);
+    g_bundle_extra = "\"requirements\": {\"cvars\": {\"g_useResourceBlackList\": \"0\", \"g_useImageBlackList\": \"0\"}},\n  ";
+    make_bundle(root, "placer00", "placer00", 'f', NULL, files, 5, NULL);
+    g_bundle_extra = NULL;
+    hash64('f', hash);
+    gates_reset(1, 1, SH_MODSERVE_GATE_SET);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    (void)sh_modserve_scope_set(NULL, 0, 1);
+    for (int i = 0; i < 5; ++i) {
+        sh_modserve_preview_begin(&p);
+        CHECK(open_text(files[i].path, data, sizeof data) == 1);
+        if (i == 1) sh_modserve_preview_miss();
+        if (i == 2) {
+            sh_modserve_preview_begin(&child);
+            sh_modserve_preview_denied();
+            sh_modserve_preview_end(&child, NULL, 0);
+        }
+        sh_modserve_preview_end(&p, &objects[i], 1);
+    }
+    (void)sh_modserve_scope_set(list, 1, 1);
+    (void)sh_modserve_requirements_apply(&g_gates, "editor placement", &gates);
+    CHECK(sh_modserve_placement_begin(names, 1));
+    CHECK(sh_modserve_placement_active());
+    CHECK(sh_modserve_preview_matches(files[0].path, objects, NULL) == 1);
+    CHECK(sh_modserve_preview_matches(files[1].path, objects+1, &misses) == 1 && misses == 1);
+    CHECK(sh_modserve_preview_matches(files[1].path, objects+2, NULL) < 0);
+    CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
+    CHECK(sh_modserve_placement_prune(&plan) == 1 && plan.count == 2);
+    sh_modserve_plan_free(&plan);
+    unopened_seen u = {0};
+    CHECK(sh_modserve_each_unopened_shadow(live_ws_unopened_settle, &u) == 3);
+    sh_modserve_placement_end();
+    CHECK(!sh_modserve_placement_active());
+    CHECK(sh_modserve_placement_begin(names, 2));
+    CHECK(sh_modserve_preview_matches(files[2].path, objects+2, NULL) < 0);
+    CHECK(sh_modserve_preview_matches(files[3].path, objects+3, NULL) == 0);
+    CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
+    CHECK(sh_modserve_placement_prune(&plan) == 0 && plan.count == 3);
+    sh_modserve_plan_free(&plan);
+    (void)sh_modserve_scope_set(NULL, 0, 1);
+    CHECK(!sh_modserve_placement_active());
+    sh_modserve_placement_end();
+    (void)sh_modserve_scope_mode(mode);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(on);
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -9536,6 +9651,7 @@ int main(void)
     test_pinned_source();
     test_play_cache_toybox();
     test_live_workshop_toybox_refresh();
+    test_placement_scope();
     test_prepared_cost();
     test_component_reuse();
     strcpy_s(top, sizeof top, g_root);

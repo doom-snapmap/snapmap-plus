@@ -269,7 +269,7 @@ oom:
     return -1;
 }
 
-static int ms_plan_rows(sh_modserve_plan *out, int validator)
+static int ms_plan_rows(sh_modserve_plan *out, int validator, int preview)
 {
     const ms_index *x;
     unsigned char *mark;
@@ -283,6 +283,20 @@ static int ms_plan_rows(sh_modserve_plan *out, int validator)
     if (!mark) { sh_modserve_read_end(); return -1; }
     for (i = 0; i < x->nfiles; ++i) {
         const ms_file *f = &x->files[i];
+        /* The validator's real palette pass already keeps the models
+         * these rows need. Include stock meshes and animation graphs when the
+         * same preview permissions are available. Keep unrelated stock
+         * and all gameplay-only sources on the map plan. */
+        if (preview && f->served && f->editor_dependency && ms_surface(f) &&
+            f->ptype && (!_stricmp(f->ptype, "md6Def") || !_stricmp(f->ptype, "animWeb"))) {
+            int at = ms_scoped(x, i);
+            if (at >= 0) {
+                const ms_file *pick = &x->files[at];
+                const ms_bundle *b = &x->bundles[pick->bundle];
+                if (b->root_build && b->has_rows && ms_preview_gates(b) && ms_campaign_map_decl(pick))
+                    mark[i] = 1;
+            }
+        }
         if (!f->served || !f->is_sedef || !ms_plannable(x, f)) continue;
         int use = ms_scoped(x, i);
         if (use >= 0 && (x->bundles[x->files[use].bundle].root_build ||
@@ -294,8 +308,9 @@ static int ms_plan_rows(sh_modserve_plan *out, int validator)
     return r;
 }
 
-int sh_modserve_plan_editor(sh_modserve_plan *out) { return ms_plan_rows(out, 0); }
-int sh_modserve_plan_palette(sh_modserve_plan *out) { return ms_plan_rows(out, 1); }
+int sh_modserve_plan_editor(sh_modserve_plan *out) { return ms_plan_rows(out, 0, 0); }
+int sh_modserve_plan_palette(sh_modserve_plan *out) { return ms_plan_rows(out, 1, 0); }
+int sh_modserve_plan_preview(sh_modserve_plan *out) { return ms_plan_rows(out, 1, 1); }
 
 /* The bundle at `hash`, the hash half of the row resolver (ms_row_build): the root's folder at that hash, else the
  * content cache's composition of that hash (modcache.h), which a pinned row names and no other folder carries. */
@@ -1596,6 +1611,18 @@ typedef struct ms_hold {
     int bucket, next;
 } ms_hold;
 
+/* Owned by one pinned index. Never retain native pointers, levels, model state or
+ * heap ownership. A concurrent or nested walk can always build its own result. */
+typedef struct ms_hold_memo {
+    volatile LONG busy;
+    int valid;
+    unsigned char *roots;
+    int *providers;                 /* by need winner, including hidden (-1), unvisited (-2) */
+    int *matches;                   /* indices of previous successful root lookups in visit order */
+    ms_hold *set;
+    size_t n;
+} ms_hold_memo;
+
 static char ms_hold_fold(char c)
 {
     if (c == '-') return '_';
@@ -1677,6 +1704,18 @@ int ms_prepare_holds(ms_index *x)
         x->needs[needs[i].file].hold_rank = rank;
     }
     free(needs);
+    if (count && x->nhold_roots) {
+        ms_hold_memo *memo = ms_alloc(x, sizeof *memo);
+        if (memo) {
+            memset(memo, 0, sizeof *memo);
+            memo->roots = ms_alloc(x, (size_t)x->nfiles);
+            memo->providers = ms_alloc(x, (size_t)x->nfiles * sizeof *memo->providers);
+            memo->set = ms_alloc(x, ((size_t)rank + 1) * sizeof *memo->set);
+            memo->matches = ms_alloc(x, x->nhold_roots * sizeof *memo->matches);
+            if (memo->matches) memset(memo->matches, 0, x->nhold_roots * sizeof *memo->matches);
+            if (memo->roots && memo->providers && memo->set) x->hold_memo = memo;
+        }
+    }
     return 1;
 }
 
@@ -1690,7 +1729,9 @@ typedef struct ms_holds_walk {
     const ms_hold *first, *end;
     uint64_t prefixes[4];
     const char *name;
-    const int *providers;
+    const ms_index *index;
+    int *matches;
+    size_t matched;
     unsigned char *root;                  /* pass 1: per index file, held at level 4 */
     sh_modserve_holds *out;               /* pass 2: raised */
 } ms_holds_walk;
@@ -1736,6 +1777,13 @@ static const ms_hold *ms_holds_find(ms_holds_walk *w, const unsigned char *res)
     if (!w->name) return NULL;
     unsigned k = ms_hold_prefix(w->name);
     if (!(w->prefixes[k >> 6] & (UINT64_C(1) << (k & 63)))) return NULL;
+    /* Most of the same decls occur in the same order on a repeat placement.
+     * A hint must match the current list type and the entire current name.
+     * Reordering, renames and alternate spellings use the ordinary lookup. */
+    if (w->matches && w->matched < w->n && w->matches[w->matched]) {
+        const ms_hold *h = &w->set[w->matches[w->matched] - 1];
+        if (h >= w->first && h < w->end && !strcmp(w->name, h->name)) return h;
+    }
     uint32_t hash = ms_hold_hash(w->name);
     for (int next = w->set[hash % w->n].bucket; next; next = w->set[next - 1].next) {
         const ms_hold *h = &w->set[next - 1];
@@ -1752,7 +1800,8 @@ static void ms_holds_roots_one(void *context, const unsigned char *list, unsigne
     (void)list;
     h = ms_holds_find(w, res);
     if (h) {
-        w->root[w->providers[h - w->set]] = 1;
+        if (w->matches && w->matched < w->n) w->matches[w->matched++] = (int)(h - w->set) + 1;
+        w->root[ms_serving_file(w->index, h->file) - w->index->files] = 1;
         sh_modserve_kept_add(res);
     }
 }
@@ -1771,44 +1820,126 @@ static void ms_holds_raise_one(void *context, const unsigned char *list, unsigne
         _snprintf_s(w->out->first + at, sizeof w->out->first - at, _TRUNCATE, "%s%s", at ? ", " : "", name);
 }
 
-/* The closure of what level-4 decls of served bundles hold (the comment on
- * sh_modserve_holds_raise): `*set_out` the distinct (type, name) needs, sorted
- * by ms_hold_cmp, each with the index file that provides it (-1: none). */
-static int ms_holds_closure(const ms_index *x, const void *head_slot, ms_hold **set_out, size_t *ns_out,
-                            sh_modserve_holds *out, ms_holds_walk *verify)
+/* Scope can change on a native map read. A writer in progress leaves the next
+ * stage to its ordinary fresh walk. Enabling scope changes the flag before
+ * the writer takes the lock and recomputes the file selections. */
+static int ms_hold_scope(const ms_index *x, unsigned *revision, int *enabled)
 {
-    ms_holds_walk w;
-    ms_hold *set = NULL;
-    int *queue = NULL, nq = 0, qh = 0, i, k, ok = 0;
-    int *providers = NULL;
-    size_t ns = 0, cs = 0;
-    *set_out = NULL;
-    *ns_out = 0;
-    memset(&w, 0, sizeof w);
-    w.root = (unsigned char *)calloc((size_t)x->nfiles, 1);
-    queue = (int *)malloc(sizeof *queue * (size_t)x->nfiles);
-    if (!w.root || !queue) goto done;
-    if (x->nhold_roots) {
-        providers = (int *)malloc(x->nhold_roots * sizeof *providers);
-        if (!providers) goto done;
-        for (size_t j = 0; j < x->nhold_roots; ++j)
-            providers[j] = (int)(ms_serving_file(x, x->hold_roots[j].file) - x->files);
+    if (!TryAcquireSRWLockShared(&g_build_lock)) return 0;
+    int current = g_index == x;
+    if (current) {
+        *revision = x->scope_revision;
+        *enabled = sh_modserve_scope_enabled();
     }
-    w.providers = providers;
+    ReleaseSRWLockShared(&g_build_lock);
+    return current;
+}
+
+typedef struct ms_hold_pass {
+    ms_hold_memo *memo;
+    ms_hold *owned;
+    const ms_hold *set;
+    size_t n;
+    unsigned revision;
+    int enabled;
+    unsigned char *expected;       /* cold path: roots before looking up the models */
+    CRITICAL_SECTION *locked;
+} ms_hold_pass;
+
+static void ms_hold_unlock(ms_hold_pass *pass)
+{
+    if (pass->locked) LeaveCriticalSection(pass->locked);
+    pass->locked = NULL;
+}
+
+static void ms_hold_end(ms_hold_pass *pass)
+{
+    ms_hold_unlock(pass);
+    if (pass->memo) InterlockedExchange(&pass->memo->busy, 0);
+    free(pass->expected);
+    free(pass->owned);
+}
+
+static int ms_hold_current(const ms_index *x, const ms_hold_pass *pass)
+{
+    unsigned revision;
+    int enabled;
+    return ms_hold_scope(x, &revision, &enabled) && pass->revision == revision && pass->enabled == enabled;
+}
+
+/* A different scope can still select the same providers. Check every edge we
+ * followed, including duplicate names before deduplication. Changing even one
+ * selected file or switching a hidden winner to live can change model loads. */
+static int ms_hold_same_providers(const ms_index *x, const ms_hold_memo *memo)
+{
+    for (int i = 0; i < x->nfiles; ++i)
+        if (memo->providers[i] != -2 && memo->providers[i] != ms_scoped(x, i)) return 0;
+    return 1;
+}
+
+static int ms_hold_roots(const ms_index *x, const void *head_slot, unsigned char *root, unsigned *lists,
+                         ms_hold_memo *memo)
+{
+    ms_holds_walk w = {0};
+    w.root = root;
+    w.index = x;
+    w.matches = memo ? memo->matches : NULL;
     w.set = x->hold_roots;
     w.n = x->nhold_roots;
-    if (!ms_res_walk_filtered(head_slot, ms_holds_roots_one, &w, &out->lists, ms_holds_type, &w, MS_RL_TYPE)) goto done;
-    if (verify) {
-        verify->root = (unsigned char *)malloc((size_t)x->nfiles);
-        if (verify->root) {
-            memcpy(verify->root, w.root, (size_t)x->nfiles);
-            verify->set = w.set;
-            verify->n = w.n;
-            verify->providers = providers;
-            providers = NULL;
+    return ms_res_walk_filtered(head_slot, ms_holds_roots_one, &w, lists, ms_holds_type, &w, MS_RL_TYPE);
+}
+
+/* The closure of what level-4 decls of served bundles hold. A warm model
+ * pass can check the lists and raise names under one recursive resource
+ * lock. Drop it before any graph construction or native load callback. */
+static int ms_holds_closure(const ms_index *x, const void *head_slot, ms_hold_pass *pass,
+                            sh_modserve_holds *out, int verify)
+{
+    unsigned char *root;
+    ms_hold *set = NULL;
+    int *queue = NULL, nq = 0, qh = 0, i, k, ok = 0;
+    size_t ns = 0, cs = 0;
+    int current = ms_hold_scope(x, &pass->revision, &pass->enabled);
+    ms_hold_memo *memo = current ? x->hold_memo : NULL;
+    if (memo && InterlockedCompareExchange(&memo->busy, 1, 0)) memo = NULL;
+    pass->memo = memo;
+    int candidate = memo && memo->valid && ms_hold_same_providers(x, memo);
+    root = (unsigned char *)calloc((size_t)x->nfiles, 1);
+    if (!root) goto done;
+    if (verify && candidate) {
+        CRITICAL_SECTION *lock = ms_res_lock();
+        if (lock) {
+            EnterCriticalSection(lock);
+            pass->locked = lock;
         }
     }
-    for (i = 0; i < x->nfiles; ++i) if (w.root[i]) { queue[nq++] = i; out->roots++; }
+    if (!ms_hold_roots(x, head_slot, root, &out->lists, memo)) goto done;
+    for (i = 0; i < x->nfiles; ++i) out->roots += root[i];
+    if (candidate && !memcmp(memo->roots, root, (size_t)x->nfiles) && ms_hold_current(x, pass)) {
+        pass->set = memo->set;
+        pass->n = memo->n;
+        out->names = (unsigned)memo->n;
+        out->reused = 1;
+        if (verify && !pass->locked) {
+            pass->expected = root;
+            root = NULL;
+        }
+        ok = 1;
+        goto done;
+    }
+    ms_hold_unlock(pass);
+    if (verify && current) {
+        pass->expected = malloc((size_t)x->nfiles);
+        if (pass->expected) memcpy(pass->expected, root, (size_t)x->nfiles);
+    }
+    if (memo) {
+        memo->valid = 0;
+        memcpy(memo->roots, root, (size_t)x->nfiles);
+        for (i = 0; i < x->nfiles; ++i) memo->providers[i] = -2;
+    }
+    queue = (int *)malloc(sizeof *queue * (size_t)x->nfiles);
+    if (!queue) goto done;
+    for (i = 0; i < x->nfiles; ++i) if (root[i]) queue[nq++] = i;
     /* Their needs, closed through the files that provide them. */
     while (qh < nq) {
         const ms_file *f = &x->files[queue[qh++]];
@@ -1829,10 +1960,11 @@ static int ms_holds_closure(const ms_index *x, const void *head_slot, ms_hold **
             set[ns].live = 0;
             if (nd->file >= 0 && nd->file < x->nfiles) {
                 int s = ms_scoped(x, nd->file), p = s >= 0 ? s : nd->file;
+                if (memo) memo->providers[nd->file] = s;
                 set[ns].file = p;
                 set[ns].live = s >= 0;
-                if (!w.root[p]) {
-                    w.root[p] = 1;
+                if (!root[p]) {
+                    root[p] = 1;
                     queue[nq++] = p;
                 }
             }
@@ -1844,16 +1976,20 @@ static int ms_holds_closure(const ms_index *x, const void *head_slot, ms_hold **
         if (!k || set[k - 1].rank != set[i].rank) set[k++] = set[i];
     ns = (size_t)k;
     ms_hold_index(set, ns, 0);
+    if (memo && ms_hold_current(x, pass)) {
+        if (ns) memcpy(memo->set, set, ns * sizeof *set);
+        memo->n = ns;
+        memo->valid = 1;
+    }
     out->names = (unsigned)ns;
-    *set_out = set;
-    *ns_out = ns;
+    pass->set = pass->owned = set;
+    pass->n = ns;
     set = NULL;
     ok = 1;
 done:
-    free(providers);
     free(set);
     free(queue);
-    free(w.root);
+    free(root);
     return ok;
 }
 
@@ -1874,18 +2010,20 @@ int sh_modserve_holds_raise(const void *head_slot, sh_modserve_holds *out)
 {
     const ms_index *x;
     sh_modserve_holds local;
-    ms_hold *set = NULL;
-    size_t ns = 0;
+    ms_hold_pass pass = {0};
     int ok = 0;
     if (!out) out = &local;
     memset(out, 0, sizeof *out);
     if (!head_slot) return 0;
     sh_modserve_read_begin();
-    x = g_index;
-    if (x && x->nfiles && ms_holds_closure(x, head_slot, &set, &ns, out, NULL))
-        ok = ms_raise_names(head_slot, set, ns, out);
-    free(set);
-    sh_modserve_read_end();
+    __try {
+        x = g_index;
+        if (x && x->nfiles && ms_holds_closure(x, head_slot, &pass, out, 0))
+            ok = ms_raise_names(head_slot, pass.set, pass.n, out);
+    } __finally {
+        ms_hold_end(&pass);
+        sh_modserve_read_end();
+    }
     return ok;
 }
 
@@ -1913,8 +2051,13 @@ void *sh_modserve_resource_list(const void *head_slot, const char *type)
 typedef struct ms_held_model_walk {
     ms_holds_walk lookup;
     void **res;                 /* per entry: the resource the lists hold, or NULL */
-    unsigned char *load;        /* per entry: 1 when it is to be loaded */
+    unsigned char *load;        /* 1 to load, 0 already held, 2 outside this scope */
 } ms_held_model_walk;
+
+static int ms_held_model_type(const char *type, void *context)
+{
+    return type && !_stricmp(type, SH_MODSERVE_HELD_MODEL_TYPE) && ms_holds_type(type, context);
+}
 
 static void ms_held_model_one(void *context, const unsigned char *list, unsigned char *res)
 {
@@ -1924,7 +2067,8 @@ static void ms_held_model_one(void *context, const unsigned char *list, unsigned
     size_t i;
     unsigned state;
     if (!h) return;
-    i = (size_t)(h - w->lookup.set);
+    i = (size_t)(h - w->lookup.first);
+    if (w->load[i] == 2) return;
     w->res[i] = res;
     state = *(const unsigned char *)(res + MS_RES_STATE);
     /* Held whole or at level 1 in process heap 0 (the holds raise keeps it): nothing to do. The default box
@@ -1935,77 +2079,61 @@ static void ms_held_model_one(void *context, const unsigned char *list, unsigned
     else w->load[i] = ms_aset_has(&g_mapheap, (uintptr_t)res) ? 1 : 0;
 }
 
-/* Scope can change on a native map read. A writer in progress leaves the next stage to its ordinary fresh walk. */
-static int ms_hold_scope(const ms_index *x, unsigned *revision)
+static int ms_hold_verified(const ms_index *x, const void *head_slot, const ms_hold_pass *pass)
 {
-    if (!TryAcquireSRWLockShared(&g_build_lock)) return 0;
-    int current = g_index == x;
-    if (current) *revision = x->scope_revision;
-    ReleaseSRWLockShared(&g_build_lock);
-    return current;
+    if (!ms_hold_current(x, pass)) return 0;
+    if (pass->locked) return 1;
+    if (!pass->expected) return 0;
+    unsigned char *root = calloc((size_t)x->nfiles, 1);
+    int same = root && ms_hold_roots(x, head_slot, root, NULL, pass->memo) &&
+               !memcmp(pass->expected, root, (size_t)x->nfiles) && ms_hold_current(x, pass);
+    free(root);
+    return same;
 }
 
 static int ms_maintain_models(const ms_index *x, const void *head_slot, sh_modserve_held_model_fn fn,
-                              void *context, sh_modserve_holds *out, int *named)
+                              void *context, sh_modserve_holds *out, int *named, ms_hold_pass *pass,
+                              ms_held_model_walk *w)
 {
     sh_modserve_holds local;
-    ms_held_model_walk w;
-    ms_hold *set = NULL, *models = NULL;
-    size_t ns = 0, nm = 0, i;
-    int visited = -1;
-    ms_holds_walk verify = {0};
-    unsigned revision = 0, current = 0;
+    const ms_hold *models;
+    size_t first, nm, i;
+    int visited = 0, eligible = 0;
     if (named) *named = 0;
     if (!out) out = &local;
     memset(out, 0, sizeof *out);
-    memset(&w, 0, sizeof w);
-    if (!x || !head_slot || !x->nfiles || !fn) return -1;
-    if (!ms_holds_closure(x, head_slot, &set, &ns, out,
-                          named && ms_hold_scope(x, &revision) ? &verify : NULL)) goto done;
-    /* Only render models whose own file the index serves in this scope: one
-     * loaded where its file is not served comes out as the default box, and
-     * a stock model (no provider) is the game's bytes in every scope. */
-    models = (ms_hold *)malloc(sizeof *models * (ns ? ns : 1));
-    if (!models) goto done;
-    for (i = 0; i < ns; ++i)
-        if (!_stricmp(set[i].type, SH_MODSERVE_HELD_MODEL_TYPE) && set[i].file >= 0 && set[i].file < x->nfiles &&
-            set[i].live && x->bundles[x->files[set[i].file].bundle].admitted)
-            models[nm++] = set[i];
-    visited = 0;
+    if (!x || !head_slot || !x->nfiles || !fn || !ms_holds_closure(x, head_slot, pass, out, named != NULL))
+        return -1;
+    /* The model range already has a hash index and the same iteration order
+     * as the closure. Ignore stock and hidden models in that range. */
+    first = ms_hold_type_bound(pass->set, 0, pass->n, SH_MODSERVE_HELD_MODEL_TYPE, 0);
+    nm = ms_hold_type_bound(pass->set, first, pass->n, SH_MODSERVE_HELD_MODEL_TYPE, 1) - first;
     if (!nm) goto done;
-    w.lookup.set = models;
-    w.lookup.n = nm;
-    ms_hold_index(models, nm, 0);
-    w.res = (void **)calloc(nm, sizeof *w.res);
-    w.load = (unsigned char *)malloc(nm);
-    if (!w.res || !w.load) { visited = -1; goto done; }
-    memset(w.load, 1, nm);   /* not held at all: loaded */
-    if (!ms_res_walk_filtered(head_slot, ms_held_model_one, &w, &out->lists, ms_holds_type, &w.lookup, MS_RL_TYPE)) {
-        visited = -1;
-        goto done;
-    }
-    /* Outside the resource lock: the callback loads. */
+    models = pass->set + first;
+    w->lookup.set = pass->set;
+    w->lookup.n = pass->n;
+    w->res = (void **)calloc(nm, sizeof *w->res);
+    w->load = (unsigned char *)malloc(nm);
+    if (!w->res || !w->load) return -1;
     for (i = 0; i < nm; ++i) {
-        if (!w.load[i]) continue;
+        int file = models[i].file;
+        if (file >= 0 && file < x->nfiles && models[i].live && x->bundles[x->files[file].bundle].admitted) {
+            w->load[i] = 1;
+            eligible = 1;
+        } else w->load[i] = 2;
+    }
+    if (!eligible) goto done;
+    if (!ms_res_walk_filtered(head_slot, ms_held_model_one, w, &out->lists, ms_held_model_type, &w->lookup, MS_RL_TYPE))
+        return -1;
+    for (i = 0; i < nm; ++i) {
+        if (w->load[i] != 1) continue;
+        ms_hold_unlock(pass);
         visited++;
-        if (!fn(context, models[i].name, w.res[i])) break;
+        if (!fn(context, models[i].name, w->res[i])) break;
     }
 done:
-    if (!visited && verify.root && ms_hold_scope(x, &current) && current == revision) {
-        unsigned char *expected = verify.root;
-        verify.root = (unsigned char *)calloc((size_t)x->nfiles, 1);
-        if (verify.root && ms_res_walk_filtered(head_slot, ms_holds_roots_one, &verify, NULL,
-                                                ms_holds_type, &verify, MS_RL_TYPE) &&
-            !memcmp(expected, verify.root, (size_t)x->nfiles) && ms_hold_scope(x, &current) && current == revision)
-            *named = ms_raise_names(head_slot, set, ns, out);
-        free(expected);
-    }
-    free(verify.root);
-    free((void *)verify.providers);
-    free(w.res);
-    free(w.load);
-    free(models);
-    free(set);
+    if (!visited && named && ms_hold_verified(x, head_slot, pass))
+        *named = ms_raise_names(head_slot, pass->set, pass->n, out);
     return visited;
 }
 
@@ -2013,9 +2141,16 @@ int sh_modserve_maintain_models(const void *head_slot, sh_modserve_held_model_fn
                                 sh_modserve_holds *out, int *named)
 {
     int visited;
+    ms_hold_pass pass = {0};
+    ms_held_model_walk w = {0};
     InterlockedIncrement(&g_readers);
-    __try { visited = ms_maintain_models(g_index, head_slot, fn, context, out, named); }
-    __finally { InterlockedDecrement(&g_readers); }
+    __try { visited = ms_maintain_models(g_index, head_slot, fn, context, out, named, &pass, &w); }
+    __finally {
+        ms_hold_end(&pass);
+        free(w.res);
+        free(w.load);
+        InterlockedDecrement(&g_readers);
+    }
     return visited;
 }
 

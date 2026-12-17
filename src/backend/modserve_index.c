@@ -2684,6 +2684,19 @@ void ms_resolve_needs(ms_index *x)
 {
     int i;
     for (i = 0; i < x->nneeds; ++i) x->needs[i].file = ms_need_provider(x, x->needs[i].type, x->needs[i].name);
+    for (i = 0; i < x->nfiles; ++i) x->files[i].consumers = 0;
+    for (i = 0; i < x->nfiles; ++i) {
+        const ms_file *f = &x->files[i];
+        for (int j = 0; j < f->need_count; ++j) {
+            int at = f->need_first + j;
+            ms_need *edge = &x->needs[at];
+            if (edge->file < 0) continue;
+            ms_file *provider = &x->files[edge->file];
+            edge->consumer = i;
+            edge->next_consumer = provider->consumers;
+            provider->consumers = at + 1;
+        }
+    }
 }
 
 /* The editor closure: every served file of an admitted bundle that adds editor rows, and every served file one

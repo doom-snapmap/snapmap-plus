@@ -124,6 +124,138 @@ int sh_modvt_collect(sh_modvt_family **out)
     return c.n;
 }
 
+/* Index publications replace the set of request paths. A scope change can
+ * change their providers without publishing another index. Cache only paths,
+ * in index order for members (first board wins), sorted for material reads.
+ * No pointer into a serving table or a native decl lives in this cache. */
+typedef struct mv_key {
+    char *request;
+    volatile LONG dirty;
+    LONG read;
+    unsigned generation;
+    int retry;
+} mv_key;
+typedef struct mv_paths { mv_key *keys; int count, cap; } mv_paths;
+typedef struct mv_catalog { mv_paths members, materials; LONG revision; int failed; } mv_catalog;
+static mv_catalog g_paths;
+static SRWLOCK g_paths_lock = SRWLOCK_INIT;
+static volatile LONG g_revision = 1, g_pending, g_scan, g_bind_order;
+static int g_check_scope, g_check_all, g_last_scope = -1;
+
+static void mv_paths_free(mv_paths *p)
+{
+    for (int i = 0; i < p->count; ++i) free(p->keys[i].request);
+    free(p->keys);
+    memset(p, 0, sizeof *p);
+}
+
+static int mv_material_path(const char *request)
+{
+    /* The serving index and its listener use canonical lower-case paths. */
+    return request && !strncmp(request, "generated/decls/material", 24) &&
+           (request[24] == '/' || (request[24] == '2' && request[25] == '/'));
+}
+
+static void mv_index_file(void *ctx, const char *request, uint64_t size, const char *id, const char *hash)
+{
+    mv_catalog *c = (mv_catalog *)ctx;
+    mv_paths *p;
+    (void)size; (void)id; (void)hash;
+    if (c->failed) return;
+    if (mv_material_path(request)) p = &c->materials;
+    else if (sh_mb_vt_member(request, NULL, NULL)) p = &c->members;
+    else return;
+    if (p->count == p->cap) {
+        int cap = p->cap ? p->cap * 2 : 32;
+        mv_key *keys = (mv_key *)realloc(p->keys, (size_t)cap * sizeof *keys);
+        if (!keys) { c->failed = 1; return; }
+        p->keys = keys;
+        p->cap = cap;
+    }
+    memset(&p->keys[p->count], 0, sizeof *p->keys);
+    if (!(p->keys[p->count].request = sh_text(request))) { c->failed = 1; return; }
+    ++p->count;
+}
+
+static int mv_compare_key(const void *a, const void *b)
+{
+    return strcmp(((const mv_key *)a)->request, ((const mv_key *)b)->request);
+}
+
+void sh_modvt_index_changed(void)
+{
+    InterlockedIncrement(&g_revision);
+    InterlockedExchange(&g_pending, 1);
+}
+
+void sh_modvt_served(const char *request)
+{
+    mv_key key = { 0 }, *found;
+    if (!mv_material_path(request) || !sh_modvt_guest_count()) return;
+    key.request = (char *)request;
+    AcquireSRWLockExclusive(&g_paths_lock);
+    found = g_paths.materials.count ? (mv_key *)bsearch(&key, g_paths.materials.keys,
+        (size_t)g_paths.materials.count, sizeof key, mv_compare_key) : NULL;
+    if (found) {
+        LONG order = InterlockedIncrement(&g_bind_order);
+        InterlockedExchange(&found->dirty, order ? order : InterlockedIncrement(&g_bind_order));
+        InterlockedExchange(&g_scan, 1);
+    } else if (g_paths.revision == InterlockedCompareExchange(&g_revision, 0, 0))
+        sh_modvt_index_changed();   /* an untracked serve invalidates the path snapshot */
+    ReleaseSRWLockExclusive(&g_paths_lock);
+}
+
+/* Main thread only. Build outside the short lock taken by provider reads.
+ * Publication races and incomplete snapshots keep the full path available. */
+int sh_modvt_collect_cached(sh_modvt_family **out)
+{
+    LONG revision = InterlockedCompareExchange(&g_revision, 0, 0);
+    mv_collect c = { 0 };
+    if (g_paths.revision != revision) {
+        mv_catalog next = { 0 }, old;
+        sh_modserve_each_served(mv_index_file, &next);
+        if (next.failed || revision != InterlockedCompareExchange(&g_revision, 0, 0)) {
+            mv_paths_free(&next.members);
+            mv_paths_free(&next.materials);
+            InterlockedExchange(&g_pending, 1);
+            return sh_modvt_collect(out);
+        }
+        if (next.materials.count > 1)
+            qsort(next.materials.keys, (size_t)next.materials.count, sizeof(mv_key), mv_compare_key);
+        next.revision = revision;
+        AcquireSRWLockExclusive(&g_paths_lock);
+        old = g_paths;
+        /* A read just before publication can still finish parsing into the
+         * same material slot. Carry its notification across the swap. */
+        for (int i = 0, j = 0; i < old.materials.count && j < next.materials.count; ++i) {
+            const mv_key *from = &old.materials.keys[i];
+            if (!from->dirty && !from->read) continue;
+            while (j < next.materials.count && strcmp(next.materials.keys[j].request, from->request) < 0) ++j;
+            if (j < next.materials.count && !strcmp(next.materials.keys[j].request, from->request))
+                next.materials.keys[j].dirty = from->dirty ? from->dirty : from->read;
+        }
+        g_paths = next;
+        ReleaseSRWLockExclusive(&g_paths_lock);
+        mv_paths_free(&old.members);
+        mv_paths_free(&old.materials);
+        g_check_all = 1;
+    }
+    sh_modserve_read_begin();
+    for (int i = 0; i < g_paths.members.count; ++i) {
+        sh_modserve_hit hit;
+        if (sh_modserve_lookup(g_paths.members.keys[i].request, &hit))
+            mv_collect_file(&c, hit.request, hit.size, hit.bundle_id, hit.bundle_hash);
+    }
+    sh_modserve_read_end();
+    if (c.oom || revision != InterlockedCompareExchange(&g_revision, 0, 0)) {
+        sh_modvt_families_free(c.out, c.n);
+        return sh_modvt_collect(out);
+    }
+    if (out) *out = c.out;
+    else sh_modvt_families_free(c.out, c.n);
+    return c.n;
+}
+
 /* ------------------------------------------------------------------ boards held */
 
 typedef struct mv_owned {
@@ -152,6 +284,7 @@ typedef struct mv_guest {
     unsigned squares;     /* the squares it occupies in the record's family */
     unsigned char to[16]; /* its own square j -> to[j] - 1 */
     unsigned gen;         /* placement generation, incremented on every mv_share */
+    int served;           /* main thread: squares still in the current scope */
 } mv_guest;
 static mv_guest *g_guests;
 static int g_nguests, g_capguests;
@@ -173,6 +306,7 @@ typedef struct mv_material {
     char *name;           /* malloc'd */
     int moved;            /* a shared board's material: its mapping was moved from base to applied */
     unsigned guest_gen;   /* guest placement generation last bound, or 0 for dedicated */
+    LONG bound;           /* order relative to provider reads, for slot reuse */
     float base[4], applied[4];
 } mv_material;
 static mv_material *g_mats;
@@ -466,12 +600,13 @@ int sh_modvt_parm_get(const void *parms, int index, float out[4])
 
 int sh_modvt_guest_count(void) { return (int)InterlockedCompareExchange(&g_nguests_live, 0, 0); }
 
-int sh_modvt_rebind_guest(const sh_modvt_ops *ops, void *material, int k, const char *name)
+static int mv_rebind_guest(const sh_modvt_ops *ops, void *material, int k, const char *name, LONG read)
 {
     uint8_t *m = (uint8_t *)material, *r = (uint8_t *)ops->record(ops->context, k);
     unsigned live_gen = 0, mat_gen = 0;
+    LONG bound = 0;
     int i;
-    if (!m || !r) return 0;
+    if (!m || !r) return -1;
     AcquireSRWLockShared(&g_lock);
     for (i = 0; name && i < g_nguests; ++i)
         if (g_guests[i].used && !g_guests[i].stale && g_guests[i].record == k && !strcmp(g_guests[i].name, name)) {
@@ -481,6 +616,7 @@ int sh_modvt_rebind_guest(const sh_modvt_ops *ops, void *material, int k, const 
     for (i = 0; i < g_nmats; ++i)
         if (g_mats[i].material == material && (!name || !strcmp(g_mats[i].name, name))) {
             mat_gen = g_mats[i].guest_gen;
+            bound = g_mats[i].bound;
             break;
         }
     ReleaseSRWLockShared(&g_lock);
@@ -490,9 +626,15 @@ int sh_modvt_rebind_guest(const sh_modvt_ops *ops, void *material, int k, const 
     __try {
         if (*(const int *)(m + SH_VT_MAT_RECORD) == k &&
             *(const int *)(m + SH_VT_MAT_RECTYPE) == *(const int *)(r + SH_VT_REC_TYPE) &&
-            (!live_gen || mat_gen == live_gen)) return 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
-    return ops->rebind(ops->context, material, k, name) == 1;
+            (!live_gen || mat_gen == live_gen) &&
+            (!read || (LONG)((unsigned)bound - (unsigned)read) > 0)) return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    return ops->rebind(ops->context, material, k, name) == 1 ? 1 : -1;
+}
+
+int sh_modvt_rebind_guest(const sh_modvt_ops *ops, void *material, int k, const char *name)
+{
+    return mv_rebind_guest(ops, material, k, name, 0) == 1;
 }
 
 void sh_modvt_each_guest(sh_modvt_guest_fn fn, void *context)
@@ -559,6 +701,7 @@ static int mv_share(const sh_modvt_family *f, const sh_modvt_ops *ops, const cha
             g->squares = squares;
             memcpy(g->to, to, sizeof g->to);
             g->gen = ++g_guest_gen;
+            g->served = 1;
             name = bundle = NULL;
         }
         ReleaseSRWLockExclusive(&g_lock);
@@ -609,7 +752,7 @@ int sh_modvt_sync(const sh_modvt_family *wanted, int n, const sh_modvt_ops *ops,
         mv_owned *o = &g_owned[i];
         if (!o->used) continue;
         k = ops->find(ops->context, o->name);
-        if (k == o->record) continue;
+        if (k == o->record && ops->record(ops->context, k) == o->rec) continue;
         mv_log("%s: record %d no longer holds board '%s' (%s); it is registered again while its mod is served", phase,
                o->record, o->name, k < 0 ? "the engine released it" : "the name moved to another record");
         mv_guests_drop(o->record);   /* the boards placed beside it are placed again too */
@@ -752,12 +895,23 @@ int sh_modvt_sync(const sh_modvt_family *wanted, int n, const sh_modvt_ops *ops,
             mv_guest *g = &g_guests[j];
             if (!g->used || g->stale || g->record != o->record) continue;
             w = mv_wanted_by_name(wanted, n, g->name);
-            if (w >= 0 && !strcmp(wanted[w].bundle_hash, g->bundle_hash)) active |= g->squares;
+            int served = w >= 0 && !strcmp(wanted[w].bundle_hash, g->bundle_hash);
+            if (served && !g->served) g_check_all = 1;   /* a retained board re-entered scope */
+            g->served = served;
+            if (g->served) active |= g->squares;
         }
         if (active != o->served_squares) {
             o->served_squares = active;
             InterlockedIncrement(&g_source_version);
         }
+    }
+    if (sh_modvt_guest_count()) {
+        int scope = sh_modserve_scope_mode_get();
+        g_check_scope = 1;
+        if (scope != g_last_scope || !strcmp(phase, "map") || !strcmp(phase, "play") || !strcmp(phase, "console"))
+            g_check_all = 1;
+        g_last_scope = scope;
+        InterlockedExchange(&g_scan, 1);
     }
     if (out) *out = res;
     return sh_modvt_owned_count();
@@ -788,6 +942,15 @@ int sh_modvt_owned_count(void)
 void sh_modvt_reset(void)
 {
     int i;
+    AcquireSRWLockExclusive(&g_paths_lock);
+    mv_paths_free(&g_paths.members);
+    mv_paths_free(&g_paths.materials);
+    g_paths.revision = 0;
+    ReleaseSRWLockExclusive(&g_paths_lock);
+    g_check_scope = g_check_all = 0;
+    g_last_scope = -1;
+    InterlockedExchange(&g_scan, 0);
+    InterlockedExchange(&g_pending, 0);
     AcquireSRWLockExclusive(&g_lock);
     for (i = 0; i < SH_MODVT_SLOTS; ++i) { free(g_owned[i].name); free(g_owned[i].path); free(g_owned[i].bundle); }
     memset(g_owned, 0, sizeof g_owned);
@@ -924,7 +1087,10 @@ int sh_modvt_bind_board(void *parms, void *record, const sh_modvt_bind_ops *ops)
                 do_shift = 1;
                 if (m) { m->moved = 1; memcpy(m->base, base, sizeof base); memcpy(m->applied, moved, sizeof moved); }
             }
-            if (m) m->guest_gen = guest_gen;
+            if (m) {
+                m->guest_gen = guest_gen;
+                m->bound = InterlockedIncrement(&g_bind_order);
+            }
             ReleaseSRWLockExclusive(&g_lock);
             if (do_shift) ops->set_vec4(parms, ops->mapping_handle, moved);
             free(name);
@@ -957,7 +1123,10 @@ int sh_modvt_bind_board(void *parms, void *record, const sh_modvt_bind_ops *ops)
     AcquireSRWLockExclusive(&g_lock);
     {
         mv_material *m = mv_remember((uint8_t *)parms - SH_VT_MAT_PARMS, name);
-        if (m) m->guest_gen = guest ? guest_gen : 0;
+        if (m) {
+            m->guest_gen = guest ? guest_gen : 0;
+            if (guest) m->bound = InterlockedIncrement(&g_bind_order);
+        }
     }
     ReleaseSRWLockExclusive(&g_lock);
     free(name);
@@ -1172,6 +1341,147 @@ int sh_modvt_skip_stock_vmtr(const char *mat_name, const char *land)
     return mv_has_mods_prefix(mat_name) || mv_has_mods_prefix(land);
 }
 
+/* ------------------------------------------------------------------ guest bindings */
+
+/* At most sixteen squares per record. Store guest indices for this boundary,
+ * never a native object across frames. The last placement in a build identifies
+ * its current group, including boards moved within the very same record. */
+typedef struct mv_scan {
+    const sh_modvt_ops *ops;
+    int guests[SH_MODVT_SLOTS * 16];
+    int n, all, scope, seen, bound;
+} mv_scan;
+
+static int mv_guest_order(const void *a, const void *b)
+{
+    int i = *(const int *)a, j = *(const int *)b;
+    int cmp = strcmp(g_guests[i].bundle_hash, g_guests[j].bundle_hash);
+    return cmp ? cmp : j - i;
+}
+
+static int mv_guest_first(const mv_scan *s, const char *hash)
+{
+    int lo = 0, hi = s->n;
+    if (!hash) return -1;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (strcmp(g_guests[s->guests[mid]].bundle_hash, hash) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < s->n && !strcmp(g_guests[s->guests[lo]].bundle_hash, hash) ? lo : -1;
+}
+
+static int mv_matches_land(const void *obj, const char *name)
+{
+    __try {
+        const char *land = *(const char *const *)((const uint8_t *)obj + SH_VT_MAT_LANDPAGE);
+        return land && !strcmp(land, name);
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+static void mv_scan_one(mv_scan *s, mv_key *key, const char *hash, LONG dirty)
+{
+    char type[SH_MB_TYPE_CAP], *name = NULL;
+    unsigned state = 0, life = 0;
+    void *obj = NULL;
+    int first = mv_guest_first(s, hash), held;
+    unsigned generation = first < 0 ? 0 : g_guests[s->guests[first]].gen;
+    if (dirty) { key->retry = 3; key->read = dirty; }
+    if (first < 0) { key->generation = 0; key->retry = 0; key->read = 0; return; }
+    if (!s->all && !dirty && !key->retry && key->generation == generation) return;
+    if (!sh_mb_logical_name(key->request, type, &name) || !name) {
+        free(name);
+        key->generation = 0;
+        return;
+    }
+    held = s->ops->held(type, name, &obj, &state, &life);
+    free(name);
+    key->generation = generation;
+    if (held != 1 || !obj || (state & 3)) {
+        /* A provider read may arrive before the parser has finished. Retry
+         * briefly, then again at the next pass. Do not poll cold misses. */
+        if (key->retry) {
+            key->generation = 0;
+            if (--key->retry) InterlockedExchange(&g_scan, 1);
+        } else if (held < 0 || key->read) key->generation = 0;
+        return;
+    }
+    ++s->seen;
+    for (int i = first; i < s->n; ++i) {
+        mv_guest *g = &g_guests[s->guests[i]];
+        if (strcmp(g->bundle_hash, hash)) break;
+        if (!mv_matches_land(obj, g->name)) continue;
+        /* A fresh parse can reuse both the object address and the record
+         * fields while replacing the parameter block. Only a bind after
+         * that read can prove the new block is already current. */
+        int result = mv_rebind_guest(s->ops, obj, g->record, g->name, key->read);
+        if (result < 0) {
+            key->generation = 0;
+            if (key->retry && --key->retry) InterlockedExchange(&g_scan, 1);
+            return;
+        }
+        s->bound += result;
+        break;
+    }
+    key->retry = 0;
+    key->read = 0;
+}
+
+static void mv_scan_file(void *ctx, const char *request, uint64_t size, const char *id, const char *hash)
+{
+    mv_key key = { 0 };
+    (void)size; (void)id;
+    if (!mv_material_path(request)) return;
+    key.request = (char *)request;
+    mv_scan_one((mv_scan *)ctx, &key, hash, 0);
+}
+
+int sh_modvt_bind_pending(const sh_modvt_ops *ops)
+{
+    mv_scan s = { 0 };
+    if (!ops || !ops->held || !ops->rebind || !ops->record || !ops->find || !InterlockedExchange(&g_scan, 0))
+        return 0;
+    s.ops = ops;
+    s.all = g_check_all;
+    s.scope = g_check_scope;
+    g_check_all = g_check_scope = 0;
+    if (!sh_modvt_guest_count()) return 0;
+    /* A slot may have been recycled since the pass. Reconcile that slot
+     * before any guest uses it, even for a late read outside a pass. */
+    for (int i = 0; i < SH_MODVT_SLOTS; ++i) {
+        const mv_owned *o = &g_owned[i];
+        if (!o->used) continue;
+        if (ops->record(ops->context, o->record) != o->rec || ops->find(ops->context, o->name) != o->record ||
+            (ops->pool_conflict && ops->pool_conflict(ops->context, o->record))) {
+            g_check_all = 1;
+            InterlockedExchange(&g_pending, 1);
+            return 0;
+        }
+    }
+    for (int i = 0; i < g_nguests; ++i)
+        if (g_guests[i].used && !g_guests[i].stale && g_guests[i].served)
+            s.guests[s.n++] = i;
+    if (s.n > 1) qsort(s.guests, (size_t)s.n, sizeof(int), mv_guest_order);
+    if (g_paths.revision != InterlockedCompareExchange(&g_revision, 0, 0)) {
+        s.all = 1;
+        sh_modserve_each_served_here(mv_scan_file, &s);
+    } else {
+        sh_modserve_read_begin();
+        for (int i = 0; i < g_paths.materials.count; ++i) {
+            mv_key *key = &g_paths.materials.keys[i];
+            sh_modserve_hit hit;
+            LONG dirty = key->dirty ? InterlockedExchange(&key->dirty, 0) : 0;
+            if (!dirty && !key->retry && !s.scope && !s.all) continue;
+            mv_scan_one(&s, key, sh_modserve_lookup(key->request, &hit) ? hit.bundle_hash : NULL, dirty);
+        }
+        sh_modserve_read_end();
+    }
+    if (s.bound)
+        mv_log("frame: %d material%s of boards in shared records bound to their records (%d parsed)", s.bound,
+               s.bound == 1 ? "" : "s", s.seen);
+    return s.bound;
+}
+
 #ifndef SH_MODVT_PURE
 /* ================================================================== engine */
 #include "signatures.h"
@@ -1179,6 +1489,7 @@ int sh_modvt_skip_stock_vmtr(const char *mat_name, const char *land)
 #include "engine_globals.h"
 #include "host_image.h"
 #include "hook.h"
+#include "modscope.h"
 #include "modpublished.h"
 #include "process_heap_scope.h"
 #include "modvt_resident.h"
@@ -1209,7 +1520,6 @@ static mv_setsource_fn g_setsource;
 static mv_loader_fn g_loader;        /* the mega2 loader SetSource calls (NULL: no sharing) */
 static mv_str_ctor_fn g_str_ctor;
 static mv_str_dtor_fn g_str_dtor;
-static volatile LONG g_scan;         /* materials of shared boards to bind at the next frame */
 static mv_record_fn g_release;
 static mv_sys_fn g_sync;
 static mv_waitall_fn g_waitall;
@@ -1232,7 +1542,6 @@ static int g_vulkan = -1;
 static int g_bound;
 static sh_process_heap_api g_heap;
 static const uint8_t *g_main_thread_at;
-static volatile LONG g_pending;
 static volatile LONG g_waiting_logged;
 
 static int mv_rd_ptr(const void *p, void **v) { __try { *v = *(void *const *)p; return 1; } __except (EXCEPTION_EXECUTE_HANDLER) { *v = NULL; return 0; } }
@@ -1679,12 +1988,12 @@ static int op_join(void *c, int k, const char *path, const unsigned char to[16])
         if (!sh_process_heap_leave(&heap)) mv_log("join: the process heap scope did not balance");
     }
     if (!ok) { mv_log("placing '%s' in record %d FAULTED (exception 0x%08X)", path, k, (unsigned)g_fault_code); return -1; }
-    if (moved > 0) InterlockedExchange(&g_scan, 1);
     return moved > 0 ? 1 : 0;
 }
 
 static const sh_modvt_ops g_ops = { NULL, op_ready, op_find, op_is_free, op_set_source, op_adopt_cache, op_release,
-                                    op_record, op_rebind, op_notice, op_join, op_pool_conflict };
+                                    op_record, op_rebind, op_notice, op_join, op_pool_conflict,
+                                    sh_modserve_engine_decl_held };
 
 /* The material's vec4 for a renderParm handle (its parm index at +0x68, as the setter reads it). */
 static int mv_get_vec4(void *parms, void *handle, float *out4)
@@ -1695,77 +2004,18 @@ static int mv_get_vec4(void *parms, void *handle, float *out4)
     return found;
 }
 
-/* ------------------------------------------------------------------ the shared boards' materials */
-
-/* The material parser binds a material to the record whose name is its landpagefile; a board placed in a shared
- * record has none, so its materials parse unbound (no page table). At the frame after a placement or a decl pass,
- * each parsed material of every placed board whose landpagefile names it is bound to the record with the engine's
- * rebind: index and type, the binder (whose detour adds the record's parameters and moves the mapping), the copy. */
-typedef struct mv_scan_guest { char *name; char hash[65]; int record; } mv_scan_guest;
-typedef struct mv_scan { mv_scan_guest *g; int n, cap, bound, seen; } mv_scan;
-
-static void mv_scan_add(void *ctx, const char *name, const char *hash, int record)
-{
-    mv_scan *s = (mv_scan *)ctx;
-    if (s->n == s->cap) {
-        int cap = s->cap ? s->cap * 2 : 8;
-        mv_scan_guest *grown = (mv_scan_guest *)realloc(s->g, sizeof *grown * (size_t)cap);
-        if (!grown) return;
-        s->g = grown;
-        s->cap = cap;
-    }
-    if (!(s->g[s->n].name = sh_text(name))) return;
-    strcpy_s(s->g[s->n].hash, sizeof s->g[0].hash, hash);
-    s->g[s->n++].record = record;
-}
-
-static void mv_scan_file(void *ctx, const char *request, uint64_t size, const char *bundle_id, const char *bundle_hash)
-{
-    mv_scan *s = (mv_scan *)ctx;
-    char type[SH_MB_TYPE_CAP], *name = NULL;
-    void *obj = NULL;
-    unsigned state = 0, life = 0;
-    int i;
-    (void)size; (void)bundle_id;
-    if (!request || !bundle_hash || _strnicmp(request, "generated/decls/material", 24)) return;
-    for (i = 0; i < s->n && strcmp(s->g[i].hash, bundle_hash); ++i) {}
-    if (i == s->n) return;
-    if (!sh_mb_logical_name(request, type, &name) || !name ||
-        (_stricmp(type, "material2") && _stricmp(type, "material"))) { free(name); return; }
-    if (sh_modserve_engine_decl_held(type, name, &obj, &state, &life) == 1 && obj && !(state & 3)) {
-        int j, k = -1;
-        s->seen++;
-        for (j = 0; j < s->n; ++j)
-            if (!strcmp(s->g[j].hash, bundle_hash) && mv_cstr_is((uint8_t *)obj + SH_VT_MAT_LANDPAGE, s->g[j].name)) {
-                k = j;
-                break;
-            }
-        if (k >= 0) s->bound += sh_modvt_rebind_guest(&g_ops, obj, s->g[k].record, s->g[k].name);
-    }
-    free(name);
-}
-
-static void mv_scan_guests(const char *phase)
-{
-    mv_scan s;
-    int i;
-    memset(&s, 0, sizeof s);
-    sh_modvt_each_guest(mv_scan_add, &s);
-    if (s.n) sh_modserve_each_served_here(mv_scan_file, &s);
-    if (s.bound)
-        mv_log("%s: %d material%s of boards in shared records bound to their records (%d parsed)", phase, s.bound,
-               s.bound == 1 ? "" : "s", s.seen);
-    for (i = 0; i < s.n; ++i) free(s.g[i].name);
-    free(s.g);
-}
-
 /* ------------------------------------------------------------------ points */
 
 static void mv_sync_now(const char *phase, int release_now)
 {
+    static unsigned last_session;
+    unsigned session = sh_modscope_map_session();
     sh_modvt_family *fams = NULL;
     sh_modvt_result res;
     int n;
+    InterlockedExchange(&g_pending, 0); /* preserve new requests arriving during this sync */
+    /* Even a map with no manifest rows can purge and recreate material slots. */
+    if (session != last_session) { g_check_all = 1; last_session = session; }
     /* Before the VT start-up builds record 1 nothing is read or called. */
     if (!sh_modvt_engine_ready()) {
         if (!InterlockedExchange(&g_waiting_logged, 1))
@@ -1773,23 +2023,16 @@ static void mv_sync_now(const char *phase, int release_now)
         InterlockedExchange(&g_pending, 1);
         return;
     }
-    n = sh_modvt_collect(&fams);
-    if (!n && !sh_modvt_owned_count()) { sh_modvt_families_free(fams, n); InterlockedExchange(&g_pending, 0); return; }
+    n = sh_modvt_collect_cached(&fams);
+    if (!n && !sh_modvt_owned_count()) { sh_modvt_families_free(fams, n); return; }
     if (!mv_handles()) {
         /* Not set yet (the renderer is still starting), or unavailable for the session. */
-        InterlockedExchange(&g_pending, InterlockedCompareExchange(&g_handles, 0, 0) == 0);
+        if (InterlockedCompareExchange(&g_handles, 0, 0) == 0) InterlockedExchange(&g_pending, 1);
         sh_modvt_families_free(fams, n);
         return;
     }
-    if (sh_modvt_sync(fams, n, &g_ops, phase, release_now, &res) < 0) InterlockedExchange(&g_pending, 1);
-    else InterlockedExchange(&g_pending, res.pending ? 1 : 0);
+    if (sh_modvt_sync(fams, n, &g_ops, phase, release_now, &res) < 0 || res.pending) InterlockedExchange(&g_pending, 1);
     sh_modvt_families_free(fams, n);
-}
-
-/* The serving index listener: any thread. The next frame boundary syncs. */
-static void mv_index_changed(void)
-{
-    if (g_bound) InterlockedExchange(&g_pending, 1);
 }
 
 void sh_modvt_request_sync(void)
@@ -1801,8 +2044,6 @@ void sh_modvt_before_pass(const char *phase)
 {
     if (!g_bound || sh_modvt_engine_on_main() != 1) return;
     mv_sync_now(phase, 0);
-    /* The pass parses materials; those of boards in shared records are bound at the next frame. */
-    if (sh_modvt_guest_count()) InterlockedExchange(&g_scan, 1);
 }
 
 /* The VT frame update, in EndFrame right after the render-thread sync: the
@@ -1825,10 +2066,8 @@ static void mv_frame_detour(void *sys)
     }
     if (g_bound && InterlockedCompareExchange(&g_pending, 0, 0) && sh_modvt_engine_on_main() == 1)
         mv_sync_now("frame", 1);
-    if (g_bound && InterlockedCompareExchange(&g_scan, 0, 0) && sh_modvt_engine_on_main() == 1) {
-        InterlockedExchange(&g_scan, 0);
-        mv_scan_guests("frame");
-    }
+    if (g_bound && InterlockedCompareExchange(&g_scan, 0, 0) && sh_modvt_engine_on_main() == 1)
+        (void)sh_modvt_bind_pending(&g_ops);
     if (g_bound && sh_modvt_engine_on_main() == 1) sh_modvt_resident_frame();
     g_frame_tramp(sys);
 }
@@ -1969,7 +2208,7 @@ int sh_modvt_install(const sig_result *results, size_t count, const uint8_t *mod
            "rebind rva 0x%X, VT system rva 0x%X, record table sys+0x%X",
            g_vulkan == 1 ? "Vulkan" : g_vulkan == 0 ? "OpenGL" : "an unknown image", s[0]->rva, s[1]->rva, s[2]->rva,
            s[3]->rva, l.sys_rva, l.table_off);
-    sh_modserve_set_index_listener(mv_index_changed);
+    sh_modserve_set_index_listener(sh_modvt_index_changed);
     if (sh_modvt_collect(NULL)) InterlockedExchange(&g_pending, 1);
     return 1;
 }

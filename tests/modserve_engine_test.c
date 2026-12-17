@@ -194,11 +194,23 @@ int sh_timeline_tile_rebuild_palette(int *before, int *after)
     return SH_TL_REBUILD_OK;
 }
 void *sh_timeline_tile_palette(void) { return fe_has_palette ? fe_palette : NULL; }
+/* The fake palette has no native constructor or owned slots. Exercise
+ * the rebuild fallback here. timeline_tile_test covers the incremental path. */
+sh_tl_rows *sh_tl_rows_capture(void *palette, sh_tl_parent_fn parent)
+{ (void)palette; (void)parent; return NULL; }
+void sh_tl_rows_free(sh_tl_rows *rows) { (void)rows; }
+int sh_tl_rows_mark(sh_tl_rows *rows, void *palette, const void *decl, int editor)
+{ (void)rows; (void)palette; (void)decl; (void)editor; return -1; }
+int sh_tl_rows_mark_model(sh_tl_rows *rows, void *palette, const void *model, const char *name, const char *request)
+{ (void)rows; (void)palette; (void)model; (void)name; (void)request; return -1; }
+int sh_timeline_tile_refresh_rows(sh_tl_rows *rows, sh_tl_admit_fn check)
+{ (void)rows; (void)check; return -1; }
 void sh_timeline_tile_sorts(int *sorts, int *unscoped, int *guarded) { (void)sorts; (void)unscoped; (void)guarded; }
 const char *sh_apply_engine_block_heap_name(const void *p) { (void)p; return ""; }
 static sh_run_on_main_fn fe_dispatch;
 void sh_apply_engine_get_run_on_main(sh_run_on_main_fn *run_on_main) { if (run_on_main) *run_on_main = fe_dispatch; }
 void sh_modvt_before_pass(const char *phase) { (void)phase; }
+void sh_modvt_served(const char *request) { (void)request; }
 static unsigned vt_sync_requests;
 void sh_modvt_request_sync(void) { vt_sync_requests++; }
 void sh_modvt_print_status(void) {}

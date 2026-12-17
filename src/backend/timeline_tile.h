@@ -56,6 +56,27 @@ const unsigned char *sh_timeline_tile_sort_target(const unsigned char *call_site
 const unsigned char *sh_timeline_tile_admit_target(const unsigned char *build);
 int sh_timeline_actor_filter_ready(void);
 
+/* Use the builder's own temporary, assignment into a live row and cleanup. */
+typedef struct sh_tl_row_ops {
+    void *(*construct)(void *row, const void *sedef);
+    void *(*assign)(void *dst, void *src);
+    void (*destroy)(void *row);
+} sh_tl_row_ops;
+int sh_tl_row_targets(const unsigned char *build, sh_tl_row_ops *ops);
+
+/* The reverse index lives only until the next native build. Identity pointers
+ * are lookup keys. A sorted palette can move the same row to a different slot. */
+typedef struct sh_tl_rows sh_tl_rows;
+typedef int (*sh_tl_parent_fn)(const void *decl, const void **parent);
+typedef int (*sh_tl_admit_fn)(const void *sedef, const char *name, const char *inherit);
+sh_tl_rows *sh_tl_rows_capture(void *palette, sh_tl_parent_fn parent);
+void sh_tl_rows_free(sh_tl_rows *rows);
+/* 0 unrelated, 1 dependent rows, -1 requires the full builder. */
+int sh_tl_rows_mark(sh_tl_rows *rows, void *palette, const void *decl, int editor_decl);
+int sh_tl_rows_mark_model(sh_tl_rows *rows, void *palette, const void *model, const char *name, const char *request);
+/* Count of reconstructed rows, or 0 to use the full builder. */
+int sh_tl_rows_apply(sh_tl_rows *rows, void *palette, const sh_tl_row_ops *ops, sh_tl_admit_fn admit);
+
 #ifndef SH_TIMELINE_TILE_PURE
 #include "signatures.h"
 #include "snapmap_plus_iface.h"
@@ -80,6 +101,7 @@ enum {
 };
 int sh_timeline_tile_rebuild_palette(int *rows_before, int *rows_after);
 int sh_timeline_tile_rebuild_busy(void);
+int sh_timeline_tile_refresh_rows(sh_tl_rows *rows, sh_tl_admit_fn check);
 
 /* The editor palette (editor+0x20660) once the builder has completed at least
  * once this process, else NULL. */

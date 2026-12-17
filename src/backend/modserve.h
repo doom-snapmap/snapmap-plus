@@ -38,6 +38,28 @@ sh_modserve_prepared *sh_modserve_index_prepare(void);
 /* During listener delivery only. Active aliases and edit scope still need checking. */
 int sh_modserve_strings_unchanged(void);
 int sh_modserve_index_commit(sh_modserve_prepared *prepared, int *changed);
+
+/* One main-thread native load. Its file belongs to the pinned index, not
+ * to the installed catalog. A denied child invalidates the whole chain. */
+typedef struct sh_modserve_preview {
+    struct sh_modserve_preview *parent;
+    const void *index;
+    void *file;
+    const void *text;
+    unsigned issues;
+    int misses;
+} sh_modserve_preview;
+void sh_modserve_preview_begin(sh_modserve_preview *p);
+void sh_modserve_preview_end(sh_modserve_preview *p, void *object, int success);
+void sh_modserve_preview_denied(void);
+void sh_modserve_preview_miss(void);
+
+/* Synchronous editor placement only. The existing placed-name and version
+ * resolver remains authoritative. Other passes see the entire bundle. */
+int sh_modserve_placement_begin(const char *const *names, size_t count);
+void sh_modserve_placement_end(void);
+int sh_modserve_placement_active(void);
+int sh_modserve_preview_matches(const char *request, const void *object, int *misses);
 void sh_modserve_index_discard(sh_modserve_prepared *prepared);
 
 /* Bound before boot. A composition can read an exact hash from a local folder. Return a malloc'd path or NULL
@@ -219,6 +241,8 @@ typedef struct sh_modserve_plan {
  * requires the active map's rows, even if they have no authoring folder. */
 int sh_modserve_plan_editor(sh_modserve_plan *out);
 int sh_modserve_plan_palette(sh_modserve_plan *out);
+/* Only inside the editor with both native preview matchers bound. */
+int sh_modserve_plan_preview(sh_modserve_plan *out);
 
 /* Gameplay plan for exactly the named bundles (64-hex bundle hashes): every
  * non-editor, non-shadow decl they provide and the closure of bundle-provided
@@ -226,6 +250,7 @@ int sh_modserve_plan_palette(sh_modserve_plan *out);
 int sh_modserve_plan_bundles(const char *const *bundle_hashes, int n, sh_modserve_plan *out,
                              int *unknown);
 
+int sh_modserve_placement_prune(sh_modserve_plan *plan);
 void sh_modserve_plan_free(sh_modserve_plan *plan);
 
 /* The engine operations a plan runs through: production binds them to the decl registry (modserve_engine.c), tests
@@ -369,6 +394,7 @@ typedef struct sh_modserve_holds {
     unsigned raised;      /* resources raised from level 1 to 4 */
     unsigned lists;       /* lists walked */
     char first[300];      /* the raised names, first ones */
+    unsigned reused;      /* same level-4 roots and dependency providers, reused the sorted needs */
 } sh_modserve_holds;
 int  sh_modserve_holds_raise(const void *head_slot, sh_modserve_holds *out);
 
@@ -800,6 +826,7 @@ typedef struct sh_modserve_bundle_ref {
     char *place;                       /* SH_MODSERVE_CONTENT for a composition, "" at the root (malloc'd) */
     unsigned long long size;           /* carried bytes, as a manifest row's size */
     int workshop;                      /* a Workshop release: `folder` is its absolute path */
+    int placeable;                     /* a local row-bearing build never needs a whole-map exclusion view */
 } sh_modserve_bundle_ref;
 /* The folder of a filled ref (malloc'd): below `mods_root`, or a Workshop release's own path. */
 char *sh_modserve_ref_dir(const sh_modserve_bundle_ref *ref, const char *mods_root);
@@ -1072,8 +1099,10 @@ long sh_modserve_open_count(const char *request);
  * serving thread, with the indexed request (lowercase, valid for the process), the serving bundle's hash, the file's
  * recorded SHA-256 (NULL for a composed text or none) and the bytes. NULL removes it. */
 typedef void (*sh_modserve_serve_fn)(const char *request, const char *bundle_hash, const char *file_hash,
-                                     const unsigned char *bytes, size_t length);
+                                     const unsigned char *bytes, size_t length, uint64_t source, uintptr_t text);
 void sh_modserve_set_serve_listener(sh_modserve_serve_fn fn);
+/* Inside a serving read section. A false result requires ordinary ledger comparison. */
+int sh_modserve_source_current(uint64_t source, uintptr_t text, uint64_t length);
 
 /* The text a mod's material decl (a material or material2 file of a folder, not a stock pointer) is served as: the
  * filter gets the request, the file's text and a buffer for a sentence, and answers 0 (served as it is), 1 (a malloc'd

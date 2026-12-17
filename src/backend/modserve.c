@@ -490,6 +490,226 @@ static const ms_file *ms_view_miss(const ms_index **out_index, const char *reque
     return hit;
 }
 
+/* Pin the published table while a main-thread placement is in flight.
+ * Marks are private to that transaction, never permissions for file reads. */
+typedef struct ms_placement {
+    const ms_index *index;
+    unsigned revision;
+    unsigned char *files, *bundles, *dirty;
+} ms_placement;
+static __declspec(thread) ms_placement t_placement;
+
+int sh_modserve_placement_active(void)
+{
+    const ms_index *x = t_placement.index;
+    return x && x == g_index && x->scope_revision == t_placement.revision;
+}
+
+static int ms_outside_placement(const ms_index *x, const ms_file *f)
+{
+    return x == t_placement.index && sh_modserve_placement_active() &&
+           t_placement.bundles[f->bundle] && !t_placement.files[f - x->files];
+}
+
+
+static __declspec(thread) sh_modserve_preview *t_preview;
+
+void sh_modserve_preview_begin(sh_modserve_preview *p)
+{
+    memset(p, 0, sizeof *p);
+    sh_modserve_read_begin();
+    p->index = g_index;
+    p->parent = t_preview;
+    t_preview = p;
+}
+
+void sh_modserve_preview_denied(void) { if (t_preview) t_preview->issues |= 1; }
+void sh_modserve_preview_miss(void) { if (t_preview) ++t_preview->misses; }
+
+void sh_modserve_preview_end(sh_modserve_preview *p, void *object, int success)
+{
+    ms_file *f = p->file;
+    t_preview = p->parent;
+    if (!success) p->issues |= 2;
+    if (t_preview) {
+        t_preview->issues |= p->issues;
+        t_preview->misses += p->misses;
+    }
+    if (f && p->index == g_index) {
+        f->preview_issues = p->issues;
+        f->preview_text = p->text;
+        f->preview_misses = p->misses;
+        InterlockedExchangePointer(&f->preview_object, object);
+    }
+    sh_modserve_read_end();
+}
+
+/* Only the two intercepted, off-valued blacklist matchers have an
+ * observable decision at each lookup. Other gates always require repair. */
+int ms_preview_gates(const ms_bundle *b)
+{
+    if (!b->req_ncvars || b->req_nact || b->req_ndeact || b->req_lost_to || b->req_rules_off) return 0;
+    for (int k = 0; k < b->req_ncvars; ++k) {
+        const char *name = b->req_cvars[k].name;
+        if ((_stricmp(name, "g_useResourceBlackList") && _stricmp(name, "g_useImageBlackList")) ||
+            !sh_map_cvar_same(b->req_cvars[k].value, "0")) return 0;
+    }
+    return 1;
+}
+
+/* This is an execution filter on the editor placement plan. Start from
+ * placed rows, their entity definitions and shared overrides. Follow
+ * the current providers of all their dependencies. The complete map and
+ * Play plans still include gameplay-only files and dynamic lookups. */
+static void ms_enqueue(unsigned char *seen, int *queue, int *count, int i)
+{
+    if (i >= 0 && !seen[i]) { seen[i] = 1; queue[(*count)++] = i; }
+}
+
+void sh_modserve_placement_end(void)
+{
+    if (!t_placement.index) return;
+    free(t_placement.files);
+    memset(&t_placement, 0, sizeof t_placement);
+    sh_modserve_read_end();
+}
+
+int sh_modserve_placement_begin(const char *const *names, size_t count)
+{
+    ms_placement p = {0};
+    const ms_index *x;
+    int *queue = NULL, n = 0, work = 0;
+    if (!names || !count || t_placement.index) return 0;
+    sh_modserve_read_begin();
+    x = g_index;
+    if (!x || !x->nfiles) goto fallback;
+    p.index = x;
+    p.revision = x->scope_revision;
+    p.files = calloc(2 * (size_t)x->nfiles + x->nbundles, 1);
+    queue = malloc(sizeof(int) * (size_t)x->nfiles);
+    if (!p.files || !queue) goto fallback;
+    p.dirty = p.files + x->nfiles;
+    p.bundles = p.dirty + x->nfiles;
+    for (size_t i = 0; i < count; ++i) {
+        if (!names[i] || _strnicmp(names[i], "mods/", 5)) continue;
+        char *lower = _strdup(names[i]);
+        if (!lower) goto fallback;
+        ms_lower(lower);
+        int row = ms_provider(x, "snapeditorentitydef", lower);
+        int ent = ms_provider(x, "entitydef", lower);
+        free(lower);
+        if (row < 0 && ent < 0) goto fallback;
+        int root = ms_scoped(x, row >= 0 ? row : ent);
+        if (root < 0) goto fallback;
+        int b = x->files[root].bundle;
+        const ms_bundle *bundle = &x->bundles[b];
+        if (!bundle->root_build || bundle->place || bundle->rank < 0 || !bundle->has_rows ||
+            bundle->edits || bundle->has_weapon_decls ||
+            !ms_preview_gates(bundle)) continue;
+        if (row < 0) goto fallback;
+        p.bundles[b] = 1;
+        ms_enqueue(p.files, queue, &n, root);
+        if (ent >= 0) ms_enqueue(p.files, queue, &n, ms_scoped(x, ent));
+    }
+    if (!n) goto fallback;
+    /* Registry membership, command processing and string aliases have
+     * their own bundle-wide passes. A layout alone does not make a
+     * row global. Changed layouts use the existing refresh marks. */
+    for (int b = 0; b < x->nbundles; ++b) {
+        const ms_bundle *bundle = &x->bundles[b];
+        if (!p.bundles[b]) continue;
+        for (int i = bundle->first_file; i < bundle->first_file + bundle->file_count; ++i) {
+            const ms_file *f = &x->files[i];
+            if ((f->is_shadow && !ms_surface(f)) || f->registry || f->layout_anchor || f->edit ||
+                (f->is_decl && !f->is_sedef && !f->editor_dependency && !f->stock &&
+                 !f->is_closure && f->pname && _strnicmp(f->pname, "mods/", 5)))
+                ms_enqueue(p.files, queue, &n, i);
+        }
+    }
+    for (int q = 0; q < n; ++q) {
+        const ms_file *f = &x->files[queue[q]];
+        for (int k = 0; k < f->need_count; ++k) {
+            int w = x->needs[f->need_first + k].file;
+            if (w < 0) continue;
+            ms_enqueue(p.files, queue, &n, ms_scoped(x, w));
+        }
+    }
+    int selected = n;
+    n = 0;
+    for (int i = 0; i < x->nfiles; ++i) {
+        const ms_file *f = &x->files[i];
+        if (!p.files[i]) continue;
+        int pending = f->opened_ungated && !f->reparse_tried;
+        if (p.bundles[f->bundle] && !f->withdrawn && f->is_decl && !ms_surface(f) &&
+            (pending || (ms_plannable(x, f) && !f->is_sedef && !f->plan_seen && !f->reg_state))) work = 1;
+        if (f->withdrawn || f->refresh || (pending && f->is_decl && !ms_surface(f) &&
+            (!f->preview_object || f->preview_issues || f->alt_count || f->alt_of >= 0 ||
+             f->is_shadow || !ms_preview_gates(ms_gate_of(x, f)))))
+            ms_enqueue(p.dirty, queue, &n, i);
+    }
+    /* A successful parent parse alone cannot prove a valid child. */
+    for (int q = 0; q < n; ++q) {
+        const ms_file *f = &x->files[queue[q]];
+        int w = f->alt_of < 0 ? queue[q] : f->alt_of;
+        for (int e = x->files[w].consumers; e; e = x->needs[e - 1].next_consumer) {
+            int i = x->needs[e - 1].consumer;
+            if (p.files[i]) ms_enqueue(p.dirty, queue, &n, i);
+        }
+    }
+    if (x != g_index || x->scope_revision != p.revision) goto fallback;
+    free(queue);
+    t_placement = p;
+    ms_log("editor placement: %d files in dependency closure, %d with unsettled inputs", selected, n);
+    return work;
+fallback:
+    free(p.files);
+    free(queue);
+    sh_modserve_read_end();
+    return 0;
+}
+
+/* Prune only after resolving the complete plan so missing or blocked
+ * dependencies still propagate in the original order. */
+int sh_modserve_placement_prune(sh_modserve_plan *plan)
+{
+    const ms_index *x = t_placement.index;
+    int n = 0, before = plan->count;
+    if (!sh_modserve_placement_active() || plan->blocked) return 0;
+    for (int i = 0; i < before; ++i) {
+        const ms_file *f = ms_serving_file(x, plan->steps[i].file);
+        if (ms_outside_placement(x, f)) continue;
+        if (f->reg_state == 1 && !f->withdrawn && !f->refresh && f->plan_seen) continue;
+        plan->steps[n++] = plan->steps[i];
+    }
+    plan->count = n;
+    return before - n;
+}
+
+int sh_modserve_preview_matches(const char *request, const void *object, int *misses)
+{
+    const ms_index *x;
+    int result = 0;
+    sh_modserve_read_begin();
+    const ms_file *f = ms_lookup_file(&x, request);
+    if (f && f->opened_ungated && !f->is_shadow && !f->withdrawn && !f->refresh &&
+        !f->alt_count && f->alt_of < 0 && ms_preview_gates(ms_gate_of(x, f))) {
+        if (misses) *misses = f->preview_misses;
+        if (!f->preview_object) result = -1;
+        else if (object != f->preview_object) result = -2;
+        else if (f->preview_issues) result = -2 - (int)f->preview_issues;
+        else if (x == t_placement.index && sh_modserve_placement_active() &&
+                 t_placement.dirty[f - x->files]) result = 0;
+        else {
+            size_t length = 0;
+            const void *text = ms_body_of(f, &length);
+            if (!text) text = ms_look_of(f, &length);
+            result = f->preview_text == text ? 1 : -2;
+        }
+    }
+    sh_modserve_read_end();
+    return result;
+}
+
 int ms_open(const char *request, unsigned char **bytes, size_t *length)
 {
     sh_modserve_serve_fn listen;
@@ -549,13 +769,43 @@ int ms_open(const char *request, unsigned char **bytes, size_t *length)
         InterlockedIncrement(&g_renderprog_logged) <= 64)
         ms_log("renderprog: served %s (%s, %zu bytes%s)", f->request, ms_label(&x->bundles[f->bundle]), len, f->stock ? ", installed content" : "");
     InterlockedIncrement(&g_opens_served);
+    if (f->opened_ungated) {
+        InterlockedExchangePointer((PVOID volatile *)&f->preview_object, NULL);
+        if (t_preview && t_preview->index == x) {
+            if (t_preview->file && t_preview->file != f) t_preview->issues |= 4;
+            else {
+                t_preview->file = (void *)f;
+                t_preview->text = body;
+            }
+        }
+    }
     if (f->is_shadow && !InterlockedExchange((volatile LONG *)&f->shadow_logged, 1))
         ms_log("shadow '%s' served from %s (%zu bytes%s)", f->request, ms_label(&x->bundles[f->bundle]), len, looked ? ", its look compiled" : body ? ", composed with the other providers' list entries" : "");
     listen = (sh_modserve_serve_fn)InterlockedCompareExchangePointer((PVOID volatile *)&g_serve_listener, NULL, NULL);
-    if (listen) listen(f->request, x->bundles[f->bundle].hash, body ? NULL : f->blob, buf, len);
+    if (listen) {
+        uint64_t source = ((uint64_t)x->publication << 32) | (unsigned)(f - x->files);
+        listen(f->request, x->bundles[f->bundle].hash, body ? NULL : f->blob, buf, len, source, (uintptr_t)body);
+    }
     *bytes = buf;
     *length = len;
     return 1;
+}
+
+/* Ledger fast path. No path rehash or content hashing for an unchanged
+ * provider. The effective text belongs to the pinned index, including
+ * previously composed variants. Never follow a pointer from the ledger. */
+int sh_modserve_source_current(uint64_t source, uintptr_t text, uint64_t length)
+{
+    const ms_index *x = g_index;
+    int i = (int)(unsigned)source;
+    if (!x || !x->publication || x->publication != (source >> 32) || i < 0 || i >= x->nfiles) return 0;
+    const ms_file *f = &x->files[i];
+    int w = f->served ? i : f->alt_of;
+    if (w < 0 || f->withdrawn || ms_scoped(x, w) != i) return 0;
+    size_t len = 0;
+    const unsigned char *body = ms_body_of(f, &len);
+    if (!body) body = ms_look_of(f, &len);
+    return (uintptr_t)body == text && (!body || length == len);
 }
 
 /* Only the current map retains derived source bytes. Native declaration names are reused across maps and pins. */
@@ -1566,6 +1816,7 @@ static int ms_ref_fill(const ms_bundle *b, sh_modserve_bundle_ref *out)
     out->place = _strdup(b->place ? b->place : "");
     out->size = (unsigned long long)b->total;
     out->workshop = b->workshop;
+    out->placeable = b->has_rows && b->placeable;
     if (out->name && out->folder && out->place) return 1;
     sh_modserve_bundle_ref_free(out);
     return 0;
@@ -2099,6 +2350,7 @@ int sh_modserve_each_unopened_shadow(sh_modserve_unopened_fn fn, void *context)
                 !f->ptype || !f->pname || (eff = ms_scoped(x, i)) < 0)
                 continue;
             ef = (ms_file *)&x->files[eff];   /* the provider that serves the path for the open map */
+            if (ms_outside_placement(x, ef)) continue;
             /* A mod's own decl (not a shadow) is offered only when it was read before its requirements were live and
              * they are live now: an undeclared mod's Toybox row, read without them, once a placement declares it. */
             if (!f->is_shadow && !(InterlockedCompareExchange((volatile LONG *)&ef->opens, 0, 0) &&
@@ -2206,8 +2458,10 @@ int sh_modserve_each_ungated_raw_preview(sh_modserve_unopened_fn fn, void *conte
         /* A reload reads through the same scoped provider as the original load. */
         if (eff < 0) continue;
         ef = (ms_file *)&x->files[eff];
+        if (ms_outside_placement(x, ef)) continue;
         if (InterlockedCompareExchange(&ef->reparse_tried, 0, 0)) continue;
-        if (preview_surfaces && ms_surface(ef))
+        if (preview_surfaces && ms_surface(ef) &&
+            (!sh_modserve_placement_active() || t_placement.files[eff]))
             preview_ok = ms_preview_path_permitted(x, eff, is_img ? "g_useImageBlackList" : "g_useResourceBlackList");
         /* A surface (the game's own model or image) is offered too: one the game loaded at boot with the
          * blacklists on holds no materials for its blacklisted names until it is loaded again with them off.

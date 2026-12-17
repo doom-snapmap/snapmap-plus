@@ -103,6 +103,7 @@ static __declspec(thread) int t_editor_preview_pass;
 static __declspec(thread) int t_in_palette_before_build;
 static volatile LONG g_palette_wanted;
 static volatile LONG g_palette_reparse_dirty;
+static sh_tl_rows *g_palette_rows;  /* game thread only, discarded before every native build */
 static sh_process_heap_api g_heap;
 static int g_bound;
 static const char *g_last_error;
@@ -238,11 +239,16 @@ static int me_body_names(const unsigned char *body, size_t len, const char *name
 /* Records the provider's serves in the ledger (modledger.h); a product read of served bytes sets g_peek and is
  * not recorded. */
 static void me_serve_listener(const char *request, const char *bundle_hash, const char *file_hash,
-                              const unsigned char *bytes, size_t length)
+                              const unsigned char *bytes, size_t length, uint64_t source, uintptr_t text)
 {
     sh_modledger_ident id;
     if (g_peek) return;
-    if (sh_modledger_ident_of(bundle_hash, file_hash, bytes, length, &id)) (void)sh_modledger_record(request, &id);
+    sh_modvt_served(request);
+    if (sh_modledger_ident_of(bundle_hash, file_hash, bytes, length, &id)) {
+        id.source = source;
+        id.text = text;
+        (void)sh_modledger_record(request, &id);
+    }
     /* A decl served on the main thread is parsed as soon as this returns and looks up its #str_ names then, so a
      * pending string refresh runs here first; otherwise the engine logs "Attempted to get unknown string ID". */
     if (request && !strncmp(request, "generated/decls/", 16) && me_on_main() == 1) (void)sh_strids_refresh_pending();
@@ -381,6 +387,7 @@ static void op_refusal(void *context, char *out, size_t cap)
 }
 
 static int me_palette_entity(const unsigned char *row, const char *expected, int retain);
+static void me_palette_mark_decl(const char *type, const void *decl);
 
 static int op_load(void *context, const char *type, const char *name, int persist,
                    unsigned *out_state, unsigned *out_lifetime)
@@ -422,6 +429,10 @@ static int op_load(void *context, const char *type, const char *name, int persis
             int ready_map_dependency = persist == 2 && !(state & 3) && !sh_modserve_keepable(d);
             if (!refused && !(state & 1) && !ready_map_dependency) {
                 if (!(state & 2) && !me_render_reload_ready(context ? (int *)context : &one_load, "plan reload")) return 0;
+                if (!(state & 2)) {
+                    me_palette_mark_decl(type, d);
+                    sh_modtypeinfo_decl_changed(type, name);
+                }
                 /* A new identity with no consumers takes the native source load once, at the persistent level,
                  * as timeline_tile.c does; only a step that keeps its decl joins the kept set first. */
                 if (lifetime != 2) *(unsigned *)(d + RES_LIFETIME_OFF) = 4;
@@ -483,7 +494,9 @@ static unsigned char me_resource_excluded(const char *name)
     if (me_editor_preview_active() && sh_mb_snapmap_resource_blacklisted(NULL, name) &&
         sh_modserve_editor_permits_resource(name))
         return 0;
-    return g_resource_excluded(name);
+    unsigned char blocked = g_resource_excluded(name);
+    if (blocked) sh_modserve_preview_denied();
+    return blocked;
 }
 
 static unsigned char me_image_excluded(const char *name)
@@ -491,7 +504,9 @@ static unsigned char me_image_excluded(const char *name)
     if (me_editor_preview_active() && sh_mb_snapmap_image_blacklisted(name) &&
         sh_modserve_editor_permits_image(name))
         return 0;
-    return g_image_excluded(name);
+    unsigned char blocked = g_image_excluded(name);
+    if (blocked) sh_modserve_preview_denied();
+    return blocked;
 }
 
 static int me_matcher_call(const unsigned char *call)
@@ -1023,7 +1038,7 @@ static const sh_modserve_gate_ops *me_gate_ops(void)
 static int g_mark_depth;
 static int g_refresh_part = SH_MODSERVE_PART_ALL;
 
-typedef struct me_closure { sh_modserve_watermark mark; int counted; } me_closure;
+typedef struct me_closure { sh_modserve_watermark mark; int counted, stable; } me_closure;
 
 /* What the pass looks up (sh_modserve_lookups_*): recorded from the outermost
  * watermark's start to its end by the ResourceLookup detour, so a kept decl
@@ -1033,19 +1048,20 @@ static void me_lookups_open(void)
     if (g_lookup_orig) sh_modserve_lookups_open();
 }
 
-static void me_lookups_close(const char *phase, const char *what)
+static int me_lookups_close(const char *phase, const char *what)
 {
     sh_modserve_lookups lk;
-    if (!sh_modserve_lookups_recording()) return;
+    if (!sh_modserve_lookups_recording()) return 0;
     if (!sh_modserve_lookups_close(g_res_head, &lk)) {
         me_log("%s: resource lists could not be walked after the %s; what it looked up was not kept", phase, what);
-        return;
+        return 0;
     }
     if (lk.overflow)
         me_log("%s: the %s looked up more than the product records; the rest were not kept", phase, what);
     if (lk.raised)
         me_log("%s: %u resource(s) the %s looked up kept for the session with it (%u looked up, %u live): %s%s", phase,
                lk.raised, what, lk.looked_up, lk.live, lk.first, strlen(lk.first) + 40 >= sizeof lk.first ? ", ..." : "");
+    return !lk.overflow && !lk.raised && lk.live == lk.looked_up;
 }
 
 static void me_closure_begin(me_closure *c)
@@ -1060,6 +1076,7 @@ static void me_closure_begin(me_closure *c)
 
 static void me_close_watermark(me_closure *c, const char *phase, const char *what);
 static int me_in_play(void);
+static int g_placement_partial; /* complete the active Play view before map conversion */
 
 /* Loads the render models kept decls hold while their files serve (sh_modserve_held_models): a model not held yet
  * is created (DeclFind with create, as op_load) and loaded, and a default box or map-heap model is loaded again
@@ -1099,6 +1116,11 @@ static int me_held_one(void *context, const char *name, void *resource)
             /* Loaded again in place: the failed, unloaded and default bits
              * cleared first, as op_load does for a new identity. */
             if (!me_render_reload_ready(&r->render_sync, "held model reload")) { r->failed++; return 0; }
+            if (!t_in_palette_before_build && sh_timeline_tile_palette()) {
+                int marked = sh_tl_rows_mark_model(g_palette_rows, sh_timeline_tile_palette(), d, name, NULL);
+                if (marked < 0) InterlockedExchange(&g_palette_wanted, 1);
+                if (marked) InterlockedExchange(&g_palette_reparse_dirty, 1);
+            }
             d[RES_STATE_OFF] = (unsigned char)(d[RES_STATE_OFF] & ~7);
             g_generic_load(d);
         }
@@ -1220,7 +1242,7 @@ static int me_keep_attrib(const char *phase, int forget)
                "loaded; %u followed from %u recorded pair(s), %u kept)%s%s%s", phase, a.raised + a.raised_at_load,
                a.raised_at_load, a.followed, a.pairs, a.kept, a.first[0] ? ": " : "", a.first,
                strlen(a.first) + 40 >= sizeof a.first ? ", ..." : "");
-    return a.raised || a.overflow;
+    return a.raised || a.raised_at_load || a.overflow;
 }
 
 static void me_keep_resources(const char *phase, int forget)
@@ -1242,13 +1264,15 @@ static void me_close_watermark(me_closure *c, const char *phase, const char *wha
     if (c->counted) g_mark_depth--;
     if (c->mark.ok) {
         sh_modserve_raised raised;
-        if (sh_modserve_watermark_raise(g_res_head, &c->mark, &raised) && raised.created)
+        int ok = sh_modserve_watermark_raise(g_res_head, &c->mark, &raised);
+        c->stable = ok && !raised.created;
+        if (ok && raised.created)
             me_log("%s: %u resource(s) the %s created kept for the session, as at boot (%u new, %u lists): %s", phase,
                    raised.raised, what, raised.created, raised.lists, raised.summary);
         else if (!raised.lists) me_log("%s: resource lists could not be walked after the %s; not kept", phase, what);
     }
     sh_modserve_watermark_free(&c->mark);
-    if (!g_mark_depth) me_lookups_close(phase, what);
+    if (!g_mark_depth && !me_lookups_close(phase, what)) c->stable = 0;
 }
 
 static void me_closure_end(me_closure *c, const char *phase, const char *what)
@@ -1373,7 +1397,8 @@ void sh_modserve_play_begin(void)
         int changed;
         g_play_entry = 1;
         changed = sh_modserve_scope_source(SH_MODSERVE_AT_PLAY);
-        if (changed > 0 || sh_modserve_scope_activation_owed()) (void)sh_modserve_scope_activate("play");
+        if (changed > 0 || g_placement_partial || sh_modserve_scope_activation_owed())
+            (void)sh_modserve_scope_activate("play");
         g_play_entry = 0;
     }
     /* Mod scripts: the mods this Play declares (the listing just set) are
@@ -1420,6 +1445,7 @@ static unsigned char me_probe_hook(void *self, const char *path, void *a, void *
 static void *me_lookup_hook(void *list, const char *name, uint64_t quiet)
 {
     void *r = g_lookup_orig(list, name, quiet);
+    if (!r) sh_modserve_preview_miss();
     if (r && (sh_modserve_lookups_recording() || sh_modserve_attrib_depth()) && me_on_main() == 1) {
         if (sh_modserve_lookups_recording()) sh_modserve_lookups_note(r);
         sh_modserve_attrib_found(r);
@@ -1489,8 +1515,13 @@ static void me_load_hook(void *res)
         if (moved) heap = 0;
     }
     depth = sh_modserve_attrib_enter(res, heap, &kept);
+    sh_modserve_preview preview;
+    int observe = g_lookup_orig && g_resource_excluded && g_image_excluded && me_editor_preview_active();
+    if (observe) sh_modserve_preview_begin(&preview);
     __try { g_load_orig(res); }
     __finally {
+        if (observe) sh_modserve_preview_end(&preview, res,
+            !AbnormalTermination() && !(((unsigned char *)res)[RES_STATE_OFF] & 7));
         sh_modserve_attrib_leave(depth);
         if (moved && !sh_process_heap_leave(&scope)) me_log("kept resource reload: heap scope did not balance");
     }
@@ -1683,6 +1714,7 @@ typedef struct me_reparse {
     const void **editor_roots;  /* parsed editor rows rebound in this batch */
     size_t root_count, root_cap;
     int inherited;              /* reparsing because the native parent changed */
+    int observe, reasons[12], misses, temporary;
 } me_reparse;
 
 static void me_editor_root(me_reparse *r, const void *row)
@@ -1738,32 +1770,43 @@ static void me_weapon_family_after_reload(unsigned char *decl, const char *reque
     }
 }
 
-/* Whether the live built palette holds a row for `decl` (a snapEditorEntityDef, or the entityDef a row points at):
- * SnapPaletteBuild copies model (+0x1a0), clipModelName, scale and bounds out of both at build time, so an in-place
- * re-parse outside sh_modserve_palette_before_build leaves the built row stale until the palette rebuilds. */
-static int me_palette_uses_decl(const char *type, const void *decl)
+/* Entity definitions name their parent. Resolve it without constructing a default.
+ * Editor-definition inheritance already runs through me_editor_children. */
+static int me_palette_parent(const void *entity, const void **parent)
 {
-    const unsigned char *palette;
-    void *entries = NULL;
-    int count = 0, is_sedef, i;
-    if (!decl || !type) return 0;
-    is_sedef = !_stricmp(type, "snapEditorEntityDef");
-    if (!is_sedef && _stricmp(type, "entityDef")) return 0;
-    palette = (const unsigned char *)sh_timeline_tile_palette();
-    if (!palette || !sh_read_ptr(palette + PAL_ENTRIES_OFF, &entries) || !entries ||
-        !sh_read_i32(palette + PAL_COUNT_OFF, &count) || count <= 0 || count > PAL_MAX)
-        return 0;
-    for (i = 0; i < count; ++i) {
-        const unsigned char *entry = (const unsigned char *)entries + (size_t)i * PAL_STRIDE;
-        void *sedef = NULL, *target = NULL;
-        if (!sh_read_ptr(entry, &sedef) || !sedef) continue;
-        if (is_sedef) {
-            if (sedef == decl) return 1;
-        } else if (sh_read_ptr((const unsigned char *)sedef + SEDEF_ENTITYDEF_OFF, &target) && target == decl) {
-            return 1;
-        }
-    }
-    return 0;
+    const unsigned char *d = entity;
+    const char *name = *(const char *const *)(d + 0x58);
+    *parent = NULL;
+    if (!name || !*name) return 1;
+    void *manager = *(void *const *)(d + ME_RES_LIST);
+    if (!manager || !g_pure_decl) return 0;
+    *parent = g_pure_decl(manager, name);
+    return *parent != NULL;
+}
+
+static int me_palette_check_row(const void *d, const char *name, const char *inherit)
+{
+    void *found = NULL;
+    if (me_decl_held("snapEditorEntityDef", name, 0, &found, NULL, NULL) != 1 ||
+        found != d || !sh_modserve_palette_reference(found, 0) || !me_palette_entity(d, inherit, 0)) return 0;
+    /* A parent's edit also invalidates the default tree of its dependent target. */
+    sh_modtypeinfo_decl_changed("entityDef", inherit);
+    return 1;
+}
+
+/* Mark before the actual load. A refusal, restoration or exception can also
+ * have released a reference held by the old row. No reparse means no mark. */
+static void me_palette_mark_decl(const char *type, const void *decl)
+{
+    int editor = !_stricmp(type, "snapEditorEntityDef"), marked;
+    if (t_in_palette_before_build || (!editor && _stricmp(type, "entityDef"))) return;
+    void *palette = sh_timeline_tile_palette();
+    if (!palette) return;
+    marked = me_on_main() == 1 ? sh_tl_rows_mark(g_palette_rows, palette, decl, editor) : -1;
+    /* Without an index the dirty bit already forces a full rebuild.
+     * A partial index must also prevent an incremental attempt. */
+    if (marked < 0 && g_palette_rows) InterlockedExchange(&g_palette_wanted, 1);
+    if (marked) InterlockedExchange(&g_palette_reparse_dirty, 1);
 }
 
 static int me_reparse_one(void *context, const char *type, const char *name, const char *request, const char *bundle_id)
@@ -1783,6 +1826,18 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
         if (me_decl_held(type, name, 0, &decl, &state, &lifetime) != 1) return 0;
         d = (unsigned char *)decl;
         if (state & 2) { r->pending++; return 0; }   /* not parsed yet: the provider will serve it */
+        if (r->observe) {
+            int misses = 0;
+            int match = sh_modserve_preview_matches(request, d, &misses);
+            r->reasons[1 - match]++;
+            if (misses) ++r->misses;
+            if (lifetime != 4) ++r->temporary;
+            /* A lookup miss alone is common when creating a new editor
+             * definition. Only a matcher refusal can change with these
+             * two settings. A failed child also vetoes reuse. */
+            if (match == 1 && lifetime == 4 && !(state & 7) && !r->inherited && !product_route &&
+                sh_modserve_placement_active()) return 1;
+        }
         /* A permanent decl served the game's own bytes: a re-parse would only
          * rebind it to decls a pass may have created at level 1, which the
          * next map unload frees under it (the menu collectibles' unlockModels). */
@@ -1809,6 +1864,7 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
             if (!me_render_reload_ready(&r->render_sync, "decl reparse")) return 0;
             /* Its default tree follows the bytes it is parsed from: the build the open map serves. */
             sh_modtypeinfo_decl_changed(type, name);
+            me_palette_mark_decl(type, d);
             double started = me_now_ms();
             me_load_in_place(d, "reparse", type, name);
             r->parse_ms += me_now_ms() - started;
@@ -1841,8 +1897,6 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
             }
             if (!r->inherited && !(d[RES_STATE_OFF] & 3) && !_stricmp(type, "snapEditorEntityDef"))
                 me_editor_root(r, d);
-            if (!t_in_palette_before_build && !(d[RES_STATE_OFF] & 3) && me_palette_uses_decl(type, d))
-                InterlockedExchange(&g_palette_reparse_dirty, 1);
         }
         result = 1;
     } __except (me_fault_filter(GetExceptionCode())) {
@@ -1855,6 +1909,7 @@ static int me_reparse_one(void *context, const char *type, const char *name, con
 
 typedef struct me_editor_tree {
     sh_decl_parent_row *rows;
+    me_closure *keeper;
     size_t count, cap;
     int oom;
     me_reparse *batch;
@@ -1892,6 +1947,7 @@ static void me_editor_child(void *context, size_t index)
     const char *name = *(const char *const *)(d + ME_RES_NAME);
     char *request = sh_textf("generated/decls/snapeditorentitydef/%s.decl", name);
     if (request) {
+        if (t->keeper && !t->keeper->counted) me_closure_begin(t->keeper);
         (void)me_reparse_one(t->batch, "snapEditorEntityDef", name, request, "changed editor parent");
         free(request);
     } else t->oom = 1;
@@ -1907,7 +1963,8 @@ static void me_editor_children(me_reparse *r, const char *phase)
     if (!r->root_count) return;
     tree.batch = r;
     int before = r->reparsed;
-    if (own) me_closure_begin(&keeper);
+    memset(&keeper, 0, sizeof keeper);
+    if (own) tree.keeper = &keeper;
     r->inherited = 1;
     __try {
         if (!sh_modserve_resource_each(g_res_head, me_editor_list, me_editor_collect, &tree) ||
@@ -1922,7 +1979,7 @@ static void me_editor_children(me_reparse *r, const char *phase)
         free(r->editor_roots);
         r->editor_roots = NULL;
         r->root_count = r->root_cap = 0;
-        if (own) me_closure_end(&keeper, phase, "editor descendants");
+        if (keeper.counted) me_closure_end(&keeper, phase, "editor descendants");
     }
     if (r->reparsed > before)
         me_log("%s: reparsed %d held editor descendant(s) after their parents changed", phase, r->reparsed - before);
@@ -1953,7 +2010,12 @@ static void me_reparse_early(const char *phase, int in_heap)
         offered = sh_overrides_repair_enemy_route(me_reparse_default, &r, &r.through_provider);
         if (!strcmp(phase, "editor"))
             offered += sh_overrides_repair_defaults(me_reparse_default, &r, &r.through_provider);
+        r.observe = !strcmp(phase, "editor placement");
         offered += sh_modserve_each_unopened_shadow(me_reparse_one, &r);
+        if (r.observe) me_log("%s: preview: exact=%d other=%d unknown=%d changed=%d denied=%d failed=%d both=%d multiple=%d misses=%d temporary=%d parse=%.1f elapsed=%.1f", phase,
+            r.reasons[0],r.reasons[1],r.reasons[2],r.reasons[3],r.reasons[4],r.reasons[5],r.reasons[6],
+            r.reasons[7]+r.reasons[8]+r.reasons[9]+r.reasons[10],r.misses,r.temporary,r.parse_ms,me_now_ms()-t0);
+        r.observe = 0;
         me_editor_children(&r, phase);
     }
     __finally {
@@ -1979,6 +2041,7 @@ static void me_reparse_early(const char *phase, int in_heap)
 typedef struct me_raw_name { const char *name, *request; int kind, hit, done; } me_raw_name;
 typedef struct me_raw {
     int render_sync;
+    int probe, loaded;
     me_raw_name *names; int n, cap;
     double load_ms;
     int reloaded, models, images, anims, failed, faulted;
@@ -2106,8 +2169,23 @@ static void me_raw_one(void *context, const char *list_class, void *resource, co
         d = (unsigned char *)resource;
         __try {
             if (d[RES_STATE_OFF] & 2) return;   /* not loaded: its next load sees the live gates and bytes */
+            if (r->probe) {
+                if (!(d[RES_STATE_OFF] & 7) && *(const unsigned *)(d + RES_LIFETIME_OFF) == 4 &&
+                    sh_modserve_preview_matches(r->names[i].request, d, NULL) == 1)
+                    r->names[i].done = 1;
+                else r->loaded++;
+                return;
+            }
             if (kind == ME_RAW_ANIM && !me_anim_ready(r, d, &r->names[i])) return;
             if (!me_render_reload_ready(&r->render_sync, "raw resource reload")) return;
+            if (!t_in_palette_before_build && (kind == ME_RAW_MODEL || kind == ME_RAW_SMODEL)) {
+                void *palette = sh_timeline_tile_palette();
+                if (palette) {
+                    int marked = sh_tl_rows_mark_model(g_palette_rows, palette, d, name, r->names[i].request);
+                    if (marked < 0) InterlockedExchange(&g_palette_wanted, 1);
+                    if (marked) InterlockedExchange(&g_palette_reparse_dirty, 1);
+                }
+            }
             double start = me_now_ms();
             /* Retry the real source even if the previous load installed MakeDefault. */
             d[RES_STATE_OFF] &= (unsigned char)~4;
@@ -2204,6 +2282,18 @@ static void me_reload_ungated_ex(const char *phase, int in_heap, int preview_sur
     if (r.n && me_rig_conflict(NULL, 0, 0)) { free(r.names); return; }
     if (r.dropped) me_log("%s: out of memory: %d gated model(s) and image(s) not reloaded", phase, r.dropped);
     if (!r.n) { free(r.names); return; }
+    /* Avoid opening a process-heap keeper when none of these assets
+     * have a live native instance. A real load still gets the full pass. */
+    if (sh_modserve_placement_active()) {
+        r.probe = 1;
+        int walked = sh_modserve_resource_each(g_res_head, me_raw_list_needed, me_raw_one, &r);
+        if (walked && !r.faulted) {
+            (void)sh_modserve_each_ungated_raw_preview(me_raw_settle_done, &r, preview_surfaces);
+            if (!r.loaded) { free(r.names); return; }
+        }
+        r.probe = 0;
+        for (int i = 0; i < r.n; ++i) r.names[i].hit = walked && !r.faulted && r.names[i].done;
+    }
     if (!in_heap && !sh_process_heap_enter(&g_heap, &heap)) {
         me_log("%s: gated models and images not reloaded (process heap scope unavailable)", phase);
         free(r.names);
@@ -2217,7 +2307,15 @@ static void me_reload_ungated_ex(const char *phase, int in_heap, int preview_sur
     me_raw_smodel_begin(&r);
     __try { (void)sh_modserve_resource_each(g_res_head, me_raw_list_needed, me_raw_one, &r); }
     __finally {
-        if (own) me_closure_end(&keeper, phase, "gated reload");
+        if (own) {
+            me_close_watermark(&keeper, phase, "gated reload");
+            /* In-place model/image repair cannot introduce new named
+             * roots if nothing was created or promoted and every load
+             * and lookup was observed. Keep the normal scan on a miss. */
+            if (!sh_modserve_placement_active() || !keeper.stable || !g_load_orig ||
+                r.failed || r.faulted || me_keep_attrib(phase, 0))
+                me_keep_resources(phase, 0);
+        }
         if (!in_heap && !sh_process_heap_leave(&heap)) me_log("%s: gated reload heap scope did not balance", phase);
     }
     /* Unheld resources will load under the current gates. A failed resource still needs a successful reload. */
@@ -2512,12 +2610,23 @@ static void me_rebuild_palette_after_reparse(const char *phase, sh_modserve_refr
     if (t_in_palette_before_build || !sh_timeline_tile_palette() ||
         !InterlockedExchange(&g_palette_reparse_dirty, 0))
         return;
+    if (me_on_main() == 1 && !me_palette_pending() && g_palette_rows &&
+        sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_in_play() != 1) {
+        double started = me_now_ms();
+        int changed = sh_timeline_tile_refresh_rows(g_palette_rows, me_palette_check_row);
+        if (changed && !me_palette_pending()) {
+            me_rlog("refresh: %d palette row(s) reconstructed at the %s in %.1f ms",
+                    changed, phase, me_now_ms() - started);
+            if (r && !r->palette) r->palette = 1;
+            return;
+        }
+    }
     if (modserve_palette_rebuild_requested()) {
         if (r && r->palette == 0) r->palette = 1;
         me_rlog("refresh: palette-referenced definitions changed; palette rebuilt at the %s", phase);
     } else {
         InterlockedExchange(&g_palette_wanted, 1);
-        if (r && r->palette == 0) r->palette = -1;
+        if (r) r->palette = -1;
         me_rlog("refresh: palette-referenced definitions changed; palette rebuild refused at the %s; "
                 "'sh_mods palette rebuild' retries it", phase);
     }
@@ -2542,7 +2651,7 @@ static int me_refresh_main(void *context)
     if (r.palette >= 0 && d.pending) {
         me_refresh_apply("return to the editor", 0, &r);
         if (rows && sh_timeline_tile_palette()) me_keep_rows("return to the editor");
-        if (r.palette == 0) me_rebuild_palette_after_reparse("return to the editor", &r);
+        me_rebuild_palette_after_reparse("return to the editor", &r);
     }
     sh_modserve_last_diff(&d);
     me_rlog("refresh: deferred changes applied at the return to the editor: %d re-parsed, %d reloaded, %d registered, "
@@ -2667,7 +2776,7 @@ static int me_apply_rescan(sh_modserve_refresh *out, int deferred)
         if (r.palette >= 0 && d.pending) {
             me_refresh_apply("rescan", 0, &r);
             if ((rows || r.palette > 0) && sh_timeline_tile_palette()) me_keep_rows("rescan");
-            if (r.palette == 0) me_rebuild_palette_after_reparse("rescan", &r);
+            me_rebuild_palette_after_reparse("rescan", &r);
             me_refresh_diff(&d, deferred);
         }
     }
@@ -2822,6 +2931,7 @@ static void me_activated_set(const char *const *hashes, int n)
     free(g_activated);
     g_activated = list;
     g_activated_n = list ? kept : 0;
+    g_placement_partial = 0;
 }
 
 int sh_modserve_scope_activation_owed(void)
@@ -2985,7 +3095,11 @@ static int me_editor_rows(const char *phase, int first, int *todo)
     t0 = me_now_ms();
     /* Native map validation uses this palette as well. The picker applies
      * the narrower authoring rule even for already registered rows. */
-    if (sh_modserve_plan_palette(&plan) < 0) { me_log("%s rows: plan refused (out of memory)", phase); return -1; }
+    int preview_scope = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
+    if ((preview_scope ? sh_modserve_plan_preview(&plan) : sh_modserve_plan_palette(&plan)) < 0) {
+        me_log("%s rows: plan refused (out of memory)", phase);
+        return -1;
+    }
     if (!plan.count) {
         sh_modserve_plan_free(&plan);
         me_refresh_apply(phase, 0, NULL);
@@ -3003,7 +3117,6 @@ static int me_editor_rows(const char *phase, int first, int *todo)
      * publish, and the keeper (me_run neither splits nor nests another). */
     {
         int part = g_refresh_part, saved_preview = t_editor_preview_pass;
-        int preview_scope = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
         if (!g_mark_depth++) me_lookups_open();
         __try {
             if (preview_scope) t_editor_preview_pass = 1;
@@ -3074,6 +3187,8 @@ void sh_modserve_palette_before_build(void)
     int first = !InterlockedExchange(&g_editor_pass_done, 1), todo = 0, saved_building = t_in_palette_before_build;
     t_in_palette_before_build = 1;
     __try {
+        sh_tl_rows_free(g_palette_rows);
+        g_palette_rows = NULL;
         if (first && me_on_main() == 1) sh_ms_boot_wait_for_map();
         g_building_revision = g_bound ? sh_modserve_row_revision() : 0;
         InterlockedExchange(&g_palette_wanted, 0);
@@ -3307,6 +3422,10 @@ void sh_modserve_palette_after_build(void *palette)
     int rows, mods;
     sh_modserve_palette_rebuilt();
     InterlockedExchange(&g_palette_revision, g_building_revision);
+    if (g_bound && me_on_main() == 1) {
+        g_palette_rows = sh_tl_rows_capture(palette, me_palette_parent);
+        if (!g_palette_rows) me_log("palette: row dependencies unavailable; using complete builds");
+    }
     if (!sh_modserve_active() && !sh_modserve_has_actor_rows()) return;
     mods = me_count_mod_rows(palette, &rows);
     me_log("palette built: %d rows, %d from installed bundles", rows, mods);
@@ -3625,8 +3744,10 @@ static void me_sweep_collect(void *context, const sh_modledger_rec *rec)
     me_sweep *s = (me_sweep *)context;
     sh_modledger_ident now;
     sh_modserve_hit hit;
-    if (!rec->request || sh_modserve_is_surface(rec->request)) return;   /* the game's own bytes: never refreshed */
+    if (!rec->request) return;
+    if (sh_modserve_source_current(rec->id.source, rec->id.text, rec->id.length)) return;
     if (!me_now_ident(rec->request, &now) || sh_modledger_same(&rec->id, &now)) return;
+    if (sh_modserve_is_surface(rec->request)) return;   /* the game's own bytes: never refreshed */
     if (!sh_modserve_lookup(rec->request, &hit) || hit.is_shadow) return;
     if (s->n == s->cap) {
         /* Every name is checked: the list grows (no count of the product's own). */
@@ -3651,7 +3772,9 @@ static void me_ledger_sweep(const char *phase)
     if (!g_bound || me_on_main() != 1 || !g_res_head || me_rig_conflict(NULL, 0, 0)) return;
     s = (me_sweep *)calloc(1, sizeof *s);
     if (!s) return;
-    (void)sh_modledger_each(me_sweep_collect, s);
+    sh_modserve_read_begin();
+    __try { (void)sh_modledger_each(me_sweep_collect, s); }
+    __finally { sh_modserve_read_end(); }
     if (!s->n) { free(s->v); free(s); return; }
     if (!me_held_collect(&held, 0)) { me_log("%s: ledger: resource lists could not be walked", phase); me_held_free(&held); free(s->v); free(s); return; }
     me_held_sort(&held);
@@ -3746,11 +3869,35 @@ int modserve_activate_bundles(const char *const *bundle_hashes, int n)
     return me_activate_bundles(bundle_hashes, n, "map", 1);
 }
 
+/* A plan of only permanent parsed objects is a no-op for registration
+ * and load. Consult the live registry every time. Stay on the regular
+ * path if even one entry might need a source, a check or a native load. */
+static int me_placement_held(const sh_modserve_plan *plan)
+{
+    if (!sh_modserve_placement_active() || plan->blocked) return 0;
+    for (int i = 0; i < plan->count; ++i) {
+        const sh_modserve_step *s = &plan->steps[i];
+        unsigned state = 0, lifetime = 0;
+        if (s->blocked || s->shadow || me_decl_held(s->type, s->name, 0, NULL, &state, &lifetime) != 1 ||
+            (state & 7) || !sh_modserve_load_left_to_engine(lifetime, state, s->persist)) return 0;
+        if (!_stricmp(s->type, "animWeb")) {
+            char *model = NULL;
+            char *request = sh_textf("generated/decls/%s", s->reg_path);
+            int check = request ? sh_modserve_animweb_check(request, &g_ops, &model) : -1;
+            free(request);
+            free(model);
+            if (check) return 0;
+        }
+    }
+    return 1;
+}
+
 static int me_activate_bundles(const char *const *bundle_hashes, int n, const char *phase, int map_load)
 {
     sh_modserve_plan plan;
     int unknown = 0, ready;
     double t0;
+    double start = me_now_ms();
     const char *rig = me_rig_conflict(bundle_hashes, n, 0);
     /* The attempt is what is recorded: a refused or failed activation is not owed again until the listing names
      * another build, so the placement poll does not repeat it every second. */
@@ -3763,16 +3910,33 @@ static int me_activate_bundles(const char *const *bundle_hashes, int n, const ch
     sh_modsound_before_pass(phase);
     /* Stock banks the declared bundles' borrowed sound events need (modsound.h). */
     (void)sh_modsound_stock_before_map(bundle_hashes, n);
+    double sound = me_now_ms();
     (void)sh_strids_scope_check();
     (void)sh_strids_refresh_pending();
     me_ensure_probe();
     t0 = me_now_ms();
     if (sh_modserve_plan_bundles(bundle_hashes, n, &plan, &unknown) < 0) { me_log("activation refused: out of memory"); return -1; }
+    if (!map_load && !strcmp(phase, "editor placement")) {
+        int skipped = sh_modserve_placement_prune(&plan);
+        if (plan.count && me_placement_held(&plan)) {
+            skipped += plan.count;
+            plan.count = 0;
+        }
+        if (skipped) g_placement_partial = 1;
+        if (skipped && !plan.count) {
+            sh_modserve_gates gates;
+            sh_modserve_requirements_apply(me_gate_ops(), phase, &gates);
+        }
+        me_log("%s: %d plan steps retained, %d already registered or outside the placed rows", phase, plan.count, skipped);
+    }
     /* Only a map load can reload held animations in place. */
+    double planned = me_now_ms();
     g_anim_pass = map_load && me_in_play() != 1;
     if (plan.count) ready = me_run(&plan, phase);
     else { me_refresh_apply(phase, 0, NULL); me_reparse_early(phase, 0); me_reload_ungated(phase, 0); ready = 0; }
+    double ran = me_now_ms();
     me_ledger_sweep(phase);
+    double swept = me_now_ms();
     g_anim_pass = 0;
     if (map_load && g_anims_waited) {
         int left = sh_modserve_refresh_pending_anims();
@@ -3791,6 +3955,8 @@ static int me_activate_bundles(const char *const *bundle_hashes, int n, const ch
     sh_modserve_plan_free(&plan);
     if (ready >= 0) {
         me_sync_rows(bundle_hashes, n);
+        me_log("%s: activation timings prelude=%.2f strings=%.2f plan=%.2f run=%.2f ledger=%.2f rows=%.2f", phase,
+               sound-start, t0-sound, planned-t0, ran-planned, swept-ran, me_now_ms()-swept);
         if (!t_in_palette_before_build && !g_play_entry && me_in_play() != 1 &&
             InterlockedCompareExchange(&g_palette_reparse_dirty, 0, 0) && sh_timeline_tile_palette()) {
             me_rebuild_palette_after_reparse(phase, NULL);

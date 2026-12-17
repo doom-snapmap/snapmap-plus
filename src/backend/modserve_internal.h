@@ -51,6 +51,7 @@
 typedef struct ms_need {
     const char *type, *name;
     int file;   /* the served provider, or -1 */
+    int consumer, next_consumer; /* reverse edge, linked by need index + 1 */
     int hold_rank;
     char *blocked;
 } ms_need;
@@ -69,6 +70,7 @@ typedef struct ms_file {
     int is_closure;                       /* a stock pointer borrowed by campaign closure rather than a loose copy */
     int product;                          /* a pointer to an SDK-generated asset */
     int need_first, need_count;
+    int consumers;                        /* head of the immutable reverse dependency list */
     int served;
     const unsigned char *body;            /* composed bytes served instead of the disk file (arena), or NULL */
     size_t body_len;
@@ -89,6 +91,10 @@ typedef struct ms_file {
     volatile LONG reparse_tried;          /* the early-decl pass re-parsed it (main thread) */
     int settled;                          /* the previous table served these bytes and the engine read them */
     volatile LONG opened_ungated;         /* served while its bundle's cvar requirements were not live */
+    void *volatile preview_object;        /* equality token only, never dereferenced */
+    const void *preview_text;             /* exact composed source or NULL for the indexed payload */
+    unsigned preview_issues;
+    int preview_misses;
     volatile LONG refresh;                /* 1: changed at a rescan; the engine may hold the old bytes */
     volatile LONG refresh_gen;            /* 0 changed; N: inherits (N levels up) from a changed or gone decl */
     volatile LONG refresh_new;            /* a new gameplay decl of a registered mod: register it now */
@@ -246,6 +252,7 @@ typedef struct ms_caption {
 } ms_caption;
 
 typedef struct ms_index {
+    unsigned publication;                /* distinguishes arena reuse across generations */
     char *root;                           /* the mods folder read (malloc'd) */
     char *cache;                          /* the profile cache beside the mods folder */
     ms_chunk *arena;
@@ -256,6 +263,7 @@ typedef struct ms_index {
     ms_need *needs; int nneeds, cneeds;
     struct ms_hold *hold_roots;
     size_t nhold_roots;
+    struct ms_hold_memo *hold_memo;
     ms_caption *captions; int ncaptions, ccaptions;
     ms_slot *slots; uint32_t mask; int nkeys;
     ms_slot *pslots; uint32_t pmask;
@@ -423,6 +431,7 @@ char *ms_top_inherit(const unsigned char *t, size_t n);
 
 /* Internal functions from modserve_plan.c */
 int ms_plannable(const ms_index *x, const ms_file *f);
+int ms_preview_gates(const ms_bundle *b);
 const char *ms_decl_parent(const ms_file *f, char **temporary);
 int ms_plan_from(const ms_index *x, const unsigned char *root_mark, int persist_sedefs, sh_modserve_plan *out);
 int ms_bundle_by_hash(const ms_index *x, const char *hash, int admitted_only);

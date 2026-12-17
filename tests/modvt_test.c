@@ -1254,13 +1254,21 @@ static void families_follow_the_map(void)
     CHECK(sh_modserve_index_build(mods) == 2);
     n = sh_modvt_collect(&fams);
     CHECK(n == 1 && !strcmp(fams[0].bundle_hash, hash_own) && fams[0].members == 0x1u);
-    free(fams);
+    sh_modvt_families_free(fams, n);
+    sh_modvt_index_changed();
+    n = sh_modvt_collect_cached(&fams);
+    CHECK(n == 1 && !strcmp(fams[0].bundle_hash, hash_own) && fams[0].members == 0x1u);
+    sh_modvt_families_free(fams, n);
     list[0] = hash_placed;
     CHECK(sh_modserve_scope_set(list, 1, 1) >= 1);
     n = sh_modvt_collect(&fams);
     CHECK(n == 1 && !strcmp(fams[0].bundle_hash, hash_placed) && fams[0].members == 0x3u &&
           fams[0].bytes == strlen("the map's own one") + strlen("the map's two"));
-    free(fams);
+    sh_modvt_families_free(fams, n);
+    n = sh_modvt_collect_cached(&fams);
+    CHECK(n == 1 && !strcmp(fams[0].bundle_hash, hash_placed) && fams[0].members == 0x3u &&
+          fams[0].bytes == strlen("the map's own one") + strlen("the map's two"));
+    sh_modvt_families_free(fams, n);
     CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
     sh_modserve_scope_enable(0);
     mt_remove_tree(root);
@@ -1406,6 +1414,134 @@ static void test_audit_107_vt(void)
     mt_remove_tree(root);
 }
 
+static shared_material *g_held_skin, *g_held_late;
+static int g_held_calls;
+static const char g_skin_request[] = "generated/decls/material/mods/vttrackb/skin.decl";
+static const char g_late_request[] = "generated/decls/material/mods/vttrackb/late.decl";
+
+static int sm_held(const char *type, const char *name, void **out, unsigned *state, unsigned *life)
+{
+    ++g_held_calls;
+    *out = NULL;
+    *state = *life = 0;
+    if (strcmp(type, "material")) return -1;
+    if (!strcmp(name, "mods/vttrackb/skin")) *out = g_held_skin;
+    if (!strcmp(name, "mods/vttrackb/late")) *out = g_held_late;
+    return *out != NULL;
+}
+
+static int sm_pass(const sh_modvt_ops *ops, const char *phase)
+{
+    sh_modvt_family *fams = NULL;
+    int n = sh_modvt_collect_cached(&fams);
+    int result = sh_modvt_sync(fams, n, ops, phase, 1, NULL);
+    sh_modvt_families_free(fams, n);
+    return result;
+}
+
+static void incremental_guests(void)
+{
+    static fake f;
+    sh_modvt_ops ops = { &f, f_ready, f_find, f_is_free, f_set, f_adopt, f_release, f_record,
+                         sm_rebind, f_notice, f_join, NULL, sm_held };
+    char root[MAX_PATH], mods[MAX_PATH], a[MAX_PATH], b[MAX_PATH], host[65];
+    const char *list[] = { host };
+    shared_material skin, late;
+    float v[4];
+    printf("-- shared VT material lookups follow provider reads, board generations and map scope\n");
+    CHECK(mt_temp_dir("modvt_track", root, sizeof root));
+    _snprintf_s(mods, sizeof mods, _TRUNCATE, "%s\\mods", root);
+    _snprintf_s(a, sizeof a, _TRUNCATE, "%s\\a", mods);
+    _snprintf_s(b, sizeof b, _TRUNCATE, "%s\\b", mods);
+    put_mod(a, "vttracka");
+    put_mod(b, "vttrackb");
+    mt_write(a, "virtual-textures\\fam_sq1.mega2", "a");
+    mt_write(a, "materials\\host.decl", "{\n}\n");
+    mt_write(b, "virtual-textures\\fam_sq1.mega2", "b");
+    mt_write(b, "materials\\skin.decl", "{\n}\n");
+    mt_write(b, "materials\\late.decl", "{\n}\n");
+    CHECK(build_folder(a, host) && build_folder(b, NULL));
+    sh_modvt_reset();
+    sh_modserve_set_index_listener(sh_modvt_index_changed);
+    CHECK(sh_modserve_index_build(mods) == 2);
+    fake_init(&f);
+    for (int k = 4; k < 30; ++k)
+        _snprintf_s(f.name[k], sizeof f.name[k], _TRUNCATE, "maps/stock/%d", k);
+    g_held_calls = 0;
+    g_held_skin = &skin;
+    g_held_late = NULL;
+    sm_init(&skin, "mods/vttrackb/fam", 0.0625f, 0.0625f, 0.125f, 0.0f);
+    CHECK(sm_pass(&ops, "editor") == 1 && sh_modvt_guest_count() == 1);
+    CHECK(sh_modvt_bind_pending(&ops) == 1 && g_held_calls == 2);
+    g_held_calls = 0;
+    CHECK(sm_pass(&ops, "place in map") == 1 && sm_pass(&ops, "frame") == 1);
+    sh_modvt_served("generated/decls/material/mods/vttracka/host.decl");
+    sh_modvt_served("generated/decls/entitydef/mods/vttrackb/skin.decl");
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && !g_held_calls);
+    /* Reparse at the same address, even with matching record fields. */
+    sm_init(&skin, "mods/vttrackb/fam", 0.0625f, 0.0625f, 0.0f, 0.0f);
+    *(int *)(skin.bytes + SH_VT_MAT_RECORD) = 30;
+    *(int *)(skin.bytes + SH_VT_MAT_RECTYPE) = 2;
+    sh_modvt_served(g_skin_request);
+    sh_modvt_served(g_skin_request);
+    CHECK(sh_modvt_bind_pending(&ops) == 1 && g_held_calls == 1);
+    sm_mapping(&skin, v);
+    CHECK(v[2] == 0.25f);
+    /* A completed native bind after the read already owns the new block. */
+    sh_modvt_served(g_skin_request);
+    CHECK(sm_rebind(&f, &skin, 30, "mods/vttrackb/fam") == 1);
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 2);
+    g_held_calls = 0;
+    /* A worker's read can precede completion, without another pass. */
+    sh_modvt_served(g_late_request);
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 1);
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 2);
+    sm_init(&late, "mods/vttrackb/fam", 0.0625f, 0.0625f, 0.125f, 0.0f);
+    g_held_late = &late;
+    CHECK(sh_modvt_bind_pending(&ops) == 1 && g_held_calls == 3);
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 3);
+    /* A replaced guest is remapped on the same host. */
+    mt_write(b, "virtual-textures\\fam_sq1.mega2", "b updated");
+    CHECK(build_folder(b, NULL) && sh_modserve_index_build(mods) == 2);
+    CHECK(sm_pass(&ops, "frame") == 1);
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 5);
+    sm_mapping(&skin, v);
+    CHECK(v[2] == 0.5f);
+    /* Withdrawal keeps the shared record alive, without binding the guest. */
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_scope_set(list, 1, 1) >= 0);
+    CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) >= 0);
+    sh_modvt_served(g_skin_request);
+    CHECK(sm_pass(&ops, "play") == 1);
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 5);
+    CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
+    sh_modserve_scope_enable(0);
+    CHECK(sm_pass(&ops, "map") == 1);
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 7);
+    /* Publication after a read must not lose a same-slot reparse. */
+    sm_init(&skin, "mods/vttrackb/fam", 0.0625f, 0.0625f, 0.125f, 0.0f);
+    *(int *)(skin.bytes + SH_VT_MAT_RECORD) = 30;
+    *(int *)(skin.bytes + SH_VT_MAT_RECTYPE) = 2;
+    sh_modvt_served(g_skin_request);
+    sh_modvt_index_changed();
+    CHECK(sm_pass(&ops, "frame") == 1);
+    CHECK(sh_modvt_bind_pending(&ops) == 1 && g_held_calls == 9);
+    sm_mapping(&skin, v);
+    CHECK(v[2] == 0.625f);
+    g_held_calls = 0;
+    /* Recycled record between the pass and its frame. */
+    sh_modvt_served(g_skin_request);
+    strcpy_s(f.name[30], sizeof f.name[30], "maps/stock/other");
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && !g_held_calls);
+    f.name[30][0] = f.path[30][0] = 0;
+    CHECK(sm_pass(&ops, "frame") == 1);
+    (void)sh_modvt_bind_pending(&ops);
+    CHECK(g_held_calls == 2);
+    sh_modserve_set_index_listener(NULL);
+    sh_modvt_reset();
+    mt_remove_tree(root);
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -1423,6 +1559,7 @@ int main(int argc, char **argv)
     detours();
     families_follow_the_map();
     test_audit_107_vt();
+    incremental_guests();
     if (argc < 2) printf("[skip] the executables (pass DOOMx64vk.exe and DOOMx64.exe)\n");
     for (i = 1; i < argc; ++i) image(argv[i]);
     printf("modvt_test: %d of %d checks passed\n", g_checks - g_failed, g_checks);

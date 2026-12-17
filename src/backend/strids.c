@@ -4,6 +4,7 @@
 #include "rip_slot.h"
 #include "safe_read.h"
 #include <windows.h>
+#include <ctype.h>
 #include <stdint.h>
 #include <limits.h>
 #include <stdio.h>
@@ -43,7 +44,8 @@ static hash_fn_t       g_hash        = NULL;
 static idstr_ctor_fn_t g_idstr_ctor  = NULL;
 
 static volatile LONG g_refresh_busy;
-static volatile LONG g_refresh_pending;   /* a serving index was published */
+enum { STRIDS_FULL = 1, STRIDS_SCOPE = 2 };
+static volatile LONG g_refresh_pending;
 static int g_pass_failed;
 static volatile LONG g_injected      = 0;      /* one-shot latch (0 = not yet injected) */
 static volatile LONG g_in_sort       = 0;      /* recursion guard (>0 = inside the sort already) */
@@ -52,22 +54,37 @@ static int g_table_changed;                     /* the last pass wrote to the li
 
 /* Keys deduplicate case-insensitively within a pass (the native hash lowercases; duplicate rows would make
  * lookup ambiguous): first writer wins, admitted bundles in modserve's order, then baked defaults. */
-/* Who supplied a row: a bundle owner is its index in g_bundle_names (so a conflict can name both sides);
+/* Who supplied a row: a bundle owner is its index in g_bundles (so a conflict can name both sides);
  * the baked backstop never conflict-reports. */
 #define STRIDS_OWNER_NONE (-1)
 
 enum { STRIDS_LAYER_BUNDLE, STRIDS_LAYER_BAKED, STRIDS_LAYERS };
 
 typedef struct strids_row {
-    const char  *id;          /* borrows the stable owned ID allocation */
+    const char  *id;          /* valid through this pass */
     unsigned int text_hash;   /* FNV-1a of the text: "same value?" without storing every value */
     int          owner;       /* STRIDS_OWNER_NONE or a bundle of this pass */
     int          layer;       /* STRIDS_LAYER_* */
+    int          restore;     /* the fallback lost to a temporarily adopted native row */
 } strids_row;
 
-/* The salt of each bundle that supplied strings in this pass. */
-static char **g_bundle_names;
-static size_t g_bundle_names_n, g_bundle_names_capacity;
+/* The serving index can retire while these are in use. Keep the decoded
+ * pairs and derived tab keys, including inactive rows, in bundle order. */
+typedef struct strids_tab {
+    char *tag;
+    const char *label;             /* owned by pairs */
+} strids_tab;
+typedef struct strids_bundle {
+    char *id, *hash;
+    sh_json_object pairs;
+    unsigned char *edit;
+    int has_edits;
+    strids_tab *tabs;
+    size_t ntabs;
+} strids_bundle;
+static strids_bundle *g_bundles;
+static size_t g_bundles_n, g_bundles_capacity;
+static int g_bundles_ready;
 static size_t g_layer_rows[STRIDS_LAYERS];
 
 static strids_row *g_injected_ids;
@@ -93,6 +110,54 @@ typedef struct strids_index_row {
 } strids_index_row;
 static strids_index_row *g_index;
 static size_t g_index_n, g_index_capacity;
+static int g_sorted;
+
+/* Independent of the engine hash helper, including for archive readers.
+ * The full case-insensitive comparison always resolves collisions. */
+static uint32_t strids_id_hash(const char *id)
+{
+    uint32_t h = 2166136261u;
+    for (; *id; ++id) {
+        unsigned char c = (unsigned char)*id;
+        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+        else if (c >= 128) c = (unsigned char)tolower(c);
+        h = (h ^ c) * 16777619u;
+    }
+    return h;
+}
+
+typedef struct strids_slot { const char *id; size_t index; } strids_slot;
+typedef struct strids_map { strids_slot *slots; size_t capacity; } strids_map;
+static strids_map g_seen, g_owned;
+
+static strids_slot *strids_find(const strids_map *map, const char *id)
+{
+    size_t i = strids_id_hash(id) & (map->capacity - 1);
+    while (map->slots[i].id && _stricmp(map->slots[i].id, id))
+        i = (i + 1) & (map->capacity - 1);
+    return &map->slots[i];
+}
+
+static int strids_map_add(strids_map *map, const char *id, size_t index)
+{
+    if (index >= map->capacity / 2) {
+        size_t cap = map->capacity ? map->capacity * 2 : 64;
+        if (cap <= map->capacity) return 0;
+        strids_map next = { calloc(cap, sizeof *next.slots), cap };
+        if (!next.slots) return 0;
+        for (size_t i = 0; i < map->capacity; ++i)
+            if (map->slots[i].id) *strids_find(&next, map->slots[i].id) = map->slots[i];
+        free(map->slots);
+        *map = next;
+    }
+    *strids_find(map, id) = (strids_slot){id, index};
+    return 1;
+}
+
+static void strids_map_clear(strids_map *map)
+{
+    if (map->capacity) memset(map->slots, 0, map->capacity * sizeof *map->slots);
+}
 
 static int strids_reserve(void **rows, size_t *capacity, size_t count, size_t stride)
 {
@@ -149,54 +214,60 @@ char *sh_strids_label(const char *tag)
 
 /* Archive readers run off the game thread. Publish owned strings only after
  * the dictionary is stable, so readers never touch engine pointers or hashes. */
-typedef struct { const char *tag, *label; } label_row;
+/* The same allocation holds the buckets, chain links and copied strings.
+ * All byte offsets fit the snapshot's 64 MiB limit. */
+typedef struct { uint32_t bucket, next, tag, label; } label_row;
 static SRWLOCK g_labels_lock = SRWLOCK_INIT;
 static label_row *g_labels;
-static size_t g_labels_count;
-
-static int label_compare(const void *a, const void *b)
-{
-    return _stricmp(((const label_row *)a)->tag, ((const label_row *)b)->tag);
-}
+static uint32_t g_labels_buckets;
 
 static void publish_labels(void)
 {
     label_row *rows = NULL;
-    size_t n = 0;
+    uint32_t n = 0, buckets = 0;
     __try {
         unsigned char *base;
         uint32_t count;
         if (strids_table(&base, &count) && count && count <= 500000) {
-            size_t cap = (size_t)count * sizeof(label_row);
-            for (int pass = 0; pass < 2; ++pass) {
-                size_t bytes = (size_t)count * sizeof(label_row);
+            /* Copy once. Integer offsets remain valid if the buffer has
+             * to grow. Never borrow the engine's strings across a sort. */
+            size_t bytes = (size_t)count * sizeof(label_row);
+            size_t cap = bytes + (size_t)count * 96;
+            if (cap > 64u * 1024u * 1024u) cap = 64u * 1024u * 1024u;
+            if ((rows = malloc(cap)) != NULL) {
+                memset(rows, 0, bytes);
+                buckets = count;
                 for (uint32_t i = 0; i < count; ++i) {
-                    unsigned char *row = base + (size_t)i * 32;
+                    /* Prepend in reverse so the first native match wins. */
+                    unsigned char *row = base + (size_t)(count - 1 - i) * 32;
                     const char *tag = *(const char **)(row + 8), *label = *(const char **)(row + 16);
-                    if (!tag || !label || !*label || _strnicmp(tag, "#str_", 5)) continue;
+                    if (!tag || !label || !*label || (strncmp(tag, "#str_", 5) && _strnicmp(tag, "#str_", 5))) continue;
                     size_t k = strnlen(tag, 512), v = strnlen(label, 4096);
                     if (k == 512 || v == 4096) continue;
-                    if (pass) {
-                        if (bytes + k + v + 2 > cap) break;
-                        char *dst = (char *)rows + bytes;
-                        memcpy(dst, tag, k + 1);
-                        memcpy(dst + k + 1, label, v + 1);
-                        rows[n++] = (label_row){dst, dst + k + 1};
+                    if (bytes + k + v + 2 > cap) {
+                        cap += cap / 2 + 8192;
+                        if (cap > 64u * 1024u * 1024u) cap = 64u * 1024u * 1024u;
+                        label_row *more = bytes + k + v + 2 <= cap ? realloc(rows, cap) : NULL;
+                        if (!more) { free(rows); rows = NULL; buckets = 0; break; }
+                        rows = more;
                     }
+                    char *dst = (char *)rows + bytes;
+                    memcpy(dst, tag, k + 1);
+                    memcpy(dst + k + 1, label, v + 1);
+                    uint32_t slot = strids_id_hash(dst) % buckets;
+                    rows[n].tag = (uint32_t)bytes;
+                    rows[n].label = (uint32_t)(bytes + k + 1);
+                    rows[n].next = rows[slot].bucket;
+                    rows[slot].bucket = ++n;
                     bytes += k + v + 2;
                 }
-                if (!pass) {
-                    cap = bytes;
-                    if (cap > 64u * 1024u * 1024u || !(rows = (label_row *)malloc(cap))) break;
-                }
             }
-            if (n > 1) qsort(rows, n, sizeof(*rows), label_compare);
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) { free(rows); rows = NULL; n = 0; }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { free(rows); rows = NULL; buckets = 0; }
     AcquireSRWLockExclusive(&g_labels_lock);
     label_row *old = g_labels;
     g_labels = rows;
-    g_labels_count = n;
+    g_labels_buckets = buckets;
     ReleaseSRWLockExclusive(&g_labels_lock);
     free(old);
 }
@@ -204,10 +275,17 @@ static void publish_labels(void)
 char *sh_strids_cached_label(const char *tag)
 {
     if (!tag) return NULL;
-    label_row key = {tag, NULL};
+    uint32_t hash = strids_id_hash(tag);
+    char *text = NULL;
     AcquireSRWLockShared(&g_labels_lock);
-    const label_row *row = g_labels_count ? bsearch(&key, g_labels, g_labels_count, sizeof(*g_labels), label_compare) : NULL;
-    char *text = row ? _strdup(row->label) : NULL;
+    for (uint32_t i = g_labels_buckets ? g_labels[hash % g_labels_buckets].bucket : 0; i;
+         i = g_labels[i - 1].next) {
+        const label_row *row = &g_labels[i - 1];
+        if (!_stricmp((const char *)g_labels + row->tag, tag)) {
+            text = _strdup((const char *)g_labels + row->label);
+            break;
+        }
+    }
     ReleaseSRWLockShared(&g_labels_lock);
     return text;
 }
@@ -242,14 +320,16 @@ static int strids_index_begin(void)
         cursor = next;
     }
     g_index_n = 0;
+    g_sorted = 1;
     for (i = 0; i < count; i++) {
         unsigned char *row = array + (size_t)i * 32u;
         const char *key = *(const char **)(row + 8);
+        if (i && *(uint32_t *)(row - 32) > *(uint32_t *)row) g_sorted = 0;
         if (!key) continue;
         if (!strids_reserve((void **)&g_index, &g_index_capacity, g_index_n + 1, sizeof(*g_index))) return 0;
         g_index[g_index_n++] = (strids_index_row){*(uint32_t *)row, i, key};
     }
-    if (g_index_n > 1) qsort(g_index, g_index_n, sizeof(*g_index), strids_index_compare);
+    if (!g_sorted && g_index_n > 1) qsort(g_index, g_index_n, sizeof(*g_index), strids_index_compare);
     return 1;
 }
 
@@ -265,10 +345,8 @@ static size_t strids_index_first(uint32_t hash)
 
 static strids_owned_row *find_owned(const char *id)
 {
-    size_t i;
-    for (i = 0; i < g_owned_n; i++)
-        if (_stricmp(g_owned_rows[i].id, id) == 0) return &g_owned_rows[i];
-    return NULL;
+    const strids_slot *slot = g_owned_n ? strids_find(&g_owned, id) : NULL;
+    return slot && slot->id ? &g_owned_rows[slot->index] : NULL;
 }
 
 /* Where an owned row sits in the live table: 1 with its index, 0 when the table no longer holds it (an engine
@@ -329,14 +407,14 @@ static unsigned int strids_text_hash(const char *text)
 
 static strids_row *find_injected(const char *id)
 {
-    for (size_t i = 0; i < g_injected_n; i++)
-        if (_stricmp(g_injected_ids[i].id, id) == 0) return &g_injected_ids[i];
-    return NULL;
+    const strids_slot *slot = g_injected_n ? strids_find(&g_seen, id) : NULL;
+    if (!slot || !slot->id || g_injected_ids[slot->index].restore) return NULL;
+    return &g_injected_ids[slot->index];
 }
 
 static const char *strids_owner_name(int owner)
 {
-    if (owner >= 0 && (size_t)owner < g_bundle_names_n) return g_bundle_names[owner];
+    if (owner >= 0 && (size_t)owner < g_bundles_n) return g_bundles[owner].id;
     return "<baked>";
 }
 
@@ -344,8 +422,9 @@ static const char *strids_owner_name(int owner)
  * the live table; a pass that cannot be planned leaves the table unchanged. */
 
 typedef struct strids_want {
-    char *id;                 /* the key without "#str_", or the whole key when it begins with '#' (raw_key) */
-    char *text;               /* the text (process heap, handed to the owned row) */
+    const char *id;           /* the key without "#str_", or the whole raw key */
+    const char *text;
+    char *owned_id, *owned_text;  /* allocated before assigning a new native row or value */
     size_t text_len;
     int owner, layer;
     int raw_key;              /* 1: id is the exact dictionary key ("#swf_...", any prefix but "#str_") */
@@ -360,8 +439,8 @@ static void wants_free(void)
 {
     size_t i;
     for (i = 0; i < g_want_n; i++) {
-        free(g_want[i].id);
-        if (g_want[i].text) HeapFree(GetProcessHeap(), 0, g_want[i].text);
+        free(g_want[i].owned_id);
+        if (g_want[i].owned_text) HeapFree(GetProcessHeap(), 0, g_want[i].owned_text);
     }
     g_want_n = 0;
 }
@@ -370,10 +449,25 @@ static void wants_free(void)
  * string alike is no conflict of theirs, so the first stands without a line. */
 static int g_want_quiet;
 
+/* A prepared bundle or baked key already has stable storage. Copy only
+ * changes destined for the ownership ledger, and transient callback data. */
+static int want_copy(strids_want *w, int copy_id)
+{
+    if (copy_id && !w->owned_id && !(w->owned_id = _strdup(w->id))) return 0;
+    if (!w->owned_text) {
+        w->owned_text = HeapAlloc(GetProcessHeap(), 0, w->text_len + 1);
+        if (!w->owned_text) return 0;
+        memcpy(w->owned_text, w->text, w->text_len + 1);
+    }
+    if (copy_id) w->id = w->owned_id;
+    w->text = w->owned_text;
+    return 1;
+}
+
 /* Add one row to the pass unless a prior layer or bundle supplied the key (first writer wins). `id` is the key
  * without "#str_" (the row #str_<id>), or a whole key of another prefix, which begins with '#' ("#swf_guis_x",
  * "#dlc_x"); "#str_<name>" is read as <name>, so one row has one id. */
-static void want_row(const char *id, const char *text, size_t text_len, int owner, int layer)
+static void want_row(const char *id, const char *text, size_t text_len, int owner, int layer, int fallback)
 {
     strids_row *seen;
     strids_want *w;
@@ -402,17 +496,16 @@ static void want_row(const char *id, const char *text, size_t text_len, int owne
     }
     w = &g_want[g_want_n];
     memset(w, 0, sizeof *w);
-    w->id = _strdup(id);
-    w->text = (char *)HeapAlloc(GetProcessHeap(), 0, text_len + 1);
-    if (!w->id || !w->text) {
-        free(w->id);
-        if (w->text) HeapFree(GetProcessHeap(), 0, w->text);
+    w->id = id;
+    w->text = text;
+    w->text_len = text_len;
+    w->fallback_only = fallback;
+    if ((fallback && !want_copy(w, 1)) || !strids_map_add(&g_seen, w->id, g_injected_n)) {
+        free(w->owned_id);
+        if (w->owned_text) HeapFree(GetProcessHeap(), 0, w->owned_text);
         g_pass_failed = 1;
         return;
     }
-    memcpy(w->text, text, text_len);
-    w->text[text_len] = 0;
-    w->text_len = text_len;
     w->owner = owner;
     w->layer = layer;
     w->raw_key = id[0] == '#';
@@ -421,6 +514,7 @@ static void want_row(const char *id, const char *text, size_t text_len, int owne
     g_injected_ids[g_injected_n].text_hash = strids_text_hash(text);
     g_injected_ids[g_injected_n].owner = owner;
     g_injected_ids[g_injected_n].layer = layer;
+    g_injected_ids[g_injected_n].restore = 0;
     g_injected_n++;
     g_layer_rows[layer]++;
 }
@@ -469,13 +563,17 @@ static int strids_commit(void)
     /* An owned row the table no longer holds went with an engine dictionary rebuild: it is forgotten here and
      * added again below if still wanted. */
     if (g_owned_n && !(live_at = (uint32_t *)calloc(g_owned_n, sizeof *live_at))) return 0;
-    for (i = 0, kept = 0; i < g_owned_n; i++) {
+    for (i = 0; i < g_owned_n; i++) {
         uint32_t at = 0;
         int r = find_live_owned(&g_owned_rows[i], &at);
         if (r < 0) { free(live_at); return 0; }
         if (!g_owned_rows[i].replaced) { had_appended = 1; kept_appended |= r; }
-        if (r == 0) { owned_free(&g_owned_rows[i]); continue; }
-        live_at[kept] = at;
+        live_at[i] = r ? at : UINT32_MAX;
+    }
+    /* A later ambiguous row must not leave a half-compacted ledger. */
+    for (i = 0, kept = 0; i < g_owned_n; i++) {
+        if (live_at[i] == UINT32_MAX) { owned_free(&g_owned_rows[i]); continue; }
+        live_at[kept] = live_at[i];
         g_owned_rows[kept++] = g_owned_rows[i];
     }
     /* A full native reload can intern both the same key and the same edited value in a fresh stock row. */
@@ -490,6 +588,9 @@ static int strids_commit(void)
         backend_log(line);
     }
     g_owned_n = kept;
+    strids_map_clear(&g_owned);
+    for (i = 0; i < kept; ++i)
+        if (!strids_map_add(&g_owned, g_owned_rows[i].id, i)) goto out;
 
     if (g_want_n && (!(steps = (strids_step *)calloc(g_want_n, sizeof *steps)) ||
                      !(keys = (char **)calloc(g_want_n, sizeof *keys))))
@@ -498,6 +599,13 @@ static int strids_commit(void)
     for (i = 0; i < g_want_n; i++) {
         const strids_want *w = &g_want[i];
         strids_owned_row *o = find_owned(w->id);
+        /* Withdrawing a scoped alias exposes the adopted stock row. It
+         * still takes precedence over a missing-string fallback. */
+        if (o && o->replaced && w->fallback_only) {
+            g_injected_ids[i].restore = 1;
+            steps[i].action = STRIDS_SKIP;
+            continue;
+        }
         if (o) {
             size_t k = (size_t)(o - g_owned_rows);
             const unsigned char *live = array + (size_t)live_at[k] * 32u;
@@ -527,6 +635,7 @@ static int strids_commit(void)
             if (!r) appends++;
             nnew++;
         }
+        if (steps[i].action != STRIDS_KEEP && !want_copy(&g_want[i], steps[i].action != STRIDS_UPDATE)) goto out;
     }
     /* Owned rows no layer wants retire: an adopted game row gets its original record back, an added one goes. */
     for (i = 0; i < g_owned_n; i++)
@@ -563,8 +672,8 @@ static int strids_commit(void)
             o->key_handle = *(void **)(live + 8);
             o->hash = steps[i].hash;
             o->replaced = 1;
-            o->id = w->id;
-            w->id = NULL;
+            o->id = w->owned_id;
+            w->owned_id = NULL;
         }
         /* AtomicString assignment interns the text and writes its borrowed pointer, without releasing the
          * previous value; dictionary rows own no pool memory. */
@@ -572,8 +681,8 @@ static int strids_commit(void)
         o->value_handle = *(void **)(live + 16);
         memcpy(live + 24, &length, 4);
         memcpy(live + 28, &length, 4);
-        o->text = w->text;
-        w->text = NULL;
+        o->text = w->owned_text;
+        w->owned_text = NULL;
     }
     for (i = 0; i < g_want_n; i++) {
         strids_want *w = &g_want[i];
@@ -587,6 +696,7 @@ static int strids_commit(void)
         memcpy(rec + 24, &length, 4);
         memcpy(rec + 28, &length, 4);
         before = *(uint32_t *)((unsigned char *)g_table_desc + 8);
+        g_sorted = 0;
         g_insert(g_table_desc, rec);
         if (*(uint32_t *)((unsigned char *)g_table_desc + 8) != before + 1u) {
             backend_log("STRINGS: the game refused a new string row; the rows before it stand and the next refresh "
@@ -596,13 +706,13 @@ static int strids_commit(void)
         InterlockedIncrement(&g_inject_count);
         o = &g_owned_rows[g_owned_n++];
         memset(o, 0, sizeof *o);
-        o->id = w->id;
-        w->id = NULL;
+        o->id = w->owned_id;
+        w->owned_id = NULL;
         o->key_handle = *(void **)(rec + 8);
         o->value_handle = *(void **)(rec + 16);
         o->hash = steps[i].hash;
-        o->text = w->text;
-        w->text = NULL;
+        o->text = w->owned_text;
+        w->owned_text = NULL;
     }
     if (nretire) {
         uint32_t read, written = 0;
@@ -615,7 +725,8 @@ static int strids_commit(void)
                 if (!owned->replaced) continue;
                 source = owned->original;
             }
-            memmove(array + (size_t)written++ * 32u, source, 32u);
+            unsigned char *dst = array + (size_t)written++ * 32u;
+            if (dst != source) memmove(dst, source, 32u);
         }
         *(uint32_t *)((unsigned char *)g_table_desc + 8) = written;
         /* Retired rows leave the owned list (only rows before the appended ones retire, so positions are as planned). */
@@ -677,16 +788,20 @@ static int strids_debug(void)
     return n > 0 && n < sizeof value && strcmp(value, "0") != 0;
 }
 
-static void free_bundle_names(void)
+static void free_bundles(void)
 {
-    size_t i;
-    for (i = 0; i < g_bundle_names_n; i++) free(g_bundle_names[i]);
-    g_bundle_names_n = 0;
+    for (size_t i = 0; i < g_bundles_n; ++i) {
+        strids_bundle *b = &g_bundles[i];
+        free(b->id);
+        free(b->hash);
+        free(b->edit);
+        sh_json_object_free(&b->pairs);
+        for (size_t j = 0; j < b->ntabs; ++j) free(b->tabs[j].tag);
+        free(b->tabs);
+    }
+    g_bundles_n = 0;
+    g_bundles_ready = 0;
 }
-
-typedef struct strids_bundle_pass {
-    int debug;
-} strids_bundle_pass;
 
 static char *(*g_read_language)(void);
 
@@ -714,36 +829,34 @@ const char *sh_strids_locale(void)
  * names of their own keys (sh_strids_scope_check). */
 typedef struct strids_scoped { char hash[65]; int own_live, edits_live, named_live; } strids_scoped;
 static strids_scoped *g_scoped;   /* grows with the bundles; under g_scoped_lock */
-static size_t g_scoped_count, g_scoped_capacity;
+static size_t g_scoped_count;
 static SRWLOCK g_scoped_lock = SRWLOCK_INIT;
 
-/* A mod's own keys apply where its build serves its names: the build the open map declares, or with no map
- * declaring the salt, the root's build in the editor (modserve.h). Two builds of one salt never compete. */
-static int strids_own_live(const char *hash)
+/* Own keys follow the build supplying the map's names. Literal aliases
+ * prefer a listed map mod over an always-active local editor override. */
+static void strids_scope(const char *hash, int *own, int *named)
 {
     sh_modserve_scope_info si;
-    if (!sh_modserve_scope_enabled()) return 1;
-    return hash && sh_modserve_bundle_scope(hash, &si) &&
-           (si.names_live || (si.scope == SH_MODSERVE_SCOPE_ALWAYS && si.shadows_live));
+    *named = 0;
+    *own = !sh_modserve_scope_enabled();
+    if (*own || !hash || !sh_modserve_bundle_scope(hash, &si)) return;
+    int local = si.scope == SH_MODSERVE_SCOPE_ALWAYS && si.shadows_live;
+    *own = si.names_live || local;
+    *named = si.listed ? 1 : local ? 2 : 0;
 }
 
-/* Map text is not rewritten. A local editor override can also contain
- * literal tags and has no carrier row. Map aliases win on a shared name. */
-static int strids_named_live(const char *hash)
+static void strids_tab_labels(strids_bundle *b, const sh_json_object *root)
 {
-    sh_modserve_scope_info si;
-    if (!sh_modserve_scope_enabled() || !hash || !sh_modserve_bundle_scope(hash, &si)) return 0;
-    if (si.listed) return 1;
-    return si.scope == SH_MODSERVE_SCOPE_ALWAYS && si.shadows_live ? 2 : 0;
-}
-
-static void strids_tab_labels(const char *salt, const sh_json_object *root, const sh_json_object *pairs, int owner)
-{
+    const char *salt = b->id;
     sh_json_object editor = {0}, tabs = {0};
     const char *doc = sh_json_object_get(root, "editor");
     if (!doc || !sh_json_parse_object(doc, strlen(doc), STRIDS_BUNDLE_JSON_DEPTH, &editor)) goto done;
     const char *definitions = sh_json_object_get(&editor, "tabs");
     if (!definitions || !sh_json_parse_object(definitions, strlen(definitions), STRIDS_BUNDLE_JSON_DEPTH, &tabs)) goto done;
+    if (tabs.count && !(b->tabs = calloc(tabs.count, sizeof *b->tabs))) {
+        g_pass_failed = 1;
+        goto done;
+    }
     for (size_t i = 0; i < tabs.count; i++) {
         const sh_json_member *m = &tabs.members[i];
         sh_json_object entry = {0};
@@ -752,10 +865,14 @@ static void strids_tab_labels(const char *salt, const sh_json_object *root, cons
         if (title) {
             size_t n = strlen(title) + strlen(salt) + strlen(m->key) + 96;
             char *buf = malloc(n), *tag = malloc(n), *key = malloc(n);
+            if (!buf || !tag || !key) g_pass_failed = 1;
             if (buf && tag && key && sh_json_decode_string(title, strlen(title), buf, n, NULL) &&
                 sh_editor_tab_tag(salt, m->key, tag, n) && sh_editor_string_tag(salt, buf, key, n)) {
-                const char *label = sh_strkey_value(pairs, key + 5);
-                if (label) want_row(tag + 5, label, strlen(label), owner, STRIDS_LAYER_BUNDLE);
+                const char *label = sh_strkey_value(&b->pairs, key + 5);
+                if (label) {
+                    b->tabs[b->ntabs++] = (strids_tab){tag, label};
+                    tag = NULL;
+                }
             }
             free(buf); free(tag); free(key);
         }
@@ -766,93 +883,81 @@ done:
     sh_json_object_free(&editor);
 }
 
-/* Every active dictionary receives the same authored text. */
-static void inject_bundle(void *context, const char *id, const char *hash, int place, const char *extra)
+/* Parse each admitted bundle once on an index or dictionary refresh.
+ * A later scope pass reads only our owned data and current scope flags. */
+static void prepare_bundle(void *context, const char *id, const char *hash, int place, const char *extra)
 {
-    strids_bundle_pass *pass = (strids_bundle_pass *)context;
     sh_json_object root = {0}, pairs = {0};
     const char *strings;
-    size_t before, name_cap, salt_len, i;
-    char *name;
-    int owner, edits = 0, live = 1, own, named;
+    strids_bundle *b;
+    (void)context;
     if (!id) id = "";
-    salt_len = strlen(id);
     if (!extra || !sh_json_parse_object(extra, strlen(extra), STRIDS_BUNDLE_JSON_DEPTH, &root)) goto done;
     strings = sh_json_object_get(&root, "strings");
     if (!strings) goto done;
-    if (!decode_pairs(strings, strlen(strings), &pairs)) goto refused;
-    name_cap = strlen(id) + 1;
-    if (g_bundle_names_n >= INT_MAX ||
-        !strids_reserve((void **)&g_bundle_names, &g_bundle_names_capacity,
-                        g_bundle_names_n + 1, sizeof(*g_bundle_names)) ||
-        !(name = (char *)malloc(name_cap))) {
-        g_pass_failed = 1;
-        goto done;
-    }
-    _snprintf_s(name, name_cap, _TRUNCATE, "%s", id);
-    owner = (int)g_bundle_names_n;
-    g_bundle_names[g_bundle_names_n++] = name;
-    before = g_layer_rows[STRIDS_LAYER_BUNDLE];
-    if (!place) strids_tab_labels(id, &root, &pairs, owner);
-    /* A key the game or the product defines, of any prefix, is an edit of that string and applies where the mod's
-     * other edits do (an editor-tweak mod's in every map, any other mod's in maps that declare it). */
-    for (i = 0; i < pairs.count; i++) edits |= sh_strkey_is_edit(pairs.members[i].key, pairs.members[i].key_length);
-    live = edits ? sh_modserve_bundle_edits_live(hash) : 0;
-    own = strids_own_live(hash);
-    named = strids_named_live(hash);
-    AcquireSRWLockExclusive(&g_scoped_lock);
-    if (strids_reserve((void **)&g_scoped, &g_scoped_capacity, g_scoped_count + 1, sizeof *g_scoped)) {
-        strids_scoped *s = &g_scoped[g_scoped_count++];
-        strncpy_s(s->hash, sizeof s->hash, hash ? hash : "", _TRUNCATE);   /* a build hash: 64 hex digits */
-        s->own_live = own;
-        s->edits_live = edits ? live : -1;
-        s->named_live = named;
-    } else {
-        g_pass_failed = 1;
-    }
-    ReleaseSRWLockExclusive(&g_scoped_lock);
-    for (i = 0; i < pairs.count; i++) {
-        sh_json_member *member = &pairs.members[i];
-        size_t at = g_want_n;
-        int edit = sh_strkey_is_edit(member->key, member->key_length);
-        if (edit ? !live : !own) continue;
-        want_row(member->key, member->value_json, strlen(member->value_json), owner,
-                 STRIDS_LAYER_BUNDLE);
-        if (g_want_n > at && !edit && named && salt_len && member->key_length > salt_len + 1 &&
-            !_strnicmp(member->key, id, salt_len) && member->key[salt_len] == '_') {
-            g_want[at].alias_offset = salt_len + 1;
-            g_want[at].alias_priority = named;
-        }
-    }
-    if (pass && pass->debug) {
-        char line[256];
-        _snprintf_s(line, sizeof line, _TRUNCATE, "STRINGS: bundle %s supplied %zu string(s)", name,
-                    g_layer_rows[STRIDS_LAYER_BUNDLE] - before);
-        backend_log(line);
-    }
-    goto done;
-refused:
-    {
+    if (!decode_pairs(strings, strlen(strings), &pairs)) {
         char line[256];
         _snprintf_s(line, sizeof line, _TRUNCATE,
                     "STRINGS: REFUSED the strings of bundle %s: expected a JSON "
                     "object of valid text strings and nonempty IDs", id);
         backend_log(line);
+        goto done;
+    }
+    if (g_bundles_n >= INT_MAX ||
+        !strids_reserve((void **)&g_bundles, &g_bundles_capacity, g_bundles_n + 1, sizeof *g_bundles)) {
+        g_pass_failed = 1;
+        goto done;
+    }
+    b = &g_bundles[g_bundles_n++];
+    memset(b, 0, sizeof *b);
+    b->id = _strdup(id);
+    b->hash = _strdup(hash ? hash : "");
+    if (!b->id || !b->hash || (pairs.count && !(b->edit = malloc(pairs.count)))) {
+        g_pass_failed = 1;
+        goto done;
+    }
+    b->pairs = pairs;
+    memset(&pairs, 0, sizeof pairs);
+    if (!place) strids_tab_labels(b, &root);
+    for (size_t i = 0; i < b->pairs.count; ++i) {
+        const sh_json_member *m = &b->pairs.members[i];
+        b->edit[i] = (unsigned char)sh_strkey_is_edit(m->key, m->key_length);
+        b->has_edits |= b->edit[i];
     }
 done:
     sh_json_object_free(&pairs);
     sh_json_object_free(&root);
 }
 
-/* Admitted bundles in sh_modserve_each_bundle_extra's order. The layer is empty until the serving index
- * exists; each index build then requests a refresh (sh_strids_request_refresh). */
-static void inject_bundles(void)
+/* Resolve the active rows in original bundle order. Even an unchanged
+ * bundle can win a key when another build becomes inactive. */
+static void inject_bundle(int owner, strids_scoped *s, int debug)
 {
-    strids_bundle_pass pass;
-    pass.debug = strids_debug();
-    if (sh_modserve_each_bundle_extra(inject_bundle, &pass) < 0) {
-        g_pass_failed = 1;
-        backend_log("STRINGS: REFUSED: the bundle string layer could not be read (out of memory)");
+    const strids_bundle *b = &g_bundles[owner];
+    size_t before = g_layer_rows[STRIDS_LAYER_BUNDLE], salt_len = strlen(b->id);
+    strncpy_s(s->hash, sizeof s->hash, b->hash, _TRUNCATE);
+    strids_scope(b->hash, &s->own_live, &s->named_live);
+    s->edits_live = b->has_edits ? sh_modserve_bundle_edits_live(b->hash) : -1;
+    for (size_t i = 0; i < b->ntabs; ++i) {
+        const strids_tab *t = &b->tabs[i];
+        want_row(t->tag + 5, t->label, strlen(t->label), owner, STRIDS_LAYER_BUNDLE, 0);
+    }
+    for (size_t i = 0; i < b->pairs.count; ++i) {
+        const sh_json_member *member = &b->pairs.members[i];
+        size_t at = g_want_n;
+        if (b->edit[i] ? !s->edits_live : !s->own_live) continue;
+        want_row(member->key, member->value_json, strlen(member->value_json), owner, STRIDS_LAYER_BUNDLE, 0);
+        if (g_want_n > at && !b->edit[i] && s->named_live && salt_len && member->key_length > salt_len + 1 &&
+            !_strnicmp(member->key, b->id, salt_len) && member->key[salt_len] == '_') {
+            g_want[at].alias_offset = salt_len + 1;
+            g_want[at].alias_priority = s->named_live;
+        }
+    }
+    if (debug) {
+        char line[256];
+        _snprintf_s(line, sizeof line, _TRUNCATE, "STRINGS: bundle %s supplied %zu string(s)", b->id,
+                    g_layer_rows[STRIDS_LAYER_BUNDLE] - before);
+        backend_log(line);
     }
 }
 
@@ -873,30 +978,39 @@ void sh_strids_set_vanilla_fallback(sh_strids_vanilla_source_fn source)
 
 static void inject_vanilla_cb(const char *id, const char *text, int raw_key, void *ctx)
 {
-    size_t before = g_want_n;
     (void)ctx;
     if (!id || !*id || !text) return;
     (void)raw_key;   /* a whole key begins with '#': want_row reads it */
-    want_row(id, text, strlen(text), STRIDS_OWNER_NONE, STRIDS_LAYER_BAKED);
-    if (g_want_n > before) g_want[g_want_n - 1].fallback_only = 1;
+    want_row(id, text, strlen(text), STRIDS_OWNER_NONE, STRIDS_LAYER_BAKED, 1);
 }
 
 /* Inject the bundle and baked layers. Return the appended row count. */
-static long inject_layers(void)
+static long inject_layers(int scope_only)
 {
     if (g_table_desc == NULL || g_insert == NULL || g_hash == NULL || g_idstr_ctor == NULL)
         return 0;
 
     g_injected_n = 0;   /* fresh dedup set for this inject pass */
+    strids_map_clear(&g_seen);
     wants_free();
-    AcquireSRWLockExclusive(&g_scoped_lock);
-    g_scoped_count = 0;
-    ReleaseSRWLockExclusive(&g_scoped_lock);
-    free_bundle_names();
     memset(g_layer_rows, 0, sizeof g_layer_rows);
 
-    /* Admitted bundles first. */
-    inject_bundles();
+    if (!scope_only || !g_bundles_ready) {
+        free_bundles();
+        if (sh_modserve_each_bundle_extra(prepare_bundle, NULL) < 0) {
+            g_pass_failed = 1;
+            backend_log("STRINGS: REFUSED: the bundle string layer could not be read (out of memory)");
+        }
+        if (g_pass_failed) return 0;
+        g_bundles_ready = 1;
+    }
+    strids_scoped *next = NULL;
+    if (g_bundles_n && !(next = calloc(g_bundles_n, sizeof *next))) {
+        g_pass_failed = 1;
+        return 0;
+    }
+    int debug = strids_debug();
+    for (size_t i = 0; i < g_bundles_n; ++i) inject_bundle((int)i, &next[i], debug);
 
     /* Resolve aliases last so they cannot mask another mod's primary key.
      * want_row may grow g_want. The strings themselves stay allocated. */
@@ -906,14 +1020,14 @@ static long inject_layers(void)
         for (size_t i = 0; i < primaries; i++) {
             strids_want *w = &g_want[i];
             if (w->alias_priority == priority)
-                want_row(w->id + w->alias_offset, w->text, w->text_len, w->owner, STRIDS_LAYER_BUNDLE);
+                want_row(w->id + w->alias_offset, w->text, w->text_len, w->owner, STRIDS_LAYER_BUNDLE, 0);
         }
     g_want_quiet = 0;
 
     /* Baked defaults fill remaining keys. */
     for (size_t bi = 0; bi < B1_STRIDS_BAKED_COUNT; bi++)
         want_row(g_strids_baked[bi].id, g_strids_baked[bi].text, strlen(g_strids_baked[bi].text), STRIDS_OWNER_NONE,
-                 STRIDS_LAYER_BAKED);
+                 STRIDS_LAYER_BAKED, 0);
 
     /* Lowest-priority built-in vanilla missing-string fallbacks (never override mods, baked, or stock rows). */
     if (g_vanilla_source != NULL)
@@ -921,15 +1035,27 @@ static long inject_layers(void)
 
     /* The table changes only here, when the whole pass is planned. */
     if (!strids_commit()) g_pass_failed = 1;
+    else {
+        AcquireSRWLockExclusive(&g_scoped_lock);
+        strids_scoped *old = g_scoped;
+        g_scoped = next;
+        g_scoped_count = g_bundles_n;
+        ReleaseSRWLockExclusive(&g_scoped_lock);
+        next = old;
+    }
+    free(next);
     return (long)InterlockedCompareExchange(&g_inject_count, 0, 0);
 }
 
-static long do_inject(void)
+static long do_inject(int scope_only)
 {
     long result = 0;
+    g_table_changed = 0;
+    g_pass_failed = 0;
+    if (!scope_only) g_bundles_ready = 0;
     if (!g_table_desc || !g_insert || !g_hash || !g_idstr_ctor) return 0;
     __try {
-        if (strids_index_begin()) result = inject_layers();
+        if (strids_index_begin()) result = inject_layers(scope_only);
         else g_pass_failed = 1;
     } __finally {
         free(g_index); g_index = NULL; g_index_n = g_index_capacity = 0;
@@ -963,7 +1089,7 @@ static long inject_and_resort_once(void)
     /* This pass reads the published index; only a later one needs a refresh. */
     InterlockedExchange(&g_refresh_pending, 0);
 
-    long n = do_inject();
+    long n = do_inject(0);
     resort_table();
 
     char summary[128], line[160];
@@ -991,7 +1117,7 @@ static void reinject_in_sort(void **arr, uint32_t *count)
         return;
     }
     __try {
-        __try { (void)do_inject(); } __except (EXCEPTION_EXECUTE_HANDLER) { g_pass_failed = 1; }
+        __try { (void)do_inject(0); } __except (EXCEPTION_EXECUTE_HANDLER) { g_pass_failed = 1; }
         __try {
             uint32_t live = *(uint32_t *)((uint8_t *)g_table_desc + 8);
             void *live_arr = *(void **)g_table_desc;
@@ -1030,7 +1156,7 @@ static void sh_sort_detour(void *ctx, void *arr, uint32_t count, uint32_t radix)
         /* This top-level sort won the latch: append now and let this native sort order the enlarged table. */
         char summary[128], line[160];
         InterlockedExchange(&g_refresh_pending, 0);   /* this pass reads the published index */
-        (void)do_inject();
+        (void)do_inject(0);
         layer_summary(summary, sizeof summary);
         _snprintf_s(line, sizeof line, _TRUNCATE, "STRINGS: injected %s", summary);
         backend_log(line);
@@ -1116,7 +1242,7 @@ void sh_strids_set_process_heap(const sh_process_heap_api *api)
     g_heap_api = api;
 }
 
-int sh_strids_rearm(void)
+static int strids_rearm(int scope_only)
 {
     char summary[128], line[192];
     int ok;
@@ -1138,10 +1264,15 @@ int sh_strids_rearm(void)
     }
     g_pass_failed = 0;
     __try {
-        __try { do_inject(); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { g_pass_failed = 1; g_table_changed = 1; }
+        __try { do_inject(scope_only); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { g_pass_failed = 1; g_table_changed = 1; g_sorted = 0; }
         /* A pass that wrote to the table leaves it sorted, a partial one included; an unplanned pass changes nothing. */
-        if (g_table_changed) resort_table();
+        if (g_table_changed) {
+            /* Updates and ordered compaction preserve the native hash order.
+             * Appends and unsorted input always require the engine sort. */
+            if (scope_only && g_sorted) publish_labels();
+            else resort_table();
+        }
         ok = !g_pass_failed;
     } __finally {
         if (!sh_process_heap_leave(&heap)) {
@@ -1157,9 +1288,14 @@ int sh_strids_rearm(void)
     return ok;
 }
 
+int sh_strids_rearm(void)
+{
+    return strids_rearm(0);
+}
+
 void sh_strids_request_refresh(void)
 {
-    InterlockedExchange(&g_refresh_pending, 1);
+    InterlockedExchange(&g_refresh_pending, STRIDS_FULL);
 }
 
 int sh_strids_scope_check(void)
@@ -1167,13 +1303,16 @@ int sh_strids_scope_check(void)
     size_t i;
     int changed = 0;
     AcquireSRWLockShared(&g_scoped_lock);
-    for (i = 0; i < g_scoped_count && !changed; i++)
-        changed = strids_own_live(g_scoped[i].hash) != g_scoped[i].own_live ||
-                  strids_named_live(g_scoped[i].hash) != g_scoped[i].named_live ||
+    for (i = 0; i < g_scoped_count && !changed; i++) {
+        int own, named;
+        strids_scope(g_scoped[i].hash, &own, &named);
+        changed = own != g_scoped[i].own_live || named != g_scoped[i].named_live ||
                   (g_scoped[i].edits_live >= 0 &&
                    sh_modserve_bundle_edits_live(g_scoped[i].hash) != g_scoped[i].edits_live);
+    }
     ReleaseSRWLockShared(&g_scoped_lock);
-    if (changed) sh_strids_request_refresh();
+    /* A scope notification must never downgrade a pending index refresh. */
+    if (changed) InterlockedCompareExchange(&g_refresh_pending, STRIDS_SCOPE, 0);
     return changed;
 }
 
@@ -1182,9 +1321,14 @@ int sh_strids_refresh_pending(void)
     if (!InterlockedCompareExchange(&g_refresh_pending, 0, 0)) return -1;
     /* Before the first injection there is nothing to refresh; that injection reads the published index itself. */
     if (!InterlockedCompareExchange(&g_injected, 0, 0)) return -1;
-    if (InterlockedCompareExchange(&g_refresh_busy, 0, 0) ||
-        !InterlockedExchange(&g_refresh_pending, 0)) return -1;
-    return sh_strids_rearm();
+    if (InterlockedCompareExchange(&g_refresh_busy, 0, 0)) return -1;
+    LONG request = InterlockedExchange(&g_refresh_pending, 0);
+    if (!request) return -1;
+    int ok = strids_rearm(request == STRIDS_SCOPE);
+    /* A failed append can follow successful edits. Reconcile those edits
+     * even if the map returns to its previous scope before the next pass. */
+    if (!ok && request == STRIDS_SCOPE) sh_strids_request_refresh();
+    return ok;
 }
 
 #ifdef SH_STRIDS_TESTING
@@ -1215,7 +1359,7 @@ int sh_strids_test_inject(void *table_desc, void *insert, void *hash, void *idst
     g_idstr_ctor = (idstr_ctor_fn_t)idstr_ctor;
     InterlockedExchange(&g_inject_count, 0);
     g_injected_n = 0;
-    return (int)do_inject();
+    return (int)do_inject(0);
 }
 
 void sh_strids_test_set_sort(void *sort)

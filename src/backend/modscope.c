@@ -559,7 +559,9 @@ static void ms_views_set(const sh_modmanifest_list *rows)
             continue;   /* no folder here serves the row: its stand-ins do */
         }
         label = ref.name && ref.name[0] ? ref.name : row->salt;
-        if (rules) {
+        /* sh_unit_rules_off has an empty result for every placeable
+         * build. The published index already classified this exact row. */
+        if (rules && !ref.placeable) {
             if (rules(row, ref.hash, &roffs[n], &rcounts[n], &why)) {
                 have = 1;
                 if (rcounts[n])
@@ -1221,8 +1223,11 @@ int sh_modscope_poll_main(void *context)
                     if (changed < 0) { sh_modscope_names_free(nm); return 1; }
                     /* A save can list the new set before this poll reads it, and a save only applies: a
                      * listed build that was never activated is activated here all the same. */
-                    if (changed > 0 || (changed == 0 && e->activation_owed && e->activation_owed()))
-                        ms_scope_activate("editor placement");
+                    int work = sh_modserve_placement_begin((const char *const *)nm->items, own);
+                    __try {
+                        if (changed > 0 || work || (changed == 0 && e->activation_owed && e->activation_owed()))
+                            ms_scope_activate("editor placement");
+                    } __finally { sh_modserve_placement_end(); }
                 }
                 if (placed.references != (known ? last_references : 0) || placed.unique != (known ? last : 0))
                     InterlockedIncrement(&g_gen);

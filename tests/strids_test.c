@@ -1070,6 +1070,122 @@ static void test_runtime_pass_heap(void)
     sh_strids_set_process_heap(&g_heap_api);
 }
 
+static void transient_fallback(sh_strids_vanilla_emit_cb emit, void *context)
+{
+    char key[] = "temporary_source", text[] = "Fallback";
+    emit(key, text, 0, context);
+    key[0] = text[0] = '\0';
+    emit("tooltip_29999", "Must not replace stock", 0, context);
+}
+
+/* Exercise a scoped refresh after the first real injection has claimed the
+ * latch. Use many stock rows to catch accidental whole-dictionary work. */
+static void test_scoped_refresh(void)
+{
+    enum { stock = 30000, rows = 400 };
+    static char names[stock][32], extra[32000];
+    unsigned char (*records)[32] = calloc(stock + CAP, 32);
+    fake_bundle mod = { "scope000", "", 0, 1, extra, 1 };
+    int visits, before, sorts, was_scope = g_scope_on;
+    LARGE_INTEGER freq, start, finish;
+    size_t n = 0;
+    CHECK(records != NULL);
+    if (!records) return;
+    reset_doubles();
+    g_records = records;
+    g_dictionary.rows = records;
+    g_dictionary.count = stock;
+    g_dictionary.capacity = stock + CAP;
+    for (int i = 0; i < stock; ++i) {
+        sprintf_s(names[i], sizeof names[i], "#str_tooltip_%05d", i);
+        *(unsigned *)records[i] = fake_hash(names[i]);
+        *(char **)(records[i] + 8) = names[i];
+        *(const char **)(records[i] + 16) = "Original";
+    }
+    n += sprintf_s(extra, sizeof extra, "{\"strings\":{\"scope000_tooltip_29999\":\"Changed\"");
+    for (int i = 0; i < rows; ++i)
+        n += sprintf_s(extra + n, sizeof extra - n, ",\"scope000_line_%d\":\"Text %d\"", i, i);
+    strcpy_s(extra + n, sizeof extra - n, "}}");
+    g_scope_on = 1;
+    set_bundles(&mod, 1);
+    sh_strids_request_refresh();
+    CHECK(sh_strids_refresh_pending() == 1);
+    visits = g_bundle_visits;
+    before = g_appended;
+    sorts = g_sorts;
+    extra[0] = 0;  /* the previous index's document can go away */
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&start);
+    for (int i = 0; i < 6; ++i) {
+        int listed = !(i & 1);
+        g_bundles[0].listed = listed;
+        CHECK(sh_strids_scope_check() && sh_strids_refresh_pending() == 1 && !sh_strids_scope_check());
+        char *active = sh_strids_cached_label("#STR_LINE_399");
+        char *label = sh_strids_cached_label("#str_tooltip_29999");
+        char *native = sh_strids_label("#str_tooltip_29999");
+        CHECK(listed ? active && !strcmp(active, "Text 399") : active == NULL);
+        CHECK(label && !strcmp(label, listed ? "Changed" : "Original"));
+        CHECK(native && label && !strcmp(native, label));
+        free(active); free(label); free(native);
+    }
+    QueryPerformanceCounter(&finish);
+    printf("scope refresh 30000 stock, 400 aliases %.3f ms per pass, %d bundle enumerations\n",
+           (finish.QuadPart - start.QuadPart) * 1000.0 / (freq.QuadPart * 6.0), g_bundle_visits - visits);
+    CHECK(g_appended == before + 3 * rows);
+    CHECK(g_bundle_visits == visits && g_sorts == sorts + 3);
+    /* The custom row temporarily replaces a native row. Withdrawing it
+     * exposes stock, even while a built-in fallback offers that name. */
+    sh_strids_set_vanilla_fallback(transient_fallback);
+    g_bundles[0].listed = 1;
+    CHECK(sh_strids_scope_check() && sh_strids_refresh_pending() == 1);
+    CHECK(!strcmp(raw_value("#str_tooltip_29999"), "Changed"));
+    g_bundles[0].listed = 0;
+    CHECK(sh_strids_scope_check() && sh_strids_refresh_pending() == 1);
+    CHECK(!strcmp(raw_value("#str_tooltip_29999"), "Original"));
+    CHECK(!strcmp(raw_value("#str_temporary_source"), "Fallback"));
+    sh_strids_set_vanilla_fallback(NULL);
+    extra[0] = '{';
+    /* An update can succeed before the first append fails. Reverting to the
+     * previous scope must restore stock even if no further change is seen. */
+    g_bundles[0].listed = 1;
+    g_insert_refused = 1;
+    CHECK(sh_strids_scope_check() && sh_strids_refresh_pending() == 0);
+    g_insert_refused = 0;
+    g_bundles[0].listed = 0;
+    CHECK(sh_strids_refresh_pending() == 1 && !sh_strids_scope_check());
+    char *restored = sh_strids_cached_label("#str_tooltip_29999");
+    CHECK(restored && !strcmp(restored, "Original"));
+    free(restored);
+    /* A new serving index takes priority over pending scope work, in
+     * either order. A listed map alias outranks a local editor alias. */
+    const fake_bundle fresh[] = {
+        { "editor00", "", 0, 1, "{\"strings\":{\"editor00_line\":\"Local\"}}", 0, 1, 0, 1 },
+        { "scope000", "", 0, 1, "{\"strings\":{\"scope000_line\":\"Map\"}}", 0, 0, 1 }
+    };
+    set_bundles(fresh, 2);
+    CHECK(sh_strids_scope_check());
+    sh_strids_request_refresh();
+    CHECK(sh_strids_refresh_pending() == 1 && !strcmp(raw_value("#str_line"), "Map"));
+    visits = g_bundle_visits;
+    sorts = g_sorts;
+    g_bundles[1].listed = 0;
+    CHECK(sh_strids_scope_check() && sh_strids_refresh_pending() == 1 && !strcmp(raw_value("#str_line"), "Local"));
+    CHECK(g_bundle_visits == visits && g_sorts == sorts);
+    g_bundles[1].listed = 1;
+    g_bundles[1].extra = "{\"strings\":{\"scope000_line\":\"New\"}}";
+    sh_strids_request_refresh();
+    CHECK(sh_strids_scope_check() && sh_strids_refresh_pending() == 1 && !strcmp(raw_value("#str_line"), "New"));
+    CHECK(g_bundle_visits == visits + 1);
+    set_bundles(NULL, 0);
+    g_scope_on = was_scope;
+    CHECK(rearm_strings());
+    g_records = g_static_records;
+    g_dictionary.rows = g_records;
+    g_dictionary.count = 0;
+    g_dictionary.capacity = CAP;
+    free(records);
+}
+
 static int synthetic_main(void)
 {
     char temp[MAX_PATH], root[MAX_PATH];
@@ -1165,6 +1281,7 @@ static int synthetic_main(void)
     test_failed_refresh_changes_nothing();
     test_dictionary_retirement();
     test_sort_hook_recovery();
+    test_scoped_refresh();
     test_native_table_extent();
     g_hook_installed = 0; /* simulate a removal that still owns its record */
     CHECK(sh_strids_install(NULL, NULL, NULL, NULL, NULL) == 0);

@@ -27,6 +27,8 @@ typedef struct sh_modledger_ident {
     uint64_t file;       /* see kind */
     uint64_t length;     /* bytes served */
     int kind;            /* SH_MODLEDGER_ID_* */
+    uint64_t source;     /* optional provider token, ignored for byte equality */
+    uintptr_t text;      /* identity only, never dereferenced */
 } sh_modledger_ident;
 
 typedef struct sh_modledger_rec {

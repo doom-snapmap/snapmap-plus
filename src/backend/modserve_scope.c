@@ -2049,6 +2049,13 @@ int ms_scope_compute(ms_index *x, int mark)
         was = InterlockedCompareExchange(&f->scope_alt, 0, 0);
         was_body = was >= 0 && was < x->nfiles ?
             (ms_body *)InterlockedCompareExchangePointer((PVOID volatile *)&x->files[was].scope_body, NULL, NULL) : NULL;
+        /* The same immutable pick was already published and recorded.
+         * Keep its existing refresh marks and avoid rewriting live slots. */
+        if (mark && was == best && was_body == body &&
+            (best < 0 || (f->scope_last == best && f->scope_last_body == body))) {
+            f->scope_why = why;
+            continue;
+        }
         /* The text first, then the pick, then clear the replaced pick: a reader sees the new pick with its own text
          * and never observes the old pick after its composed text was cleared. */
         if (best >= 0) (void)InterlockedExchangePointer((PVOID volatile *)&x->files[best].scope_body, body);
@@ -3764,6 +3771,8 @@ static int ms_publish_locked(sh_modserve_prepared *p)
     ms_req_index(x, old);
     ms_scope_log(x, old);
     x->prev = old;
+    static volatile LONG published;
+    x->publication = (unsigned)InterlockedIncrement(&published);
     InterlockedExchangePointer((void *volatile *)&g_index, x);
     p->index = NULL;
     InterlockedIncrement(&g_skeleton_revision);

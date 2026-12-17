@@ -231,6 +231,126 @@ static void test_custom_category_first(void)
     CHECK(sh_tl_first_custom(rows[2], rows[5], NULL) == rows[2] && rows[5][32] == 5);
 }
 
+/* The native move exchanges owned prototype records. The old record is
+ * released by the temporary's destructor, including after a failed preflight. */
+static unsigned char sedef[3][0x480];
+static int actor[4], made, assigned, released, refuse, wrong_class;
+static const void *base_actor;
+static int test_parent(const void *target, const void **parent)
+{
+    *parent = target == actor ? base_actor : NULL;
+    return 1;
+}
+
+static int admit_row(const void *decl, const char *name, const char *inherit)
+{
+    return decl != NULL && name && inherit && !refuse;
+}
+
+static void *make_row(void *entry, const void *decl)
+{
+    unsigned char *dst = entry, *record = calloc(1, 0x168);
+    *(const void **)dst = decl;
+    *(unsigned char **)(dst + 0x150) = record;
+    *(const char **)(record + 0x58) = decl == sedef[2] ? "other" : "shared";
+    *(const char **)(record + 0x60) = wrong_class && decl == sedef[1] ? "changed" : "class";
+    if (decl == sedef[2]) {
+        *(const char **)(dst + 0x1b0) = sedef[2][0x274] ? "mods/demo/new.lwo" : "mods/demo/Box-A.lwo";
+        *(const char **)(dst + 0x238) = "mods/demo/clip.ase";
+        *(void **)(dst + 0x328) = actor + 3;
+    }
+    dst[0x2c4] = ((const unsigned char *)decl)[0x274];
+    made++;
+    return dst;
+}
+
+static void *assign_row(void *dst, void *src)
+{
+    unsigned char *a = dst, *b = src;
+    void *old_record = *(void **)(a + 0x150);
+    CHECK(*(void **)a == *(void **)b);
+    *(void **)(a + 0x150) = *(void **)(b + 0x150);
+    *(void **)(b + 0x150) = old_record;
+    a[0x2c4] = b[0x2c4];
+    *(const char **)(a + 0x1b0) = *(const char **)(b + 0x1b0);
+    assigned++;
+    return dst;
+}
+
+static void destroy_row(void *entry)
+{
+    free(*(void **)((unsigned char *)entry + 0x150));
+    released++;
+}
+
+static void test_palette_rows(void)
+{
+    sh_tl_row_ops ops = {make_row, assign_row, destroy_row};
+    unsigned char palette[0x60] = {0}, entries[3][SH_TL_PALETTE_STRIDE] = {0};
+    const char *names[] = {"first", "second", "third"};
+    *(int *)(palette + 8) = 2;
+    *(void **)(palette + 0x10) = entries;
+    *(int *)(palette + 0x18) = 3;
+    base_actor = actor + 1;
+    for (int i = 0; i < 3; i++) {
+        *(const char **)(sedef[i] + 8) = names[i];
+        *(void **)(sedef[i] + 0x1c8) = i == 2 ? actor + 2 : actor;
+        make_row(entries[i], sedef[i]);
+    }
+    sh_tl_rows *map = sh_tl_rows_capture(palette, test_parent);
+    CHECK(map != NULL);
+    CHECK(sh_tl_rows_mark(map, palette, actor + 3, 0) == 0);
+    CHECK(sh_tl_rows_mark(map, palette, actor + 3, 1) < 0);
+    CHECK(sh_tl_rows_mark(map, palette, sedef[1], 1) == 1);
+    CHECK(sh_tl_rows_mark(map, palette, actor, 0) == 1);
+    CHECK(sh_tl_rows_mark(map, palette, actor + 1, 0) == 1);
+    /* The editor can reorder equal keys between capture and repair. */
+    *(void **)entries[0] = sedef[1];
+    *(void **)entries[1] = sedef[0];
+    sedef[0][0x274] = 17;
+    sedef[1][0x274] = 29;
+    wrong_class = 1;
+    CHECK(!sh_tl_rows_apply(map, palette, &ops, admit_row));
+    CHECK(made == 5 && released == 2 && !assigned);
+    wrong_class = 0;
+    CHECK(sh_tl_rows_apply(map, palette, &ops, admit_row) == 2);
+    CHECK(entries[0][0x2c4] == 29 && entries[1][0x2c4] == 17 && !entries[2][0x2c4]);
+    CHECK(assigned == 2 && released == 4 && *(int *)(palette + 8) == 2);
+    CHECK(sh_tl_rows_mark(map, palette, actor + 1, 0) == 1);
+    base_actor = actor + 3;
+    CHECK(!sh_tl_rows_apply(map, palette, &ops, admit_row));
+    base_actor = actor + 1;
+    sedef[1][0x94]++;
+    CHECK(!sh_tl_rows_apply(map, palette, &ops, admit_row));
+    sedef[1][0x94]--;
+    sedef[1][0x3cc] = 2;
+    CHECK(!sh_tl_rows_apply(map, palette, &ops, admit_row));
+    sedef[1][0x3cc] = 0;
+    *(void **)(sedef[0] + 0x1c8) = actor + 2;
+    CHECK(!sh_tl_rows_apply(map, palette, &ops, admit_row));
+    *(void **)(sedef[0] + 0x1c8) = actor;
+    refuse = 1;
+    CHECK(!sh_tl_rows_apply(map, palette, &ops, admit_row));
+    refuse = 0;
+    CHECK(assigned == 2 && made == 7);
+    CHECK(sh_tl_rows_apply(map, palette, &ops, admit_row) == 2);
+    CHECK(sh_tl_rows_mark(map, palette, sedef[1], 1) == 1);
+    CHECK(sh_tl_rows_apply(map, palette, &ops, admit_row) == 1);
+    CHECK(!sh_tl_rows_mark_model(map, palette, NULL, "mods/demo/unrelated.lwo", NULL));
+    CHECK(sh_tl_rows_mark_model(map, palette, NULL, "other", "cooked/model/mods/demo/box_a.bmodel") == 1);
+    CHECK(sh_tl_rows_mark_model(map, palette, actor + 3, "different", NULL) == 1);
+    CHECK(sh_tl_rows_mark_model(map, palette, NULL, "mods\\demo\\CLIP.ase", NULL) == 1);
+    sedef[2][0x274] = 32;
+    CHECK(sh_tl_rows_apply(map, palette, &ops, admit_row) == 1 && entries[2][0x2c4] == 32);
+    CHECK(!sh_tl_rows_mark_model(map, palette, NULL, "mods/demo/box-a.lwo", NULL));
+    CHECK(sh_tl_rows_mark_model(map, palette, NULL, "mods/demo/new.lwo", NULL) == 1);
+    *(int *)(palette + 0x18) = 2;
+    CHECK(sh_tl_rows_mark(map, palette, actor, 0) < 0);
+    sh_tl_rows_free(map);
+    for (int i = 0; i < 3; i++) destroy_row(entries[i]);
+    CHECK(made == released && assigned == 6);
+}
+
 static int synthetic_main(void)
 {
     test_table();
@@ -242,6 +362,7 @@ static int synthetic_main(void)
     test_actor_picker();
     test_equal_category_captions();
     test_custom_category_first();
+    test_palette_rows();
     if (g_fail) { printf("timeline_tile_test: FAILED\n"); return 1; }
     printf("timeline_tile_test: all passed\n");
     return 0;
@@ -269,6 +390,11 @@ static void check_image(const char *path)
     const unsigned char *admit = sh_timeline_tile_admit_target(build);
     IMG_CHECK(admit && (uintptr_t)admit > lo && (uintptr_t)admit < hi);
     IMG_CHECK(admit && (uintptr_t)admit - lo == (identity->vulkan ? 0x1159300u : 0x11584f0u));
+    sh_tl_row_ops rows;
+    IMG_CHECK(sh_tl_row_targets(build, &rows));
+    IMG_CHECK((uintptr_t)rows.construct - lo == (identity->vulkan ? 0x119bd20u : 0x119af50u));
+    IMG_CHECK((uintptr_t)rows.assign - lo == (identity->vulkan ? 0x119e370u : 0x119d5a0u));
+    IMG_CHECK((uintptr_t)rows.destroy - lo == (identity->vulkan ? 0x360330u : 0x35fd00u));
     const uint8_t *site = image_site(base, results, n, "SnapPaletteSortCall", identity->vulkan);
     if (site) {
         const unsigned char *target = sh_timeline_tile_sort_target(site + SH_TIMELINE_SORT_CALL_OFF);

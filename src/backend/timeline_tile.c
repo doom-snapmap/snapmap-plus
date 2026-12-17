@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <stdlib.h>
 #include <string.h>
 #include "timeline_tile.h"
 #include "direct_actor.h"
@@ -16,6 +17,14 @@
 #define PAL_ENTRIES_OFF     0x10
 #define PAL_COUNT_OFF       0x18
 #define PAL_MAX             100000
+#define PAL_STRIDE          SH_TL_PALETTE_STRIDE
+#define ENTRY_RECORD_OFF    0x150
+#define SEDEF_NAME_OFF      0x08
+#define SEDEF_LIFETIME_OFF  0x28
+#define SEDEF_STATE_OFF     0x2c
+#define SEDEF_ENTITYDEF_OFF 0x1c8
+#define RECORD_INHERIT_OFF  0x58
+#define RECORD_CLASS_OFF    0x60
 
 /* The editor may have finished its native build before our hook was installed. */
 void *sh_tl_populated_palette(void *editor, const void *vtable)
@@ -156,6 +165,8 @@ const unsigned char *sh_timeline_tile_admit_target(const unsigned char *build)
         return memcmp(target, prologue, sizeof prologue) ? NULL : target;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return NULL; }
 }
+
+#include "timeline_palette.inc"
 
 /* ---- Dynamic player1..player8 Timeline track target resolution (pure) --- */
 
@@ -369,15 +380,7 @@ int sh_tl_resolve_dynamic_targets(void *tl_comp, const int *track_player_idx, in
 #define ED_MAP_OFF          0x204c8
 #define ED_ENTITY_MODE_OFF  0x22330   /* inline EntityMode object */
 #define MODE_SUBSTATE_OFF   0x1ac
-#define PAL_STRIDE          SH_TL_PALETTE_STRIDE
-#define ENTRY_RECORD_OFF    0x150
-#define SEDEF_NAME_OFF      0x08
-#define SEDEF_LIFETIME_OFF  0x28
-#define SEDEF_STATE_OFF     0x2c
-#define SEDEF_ENTITYDEF_OFF 0x1c8
 #define RECORD_TEXT_OFF     0x38
-#define RECORD_INHERIT_OFF  0x58
-#define RECORD_CLASS_OFF    0x60
 #define MAP_ENTITIES_OFF    0x6a0
 #define MAP_ENTITY_COUNT_OFF 0x6a8
 #define HOLDER_SEDEF_OFF    0x08
@@ -405,6 +408,7 @@ static source_fn g_source;
 static find_decl_fn g_decl;
 static generic_load_fn g_generic_load;
 static palette_build_fn g_build_orig;
+static sh_tl_row_ops g_row_ops;
 static sh_process_heap_api g_heap;
 static int g_heap_ok;
 static const char *g_last_error;      /* engine's last Error/FatalError text, 0x800 bytes */
@@ -893,6 +897,8 @@ int sh_timeline_tile_install(const sig_result *results, size_t count, const uint
         backend_log("TL tile: unavailable; palette build or decl registry signatures refused");
         return 0;
     }
+    if (!sh_tl_row_targets((const unsigned char *)build->addr, &g_row_ops))
+        backend_log("Toybox: native row assignment unavailable, using complete builds");
     tramp = sh_prepare_detour_sig(build, (void *)tl_palette_build, PALETTE_BUILD_STOLEN);
     if (!tramp) { backend_log("TL tile: palette build detour refused"); return 0; }
     g_build_orig = (palette_build_fn)tramp;
@@ -973,6 +979,43 @@ int sh_timeline_tile_rebuild_busy(void)
     int substate;
     return palette && sh_read_i32(palette - ED_PALETTE_OFF + ED_ENTITY_MODE_OFF + MODE_SUBSTATE_OFF, &substate) &&
            sh_tl_substate_blocks_rebind(substate);
+}
+
+static __declspec(thread) sh_tl_admit_fn t_check_row;
+static int tl_row_admitted(const void *d, const char *name, const char *inherit)
+{
+    /* The timeline tile owns a custom prototype. Only the full builder can replace it. */
+    return strcmp(name, SH_TL_TILE_SEDEF) && t_check_row(d, name, inherit) && tl_actor_admit((void *)d);
+}
+
+int sh_timeline_tile_refresh_rows(sh_tl_rows *rows, sh_tl_admit_fn check)
+{
+    sh_process_heap_scope heap = {0};
+    unsigned char *palette = sh_timeline_tile_palette();
+    int done = 0, state;
+    if (!rows || !palette || !g_row_ops.construct || !check || !g_actor_admit || !g_sort_orig ||
+        g_building_palette || g_rebuild_disabled || g_sorts_unscoped || g_faulted ||
+        !sh_read_i32(palette - ED_PALETTE_OFF + ED_ENTITY_MODE_OFF + MODE_SUBSTATE_OFF, &state) ||
+        sh_tl_substate_blocks_rebind(state) || !sh_process_heap_enter(&g_heap, &heap)) return 0;
+    t_check_row = check;
+    ++g_building_palette;
+    __try { done = sh_tl_rows_apply(rows, palette, &g_row_ops, tl_row_admitted); }
+    __finally {
+        --g_building_palette;
+        t_check_row = NULL;
+        if (!sh_process_heap_leave(&heap)) {
+            InterlockedExchange(&g_rebuild_disabled, 1);
+            done = 0;
+        }
+    }
+    if (done) {
+        /* The picker uses the live slots. Revisit timeline and budget metadata
+         * without moving the selection or its owner. */
+        g_pal_entries = NULL;
+        g_patch_failed_entries = NULL;
+        sh_budget_table_palette_rebuilt();
+    }
+    return done;
 }
 
 int sh_timeline_tile_rebuild_palette(int *rows_before, int *rows_after)
