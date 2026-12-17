@@ -1124,6 +1124,9 @@ These backend files share the work:
   Map actions borrow a reference-counted catalog prepared on the worker.
   Directory change notifications invalidate cached metadata. They never
   trigger a build. An unavailable notification falls back to fresh reads.
+  Folder removal also compares the target directory's identity and write
+  time at preparation, confirmation and the final worker check. A new file
+  can appear before Windows has signaled the root directory watch.
   Each operation computes the map-specific state again. A removal confirmation
   rechecks its target and consequences, and an entity deletion waits for the
   native undo commit before dropping the map row. See

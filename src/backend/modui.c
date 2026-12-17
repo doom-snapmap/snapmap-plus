@@ -3821,6 +3821,8 @@ typedef struct mu_prepared {
     char *key;
     int action;
     mu_catalog *catalog;
+    BY_HANDLE_FILE_INFORMATION directory;
+    int have_directory;
     char *choice_name, *record_note;
     mu_record record;
     mu_salt_use uses;
@@ -3886,6 +3888,7 @@ static int mu_prepare_map(int action, const char *key)
         for (size_t i = 0; i < p->catalog->list.count; i++) {
             const sh_ms_entry *e = &p->catalog->list.items[i];
             if (strcmp(e->name, key)) continue;
+            p->have_directory = mu_catalog_directory(e->folder, &p->directory, NULL);
             if (e->loaded) mu_saved_maps_using(&p->uses, e->salt);
             break;
         }
@@ -4251,6 +4254,7 @@ static int mu_confirm_plan(const mu_model *m, const mu_map *mp, const mu_plan *p
             sh_sha256_update(&sha, &directory->dwVolumeSerialNumber, sizeof directory->dwVolumeSerialNumber);
             sh_sha256_update(&sha, &directory->nFileIndexHigh, sizeof directory->nFileIndexHigh);
             sh_sha256_update(&sha, &directory->nFileIndexLow, sizeof directory->nFileIndexLow);
+            sh_sha256_update(&sha, &directory->ftLastWriteTime, sizeof directory->ftLastWriteTime);
             sh_sha256_update(&sha, &m->catalog->revision, sizeof m->catalog->revision);
         }
         sh_sha256_update(&sha, e->salt, strlen(e->salt) + 1);
@@ -4291,6 +4295,14 @@ static int mu_confirm_plan(const mu_model *m, const mu_map *mp, const mu_plan *p
 
 /* The console (o non-NULL) prints the same consequences and can also
  * select a mod by a nested folder's own name or its salt. */
+/* A file added inside the target changes that folder before notification
+ * necessarily reaches the catalog's root watch. Check it at both handoffs. */
+static int mu_same_directory(const BY_HANDLE_FILE_INFORMATION *a, const BY_HANDLE_FILE_INFORMATION *b)
+{
+    return a->dwVolumeSerialNumber == b->dwVolumeSerialNumber && a->nFileIndexHigh == b->nFileIndexHigh &&
+           a->nFileIndexLow == b->nFileIndexLow && CompareFileTime(&a->ftLastWriteTime, &b->ftLastWriteTime) == 0;
+}
+
 static int mu_map_action(int action, const char *key, const mu_out *o, int from_slot, mu_uninstall_job *job)
 {
     int uninstall = action == SH_MODS_ACT_UNINSTALL || action == SH_MODS_ACT_UNINSTALL_PREVIEW;
@@ -4375,7 +4387,9 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int from_
     } else if (uninstall && (job || !o) && !mu_catalog_directory(m.list.items[entry].folder, directory, NULL)) {
         ok = 0;
         mu_msg(&msg, "The folder could not be checked. Press Refresh and try again.");
-    } else if (!o && ((uninstall && prepared && strcmp(prepared->uses.salt, m.list.items[entry].loaded ? m.list.items[entry].salt : "")) ||
+    } else if (!o && ((uninstall && prepared && (!prepared->have_directory ||
+                       !mu_same_directory(&prepared->directory, directory) ||
+                       strcmp(prepared->uses.salt, m.list.items[entry].loaded ? m.list.items[entry].salt : ""))) ||
                       !mu_confirm_plan(&m, &mp, &p, uninstall ? prepared : NULL, key, entry, uninstall, apply, directory))) {
         ok = 0;
         mu_msg(&msg, "The map or mod changed. Review the removal again before continuing.");
@@ -4578,8 +4592,7 @@ static int mu_uninstall(sh_mods_call *call, const char *key, const mu_out *out)
         BY_HANDLE_FILE_INFORMATION now;
         modlibrary_lock_busy(&generation);
         changed = generation != job.store_generation || !mu_catalog_directory(job.folder, &now, NULL) ||
-                  now.dwVolumeSerialNumber != job.directory.dwVolumeSerialNumber ||
-                  now.nFileIndexHigh != job.directory.nFileIndexHigh || now.nFileIndexLow != job.directory.nFileIndexLow;
+                  !mu_same_directory(&now, &job.directory);
         if (!changed) how = sh_ms_delete_mod_folder(job.folder, &cause);
     } __finally {
         modlibrary_unlock();
