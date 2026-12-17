@@ -10,7 +10,27 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
 
   function renderHl(text, toks, diags) { $('declHl').innerHTML = declLanguage.highlight(text, toks, diags); }
 
+  var declProblems = [];
+  function focusProblem(d) {
+    acClose();
+    var ta = $('declText');
+    ta.focus();
+    ta.setSelectionRange(d.tok.start, d.tok.end);
+    var y = d.tok.line * (lineH || 17);
+    if (y < ta.scrollTop || y + (lineH || 17) > ta.scrollTop + ta.clientHeight)
+      ta.scrollTop = Math.max(0, y - ta.clientHeight / 3);
+    refreshDeclScroll();
+  }
+  function nextProblem(backwards) {
+    if (!declProblems.length) return;
+    var cursor = $('declText').selectionStart;
+    var ordered = backwards ? declProblems.slice().reverse() : declProblems;
+    focusProblem(ordered.find(function (d) {
+      return backwards ? d.tok.start < cursor : d.tok.start > cursor;
+    }) || ordered[0]);
+  }
   function renderProblems(diags) {
+    declProblems = diags;
     var bar = $('problemsBar');
     var errs = 0, warns = 0;
     diags.sort(function(a, b){ return a.tok.start - b.tok.start; });
@@ -18,7 +38,7 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
     for (var i = 0; i < diags.length; i++) {
       var d = diags[i];
       if (d.sev === 'err') errs++; else warns++;
-      h += '<div class="prob" data-start="' + d.tok.start + '" data-end="' + d.tok.end + '">'
+      h += '<div class="prob" role="button" tabindex="0" data-start="' + d.tok.start + '" data-end="' + d.tok.end + '">'
          + '<span class="sev ' + d.sev + '">' + iconSvg(d.sev === 'err' ? 'triangle-alert' : 'circle-info') + '</span>'
          + '<span class="loc">Ln ' + (d.tok.line + 1) + '</span><span>' + esc(d.msg) + '</span></div>';
     }
@@ -28,24 +48,28 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
       ? (errs ? '<span class="n-err">' + errs + ' error' + (errs > 1 ? 's' : '') + '</span>' : '')
         + (errs && warns ? ' &middot; ' : '')
         + (warns ? '<span class="n-warn">' + warns + ' warning' + (warns > 1 ? 's' : '') + '</span>' : '')
-      : 'no problems';
+      : '';
     var rows = bar.querySelectorAll('.prob');
-    for (var r = 0; r < rows.length; r++) rows[r].addEventListener('mousedown', function(e){
-      e.preventDefault();
-      var ta = $('declText');
-      ta.focus();
-      ta.setSelectionRange(parseInt(this.getAttribute('data-start'), 10), parseInt(this.getAttribute('data-end'), 10));
-      refreshDeclScroll();
+    Array.prototype.forEach.call(rows, function (row, index) {
+      row.addEventListener('mousedown', function(e) { e.preventDefault(); focusProblem(diags[index]); });
+      row.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); focusProblem(diags[index]); }
+      });
     });
   }
-
+  // Use exactly the same registered or built-in property schema as the Properties pane.
+  function declProperties(inherit, text) {
+    var schema = lookupLogicNodeSchema(inherit, text);
+    return schema ? {boundTo: inherit, properties: Array.isArray(schema) ? schema : schema.properties} : null;
+  }
   function refreshDecl() {
     var text = $('declText').value;
     declTokens = declLanguage.tokenize(text);
     var p = declLanguage.parse(declTokens);
     var cls = $('fClassname').value;
     /* Keep schema diagnostics for problem counts without exposing internal schema status. */
-    declLanguage.checkSchema(p.rootEntries, cls, p.diags, $('fInherit').value);
+    var inherit = $('fInherit').value;
+    declLanguage.checkSchema(p.rootEntries, cls, p.diags, inherit, declProperties(inherit, text));
     renderHl(text, declTokens, p.diags);
     renderProblems(p.diags);
     updateDeclGutter(text);
@@ -83,7 +107,7 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
   }
 
   // -- autocomplete: field names scoped to the { } nesting at the cursor; true/false for bool fields --
-  var acItems = [], acActive = 0, acStart = 0, charW = 0, lineH = 0;
+  var acItems = [], acActive = 0, acStart = 0, acEnd = 0, acCursor = 0, acEditing = false, charW = 0, lineH = 0;
   function measureFont() {
     var pre = $('codeEditor').querySelector('pre');
     var probe = document.createElement('span');
@@ -93,10 +117,23 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
     lineH = parseFloat(getComputedStyle($('declText')).lineHeight) || 17;
     pre.removeChild(probe);
   }
-  function acCollect(forced) {
-    var inh = $('fInherit') ? $('fInherit').value : '';
-    var schema = typeof lookupLogicNodeSchema === 'function' ? lookupLogicNodeSchema(inh) : null;
-    return declLanguage.complete(declTokens, $('declText').selectionStart, $('fClassname').value, forced, schema, inh);
+  var acPending = null;
+  function acCatalog(type) {
+    if (typeof abFetchNames !== 'function' || !abType(type)) return [];
+    abFetchNames(type);
+    return abNames[type];
+  }
+  function acCatalogReady() {
+    if (!acPending || !abNames[acPending.kind]) return;
+    var ta = $('declText'), pending = acPending;
+    acPending = null;
+    if (document.activeElement === ta && ta.selectionEnd === pending.pos && ta.value === pending.text)
+      acOpen(true);
+  }
+  function acCollect(forced, skipCatalog) {
+    var inh = $('fInherit') ? $('fInherit').value : '', ta = $('declText');
+    var schema = declProperties(inh, ta.value);
+    return declLanguage.complete(declTokens, ta.selectionEnd, $('fClassname').value, forced, schema, inh, skipCatalog ? null : acCatalog);
   }
   function caretXY() {
     var ta = $('declText'), pos = ta.selectionStart, before = ta.value.slice(0, pos);
@@ -107,35 +144,62 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
     return {x: ceGutterW + 8 + vcol * charW - ta.scrollLeft, y: 6 + (lineNo + 1) * lineH - ta.scrollTop};
   }
   function acRender() {
-    var pop = $('acPopup');
-    if (!acItems.length) { pop.style.display = 'none'; return; }
+    var pop = $('acPopup'), ta = $('declText'), ed = $('codeEditor');
+    if (!acItems.length) { acClose(); return; }
     pop.innerHTML = acItems.map(function(it, i){
-      return '<div class="ac-item' + (i === acActive ? ' active' : '') + '" data-i="' + i + '">' + esc(it.label) + '<span class="ac-type">' + esc(it.type) + '</span></div>';
+      return '<div class="ac-item' + (i === acActive ? ' active' : '') + '" data-i="' + i + '" role="option" id="acOption' + i
+        + '" aria-selected="' + (i === acActive) + '">' + esc(it.label) + '<span class="ac-type">' + esc(it.type) + '</span></div>';
     }).join('');
-    var xy = caretXY();
-    pop.style.left = Math.max(0, Math.min(xy.x, $('codeEditor').clientWidth - 260)) + 'px';
-    pop.style.top = xy.y + 'px';
+    ta.setAttribute('aria-activedescendant', 'acOption' + acActive);
+    var xy = caretXY(), width = ta.clientWidth, below = ta.clientHeight - xy.y;
+    var above = xy.y - lineH, flip = below < 150 && above > below;
+    pop.style.maxHeight = Math.min(200, Math.max(32, flip ? above : below)) + 'px';
+    pop.style.minWidth = Math.min(240, width) + 'px';
+    pop.style.maxWidth = Math.min(440, width) + 'px';
+    pop.style.width = 'max-content';
     pop.style.display = 'block';
+    pop.style.left = Math.max(0, Math.min(xy.x, ed.clientWidth - pop.offsetWidth - preGutterV)) + 'px';
+    pop.style.top = Math.max(0, flip ? above - pop.offsetHeight : xy.y) + 'px';
     var rows = pop.querySelectorAll('.ac-item');
-    for (var r = 0; r < rows.length; r++) rows[r].addEventListener('mousedown', function(e){ e.preventDefault(); acActive = parseInt(this.getAttribute('data-i'), 10); acAccept(); });
-    var act = pop.querySelector('.ac-item.active');
-    if (act) act.scrollIntoView({block: 'nearest'});
+    for (var r = 0; r < rows.length; r++) rows[r].addEventListener('mousedown', function(e){
+      e.preventDefault(); acActive = parseInt(this.getAttribute('data-i'), 10); acAccept();
+    });
+    var act = rows[acActive];
+    if (act && act.offsetTop < pop.scrollTop) pop.scrollTop = act.offsetTop;
+    else if (act && act.offsetTop + act.offsetHeight > pop.scrollTop + pop.clientHeight)
+      pop.scrollTop = act.offsetTop + act.offsetHeight - pop.clientHeight;
   }
-  function acOpen(forced) {
-    var got = acCollect(forced);
-    acItems = got.items; acStart = got.from; acActive = 0;
+  function acOpen(forced, skipCatalog) {
+    var ta = $('declText');
+    if (!forced && ta.selectionStart !== ta.selectionEnd) { acClose(); return; }
+    acPending = null;
+    var got = acCollect(forced, skipCatalog);
+    if (ta.selectionStart !== ta.selectionEnd && (got.from !== ta.selectionStart || got.to !== ta.selectionEnd)) { acClose(); return; }
+    acCursor = ta.selectionEnd;
+    acItems = got.items; acStart = got.from; acEnd = got.to; acActive = 0;
+    if (!forced && acItems.length === 1 && acItems[0].label === ta.value.slice(acStart, acEnd)) acItems = [];
     acRender();
+    if (got.pending) acPending = {kind:got.pending, pos:acCursor, text:ta.value};
   }
-  function acClose() { acItems = []; $('acPopup').style.display = 'none'; }
+  function acClose() {
+    acItems = []; acPending = null; $('acPopup').style.display = 'none';
+    $('declText').removeAttribute('aria-activedescendant');
+  }
   function acAccept() {
     if (!acItems.length) return;
-    var ta = $('declText'), it = acItems[acActive];
-    ta.setRangeText(it.label, acStart, ta.selectionStart, 'end');
+    var ta = $('declText'), it = acItems[acActive], insert = it.insert || it.label;
     acClose();
-    refreshDecl(); updateDirty();
+    if (ta.selectionEnd !== acCursor || (ta.selectionStart !== acCursor && ta.selectionStart !== acStart)) return;
+    // Keep the browser's undo stack and the same input path as a typed edit.
+    acEditing = true;
+    try {
+      ta.setSelectionRange(acStart, acEnd);
+      if (!document.execCommand('insertText', false, insert)) {
+        ta.setRangeText(insert, acStart, acEnd, 'end');
+        ta.dispatchEvent(new Event('input', {bubbles: true}));
+      }
+    } finally { acEditing = false; }
   }
-
-
 
   // Always hide built-in filter and droppable helper entities, regardless of Show Hidden.
   // Match their fixed ID prefix: the no-module suffix also appears on ordinary unassigned entities.
@@ -461,6 +525,7 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
     for (var i = 0; i < btns.length; i++) {
       var on = btns[i].getAttribute('data-ent-tab') === name;
       btns[i].classList.toggle('active', on);
+      btns[i].tabIndex = on ? 0 : -1;
       btns[i].setAttribute('aria-selected', on ? 'true' : 'false');
     }
     var declPane = document.getElementById('entTabDecl');
@@ -549,11 +614,16 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
     if (!loaded) return false; var c = curState();
     return c.decl!==loaded.decl || c.inherit!==loaded.inherit || c.classname!==loaded.classname || c.displayname!==loaded.displayname;
   }
+  // The native class list is scoped to a single inherit. Never present or validate
+  // against the last selection's classes while the matching request is in flight.
+  var classListInherit = null;
+  function classesFor(inherit) { return classListInherit === inherit ? classItems : []; }
   // Validate nonempty class/inherit values against the fetched lists before a native request.
   function fieldProblems(c) {
     var inhBlank = !c.inherit.replace(/\s/g,''), clsBlank = !c.classname.replace(/\s/g,'');
     var inhUnknown = !inhBlank && inheritItems && inheritItems.length > 0 && inheritItems.indexOf(c.inherit) === -1;
-    var clsUnknown = !clsBlank && classItems.length > 0 && classItems.indexOf(c.classname) === -1;
+    var classes = classesFor(c.inherit);
+    var clsUnknown = !clsBlank && classes.length > 0 && classes.indexOf(c.classname) === -1;
     return { inherit: inhBlank ? 'blank' : (inhUnknown ? 'unknown' : null),
              classname: clsBlank ? 'blank' : (clsUnknown ? 'unknown' : null) };
   }
@@ -623,8 +693,16 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
     post({ cmd:'save', eid:primaryEid, decl:c.decl, classname:c.classname, inherit:c.inherit, displayname:c.displayname });
     return true;
   }
-  function doRevert() { if (loaded) { document.getElementById('declText').value=loaded.decl; document.getElementById('fInherit').value=loaded.inherit; document.getElementById('fClassname').value=loaded.classname; document.getElementById('fDisplayname').value=loaded.displayname; scriptNoteRefresh(); refreshDecl(); refreshEntityProps(true); updateDirty(); abRefreshSelection(); } }
-
+  function doRevert() {
+    if (!loaded) return;
+    $('declText').value = loaded.decl;
+    $('fInherit').value = loaded.inherit;
+    $('fClassname').value = loaded.classname;
+    $('fDisplayname').value = loaded.displayname;
+    scriptNoteRefresh(); refreshDecl(); refreshEntityProps(true); updateDirty(); abRefreshSelection();
+    if (classListInherit !== loaded.inherit) post({cmd:'enumClasses', inherit: loaded.inherit});
+    requestDesc();
+  }
 
   // ---- Shared Typed-Property Inspector: Entities Properties tab + Map & Editor Settings ----
   var entityPropsInspector = null;
@@ -680,7 +758,7 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
 
   function lookupLogicNodeSchema(inherit, declText) {
     if (!inherit) return null;
-    if (logicNodeSchemas[inherit]) return logicNodeSchemas[inherit];
+    if (Object.prototype.hasOwnProperty.call(logicNodeSchemas, inherit)) return logicNodeSchemas[inherit];
     var lower = String(inherit).toLowerCase();
     for (var k in logicNodeSchemas) {
       if (Object.prototype.hasOwnProperty.call(logicNodeSchemas, k) && k.toLowerCase() === lower) {
@@ -782,16 +860,20 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
   var taEl = $('declText');
   if (typeof ResizeObserver === 'function') new ResizeObserver(refreshDeclScroll).observe(taEl);
   taEl.addEventListener('input', function(e){
-    refreshDecl(); updateDirty();
+    refreshDecl();
+    if (acEditing || e.isComposing) { acClose(); return; }
     var ch = e.data;
-    if (ch && /[A-Za-z_]/.test(ch)) acOpen(false);
-    else if (acItems.length) acOpen(false);
+    if (ch === '=') acOpen(true, true);
+    else if (ch && /^[A-Za-z_0-9"/.-]$/.test(ch)) acOpen(false);
+    else if (acItems.length || acPending) acOpen(false);
     else acClose();
   });
   taEl.addEventListener('scroll', function(){ refreshDeclScroll(); acClose(); });
   taEl.addEventListener('mousedown', acClose);
   taEl.addEventListener('blur', function(){ setTimeout(acClose, 120); });
   taEl.addEventListener('keydown', function(e){
+    if (e.isComposing) return;
+    if (e.key === 'F8') { e.preventDefault(); nextProblem(e.shiftKey); return; }
     if (e.ctrlKey && e.code === 'Space') { e.preventDefault(); acOpen(true); return; }
     // Tab indents text; Shift+Tab outdents the selected lines. Use insertText to retain
     // the textarea undo stack and input events. An open completion popup owns Tab instead.
@@ -819,11 +901,13 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
       }
       return;
     }
+    if (e.key === 'Escape' && acPending) { e.preventDefault(); acClose(); return; }
     if (!acItems.length) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); acActive = Math.min(acItems.length - 1, acActive + 1); acRender(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); acActive = Math.max(0, acActive - 1); acRender(); }
     else if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); acAccept(); }
     else if (e.key === 'Escape') { e.preventDefault(); acClose(); }
+    else if (/^(ArrowLeft|ArrowRight|Home|End|PageUp|PageDown)$/.test(e.key) || e.ctrlKey || e.metaKey) acClose();
   });
 
   /* Entity rows are replaced as the virtual window moves. Delegate once from the stable scroller
@@ -889,11 +973,16 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
   // .value programmatically, no 'input' event, so the classCombo onPick below also calls refreshDecl)
   document.getElementById('fClassname').addEventListener('input', refreshDecl);
   document.getElementById('fDisplayname').addEventListener('input', abRefreshSelection);
-  inheritCombo = Combo('cInherit', function(){ return inheritItems; }, updateDirty, function(){ updateDirty(); post({cmd:'enumClasses', inherit: document.getElementById('fInherit').value}); requestDesc(); });
-  classCombo = Combo('cClassname', function(){ return classItems; }, function(){ updateDirty(); abRefreshSelection(); },
+  function inheritChanged() {
+    refreshDecl(); refreshEntityProps(true); updateDirty(); abRefreshSelection();
+    post({cmd:'enumClasses', inherit: $('fInherit').value});
+    requestDesc();
+  }
+  inheritCombo = Combo('cInherit', function(){ return inheritItems; },
+    function(){ refreshDecl(); updateDirty(); }, inheritChanged);
+  classCombo = Combo('cClassname', function(){ return classesFor($('fInherit').value); }, function(){ updateDirty(); abRefreshSelection(); },
     function(){ updateDirty(); refreshDecl(); abRefreshSelection(); requestDesc(); });
-  // typing an inherit/classname then blurring/Enter also re-fetches its valid classes + description
-  document.getElementById('fInherit').addEventListener('change', function(){ post({cmd:'enumClasses', inherit: this.value}); requestDesc(); });
+  document.getElementById('fInherit').addEventListener('change', inheritChanged);
   document.getElementById('fClassname').addEventListener('change', requestDesc);
   // Entity state 3-tab bar (Declaration / Properties / Description), synced across inline & expanded modal.
   function bindEntitySubTabs() {

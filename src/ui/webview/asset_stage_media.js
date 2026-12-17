@@ -9,7 +9,7 @@
             atlas itself with a glyph readout under the pointer.
    Movies   the stage frame with the movie playing its timeline (scripts are not run), the text fields,
             fonts and frame labels, the named instances, and every character's bounds and atlas image.
-   Videos   a card with the Bink header and links to the materials that play the video.
+   Videos   a fitted muted Bink player with metadata in the inspector.
    Pure ASCII; one IIFE; helpers exposed on the spec for tests. */
 (function () {
   'use strict';
@@ -18,7 +18,6 @@
 
   var KIND_SWF = 15, KIND_FLAGS = 0x300;
   var ID = [1, 0, 0, 1, 0, 0];
-  var VT_TRIES = 40, VT_INTERVAL_MS = 250;
   var SWF_FRAME_MS_MIN = 16;
   var SAMPLE_TEXT = 'RIP AND TEAR\nThe quick brown fox jumps over the lazy dog.\n0123456789 !?%&()+-=';
 
@@ -638,13 +637,13 @@
   }
   function fontInit(ctx, s) {
     if (!s.view) { var v = pref(ctx, 'media.font.view', 'tester'); s.view = v === 'atlas' ? 'atlas' : 'tester'; }
-    if (!s.size) { var sz = pref(ctx, 'media.font.size', '1'); s.size = (sz === '1.5' || sz === '2') ? sz : '1'; }
+    if (!s.size) { var sz = pref(ctx, 'media.font.size', 'fit'); s.size = ['1','1.5','2'].indexOf(sz) >= 0 ? sz : 'fit'; }
     if (s.sample === undefined) { var smp = pref(ctx, 'media.font.sample', SAMPLE_TEXT); s.sample = typeof smp === 'string' ? smp : SAMPLE_TEXT; }
     if (!s.align) { var al = pref(ctx, 'media.font.align', 'left'); s.align = (al === 'center' || al === 'right') ? al : 'left'; }
     if (!s.color) { var col = pref(ctx, 'media.font.color', ''); s.color = /^#[0-9a-f]{6}$/i.test(String(col)) ? col : (cssToHex(token('--text')) || '#ffffff'); }
   }
   function swfInit(ctx, s) {
-    if (!s.view) { var v = pref(ctx, 'media.swf.view', 'overview'); s.view = (v === 'symbols' || v === 'bounds') ? v : 'overview'; }
+    if (!s.view) { s.view = 'overview'; s.list = 'overview'; s.folded = true; }
     if (s.reveal === undefined) s.reveal = !!pref(ctx, 'media.swf.reveal', false);
   }
 
@@ -688,25 +687,18 @@
   /* A virtual-texture-only icon: the page's material preview transport draws it. */
   function iconVtPreview(ctx, material) {
     var s = media(ctx);
-    s.vtName = material; s.vtTries = 0;
+    s.vtName = material;
     iconNote(ctx, 'Drawing the material preview...');
     ctx.post({cmd: 'requestPreview', name: material, assetKind: 0});
   }
-  function iconStopPoll(s) { if (s.vtTimer) { clearInterval(s.vtTimer); s.vtTimer = 0; } }
   function iconMessage(msg, ctx) {
     var s = media(ctx);
     if (!s.vtName || msg.name !== s.vtName) return;
     if (msg.kind === 'previewRequested') {
-      iconStopPoll(s);
       if (!msg.ok) { s.vtName = ''; iconNote(ctx, 'The material preview is not available for this icon.'); return; }
-      s.vtTimer = setInterval(function () {
-        if (!ctx.alive()) { iconStopPoll(s); return; }
-        if (++s.vtTries > VT_TRIES) { iconStopPoll(s); s.vtName = ''; iconNote(ctx, 'The material preview took too long.'); return; }
-        ctx.post({cmd: 'getPreview', name: s.vtName});
-      }, VT_INTERVAL_MS);
     } else if (msg.kind === 'previewImage') {
       if (msg.ok && msg.uri) {
-        iconStopPoll(s); s.vtName = '';
+        s.vtName = '';
         loadImage(msg.uri, ctx, function (img) {
           s.img = img;
           s.imgW = img ? img.naturalWidth || img.width : 0; s.imgH = img ? img.naturalHeight || img.height : 0;
@@ -714,7 +706,7 @@
           iconDraw(ctx);
           ctx.refreshInspector();
         });
-      } else if (msg.reason) { iconStopPoll(s); s.vtName = ''; iconNote(ctx, msg.reason); }
+      } else if (msg.reason) { s.vtName = ''; iconNote(ctx, msg.reason); }
     }
   }
   function iconNote(ctx, text) {
@@ -777,7 +769,7 @@
       });
       iconDraw(ctx);
       /* A reticle shape with a timeline of its own keeps playing while it is shown. */
-      s.tick = setInterval(function () { if (ctx.alive()) reticleTick(ctx); }, 1000 / Math.max(1, Math.min(60, scene.fps)));
+      reticlePlayback(ctx);
       ctx.refreshInspector();
     });
   }
@@ -816,11 +808,19 @@
     }
     if (s.dims) s.dims.textContent = fmtNum(bw) + ' x ' + fmtNum(bh) + (k !== 1 ? ', ' + fmtNum(k * 100) + '%' : '');
   }
+  function reticlePlayback(ctx) {
+    var s = media(ctx), scene = s.reticle && s.reticle.scene;
+    if (s.tick) { clearInterval(s.tick); s.tick = 0; }
+    var item = scene && s.reticle.inst[s.reticle.pick];
+    if (s.hidden || !item || !item.child || item.child.spr.fc < 2 || !item.child.playing) return;
+    s.tick = setInterval(function () { if (ctx.alive()) reticleTick(ctx); }, 1000 / Math.max(1, Math.min(60, scene.fps)));
+  }
   function reticleTick(ctx) {
     var s = media(ctx), r = s.reticle;
     if (!r || !r.scene || !r.pick) return;
     var it = r.inst[r.pick];
     if (it && it.child && it.child.spr.fc > 1 && it.child.playing) { stepState(r.scene, it.child); iconDraw(ctx); }
+    if (!it || !it.child || !it.child.playing) reticlePlayback(ctx);
   }
 
   function iconToolbar(el, ctx) {
@@ -830,21 +830,22 @@
       + toolButton('data-media-zoom', '1', '1:1', 'One texel per pixel', s.zoom === '1')
       + toolButton('data-media-zoom', '2', '2x', 'Two pixels per texel', s.zoom === '2')
       + '<span class="tl-tool-sep"></span>'
-      + toolButton('data-media-bg', 'checker', 'Checker', 'Show transparency as a checkerboard', s.bg === 'checker')
-      + toolButton('data-media-bg', 'dark', 'Dark', 'Draw over a dark backdrop', s.bg === 'dark')
-      + toolButton('data-media-bg', 'light', 'Light', 'Draw over a light backdrop', s.bg === 'light')
+      + '<select data-media="background" aria-label="Background" title="Background">'
+      + '<option value="checker">Transparent</option><option value="dark">Dark</option><option value="light">Light</option></select>'
       + (reticle ? '<span class="tl-tool-sep"></span>' + toolButton('data-media-guide', '1', ctx.iconSvg('crosshair') + '<span>Crosshair guide</span>',
         'Show the screen centre the reticle sits on', !!s.guide) : '');
     wireToggle(el, 'data-media-zoom', ctx, function (v) { s.zoom = v; savePref(ctx, 'media.icon.zoom', v); iconDraw(ctx); });
-    wireToggle(el, 'data-media-bg', ctx, function (v) { s.bg = v; savePref(ctx, 'media.icon.bg', v); iconBackdrop(ctx); });
+    var bg = q(el, '[data-media="background"]');
+    if (bg) bg.value = s.bg;
+    on(bg, 'change', function () { s.bg = bg.value; savePref(ctx, 'media.icon.bg', s.bg); iconBackdrop(ctx); });
     var gb = q(el, '[data-media-guide]');
     on(gb, 'click', function () { s.guide = !s.guide; savePref(ctx, 'media.icon.guide', s.guide); gb.setAttribute('aria-pressed', String(s.guide)); iconBackdrop(ctx); });
   }
   function iconInspector(el, ctx) {
     var s = media(ctx), d = s.info;
     var h = '<section class="ab-card ab-media-card"><h3>HUD tint</h3>'
-      + '<label class="ab-field"><span>Tint colour<span class="why">The HUD multiplies the icon by a colour; white leaves it as drawn.</span></span>'
-      + '<span class="ab-media-row"><input type="color" data-media="tint" value="' + esc(s.tint || '#ffffff') + '" aria-label="Tint colour">'
+      + '<label class="ab-field">'
+      + '<span class="ab-media-row"><input type="color" data-media="tint" value="' + esc(s.tint || '#ffffff') + '" aria-label="Tint color">'
       + '<button type="button" class="btn" data-media="tintReset" title="Back to white">Reset</button></span></label></section>';
     if (d) {
       var imgs = d.images || [];
@@ -852,6 +853,7 @@
         h += '<section class="ab-card ab-media-card"><h3>Images</h3>' + imgs.map(function (im) {
           var label = {paletteIcon: 'Palette icon', modelIcon: 'Model icon', image: 'Tile image'}[im.role] || im.role;
           var state = im.uri ? (im.w + ' x ' + im.h) : im.vt ? 'Virtual texture' : im.why || (im.hasMaterial ? 'No image' : 'Not in the game\'s files');
+          if (imgs.length === 1) return kv([['Role', label], ['Image', state]]);
           return '<div class="ab-sect"><label class="ab-opt"><input type="radio" name="abMediaRole" value="' + esc(im.role) + '"'
             + (s.role === im.role ? ' checked' : '') + (im.image || im.vt ? '' : ' disabled') + '><span>' + esc(label)
             + '<span class="why mono">' + esc(im.material) + '</span><span class="why">' + esc(state) + '</span></span></label></div>';
@@ -860,9 +862,7 @@
       if (s.reticle) {
         var r = s.reticle;
         h += '<section class="ab-card ab-media-card"><h3>Reticle</h3>' + kv([['Style', r.style || 'None', true], ['Movie', r.movie, true]])
-          + (r.names.length ? '<label class="ab-field"><span>Shape<span class="why">' + esc(r.pick
-            ? (r.exact ? 'The movie\'s shape with this style\'s name.' : 'The closest name in the movie; the game picks the shape in the movie\'s script.')
-            : 'Pick a shape from the reticle movie.') + '</span></span><select data-media="shape" aria-label="Reticle shape">'
+          + (r.names.length ? '<label class="ab-field"><span>Shape</span><select data-media="shape" aria-label="Reticle shape">'
             + '<option value="">None</option>' + r.names.map(function (n) {
               return '<option value="' + esc(n) + '"' + (n === r.pick ? ' selected' : '') + '>' + esc(n) + '</option>';
             }).join('') + '</select></label>' : '<p class="ab-description">' + esc(r.note || 'Reading the reticle movie...') + '</p>')
@@ -885,6 +885,7 @@
       if (!s.reticle) return;
       s.reticle.pick = shape.value || null; s.reticle.exact = false;
       reticleShow(s.reticle);
+      reticlePlayback(ctx);
       iconDraw(ctx);
     });
   }
@@ -951,7 +952,15 @@
     if (s.view === 'atlas') { fontDrawAtlas(ctx); return; }
     fontReadout(ctx);
     var px = s.font.point * fontScale(s), lay = layoutText(s.font, s.sample, px, s.align), pad = 16;
-    var box = sizeOf(s.viewEl), w = Math.max(lay.w + pad * 2, box.w - 4), h = Math.max(lay.h + pad * 2, 40);
+    var box = sizeOf(s.viewEl);
+    if (s.size === 'fit') {
+      var scale = Math.min(1, (box.w - 2 * pad - 4) / Math.max(1, lay.w), (box.h - 2 * pad - 4) / Math.max(1, lay.h));
+      px *= Math.max(0.05, scale);
+      lay = layoutText(s.font, s.sample, px, s.align);
+    }
+    var w = Math.max(lay.w + pad * 2, box.w - 4), h = Math.max(lay.h + pad * 2, 40);
+    // Keep an unbroken paste or a very tall sample inside a bounded backing store.
+    w = Math.min(w, 8192 / dpr()); h = Math.min(h, 8192 / dpr(), 8388608 / (w * dpr() * dpr()));
     var g = fitCanvas(s.cv, w, h);
     if (!g) return;
     var r = dpr(), ox = s.align === 'center' ? (w - lay.w) / 2 : s.align === 'right' ? w - pad - lay.w : pad;
@@ -967,7 +976,7 @@
     });
     var img;
     try { img = og.getImageData(0, 0, off.width, off.height); } catch (e) { return; }
-    var rgb = hexRgb(s.color), soft = clamp(0.12 / (fontScale(s) * r), 0.02, 0.2), p = img.data;
+    var rgb = hexRgb(s.color), soft = clamp(0.12 * s.font.point / (px * r), 0.02, 0.2), p = img.data;
     for (var i = 0; i < p.length; i += 4) {
       var a = s.font.df ? sdfAlpha(p[i], soft) : p[i];
       p[i] = rgb[0]; p[i + 1] = rgb[1]; p[i + 2] = rgb[2]; p[i + 3] = a;
@@ -1015,18 +1024,19 @@
     if (s.view !== 'atlas') { s.readout.textContent = ''; return; }
     var g = s.hover;
     s.readout.textContent = g ? charLabel(g.code) + '   ' + g.w + ' x ' + g.h + ' px   top ' + g.top + '   left ' + g.left
-      + '   advance ' + g.xSkip + '   at ' + g.s + ', ' + g.t : 'Point at a glyph to read its metrics.';
+      + '   advance ' + g.xSkip + '   at ' + g.s + ', ' + g.t : '';
   }
   function fontToolbar(el, ctx) {
     var s = media(ctx);
     fontInit(ctx, s);
-    el.innerHTML = toolButton('data-media-fview', 'tester', ctx.iconSvg('type') + '<span>Live type tester</span>', 'Type text in the inspector and see it in this font', s.view === 'tester')
+    el.innerHTML = toolButton('data-media-fview', 'tester', ctx.iconSvg('type') + '<span>Sample</span>', 'Type text in the inspector and see it in this font', s.view === 'tester')
       + toolButton('data-media-fview', 'atlas', ctx.iconSvg('grid') + '<span>Glyph atlas</span>', 'The glyph image, with each glyph\'s metrics under the pointer', s.view === 'atlas')
       + '<span class="tl-tool-sep"></span>'
+      + toolButton('data-media-size', 'fit', 'Fit', 'Fit the sample to the preview', s.size === 'fit')
       + toolButton('data-media-size', '1', '1x', 'The font\'s own size', s.size === '1')
       + toolButton('data-media-size', '1.5', '1.5x', 'One and a half times the size', s.size === '1.5')
       + toolButton('data-media-size', '2', '2x', 'Twice the size', s.size === '2');
-    wireToggle(el, 'data-media-fview', ctx, function (v) { s.view = v; savePref(ctx, 'media.font.view', v); s.hover = null; fontDraw(ctx); });
+    wireToggle(el, 'data-media-fview', ctx, function (v) { s.view = v; savePref(ctx, 'media.font.view', v); s.hover = null; fontDraw(ctx); ctx.refreshInspector(); });
     wireToggle(el, 'data-media-size', ctx, function (v) { s.size = v; savePref(ctx, 'media.font.size', v); fontDraw(ctx); });
   }
   function fontInspector(el, ctx) {
@@ -1034,11 +1044,12 @@
     var h = '<section class="ab-card ab-media-card"><h3>Type tester</h3>'
       + '<label class="ab-field"><span>Sample text</span><textarea class="ab-media-sample" data-media="sample" rows="4" spellcheck="false" aria-label="Sample text">'
       + esc(s.sample !== undefined ? s.sample : SAMPLE_TEXT) + '</textarea></label>'
-      + '<label class="ab-field"><span>Colour</span><input type="color" data-media="color" value="' + esc(s.color || '#ffffff') + '" aria-label="Text colour"></label>'
+      + '<label class="ab-field"><span>Color</span><input type="color" data-media="color" value="' + esc(s.color || '#ffffff') + '" aria-label="Text color"></label>'
       + '<div class="ab-media-row" role="radiogroup" aria-label="Alignment">' + ['left', 'center', 'right'].map(function (a) {
         return '<label class="ab-opt"><input type="radio" name="abMediaAlign" value="' + a + '"' + (s.align === a ? ' checked' : '') + '><span>'
-          + {left: 'Left', center: 'Centre', right: 'Right'}[a] + '</span></label>';
+          + {left: 'Left', center: 'Center', right: 'Right'}[a] + '</span></label>';
       }).join('') + '</div></section>';
+    if (s.view === 'atlas') h = '';
     if (d) {
       h += '<section class="ab-card ab-media-card"><h3>Font</h3>' + kv([
         ['Point size', String(d.pointSize)], ['Ascender', String(d.ascender)], ['Descender', String(d.descender)],
@@ -1103,31 +1114,52 @@
     var s = media(ctx), d = s.data;
     if (!d || !s.host) return;
     if (s.view === 'bounds') { swfRenderBounds(ctx); return; }
-    var rows = filterRows(swfRows(d, s.view), s.filter);
-    var frame = s.view === 'overview'
-      ? '<div class="ab-media-stagewrap" data-media="stagewrap"><div class="ab-media-frame ab-media-bg-checker" data-media="frame" role="img" aria-label="Movie stage">'
-        + '<canvas class="ab-media-canvas" data-media="cv"></canvas>'
-        + '<span class="ab-media-framecap">' + esc(fmtNum(d.width) + ' x ' + fmtNum(d.height) + ', ' + fmtNum(d.fps) + ' fps, '
-        + d.frames + ' frame' + (d.frames === 1 ? '' : 's')) + '</span></div>'
-        + '<div class="ab-media-note" data-media="blank" hidden></div></div>'
-      : '';
-    var note = s.view === 'overview' ? (d.drawWhy || (s.scene ? 'The timeline plays as authored; the movie\'s scripts do not run here.' : ''))
-      : 'Named instances can be reached from scripts and from the HUD code by these names.';
-    s.host.innerHTML = frame + '<div class="ab-media-tablewrap"><div class="ab-media-tablehead"><strong>'
-      + (s.view === 'symbols' ? 'Exported symbols' : 'Text and strings') + '</strong><span class="ab-tool-note">' + rows.length
-      + (s.filter ? ' match' + (rows.length === 1 ? '' : 'es') : ' row' + (rows.length === 1 ? '' : 's')) + '</span>'
-      + (note ? '<span class="ab-tool-note ab-media-grow">' + esc(note) + '</span>' : '') + '</div>'
-      + (rows.length ? '<table class="ab-media-table"><thead><tr><th>Kind</th><th>Name</th><th>Text</th><th>Where</th><th><span class="ab-media-sr">Copy</span></th></tr></thead><tbody>'
+    var text = swfRows(d, 'overview'), symbols = swfRows(d, 'symbols');
+    if (!text.length) s.list = 'symbols';
+    var tables = text.length || symbols.length;
+    if (!s.scene) s.folded = false;
+    function tab(key, label, count) {
+      if (!count) return '';
+      return '<button type="button" data-media-list="' + key + '" aria-expanded="' + (!s.folded && s.list === key)
+        + '">' + label + '<span>' + count + '</span></button>';
+    }
+    s.host.innerHTML = (s.scene ? '<div class="ab-media-stagewrap" data-media="stagewrap"><div class="ab-media-frame ab-media-bg-checker" data-media="frame" role="img" aria-label="Movie preview">'
+      + '<canvas class="ab-media-canvas" data-media="cv"></canvas></div>'
+      + '<div class="ab-media-note" data-media="blank" hidden></div></div>'
+      : empty('Preview unavailable', d.drawWhy || ''))
+      + (tables ? '<section class="ab-movie-list' + (s.folded ? ' folded' : '') + '"><div class="ab-movie-tabs">'
+      + tab('overview', 'Text', text.length) + tab('symbols', 'Symbols', symbols.length)
+      + '<div class="search-field">' + ctx.iconSvg('search') + '<input type="text" data-media="filter" placeholder="Filter..." aria-label="Filter movie rows" value="' + esc(s.filter) + '"></div>'
+      + (s.scene ? '<button type="button" class="icon-button" data-media="fold" aria-label="' + (s.folded ? 'Show' : 'Hide') + ' movie rows">' + ctx.iconSvg(s.folded ? 'chevron-right' : 'chevron-down') + '</button>' : '')
+      + '</div><div class="ab-media-tablewrap" data-media="rows"></div></section>' : '');
+    function change(key) {
+      s.folded = !!s.scene && key === s.list && !s.folded;
+      if (key !== s.list) s.filter = '';
+      s.list = key;
+      swfRender(ctx);
+      var b = q(s.host, '[data-media-list="' + key + '"]');
+      if (b && b.focus) b.focus({preventScroll:true});
+    }
+    qa(s.host, '[data-media-list]').forEach(function (b) { on(b, 'click', function () { change(b.getAttribute('data-media-list')); }); });
+    on(q(s.host, '[data-media="fold"]'), 'click', function () { change(s.list); });
+    function renderList() {
+      var host = q(s.host, '[data-media="rows"]');
+      if (!host || s.folded) return;
+      var rows = filterRows(s.list === 'symbols' ? symbols : text, s.filter);
+      host.innerHTML = rows.length ? '<table class="ab-media-table"><thead><tr><th>Name</th><th>Text</th><th>Where</th><th><span class="ab-media-sr">Copy</span></th></tr></thead><tbody>'
         + rows.map(function (r) {
-          return '<tr><td>' + esc(r.kind) + '</td><td class="mono">' + esc(r.name) + '</td><td>' + esc(r.text) + '</td><td>' + esc(r.detail)
+          return '<tr><td class="mono" title="' + esc(r.kind) + '">' + esc(r.name) + '</td><td>' + esc(r.text) + '</td><td>' + esc(r.detail)
             + '</td><td>' + copyButton(r.copy || r.name, 'Copy ' + (r.copy || r.name)) + ctx.iconSvg('copy') + '</button></td></tr>';
-        }).join('') + '</tbody></table>'
-        : '<p class="ab-description ab-media-pad">' + (s.filter ? 'Nothing matches the filter.' : s.view === 'symbols' ? 'This movie names no instances.' : 'This movie has no text fields or labels.') + '</p>')
-      + '</div>';
-    wireCopies(s.host, ctx);
+        }).join('') + '</tbody></table>' : '<p class="ab-description ab-media-pad">No matches</p>';
+      wireCopies(host, ctx);
+    }
+    var filter = q(s.host, '[data-media="filter"]');
+    on(filter, 'input', function () { s.filter = filter.value; renderList(); });
+    renderList();
     s.frameEl = q(s.host, '[data-media="frame"]'); s.wrapEl = q(s.host, '[data-media="stagewrap"]'); s.cv = q(s.host, '[data-media="cv"]');
     s.blankEl = q(s.host, '[data-media="blank"]');
     swfDraw(ctx);
+    swfCompactPlay(ctx);
   }
   /* True when nothing drawn on the canvas has any alpha (sampled on a coarse grid). */
   function canvasBlank(g, w, h) {
@@ -1142,7 +1174,7 @@
     var s = media(ctx), d = s.data;
     if (!d || !s.frameEl || !s.wrapEl) return;
     var box = sizeOf(s.wrapEl), fw = Math.max(1, d.width || 1), fh = Math.max(1, d.height || 1);
-    var k = Math.max(0.02, Math.min((box.w - 16) / fw, (box.h - 16) / fh));
+    var k = s.actual ? 1 : Math.max(0.02, Math.min(box.w / fw, box.h / fh));
     var w = Math.round(fw * k), h = Math.round(fh * k);
     if (s.frameEl.style) { s.frameEl.style.width = w + 'px'; s.frameEl.style.height = h + 'px'; }
     var g = fitCanvas(s.cv, w, h);
@@ -1154,8 +1186,18 @@
     g.setTransform(r, 0, 0, r, 0, 0);
     if (s.blankEl && !s.timer) {
       var blank = canvasBlank(g, s.cv.width, s.cv.height);
-      s.blankEl.textContent = blank ? (s.reveal ? 'This frame draws nothing.'
-        : 'Nothing on this frame is visible: the movie\'s scripts show its parts in the game. Use Show hidden parts to draw them.') : '';
+      // A single-frame movie can start with every layer hidden by script.
+      // Try revealing it once after the atlas arrives. Leave the toggle honest.
+      if (blank && !s.reveal && !s.triedReveal && s.data.frames === 1 &&
+          (!s.atlasRequested || s.atlasImg || s.atlasWhy)) {
+        s.triedReveal = true;
+        s.scene.reveal = true; s.scene.tinted = {};
+        drawList(g, s.scene, s.state, [r * k, 0, 0, r * k, 0, 0], null, 0, uiFont());
+        blank = canvasBlank(g, s.cv.width, s.cv.height);
+        s.scene.reveal = s.reveal = !blank;
+        if (s.revealButton) s.revealButton.setAttribute('aria-pressed', String(s.reveal));
+      }
+      s.blankEl.textContent = blank ? 'Empty frame' : '';
       s.blankEl.hidden = !blank;
     }
   }
@@ -1172,8 +1214,6 @@
       else if (c.k === 'font') { detail = c.name; }
       rows.push({id: id, kind: {shape: 'Shape', morph: 'Morph shape', text: 'Static text', edit: 'Text field', image: 'Image', sprite: 'Sprite', font: 'Font'}[c.k] || c.k, size: size, detail: detail});
     });
-    var f = String(s.filter || '').trim().toLowerCase();
-    if (f) rows = rows.filter(function (r) { return (r.kind + ' ' + r.id + ' ' + r.size + ' ' + r.detail).toLowerCase().indexOf(f) >= 0; });
     var atlas = d.atlas || {};
     s.host.innerHTML = '<div class="ab-media-stagewrap ab-media-atlaswrap" data-media="stagewrap">'
       + (s.atlasImg ? '<div class="ab-media-frame ab-media-bg-checker" data-media="frame" role="img" aria-label="Movie atlas"><canvas class="ab-media-canvas" data-media="cv"></canvas>'
@@ -1212,10 +1252,31 @@
     g.globalAlpha = 1;
   }
   /* The transport: play/stop, a frame scrubber and the frame readout. */
+  /* A static root may contain its own independently animated sprites. Seeking the
+     root cannot seek those sprites. Offer playback alone in that case. */
+  function childMotion(state) {
+    return !!state && Object.keys(state.list).some(function (key) {
+      var c = state.list[key].child;
+      return c && ((c.playing && c.spr.fc > 1) || childMotion(c));
+    });
+  }
+  function swfCompactPlay(ctx) {
+    var s = media(ctx);
+    if (!s.wrapEl || !s.scene || s.data.frames > 1 || !(s.timer || childMotion(s.state))) return;
+    var button = document.createElement('button');
+    button.type = 'button'; button.className = 'btn icon icon-button ab-movie-play';
+    button.title = s.timer ? 'Pause' : 'Play';
+    button.setAttribute('aria-label', button.title);
+    button.innerHTML = ctx.iconSvg(s.timer ? 'pause' : 'play');
+    s.playBtn = button;
+    s.wrapEl.appendChild(button);
+    on(button, 'click', function () { swfPlay(ctx, !s.timer); });
+  }
   function swfTransport(ctx) {
     var s = media(ctx), d = s.data, t = s.transport;
     if (!t || !s.scene || !d || s.view === 'bounds') { ctx.showTransport(false); return; }
     var frames = Math.max(1, d.frames || 1);
+    if (frames <= 1) { ctx.showTransport(false); s.frameNum = null; s.scrub = null; return; }
     ctx.showTransport(true);
     t.innerHTML = '<button type="button" class="btn icon icon-button" data-media="play" title="Play the timeline" aria-label="Play the timeline">'
       + ctx.iconSvg('play') + '</button>'
@@ -1241,37 +1302,45 @@
     var s = media(ctx);
     if (s.timer) { clearInterval(s.timer); s.timer = 0; }
     if (s.playBtn) {
-      s.playBtn.innerHTML = ctx.iconSvg(play ? 'square' : 'play');
-      s.playBtn.title = play ? 'Stop the timeline' : 'Play the timeline';
+      s.playBtn.innerHTML = ctx.iconSvg(play ? 'pause' : 'play');
+      s.playBtn.title = play ? 'Pause' : 'Play the timeline';
       s.playBtn.setAttribute('aria-label', s.playBtn.title);
     }
     if (!play || !s.scene) return;
+    if (s.data.frames <= 1 && !childMotion(s.state)) s.state = newState(s.scene, s.scene.root);
     s.state.playing = true;
     s.timer = setInterval(function () {
       if (!ctx.alive()) { clearInterval(s.timer); s.timer = 0; return; }
       stepState(s.scene, s.state);
       if (s.view === 'overview') swfDraw(ctx);
+      if ((s.state.spr.fc <= 1 || !s.state.playing) && !childMotion(s.state)) swfPlay(ctx, false);
       swfFrameNote(ctx);
     }, Math.max(SWF_FRAME_MS_MIN, 1000 / Math.max(1, s.scene.fps)));
   }
   function swfToolbar(el, ctx) {
     var s = media(ctx);
     swfInit(ctx, s);
-    el.innerHTML = toolButton('data-media-sview', 'overview', 'Overview &amp; strings', 'The stage and the movie\'s text', s.view === 'overview')
-      + toolButton('data-media-sview', 'symbols', 'Exported symbols', 'Named instances and frame labels', s.view === 'symbols')
-      + toolButton('data-media-sview', 'bounds', 'Raw bounds', 'Every character\'s size and the atlas image', s.view === 'bounds')
+    el.innerHTML = toolButton('data-media-scale', 'fit', 'Fit', 'Fit movie to the available space', !s.actual)
+      + toolButton('data-media-scale', 'actual', '1:1', 'Original size', !!s.actual)
       + '<span class="tl-tool-sep"></span>'
-      + toolButton('data-media-reveal', '1', ctx.iconSvg('layers') + '<span>Show hidden parts</span>',
-        'Draw every part fully opaque, including the ones the movie\'s scripts fade in', !!s.reveal);
-    wireToggle(el, 'data-media-sview', ctx, function (v) {
-      s.view = v;
-      savePref(ctx, 'media.swf.view', v);
-      if (v === 'bounds') { swfPlay(ctx, false); if (s.data && s.data.atlas && s.data.atlas.present) swfAtlas(ctx); }
-      swfRender(ctx);
-      swfTransport(ctx);
+      + toolButton('data-media-reveal', '1', ctx.iconSvg('layers') + '<span>Hidden parts</span>', 'Reveal hidden parts', !!s.reveal)
+      + toolButton('data-media-bounds', '1', 'Bounds', 'Inspect character bounds and atlas', false);
+    wireToggle(el, 'data-media-scale', ctx, function (v) {
+      s.actual = v === 'actual';
+      swfDraw(ctx);
     });
-    var rb = q(el, '[data-media-reveal]');
+    var bounds = q(el, '[data-media-bounds]');
+    on(bounds, 'click', function () {
+      var on = s.view !== 'bounds';
+      s.view = on ? 'bounds' : 'overview';
+      bounds.setAttribute('aria-pressed', String(on));
+      qa(el, '[data-media-scale], [data-media-reveal], .tl-tool-sep').forEach(function (n) { n.hidden = on; });
+      if (on) { swfPlay(ctx, false); if (s.data && s.data.atlas && s.data.atlas.present) swfAtlas(ctx); }
+      swfRender(ctx); swfTransport(ctx);
+    });
+    var rb = s.revealButton = q(el, '[data-media-reveal]');
     on(rb, 'click', function () {
+      s.triedReveal = true;
       s.reveal = !s.reveal;
       savePref(ctx, 'media.swf.reveal', s.reveal);
       rb.setAttribute('aria-pressed', String(s.reveal));
@@ -1281,20 +1350,17 @@
   }
   function swfInspector(el, ctx) {
     var s = media(ctx), d = s.data;
-    var h = '<section class="ab-card ab-media-card"><h3>Find</h3><label class="ab-field"><span>Filter<span class="why">Shows the rows that contain this text.</span></span>'
-      + '<input type="text" data-media="filter" value="' + esc(s.filter || '') + '" placeholder="Name or text" aria-label="Filter the table"></label></section>';
+    var h = '';
     if (d) {
       var c = d.counts || {};
       h += '<section class="ab-card ab-media-card"><h3>Movie</h3>' + kv([
-        ['Stage', fmtNum(d.width) + ' x ' + fmtNum(d.height)], ['Frame rate', fmtNum(d.fps) + ' fps'], ['Frames', String(d.frames)],
+        ['Stage', fmtNum(d.width) + ' x ' + fmtNum(d.height)], ['Frame rate', d.frames > 1 || childMotion(s.state) ? fmtNum(d.fps) + ' fps' : ''], ['Frames', d.frames > 1 ? String(d.frames) : ''],
         ['Characters', String(d.dictionary)], ['Shapes', String((c.shape || 0) + (c.morph || 0))], ['Sprites', String(c.sprite || 0)],
         ['Text fields', String(c.editText || 0)], ['Static text', c.text ? String(c.text) : ''], ['Images', String(c.image || 0)],
         ['Fonts', String(c.font || 0)], ['Scripts', String(d.scripts || 0)],
-        ['Atlas', d.atlas && d.atlas.present ? d.atlas.w + ' x ' + d.atlas.h : 'None'], ['Atlas image', d.atlas && d.atlas.present ? d.atlas.image : '', true]]) + '</section>';
+        ['Atlas', d.atlas && d.atlas.present ? d.atlas.w + ' x ' + d.atlas.h : '']]) + '</section>';
     }
     el.innerHTML = h;
-    var f = q(el, '[data-media="filter"]');
-    on(f, 'input', function () { s.filter = f.value; swfRender(ctx); });
   }
   function swfRelated(ctx) {
     var s = media(ctx), d = s.data;
@@ -1317,35 +1383,22 @@
       if (!res.ok) { s.data = null; canvas.innerHTML = empty('No video view', res.error); ctx.refreshInspector(); return; }
       var d = s.data = res.data || {};
       var aspect = d.width && d.height ? d.height / d.width : 9 / 16;
-      var mats = d.materials || [];
       var canDecode = !!(d.canDecode || d.uri);
       var screenBody = d.uri
         ? '<canvas class="ab-media-canvas" data-media="vcv"></canvas>'
         : ctx.iconSvg('clapperboard') + '<strong>' + esc(d.width + ' x ' + d.height) + '</strong><span>'
           + esc(d.codec + (d.revision ? ' (' + d.revision + ')' : '')) + '</span>';
       canvas.innerHTML = '<div class="ab-media-cinema"><div class="ab-media-screen" data-media="screen" role="img" aria-label="'
-        + esc(d.codec + ' video, ' + d.width + ' by ' + d.height) + '">' + screenBody + '</div>'
-        + '<div class="ab-media-facts">' + kv([['Codec', d.codec], ['Resolution', d.width + ' x ' + d.height],
-          ['Frame rate', fmtNum(d.fps) + ' fps'], ['Duration', fmtDuration(d.seconds)], ['Frames', String(d.frames)],
-          ['Audio tracks', String(d.audioTracks)], ['File size', formatBytes(d.bytes)]]) + '</div>'
-        + '<div class="ab-media-cinemafoot">' + (mats.length ? mats.map(function (m) {
-          return '<button type="button" class="btn" data-media-jump="' + esc(m) + '" title="Show ' + esc(m) + '">' + ctx.iconSvg('swatch-book')
-            + '<span>' + esc(m) + '</span></button>';
-        }).join('') : '<span class="ab-tool-note">No material plays this video.</span>')
-        + '</div><p class="ab-description">'
-        + (canDecode ? 'Scrub the timeline below to inspect decoded frames from the game\'s Bink decoder.'
-          : 'Bink videos play in the game; the Workbench reads their header.')
-        + '</p></div>';
+        + esc(d.codec + ' video, ' + d.width + ' by ' + d.height) + '">' + screenBody + '</div></div>';
       s.screen = q(canvas, '[data-media="screen"]');
       s.vcv = q(canvas, '[data-media="vcv"]');
       s.aspect = aspect;
       s.vFrame = d.frame || 0;
-      qa(canvas, '[data-media-jump]').forEach(function (b) { on(b, 'click', function () { ctx.jumpToAsset('material', b.getAttribute('data-media-jump')); }); });
       videoResize(ctx);
       if (d.uri) {
-        loadImage(d.uri, ctx, function (img) { s.vImg = img; videoDrawFrame(ctx); });
+        loadImage(d.uri, ctx, function (img) { if (!s.vRevision) { s.vImg = img; videoDrawFrame(ctx); } });
       }
-      if (canDecode && d.frames > 0) videoTransport(ctx);
+      if (canDecode && d.frames > 1) videoTransport(ctx);
       ctx.refreshInspector();
       ctx.refreshHeader();
     });
@@ -1353,10 +1406,10 @@
   function videoResize(ctx) {
     var s = media(ctx);
     if (!s.screen || !s.host) return;
-    var box = sizeOf(s.host), w = Math.min(box.w - 32, 720), h = w * (s.aspect || 9 / 16);
-    if (h > box.h * 0.6) { h = box.h * 0.6; w = h / (s.aspect || 9 / 16); }
-    s.screenW = Math.max(120, Math.round(w));
-    s.screenH = Math.max(68, Math.round(h));
+    var box = sizeOf(s.host), w = Math.min(box.w, s.data.width || box.w), h = w * (s.aspect || 9 / 16);
+    if (h > box.h) { h = box.h; w = h / (s.aspect || 9 / 16); }
+    s.screenW = Math.max(1, Math.round(w));
+    s.screenH = Math.max(1, Math.round(h));
     if (s.screen.style) { s.screen.style.width = s.screenW + 'px'; s.screen.style.height = s.screenH + 'px'; }
     videoDrawFrame(ctx);
   }
@@ -1375,13 +1428,13 @@
     if (!t || !d) { ctx.showTransport(false); return; }
     var frames = Math.max(1, d.frames || 1);
     ctx.showTransport(true);
-    t.innerHTML = '<button type="button" class="btn icon icon-button" data-media="vplay" title="Step through frames" aria-label="Step through frames">'
+    t.innerHTML = '<button type="button" class="btn icon icon-button" data-media="vplay" title="Play" aria-label="Play">'
       + ctx.iconSvg('play') + '</button>'
       + '<input type="range" class="ab-media-scrub" data-media="vscrub" min="1" max="' + frames + '" value="' + (s.vFrame + 1)
       + '" step="1" aria-label="Video frame"' + (frames > 1 ? '' : ' disabled') + '>'
       + '<span class="ab-tool-note ab-media-framenum" data-media="vframenum"></span>';
     s.vPlayBtn = q(t, '[data-media="vplay"]'); s.vScrub = q(t, '[data-media="vscrub"]'); s.vFrameNum = q(t, '[data-media="vframenum"]');
-    on(s.vPlayBtn, 'click', function () { videoPlay(ctx, !s.timer); });
+    on(s.vPlayBtn, 'click', function () { videoPlay(ctx, !s.playback); });
     on(s.vScrub, 'input', function () {
       videoPlay(ctx, false);
       videoSeek(ctx, (+s.vScrub.value || 1) - 1);
@@ -1393,24 +1446,42 @@
     if (!d) return;
     var frames = Math.max(1, d.frames || 1);
     var sec = d.fps > 0 ? s.vFrame / d.fps : 0;
-    if (s.vFrameNum) s.vFrameNum.textContent = 'Frame ' + (s.vFrame + 1) + ' of ' + frames + (d.fps > 0 ? ' (' + fmtDuration(sec) + ')' : '');
+    if (s.vFrameNum) s.vFrameNum.textContent = d.fps > 0 ? fmtDuration(sec) + ' / ' + fmtDuration(d.seconds) : (s.vFrame + 1) + ' / ' + frames;
+    if (s.vScrub) s.vScrub.title = 'Frame ' + (s.vFrame + 1) + ' of ' + frames;
     if (s.vScrub) s.vScrub.value = String(s.vFrame + 1);
+  }
+  function closeStream(ctx) {
+    var s = media(ctx);
+    if (!s.streaming) return;
+    s.streaming = false;
+    ctx.request('inspect', {action: 'video_frame', args: {close: 1}}, function () {});
   }
   function videoPlay(ctx, play) {
     var s = media(ctx), d = s.data;
-    if (s.timer) { clearInterval(s.timer); s.timer = 0; }
+    if (s.playback) clearTimeout(s.playback.handle);
+    s.playback = null;
     if (s.vPlayBtn) {
-      s.vPlayBtn.innerHTML = ctx.iconSvg(play ? 'square' : 'play');
-      s.vPlayBtn.title = play ? 'Stop stepping frames' : 'Step through frames';
+      s.vPlayBtn.innerHTML = ctx.iconSvg(play ? 'pause' : 'play');
+      s.vPlayBtn.title = play ? 'Pause' : 'Play';
       s.vPlayBtn.setAttribute('aria-label', s.vPlayBtn.title);
     }
-    if (!play || !d || !(d.frames > 1)) return;
-    var step = Math.max(1, Math.round((d.fps || 30) / 4));
-    s.timer = setInterval(function () {
-      if (!ctx.alive()) { clearInterval(s.timer); s.timer = 0; return; }
-      if (s.vBusy) return;
-      videoSeek(ctx, (s.vFrame + step) % d.frames);
-    }, 250);
+    if (!play || !d || !(d.frames > 1)) { closeStream(ctx); return; }
+    s.playback = {first:s.vFrame, start:Date.now(), period:1000 / clamp(d.fps || 30, 1, 120), next:1};
+    scheduleVideo(ctx);
+  }
+  // At most one outstanding decode or deadline. A slow reply advances
+  // directly to the due frame. Paused and hidden players have neither.
+  function scheduleVideo(ctx) {
+    var s = media(ctx), clock = s.playback;
+    if (!clock || s.vBusy || clock.handle) return;
+    var until = clock.start + clock.next * clock.period - Date.now();
+    clock.handle = setTimeout(function () {
+      clock.handle = 0;
+      if (!ctx.alive() || s.playback !== clock) return;
+      var due = Math.max(clock.next, Math.floor((Date.now() - clock.start) / clock.period));
+      clock.next = due + 1;
+      videoSeek(ctx, (clock.first + due) % s.data.frames);
+    }, Math.max(0, Math.ceil(until)));
   }
   function videoSeek(ctx, frameIdx) {
     var s = media(ctx), d = s.data;
@@ -1421,32 +1492,36 @@
     if (s.vBusy) { s.vPending = frameIdx; return; }
     s.vBusy = true;
     s.vPending = -1;
-    ctx.request('inspect', {action: 'video_frame', args: {frame: frameIdx, max: VIDEO_MAX_EDGE}}, function (res) {
+    var revision = s.vRevision = (s.vRevision || 0) + 1;
+    var edge = s.playback ? clamp(Math.round(Math.max(s.screenW, s.screenH)), 384, VIDEO_MAX_EDGE) : Math.max(VIDEO_MAX_EDGE, Math.min(1280, s.screenW));
+    if (s.playback) s.streaming = true;
+    ctx.request('inspect', {action: 'video_frame', args: {frame: frameIdx, max: edge, stream: s.playback ? 1 : 0}}, function (res) {
       s.vBusy = false;
-      if (res.ok && res.data && res.data.uri) {
-        if (!s.vcv && s.screen) {
-          s.screen.innerHTML = '<canvas class="ab-media-canvas" data-media="vcv"></canvas>';
-          s.vcv = q(s.screen, '[data-media="vcv"]');
+      if (s.vPending >= 0 && s.vPending !== frameIdx) { videoSeek(ctx, s.vPending); return; }
+      if (!res.ok || !res.data || !res.data.uri) {
+        videoPlay(ctx, false);
+        ctx.toast(res.error || 'Unable to read this frame.', 'warn');
+        return;
+      }
+      if (!s.vcv && s.screen) {
+        s.screen.innerHTML = '<canvas class="ab-media-canvas" data-media="vcv"></canvas>';
+        s.vcv = q(s.screen, '[data-media="vcv"]');
+      }
+      scheduleVideo(ctx);
+      loadImage(res.data.uri, ctx, function (img) {
+        if (img && revision > (s.painted || 0) && (s.playback || revision === s.vRevision)) {
+          s.painted = revision; s.vImg = img; videoDrawFrame(ctx);
         }
-        loadImage(res.data.uri, ctx, function (img) { s.vImg = img; videoDrawFrame(ctx); });
-      }
-      if (s.vPending >= 0 && s.vPending !== frameIdx) {
-        var next = s.vPending; s.vPending = -1;
-        videoSeek(ctx, next);
-      }
+      });
     });
   }
   function videoInspector(el, ctx) {
     var s = media(ctx), d = s.data;
     if (!d) { el.innerHTML = ''; return; }
-    var mats = d.materials || [];
-    el.innerHTML = '<section class="ab-card ab-media-card"><h3>Paired materials</h3>' + (mats.length
-      ? '<p class="ab-description">These materials play this video. Apply one to a screen or surface to show it in your map.</p>'
-        + mats.map(function (m) {
-          return '<button type="button" class="btn ab-related-link" data-ab-jump="material" data-ab-path="' + esc(m) + '" title="Show ' + esc(m) + '">'
-            + ctx.iconSvg('swatch-book') + '<span>' + esc(m) + '</span></button>';
-        }).join('')
-      : '<p class="ab-description">No material in the game plays this video.</p>') + '</section>';
+    el.innerHTML = '<section class="ab-card ab-media-card"><h3>Video</h3>'
+      + kv([['Codec', d.codec], ['Resolution', d.width + ' x ' + d.height], ['Frame rate', fmtNum(d.fps) + ' fps'],
+          ['Duration', fmtDuration(d.seconds)], ['Frames', String(d.frames)], ['Audio tracks', String(d.audioTracks)],
+          ['File size', formatBytes(d.bytes)]]) + '</section>';
   }
 
   /* ================================================================ the stage */
@@ -1487,7 +1562,7 @@
       if (ctx.type === 'icon') iconToolbar(el, ctx);
       else if (ctx.type === 'font') fontToolbar(el, ctx);
       else if (ctx.type === 'swf') swfToolbar(el, ctx);
-      else el.innerHTML = '<span class="ab-tool-note">Bink video preview</span>';
+      else el.innerHTML = '';
     },
     mountStage: function (canvas, transport, ctx) {
       if (ctx.type === 'icon') iconMount(canvas, ctx);
@@ -1495,11 +1570,12 @@
       else if (ctx.type === 'swf') swfMount(canvas, transport, ctx);
       else videoMount(canvas, transport, ctx);
     },
+    beforeUnmount: function (ctx) { if (ctx.type === 'video') closeStream(ctx); },
     unmount: function (ctx) {
       var s = media(ctx);
       if (s.timer) clearInterval(s.timer);
       if (s.tick) clearInterval(s.tick);
-      iconStopPoll(s);
+      if (s.playback) clearTimeout(s.playback.handle);
       ctx.media = null;
     },
     onResize: function (ctx) {
@@ -1524,6 +1600,14 @@
       return out;
     },
     onBackendMessage: function (msg, ctx) {
+      if (ctx.type === 'icon' && msg && (msg.kind === 'abTabHidden' || msg.kind === 'abTabShown')) {
+        media(ctx).hidden = msg.kind === 'abTabHidden';
+        reticlePlayback(ctx);
+      }
+      if (msg && msg.kind === 'abTabHidden') {
+        if (ctx.type === 'video') videoPlay(ctx, false);
+        if (ctx.type === 'swf') swfPlay(ctx, false);
+      }
       if (ctx.type === 'icon' && msg && (msg.kind === 'previewRequested' || msg.kind === 'previewImage')) iconMessage(msg, ctx);
     },
     related: function (ctx) {

@@ -1,5 +1,5 @@
 /* settings_modal.js -- Settings modal: Editor, Map, Mods, Workshop & Publishing and Rawmaps sections,
- * search filtering, typed-inspector mounting, apply/revert/reset and live sync polling.
+ * search filtering, typed-inspector mounting, apply/revert/reset and refresh on focus.
  * Loaded into the WebView page and Node test sandboxes. Pure ASCII. */
   var BUILTIN_EDITOR_SETTINGS = [
     {
@@ -118,8 +118,13 @@
   var editorSettingsInspector = null;
   var modsSettingsInspector = null;
 
+  function resetSettingsScroll() {
+    var list = document.querySelector && document.querySelector('#settingsModal .settings-scroll');
+    if (list) list.scrollTop = 0;
+  }
   function settingsSetSection(section, keepQuery) {
     if (!SETTINGS_SECTIONS[section]) section = 'editor';
+    if (section !== settingsActiveSection || !keepQuery) resetSettingsScroll();
     settingsActiveSection = section;
     var filterEl = document.getElementById('settingsFilter');
     if (!keepQuery && filterEl && filterEl.value) filterEl.value = '';
@@ -132,6 +137,7 @@
     for (var i = 0; i < navBtns.length; i++) {
       var on = navBtns[i].getAttribute('data-settings-section') === section;
       navBtns[i].classList.toggle('active', on);
+      navBtns[i].tabIndex = on ? 0 : -1;
       navBtns[i].setAttribute('aria-selected', on ? 'true' : 'false');
     }
     var panes = document.querySelectorAll('#settingsModal .settings-section');
@@ -221,7 +227,7 @@
     if (titleEl) titleEl.textContent = 'Search results';
     if (subEl) subEl.textContent = totalMatches
       ? (totalMatches + (totalMatches === 1 ? ' matching setting' : ' matching settings'))
-      : 'No settings match your filter.';
+      : '';
     if (emptyEl) emptyEl.hidden = totalMatches > 0;
   }
 
@@ -365,7 +371,6 @@
 
   var settingsLastSyncSig = '';
   var settingsModalOpen = false;
-  var settingsSyncTimer = null;
 
   function settingsReceiveState(d) {
     var nextSig = '';
@@ -382,6 +387,7 @@
       logicNodeSchemas = d.logicNodeSchemas;
       if (loaded) {
         refreshEntityProps(false);
+        refreshDecl();
         if (lastDescData) renderDesc(lastDescData);
       }
     }
@@ -440,7 +446,6 @@
   var settingsModalEl = null;
   function stopSettingsSync() {
     settingsModalOpen = false;
-    if (settingsSyncTimer) { clearInterval(settingsSyncTimer); settingsSyncTimer = null; }
   }
   function closeSettingsModal() {
     stopSettingsSync();
@@ -459,11 +464,6 @@
     if (typeof modsUi !== 'undefined' && modsUi && typeof modsUi.refreshStorage === 'function') modsUi.refreshStorage();
     if (typeof wsUi !== 'undefined' && wsUi && typeof wsUi.refresh === 'function') wsUi.refresh();
     settingsSyncExternalRows();
-    if (!settingsSyncTimer) {
-      settingsSyncTimer = setInterval(function () {
-        if (settingsModalOpen) post({ cmd: 'settingsLoad' });
-      }, 750);
-    }
     var ov = settingsModalEl || document.getElementById('settingsModal');
     if (ov) {
       dialogs.open(ov, {onEscape: closeSettingsModal, focus: document.getElementById('settingsCloseBtn')});
@@ -475,7 +475,7 @@
     if (closeBtn) closeBtn.addEventListener('click', closeSettingsModal);
     var settingsFilterEl = document.getElementById('settingsFilter');
     if (settingsFilterEl) {
-      settingsFilterEl.addEventListener('input', settingsApplySearch);
+      settingsFilterEl.addEventListener('input', function () { resetSettingsScroll(); settingsApplySearch(); });
       settingsFilterEl.addEventListener('keydown', function (e) {
         if (e.key === 'Escape' && settingsFilterEl.value) {
           e.preventDefault();

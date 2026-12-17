@@ -1070,6 +1070,8 @@ if (typeof prefabBudget === 'undefined' && typeof require === 'function') {
   if (pcCreateBtn) pcCreateBtn.addEventListener('click', function(){
     if (!pfCreateGate(edMode, editorSelCount).enabled) return;
     npModuleMode = !!(edMode.known && edMode.blueprint);
+    var hint = document.getElementById('npHoverHint');
+    if (hint) hint.hidden = npModuleMode;
     if (npSelInfo) npSelInfo.textContent = pfCreateSelText();
     showPrefabModal(true); updateCreateBtn();
   });

@@ -384,7 +384,7 @@ test('search: every category at once, keywords included; categories with no matc
   /* no match: the empty state, and the count in the subtitle otherwise */
   p.search('zzzz-nothing');
   assert.equal(p.byId('settingsSearchEmpty').hidden, false);
-  assert.equal(p.byId('settingsSectionSub').textContent, 'No settings match your filter.');
+  assert.equal(p.byId('settingsSectionSub').textContent, '');
   assert.ok(p.modal.querySelectorAll('.settings-section').every(s => s.hidden));
   p.search('navigation');
   assert.match(p.byId('settingsSectionSub').textContent, /^\d+ matching settings?$/);

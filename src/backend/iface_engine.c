@@ -323,6 +323,12 @@ static char *slot_get_preview(sh_iface *self)
 }
 
 /* Stage asynchronous preview work; null/empty cancels and releases pending output. */
+static void *slot_preview_event(sh_iface *self)
+{
+    (void)self;
+    return sh_preview_event();
+}
+
 static int slot_request_preview(sh_iface *self, const char *name)
 {
     (void)self;
@@ -1900,6 +1906,7 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
     slots.manipulation_in_progress = slot_manipulation_in_progress;
 
     slots.get_preview             = slot_get_preview;
+    slots.preview_event           = slot_preview_event;
     slots.request_preview         = slot_request_preview;
     slots.list_assets             = slot_list_assets;
     slots.material_rect           = slot_material_rect;

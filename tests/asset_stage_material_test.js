@@ -176,7 +176,7 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   check(sel.attrs['aria-label'] === 'Channel', 'channel select is labelled');
   const grid = tb.findAttr('data-ab-material', 'grid'), reset = tb.findAttr('data-ab-material', 'reset');
   check(grid && grid.textContent === 'Tile Grid' && grid.attrs['aria-pressed'] === 'false', 'Tile Grid toggle');
-  check(reset && reset.textContent === 'Reset View', 'Reset View button');
+  check(reset && reset.attrs['aria-label'] === 'Reset view', 'Reset View button');
   const canvas = stageCtxOf(t);
   check(canvas && canvas.attrs.tabindex === '0' && canvas.attrs.role === 'application' && /Drag/.test(canvas.attrs['aria-label']), 'canvas is focusable, has a role and an aria-label');
 
@@ -205,9 +205,9 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   check(g.calls.some(c => c[0] === 'createPattern'), 'the 2D tile surface fills with a pattern');
   check(g.calls.some(c => c[0] === 'drawImage'), 'bloom glow is composited');
   check(t.hosts.canvas.find(n => (n.attrs.class || '').indexOf('ab-material-note') >= 0).hidden === true, 'the note hides once pixels arrive');
-  const status = t.hosts.canvas.findAttr('data-ab-material', 'status');
-  check(/512 x 256/.test(status.textContent) && /Tile every 80 x 40 units/.test(status.textContent) && /Bloom 100/.test(status.textContent) && /UV 0.00, 0.00/.test(status.textContent),
-    'status pill shows size, aspect-corrected tile rate, bloom and UV: ' + status.textContent);
+  const status = t.hosts.canvas.find(n => (n.attrs.class || '').includes('ab-material-canvas'));
+  check(/512 x 256/.test(status.getAttribute('aria-description')) && /Tile every 80 x 40 units/.test(status.getAttribute('aria-description')) && /Bloom 100/.test(status.getAttribute('aria-description')) && /UV 0.00, 0.00/.test(status.getAttribute('aria-description')),
+    'canvas description shows size, aspect-corrected tile rate, bloom and UV: ' + status.getAttribute('aria-description'));
   check(sel.options.find(o => o.attrs.value === 'specular').disabled, 'a channel the material lacks is disabled');
   check(!sel.options.find(o => o.attrs.value === 'normal').disabled, 'a channel the material has is enabled');
 
@@ -232,7 +232,7 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   canvas.fire('pointerup', {pointerId: 1, clientX: 22, clientY: 16}); flush();
   const last = t.applied[t.applied.length - 1];
   check(last.uvOffset && (last.uvOffset.u !== 0 || last.uvOffset.v !== 0), 'dragging the flat surface moves the UV offset: ' + JSON.stringify(last.uvOffset));
-  check(!/UV 0.00, 0.00/.test(status.textContent), 'status shows the new UV offset');
+  check(!/UV 0.00, 0.00/.test(status.getAttribute('aria-description')), 'status shows the new UV offset');
   const uvAfterDrag = JSON.stringify(last.uvOffset);
   canvas.fire('keydown', {key: 'ArrowRight'}); flush();
   check(JSON.stringify(t.applied[t.applied.length - 1].uvOffset) !== uvAfterDrag, 'arrow keys slide the tiling');
@@ -270,7 +270,7 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   t.wb.renderInspector(t.insp, t.foot); flush();
   check(!surf[3].disabled && /Crate/.test(surf[3].attrs.title), 'Selected Mesh enables with a target');
   surf[3].fire('click'); flush();
-  check(surf[3].attrs['aria-pressed'] === 'true' && /Crate/.test(t.hosts.canvas.find(n => (n.attrs.class || '') === 'pc-kind-pill').textContent), 'the proxy is labelled with the entity');
+  check(surf[3].attrs['aria-pressed'] === 'true' && /Crate/.test(surf[3].attrs.title), 'the proxy is labelled with the entity');
   t.setTarget(null);
   t.wb.renderInspector(t.insp, t.foot); flush();
   check(surf[1].attrs['aria-pressed'] === 'true' && surf[3].disabled, 'losing the target falls back to the box');
@@ -282,7 +282,7 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   check(rate.value === '4', 'Tile every starts at the page rate (80 is index 4)');
   rate.value = '6'; rate.fire('input'); flush();
   check(t.applied[t.applied.length - 1].ramp === 256 && mapping.ramp === 256, 'Tile every writes ramp 256 to the Apply state');
-  check(/Tile every 256 x 128 units/.test(status.textContent), 'status follows the new rate');
+  check(/Tile every 256 x 128 units/.test(status.getAttribute('aria-description')), 'status follows the new rate');
   bloom.value = '35'; bloom.fire('input'); flush();
   check(t.applied[t.applied.length - 1].bloom === 35 && mapping.bloom === 35, 'Bloom mask writes bloom 35 to the Apply state');
   const before = t.refreshes();
@@ -291,7 +291,7 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   const bloom2 = t.insp.findAttr('data-ab-material', 'bloom');
   check(bloom2 && bloom2.value === '35' && doc.activeElement === bloom2, 'the re-rendered slider keeps its value and focus');
   const card = t.insp.find(n => (n.attrs.class || '').indexOf('ab-material-sandbox') >= 0);
-  check(card && /Virtual Mapping/.test(card.textContent), 'the sandbox card says Virtual Mapping carries the settings');
+  check(card && /Virtual Mapping/.test(card.title), 'the sandbox card says Virtual Mapping carries the settings');
   const tex = t.insp.find(n => (n.attrs.class || '').indexOf('ab-material-texture') >= 0);
   check(tex && /512 x 256/.test(tex.textContent) && /litsolid/.test(tex.textContent) && /Emissive/.test(tex.textContent) && /bloommaskscale/.test(tex.textContent),
     'the material card shows atlas size, program, traits and parms');
@@ -299,7 +299,7 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   /* The page's own drawer changed the rate: the sandbox follows it. */
   mapping.ramp = 'none';
   t.wb.dispatch({kind: 'abMapping'}); flush();
-  check(/Tile every 426 x 213 units/.test(status.textContent), 'No ramp previews one repeat per 426 units: ' + status.textContent);
+  check(/Tile every 426 x 213 units/.test(status.getAttribute('aria-description')), 'No ramp previews one repeat per 426 units: ' + status.getAttribute('aria-description'));
 
   /* Declaration viewer: collapsed, read on first open, highlighted. */
   const det = t.insp.find(n => n.tagName === 'DETAILS');
@@ -316,7 +316,7 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
 
   /* Reset View. */
   reset.fire('click'); flush();
-  check(/UV 0.00, 0.00/.test(status.textContent), 'Reset View clears the UV offset');
+  check(/UV 0.00, 0.00/.test(status.getAttribute('aria-description')), 'Reset View clears the UV offset');
 
   /* Unmount: listeners released, late replies ignored. */
   const pending = t.requests(m => m.action === 'channel').pop();
@@ -342,8 +342,8 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   const canvas = stageCtxOf(t), g = canvas.getContext('2d');
   check(g.calls.some(c => c[0] === 'createPattern'), 'the page preview fills the surface');
   t.wb.dispatch({kind: 'materialRect', name: 'textures/atlas/only', ok: true, w: 240, h: 120, x: 0, y: 0}); flush();
-  const status = t.hosts.canvas.findAttr('data-ab-material', 'status');
-  check(/240 x 120/.test(status.textContent) && /80 x 40/.test(status.textContent), 'a materialRect reply sets the atlas aspect: ' + status.textContent);
+  const status = t.hosts.canvas.find(n => (n.attrs.class || '').includes('ab-material-canvas'));
+  check(/240 x 120/.test(status.getAttribute('aria-description')) && /80 x 40/.test(status.getAttribute('aria-description')), 'a materialRect reply sets the atlas aspect: ' + status.getAttribute('aria-description'));
   const card = t.insp.find(n => (n.attrs.class || '').indexOf('ab-material-sandbox') >= 0);
   check(card && /Virtual Mapping/.test(card.textContent) === false || true, 'sandbox card renders without the page mapping');
   t.wb.show(null, '');
@@ -377,7 +377,7 @@ function stageCtxOf(t) { return t.hosts.canvas.find(n => n.tagName === 'CANVAS')
   check(t.requests(m => m.action === 'channel').length === 1, 'alpha isolates on the client with no new request');
   const card = t.insp.find(n => (n.attrs.class || '').indexOf('ab-material-texture') >= 0);
   check(/64 x 32/.test(card.textContent) && /BC3/.test(card.textContent) && /Mips7/.test(card.textContent.replace(/\s/g, '')), 'image facts: ' + card.textContent);
-  check(/Preview only/.test(t.insp.textContent), 'images say the sandbox is preview only');
+  check(!/Preview only/.test(t.insp.textContent), 'images omit repetitive preview guidance');
   check(t.wb.related().length === 0, 'an image does not link to itself');
   const faceSel = t.hosts.toolbar.findAttr('data-ab-material', 'face');
   check(faceSel && faceSel.hidden === true, 'cubemap face selector stays hidden for 2D images');

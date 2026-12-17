@@ -72,6 +72,8 @@ extern const sh_asset_stage sh_asset_stage_audio;     /* asset_stage_audio.c: Tr
 extern const sh_asset_stage sh_asset_stage_fx;        /* asset_stage_fx.c: Track 4, FX / Particles */
 extern const sh_asset_stage sh_asset_stage_env;       /* asset_stage_env.c: Track 5, Env / Lighting */
 extern const sh_asset_stage sh_asset_stage_media;     /* asset_stage_media.c: Track 6, UI / Icons / Fonts / Video */
+/* Installed at startup. The reader returns an owned string or NULL for an unknown tag. */
+void sh_asset_gameplay_labels(char *(*lookup)(const char *tag));
 extern const sh_asset_stage sh_asset_stage_gameplay;  /* asset_stage_gameplay.c: Track 7, Gameplay decls */
 
 /* The ext 41 slot (bound in iface_engine.c). */

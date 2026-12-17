@@ -241,8 +241,8 @@ const WEAPON_DATA = {
 };
 assert.strictEqual(select('weapon', 'weapon/shotgun', 18), true);
 let tools = hosts.toolbar.innerHTML;
-assert(/data-gp-view="overview" aria-pressed="true"/.test(tools) && /data-gp-view="source" aria-pressed="false"/.test(tools));
-assert(tools.includes('Overview + source') && tools.includes('Source only') && tools.includes('Copy mod override'));
+assert(/data-gp-view="overview" aria-pressed="false"/.test(tools) && /data-gp-view="source" aria-pressed="true"/.test(tools));
+assert(tools.includes('Overview') && tools.includes('Source') && !tools.includes('Copy mod override'));
 assert(tools.includes('data-gp="q"') && tools.includes('aria-label="Search in the declaration"'));
 assert(tools.includes('data-gp="prev"') && tools.includes('data-gp="next"'));
 assert(!/[^\x00-\x7f]/.test(tools), 'toolbar markup is ASCII');
@@ -252,7 +252,7 @@ assert.strictEqual(anaReq.stage, 'gameplay');
 assert.strictEqual(anaReq.action, 'analyze');
 assert.strictEqual(anaReq.assetKind, 18 | 0x100);
 assert.strictEqual(anaReq.name, 'weapon/shotgun');
-assert(canvasHtml().includes('Reading key values...') && canvasHtml().includes('Reading the declaration...'));
+assert(!canvasHtml().includes('Reading key values...') && canvasHtml().includes('Reading the declaration...'));
 assert.strictEqual(headers[headers.length - 1].title, 'Gameplay declaration');
 
 reply('declText', true, {name: 'weapon/shotgun', type: 'weapon', source: 'snapmap', patched: true, text: WEAPON_TEXT, bytes: WEAPON_TEXT.length});
@@ -262,14 +262,14 @@ assert.strictEqual(headers[headers.length - 1].badge, 'SnapMap, patched');
 const ui = {q: hosts.toolbar.querySelector('[data-gp="q"]'), count: hosts.toolbar.querySelector('[data-gp="count"]'),
   next: hosts.toolbar.querySelector('[data-gp="next"]'), prev: hosts.toolbar.querySelector('[data-gp="prev"]'),
   override: hosts.toolbar.querySelector('[data-gp="override"]')};
-assert.strictEqual(ui.override.disabled, false, 'Copy mod override opens once the text is read');
-
 reply('inspect', true, WEAPON_DATA);
+assert(!canvasHtml().includes('ab-gameplay-strip'));
+hosts.toolbar.querySelectorAll('[data-gp-view]')[0].fire('click');
 let html = canvasHtml();
-assert(html.includes('Inherits <button type="button" class="ab-gameplay-chip ab-gameplay-parent" data-gp-jump="weapon" data-gp-path="weapon/base"'));
-assert(html.includes('<span class="ab-gameplay-pill-k">Fire interval (ms)</span>900'));
-assert(html.includes('title="edit/firingInterval (from weapon/base)"'));
-assert(html.includes('<span class="ab-gameplay-pill-k">Damage</span>5 - 10'), 'derived values join the strip');
+assert(html.includes('Inherits</dt><dd><button type="button" class="ab-gameplay-link" data-gp-jump="weapon" data-gp-path="weapon/base"'));
+assert(html.includes('>Fire interval (ms)</dt><dd>900'));
+assert(html.includes('title="Inherited from weapon/base"'));
+assert(html.includes('>Damage</dt><dd>5 - 10'), 'derived values join the strip');
 assert(!html.includes('#str_shotgun'), 'string-table tags stay in the drawer');
 assert(html.includes('data-gp-jump="ammo" data-gp-path="ammo/shells"') && html.includes('data-gp-jump="icon" data-gp-path="reticle/shotgun"'));
 assert(html.indexOf('ab-gameplay-strip') < html.indexOf('ab-decl'), 'the strip sits above the text');
@@ -312,42 +312,42 @@ views.find(b => b.getAttribute('data-gp-view') === 'overview').fire('click');
 assert(canvasHtml().includes('ab-gameplay-strip'));
 
 // The drawer: key stats with sources and links, derived values, the parent chain, lists, the override.
+views.find(b => b.getAttribute('data-gp-view') === 'source').fire('click');
 let d = drawer();
 html = d.insp.innerHTML;
 assert(html.includes('<h3>Key stats</h3>'));
-assert(html.includes('<dt>Fire interval (ms)</dt><dd>900<span class="ab-gameplay-from" title="weapon/base">from base</span></dd>'));
+assert(html.includes('<dt title="Inherited from weapon/base">Fire interval (ms)</dt><dd>900</dd>'));
 assert(html.includes('data-ab-jump="ammo" data-ab-path="ammo/shells"'), 'drawer links use the page\'s jump handler');
-assert(html.includes('Through its references') && html.includes('<dt>Damage</dt><dd>5 - 10'));
+assert(html.includes('Linked values') && html.includes('>Damage</dt><dd>5 - 10'));
 assert(html.includes('<div class="ab-gameplay-sub">Inherits</div><button type="button" class="ab-gameplay-link" data-ab-jump="weapon" data-ab-path="weapon/base"'));
 assert(html.includes('<h3>Ammo clips (2)</h3>') && html.includes('<th scope="col">Clip type</th>'));
 assert(html.includes('<td>ammo/absent</td>'));
 assert(html.includes('<code class="ab-gameplay-path">native/generated/decls/weapon/weapon/shotgun.decl</code>'));
 assert(!/[^\x00-\x7f]/.test(html), 'drawer markup is ASCII');
-d.insp.querySelector('[data-gp="scaffold"]').fire('click');
-const scaffold = copied.pop();
+const scaffold = wb.copyItems().find(i => i.label === 'Copy mod override').text;
 assert(scaffold.startsWith('// Save as native/generated/decls/weapon/weapon/shotgun.decl in your mod folder.\n// Edit the values'));
 assert(scaffold.endsWith(WEAPON_TEXT), 'the scaffold carries the whole declaration');
-ui.override.fire('click');
-assert.strictEqual(copied.pop(), scaffold, 'the toolbar copies the same scaffold');
 const nonTileCopy = wb.copyItems();
 assert(Array.isArray(nonTileCopy) && nonTileCopy[0].label === 'Copy path' && nonTileCopy[0].text === 'weapon/shotgun', 'non-tiles offer Copy path in footer copy menu');
 assert(nonTileCopy.some(c => c.label === 'Copy mod override' && c.text === scaffold), 'non-tiles offer Copy mod override in footer copy menu');
 const rel = JSON.parse(JSON.stringify(wb.related()));
-assert.deepStrictEqual(rel, [
-  {type: 'weapon', path: 'weapon/base', label: 'Inherits weapon/base'},
-  {type: 'ammo', path: 'ammo/shells', label: 'ammo/shells'},
-  {type: 'icon', path: 'reticle/shotgun', label: 'reticle/shotgun'}
-], 'related links: the parent first, then each asset once');
+assert.deepStrictEqual(rel, [], 'stat and parent links are not repeated in the related card');
+
+// A localized value is shown instead of its key. The key remains available on hover.
+select('perk', 'perk/damage', 14);
+reply('inspect', true, {stats: [{label:'Display name', key:'edit/displayName', value:'#str_bonus', caption:'Damage bonus'},
+  {label:'Description', key:'edit/description', value:'#str_absent'}], derived:[]});
+const names = drawer().insp.innerHTML;
+assert(names.includes('title="#str_bonus">Damage bonus</span>') && !names.includes('#str_absent'));
 
 // ---- a failed analysis keeps the text; a failed read says so ----
 select('damage', 'damage/x', 30);
 reply('inspect', false, null, 'This asset is not in the game\'s files.');
-assert(canvasHtml().includes('Key values are not available: This asset is not in the game&#39;s files.')
-  || canvasHtml().includes('Key values are not available: This asset is not in the game\'s files.'));
+assert(!canvasHtml().includes('Key values are not available'), 'the inspector owns the analysis error');
 reply('declText', false, null, 'This asset is not in the game\'s files.');
 assert(canvasHtml().includes('<strong>No text view</strong>'));
 d = drawer();
-assert(d.insp.innerHTML.includes('not in the game') && d.insp.innerHTML.includes('data-gp="scaffold" disabled'));
+assert(d.insp.innerHTML.includes('not in the game') && !d.insp.innerHTML.includes('data-gp="scaffold"'));
 assert.deepStrictEqual(JSON.parse(JSON.stringify(wb.related())), []);
 select('damage', 'damage/bin', 30);
 reply('declText', true, {binary: true, bytes: 4});
@@ -366,7 +366,7 @@ assert(d.insp.innerHTML.includes('<h3>Binary summary</h3>') && d.insp.innerHTML.
 const TABLE_TEXT = '{ clamp snap min 0 max 1 left 0 right 1 {0:0, 0.5:1, 1:0.25} }';
 select('table', 'tables/pulse', 40);
 tools = hosts.toolbar.innerHTML;
-assert(tools.includes('data-gp="play" aria-pressed="false" disabled') && tools.includes('View source'));
+assert(!tools.includes('data-gp="play"') && tools.includes('Source'));
 assert(!tools.includes('data-gp="q"'), 'tables have no decl search');
 assert.strictEqual(headers[headers.length - 1].title, 'Curve table');
 reply('declText', true, {text: TABLE_TEXT, source: 'campaign'});
@@ -378,14 +378,14 @@ reply('inspect', true, {type: 'table', lines: 1, overridePath: 'native/generated
     truncated: false, times: [0, 0.5, 1], values: [0, 1, 0.25]}});
 html = canvasHtml();
 assert(html.includes('<canvas class="ab-gameplay-plot" data-gp="plot" tabindex="0" role="img" aria-label="Curve of 3 points, values from 0 to 1.'));
-assert(html.includes('Snap draws steps.'));
+assert(html.includes('data-gp="play"'));
 tools = hosts.toolbar.innerHTML;
 const flags = hosts.toolbar.querySelector('[data-gp="flags"]').innerHTML;
 assert(flags.includes('data-on="true" title="Snap: ') && flags.includes('>Snap on</span>') && flags.includes('>Clamp on</span>') && flags.includes('>Spline off</span>'));
-const play = hosts.toolbar.querySelector('[data-gp="play"]');
+const play = hosts.canvas.querySelector('[data-gp="play"]');
 assert.strictEqual(play.disabled, false);
 assert.strictEqual(play.getAttribute('aria-pressed'), 'true', 'the pulse plays without a reduced-motion preference');
-assert.strictEqual(hosts.toolbar.querySelector('[data-gp="playLabel"]').textContent, 'Pause');
+assert.strictEqual(play.getAttribute('aria-label'), 'Pause');
 assert(frames.length >= 1, 'the pulse animates on frames');
 assert(texts.includes('1') && texts.includes('0'), 'the plot labels the highest and lowest values');
 frames.shift()();
@@ -396,14 +396,14 @@ plot.fire('keydown', {key: 'End'});
 assert.strictEqual(hosts.canvas.querySelector('[data-gp="readout"]').textContent, 'Time 1, value 0.25');
 play.fire('click');
 assert.strictEqual(play.getAttribute('aria-pressed'), 'false');
-assert.strictEqual(hosts.toolbar.querySelector('[data-gp="playLabel"]').textContent, 'Play');
+assert.strictEqual(play.getAttribute('aria-label'), 'Play');
 texts.length = 0;
 plot.fire('mousemove', {clientX: 54 + 166});   // the middle of the plot area: t 0.5 (left margin 54, width 332)
 assert.strictEqual(hosts.canvas.querySelector('[data-gp="readout"]').textContent, 'Time 0.5, value 1');
 assert(texts.includes('(0.5, 1)'), 'the crosshair labels its reading');
 hosts.toolbar.querySelector('[data-gp="source"]').fire('click');
 assert(canvasHtml().includes('ab-decl-text') && !canvasHtml().includes('<canvas'));
-assert.strictEqual(play.disabled, true, 'the pulse needs the plot');
+assert(!canvasHtml().includes('data-gp="play"'), 'the pulse needs the plot');
 hosts.toolbar.querySelector('[data-gp="source"]').fire('click');
 assert(canvasHtml().includes('<canvas'));
 d = drawer();
@@ -415,7 +415,7 @@ wb.resize();
 select('table', 'tables/empty', 40);
 reply('inspect', true, {type: 'table', table: {form: 'empty', count: 0, values: [], vmin: 0, vmax: 0}});
 assert(canvasHtml().includes('This table stores no points.'));
-assert.strictEqual(hosts.toolbar.querySelector('[data-gp="play"]').disabled, true);
+assert(!canvasHtml().includes('data-gp="play"'));
 
 // ---- an editor tile: ID, picture, property IDs, footer ----
 const SNAP_DATA = {
@@ -427,20 +427,20 @@ const SNAP_DATA = {
   ],
   derived: [{label: 'Entity class', key: 'class', value: 'idSnapMapCapEntity', from: 'ent/cap'}],
   lists: [], related: [{type: 'entityDef', path: 'ent/cap', key: 'edit/entityDef'}],
-  sheets: [{id: 'native/locked', properties: ['locked', 'speed']}, {id: 'native/color', properties: ['color']}]
+  sheets: [{id: 'native/locked', properties: ['locked', 'speed', 'doorTime', 'delay', 'thickness', 'mass', 'open', 'toggle', 'name']}, {id: 'native/color', properties: ['color']}]
 };
 select('snapDef', 'doors/cap', 7);
 const tileDecl = posted.find(m => m.op === 'declText');
 tools = hosts.toolbar.innerHTML;
-assert(tools.includes('Tile &amp; IDs') && tools.includes('>Source</button>') && tools.includes('Copy mod override') && !tools.includes('data-gp="q"'));
+assert(tools.includes('Properties') && tools.includes('>Source</button>') && !tools.includes('Copy mod override') && !tools.includes('data-gp="q"'));
 assert.strictEqual(headers[headers.length - 1].title, 'Editor tile');
 reply('inspect', true, SNAP_DATA);
 html = canvasHtml();
-assert(html.includes('<span class="ab-gameplay-pill-k">Editor tile ID</span><button type="button" class="ab-gameplay-id" data-gp-copy="doors/cap"'));
+assert(html.includes('<button type="button" class="ab-gameplay-id" data-gp-copy="doors/cap"'));
 assert(html.includes('data-gp-copy="native/locked" title="Copy page ID"') && html.includes('data-gp-copy="speed" title="Copy property ID"'));
-assert(html.includes('2 pages. Click an ID to copy it.'));
+assert(html.includes('ab-gameplay-prop'));
 assert(!html.includes('data-gp-path="textures/cap_icon"'), 'the tile picture is shown, not chipped');
-assert(html.includes('Loading...'));
+assert(!html.includes('Loading...'));
 const prev = posted.find(m => m.cmd === 'requestPreview');
 assert.deepStrictEqual(JSON.parse(JSON.stringify(prev)), {cmd: 'requestPreview', name: 'textures/cap_icon', assetKind: 0});
 hosts.canvas.querySelector('[data-gp="root"]').fire('click', {target: target({'data-gp-copy': 'native/locked'})});
@@ -456,14 +456,14 @@ assert(hosts.canvas.querySelector('[data-gp="idrows"]').innerHTML.includes('>spe
   && !hosts.canvas.querySelector('[data-gp="idrows"]').innerHTML.includes('>locked<'), 'a property filter keeps only matching properties');
 filter.value = 'zzz';
 filter.fire('input');
-assert(hosts.canvas.querySelector('[data-gp="idrows"]').innerHTML.includes('No IDs match.'));
+assert(hosts.canvas.querySelector('[data-gp="idrows"]').innerHTML.includes('No matching properties'));
 // The picture: another asset's preview is ignored; ours polls, then paints.
 wb.dispatch({kind: 'previewRequested', name: 'other', ok: true});
 assert.strictEqual(timers.length, 0);
 wb.dispatch({kind: 'previewRequested', name: 'textures/cap_icon', ok: true});
 posted.length = 0;
 flushTimersOnce();
-assert(posted.some(m => m.cmd === 'getPreview' && m.name === 'textures/cap_icon'));
+assert(!posted.some(m => m.cmd === 'getPreview' && m.name === 'textures/cap_icon'));
 wb.dispatch({kind: 'previewImage', name: 'textures/cap_icon', ok: true, uri: 'data:image/png;base64,AAAA'});
 assert(hosts.canvas.querySelector('[data-gp="tileimg"]').innerHTML.includes('<img class="ab-gameplay-tileimg" src="data:image/png;base64,AAAA"'));
 timers = [];
@@ -480,8 +480,8 @@ select('snapDef', 'doors/bare', 7);
 reply('inspect', true, {type: 'snapEditorEntityDef', stats: [], sheets: [], sheetsNote: 'This tile has no property sheets.'});
 assert(hosts.toolbar.innerHTML.includes('data-gp-view="source" aria-pressed="true"'), 'Source view persists across tiles');
 hosts.toolbar.querySelectorAll('[data-gp-view]').find(b => b.getAttribute('data-gp-view') === 'tile').fire('click');
-assert(canvasHtml().includes('No property sheets.') && canvasHtml().includes('This tile has no property sheets.'));
-assert(canvasHtml().includes('No picture') && !posted.some(m => m.cmd === 'requestPreview'));
+assert(canvasHtml().includes('No editable properties'));
+assert(!canvasHtml().includes('No picture') && !posted.some(m => m.cmd === 'requestPreview'));
 
 function flushTimersOnce() { const run = timers; timers = []; run.forEach(t => t.fn()); }
 
@@ -489,7 +489,7 @@ function flushTimersOnce() { const run = timers; timers = []; run.forEach(t => t
 select('table', 'tables/late', 40);
 const late = posted.find(m => m.op === 'inspect');
 reply('inspect', true, {type: 'table', table: {form: 'plain', count: 2, values: [0, 1], vmin: 0, vmax: 1}});
-assert(canvasHtml().includes('The points are evenly spaced.'));
+assert(canvasHtml().includes('ab-gameplay-plot'));
 const before = cancelled;
 wb.show(null, '<p>Pick an asset</p>');
 assert(cancelled > before, 'the pulse stops on unmount');

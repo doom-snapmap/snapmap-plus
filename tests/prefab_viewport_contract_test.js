@@ -231,7 +231,7 @@ check(html.includes('d.result === 3') && host.includes('sh_prefab_grab_json_chec
   check(Math.abs(start.proxyMatrix[0]-32)<1e-4 && Math.abs(start.proxyMatrix[10]-96)<1e-4,
         'the palette row size sizes the player start box');
   check(!t.modelUnavailable(start),'a requested mesh is pending, not unavailable');
-  check(t.statusText(3,0,0,0)==='Interactive preview' && t.statusText(3,0,1,0)==='1 model unavailable' &&
+  check(t.statusText(3,0,0,0)==='' && t.statusText(3,0,1,0)==='1 model unavailable' &&
         t.statusText(3,0,2,0)==='2 models unavailable' && t.statusText(3,1,2,0)==='Loading installed geometry...' &&
         t.statusText(0,0,0,0)==='No renderable entities' &&
         /over the triangle budget/.test(t.statusText(3,0,0,1)),
@@ -292,9 +292,9 @@ check(html.includes('d.result === 3') && host.includes('sh_prefab_grab_json_chec
     check(posted.filter(m => m.cmd === 'requestPrefabMesh' && m.model).length === t.MODULE_IN_FLIGHT &&
           held.pending === 10 && held.queued === 10 - t.MODULE_IN_FLIGHT, 'the rest wait, counted as pending, until one answers');
     check(t.statusText(0, 1, 0, 0, {count: 2, boxes: 0}) === 'Loading module geometry...' &&
-          t.statusText(3, 0, 0, 0, {count: 2, boxes: 0}) === 'Interactive preview' &&
-          t.statusText(0, 0, 0, 0, {count: 2, boxes: 1}) === 'Interactive preview - 1 module drawn as bounds' &&
-          t.statusText(3, 0, 1, 0, {count: 2, boxes: 2}) === 'Interactive preview - 2 modules drawn as bounds, 1 model unavailable',
+          t.statusText(3, 0, 0, 0, {count: 2, boxes: 0}) === '' &&
+          t.statusText(0, 0, 0, 0, {count: 2, boxes: 1}) === '1 module drawn as bounds' &&
+          t.statusText(3, 0, 1, 0, {count: 2, boxes: 2}) === '2 modules drawn as bounds, 1 model unavailable',
           'the status says when modules load and which stand in as their bounds');
   }
   check(host.includes('scale, 6);') && host.includes('SH_PREFAB_DEFAULT_EDITOR') &&

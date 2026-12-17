@@ -130,12 +130,13 @@ void ui_mods_post_result(const wchar_t *action, bool ok, const wchar_t *message,
 void ui_mods_poll();
 
 /* Assets, Workbench, previews, audio preview and generated catalogs (webview_assets.cpp). */
-void ui_send_preview(const char *name);
+void ui_deliver_preview();
+extern HANDLE g_preview_completion, g_asset_completion;
 void ui_request_preview(const char *name, int asset_kind);
 void ui_cancel_preview();
 void ui_send_asset_list(int kind);
 void ui_asset_request(const std::wstring &json);
-void ui_poll_asset_requests();
+void ui_deliver_assets();
 void ui_exec_sound_session(int on);
 void ui_exec_sound_params(bool has_vol, float vol, bool has_spd, float spd);
 void ui_exec_sound_preview(const std::string &name, int seq, bool has_vol, float vol, bool has_spd, float spd);

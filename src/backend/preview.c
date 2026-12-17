@@ -24,6 +24,16 @@ static int            g_requested_kind = SH_PREVIEW_KIND_AUTO;
 static volatile LONG  g_request_gen    = 0;
 /* Why the latest request produced no picture (malloc'd); NULL while it is pending or served. */
 static char          *g_failed         = NULL;
+static HANDLE g_completion;
+
+void *sh_preview_event(void)
+{
+    AcquireSRWLockExclusive(&g_preview_lock);
+    if (!g_completion) g_completion = CreateEventW(NULL, FALSE, g_failed || g_preview_ready, NULL);
+    HANDLE event = g_completion;
+    ReleaseSRWLockExclusive(&g_preview_lock);
+    return event;
+}
 
 /* Drop the request and its reason (lock held); the caller frees what it returns. */
 static void preview_forget_locked(char **request, char **failed)
@@ -70,6 +80,7 @@ void sh_preview_request_kind(const char *name, int kind)
     char *superseded = g_preview_b64;
     g_preview_b64 = NULL;
     InterlockedExchange(&g_preview_ready, 0);
+    if (g_completion) ResetEvent(g_completion);
     LONG gen = InterlockedIncrement(&g_request_gen);
     ReleaseSRWLockExclusive(&g_preview_lock);
     if (superseded) HeapFree(GetProcessHeap(), 0, superseded);
@@ -90,6 +101,7 @@ void sh_preview_cancel(void)
     discarded = g_preview_b64;
     g_preview_b64 = NULL;
     InterlockedExchange(&g_preview_ready, 0);
+    if (g_completion) ResetEvent(g_completion);
     InterlockedIncrement(&g_request_gen);   /* a producer already decoding publishes stale */
     ReleaseSRWLockExclusive(&g_preview_lock);
     if (discarded) HeapFree(GetProcessHeap(), 0, discarded);
@@ -121,6 +133,7 @@ int sh_preview_fail(unsigned long generation, const char *reason)
     if (kept && generation && (unsigned long)g_request_gen == generation && g_requested && !g_preview_ready) {
         old = g_failed;
         g_failed = kept;
+        if (g_completion) SetEvent(g_completion);
         kept = NULL;
         rc = SH_PREVIEW_FAILED;
     }
@@ -315,6 +328,7 @@ int sh_preview_publish(unsigned long generation, const unsigned char *rgba, unsi
         char *old = g_preview_b64, *old_failed = g_failed;
         g_preview_b64 = out;
         InterlockedExchange(&g_preview_ready, 1);
+        if (g_completion) SetEvent(g_completion);
         g_failed = NULL;
         ReleaseSRWLockExclusive(&g_preview_lock);
         if (old) HeapFree(GetProcessHeap(), 0, old);   /* safe: no reader can still hold it */

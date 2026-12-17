@@ -357,8 +357,8 @@ static void check_particle(void)
     CHECK(has(s, "\"size\":{\"val0\":4,\"val1\":4,\"variance\":0,\"calc\":\"eval\""));
     CHECK(has(s, "\"direction\":{\"type\":\"PDIR_CONE\",\"angle\":90}") && has(s, "\"distribution\":{\"type\":\"PDIST_RECT\""));
     /* materials and the primary sprite (the decoded BC1 image: white) */
-    CHECK(has(s, "{\"name\":\"textures/test/spark_mat\",\"found\":true,\"program\":\"basicadd\",\"blend\":\"add\",\"image\":\"textures/test/spark.tga\",\"sprite\":true}"));
-    CHECK(has(s, "{\"name\":\"textures/test/smoke_mat\",\"found\":true,\"program\":\"transsortblend\",\"blend\":\"alpha\",\"image\":\"textures/test/smoke.tga\",\"sprite\":false}"));
+    CHECK(has(s, "{\"name\":\"textures/test/spark_mat\",\"found\":true,\"program\":\"basicadd\",\"blend\":\"add\",\"image\":\"textures/test/spark.tga\",\"sprite\":true,\"factor\":1,"));
+    CHECK(has(s, "{\"name\":\"textures/test/smoke_mat\",\"found\":true,\"program\":\"transsortblend\",\"blend\":\"alpha\",\"image\":\"textures/test/smoke.tga\",\"sprite\":false,\"factor\":1,"));
     CHECK(has(s, "\"primaryMaterial\":\"textures/test/spark_mat\""));
     CHECK(has(s, "\"sprite\":{\"material\":\"textures/test/spark_mat\",\"image\":\"textures/test/spark.tga\",\"program\":\"basicadd\",\"blend\":\"add\",\"width\":8,\"height\":8,\"w\":8,\"h\":8,\"rgba\":\""));
     unsigned char px[3];
@@ -389,7 +389,7 @@ static void check_ribbon_flare_bolt(void)
     CHECK(ok && valid_json(s));
     CHECK(has(s, "\"brightness\":0.5") && has(s, "\"position\":0.3,"));
     CHECK(has(s, "\"color\":[1,0.5,1,0.75]") && has(s, "\"color\":[0.25,1,1,1]"));
-    CHECK(has(s, "{\"name\":\"textures/test/missing\",\"found\":false,\"program\":\"\",\"blend\":\"alpha\",\"image\":\"\",\"sprite\":false}"));
+    CHECK(has(s, "{\"name\":\"textures/test/missing\",\"found\":false,\"program\":\"\",\"blend\":\"alpha\",\"image\":\"\",\"sprite\":false,\"factor\":1,"));
     CHECK(has(s, "\"primaryMaterial\":\"textures/test/spark_mat\""));
     sh_iface_text_free(s);
 

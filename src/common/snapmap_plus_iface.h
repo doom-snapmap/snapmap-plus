@@ -1,5 +1,5 @@
 /* Shared ABI between the backend and frontend DLLs; both build against this header. The 0x60-byte object has a
- * vtable at +0 and a subobject pointer at +0x58; the compacted 64-slot vtable occupies 0x200 bytes (the backend
+ * vtable at +0 and a subobject pointer at +0x58; the compacted 65-slot vtable occupies 0x208 bytes (the backend
  * records the size with SH_IFACE_VTBL_MARK, see sh_iface_vtbl_bytes, and the window refuses a backend whose table
  * size does not match). Slots that hand text or bytes to the window return it, or store it in the call record, as a
  * process-heap NUL-terminated string the window releases with free_text (+0x1E0); NULL means none, and text the
@@ -487,6 +487,7 @@ typedef char *(*sh_features_off_fn)(struct sh_iface *self);
 
 /* Why the latest image preview request (request_preview) failed, as one plain
  * sentence, owned; NULL while it is pending, published or cancelled. Any thread. */
+typedef void *(*sh_preview_event_fn)(struct sh_iface *self);
 typedef char *(*sh_preview_failure_fn)(struct sh_iface *self);
 
 /* Why the latest sound audition (sound_preview) was refused, at once or later
@@ -608,7 +609,7 @@ typedef int          (*sh_schedule_apply_fn)(struct sh_iface *self, const sh_app
 /* Serialize the pending prefab as JSON, owned; NULL on failure. */
 typedef char        *(*sh_read_prefab_fn)(struct sh_iface *self);
 
-/* Compacted matched-DLL vtable: 64 live slots (+0x00..+0x1F8, size 0x200). Both DLLs rebuild together from this
+/* Compacted matched-DLL vtable: 65 live slots (+0x00..+0x200, size 0x208). Both DLLs rebuild together from this
  * header and enforce an exact table-size match via SH_IFACE_VTBL_MARK. */
 typedef struct sh_iface sh_iface;
 
@@ -682,6 +683,7 @@ typedef struct sh_iface_vtbl {
     sh_settings_fn                 settings;                 /* +0x1E8 Settings modal load and apply */
     sh_assets_fn                   assets;                   /* +0x1F0 Asset Workbench reads */
     sh_sound_params_fn             sound_params;             /* +0x1F8 sound preview volume/speed */
+    sh_preview_event_fn            preview_event;            /* +0x200 borrowed auto-reset completion event */
 } sh_iface_vtbl;
 
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, apply_entity_state) == 0x0D8);
@@ -715,7 +717,8 @@ SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, free_text) == 0x1E0);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, settings) == 0x1E8);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, assets) == 0x1F0);
 SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, sound_params) == 0x1F8);
-SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x200);
+SH_STATIC_ASSERT(offsetof(sh_iface_vtbl, preview_event) == 0x200);
+SH_STATIC_ASSERT(sizeof(sh_iface_vtbl) == 0x208);
 SH_STATIC_ASSERT(sizeof(sh_prefab_watch) == 24);
 SH_STATIC_ASSERT(sizeof(sh_prefab_grab_info) == 16);
 SH_STATIC_ASSERT(sizeof(sh_delete_result) == 40);
@@ -853,6 +856,7 @@ typedef struct sh_iface_engine_slots {
     sh_settings_fn                 settings;
     sh_assets_fn                   assets;
     sh_sound_params_fn             sound_params;
+    sh_preview_event_fn            preview_event;
 } sh_iface_engine_slots;
 
 void sh_iface_bind_engine_slots(const sh_iface_engine_slots *slots);

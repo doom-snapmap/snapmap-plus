@@ -60,6 +60,19 @@ var assetsWorkbench = (function () {
     for (var i = 0; i < stages.length; i++) if (stages[i].id === id) { stages.splice(i, 1); return true; }
     return false;
   }
+  // Render a referenced asset inside its owner's stage. The owner keeps
+  // selection, placement and export. All requests share its lifetime.
+  function embeddedStage(ctx, id, type, kind, path) {
+    var stage = getStage(id);
+    if (!stage) return null;
+    var child = Object.create(ctx);
+    child.embedded = true; child.stageId = id; child.type = type; child.path = path;
+    child.kind = child.assetKind = kind;
+    child.request = function (op, params, done) {
+      return ctx.request(op, Object.assign({}, params, {stage:id, name:path, assetKind:kind}), done);
+    };
+    return {stage:stage, ctx:child};
+  }
   function getStage(id) {
     for (var i = 0; i < stages.length; i++) if (stages[i].id === id) return stages[i].spec;
     return null;
@@ -188,6 +201,8 @@ var assetsWorkbench = (function () {
     function unmount() {
       if (!active) return;
       var was = active;
+      /* Release native resources while this selection can still post a request. */
+      call(was.stage, 'beforeUnmount', [was.ctx], report);
       active = null;
       call(was.stage, 'unmount', [was.ctx], report);
       pending = {};
@@ -547,7 +562,7 @@ var assetsWorkbench = (function () {
     return wrap;
   }
 
-  return {numberedDecl: numberedDecl, bindDeclScroll: bindDeclScroll,
+  return {embeddedStage: embeddedStage, numberedDecl: numberedDecl, bindDeclScroll: bindDeclScroll,
     selectDeclaration: selectDeclaration, registerStage: registerStage, unregisterStage: unregisterStage, getStage: getStage,
     listStages: listStages, pickStage: pickStage, createWorkbench: createWorkbench,
     buildCombo: buildCombo, hexDump: hexDump, formatBytes: formatBytes, esc: esc};

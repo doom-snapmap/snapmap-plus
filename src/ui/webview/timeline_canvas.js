@@ -672,7 +672,7 @@ var timelineCanvas = (function () {
         + (tab ? (tabLoose ? '<span class="tl-tag tl-tag-warn" title="Parent entity is not connected to the timeline">Unconnected</span>' : '')
                : '<span class="tl-tag tl-tag-warn" title="Not saved until it is wired to an entity">Unconnected</span>') + '</div>'
         + '<div class="tl-node-title tl-ev-name' + (ev.eventDef ? '' : ' muted') + '" title="' + esc(label) + '">' + esc(label) + '</div>'
-        + '<div class="tl-node-sub" title="' + esc(params) + '">' + esc(ev.args && ev.args.length ? params : 'no parameters') + '</div>'
+        + '<div class="tl-node-sub" title="' + esc(params) + '">' + esc(ev.args && ev.args.length ? params : '') + '</div>'
         + '<span class="tl-port tl-port-in" data-port="in" title="Drag onto an entity to wire this call to it"></span></div>';
     }
     function render() {
@@ -810,7 +810,7 @@ var timelineCanvas = (function () {
           if (wt && !wt.loose) wList.push({ cid: wc, kind: 'entity', tab: wt.tab, tabIdx: wt.idx, ev: null });
         } else {
           var wf = findEvent(m, wc);
-          if (wf && wf.tab) wList.push({ cid: wc, kind: 'event', ev: wf.ev, tab: wf.tab, tabIdx: wf.tabIdx });
+          if (wf && wf.tab) wList.push({ cid: wc, kind: 'event', ev: wf.ev, tab: wf.tab, tabLoose: !!wf.tabLoose, tabIdx: wf.tabIdx });
         }
       }
       if (!nodes.length) {
@@ -818,7 +818,7 @@ var timelineCanvas = (function () {
         if (wList.length === 1) {
           var one = wList[0];
           if (one.kind === 'entity') return { kind: 'entity', tab: one.tab, tabIdx: one.tabIdx, loose: false, wire: true };
-          return { kind: 'event', ev: one.ev, tab: one.tab, tabIdx: one.tabIdx, wire: true };
+          return { kind: 'event', ev: one.ev, tab: one.tab, tabLoose: !!one.tabLoose, tabIdx: one.tabIdx, wire: true };
         }
         return { kind: 'root' };
       }

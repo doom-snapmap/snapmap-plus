@@ -337,10 +337,18 @@ static void test_dictionary_retirement(void)
     CHECK(g_dictionary.count == baseline + 1 && count_key("stock_label") == 1);
     CHECK(value_for("stock_label") && !strcmp(value_for("stock_label"), "Modded"));
     CHECK(dictionary_row("unrelated_collision") && !memcmp(dictionary_row("unrelated_collision"), collision, 32));
+    char *cached = sh_strids_cached_label("#STR_TEMPORARY_LABEL");
+    CHECK(cached && !strcmp(cached, "Temporary"));
     retired_text = value_for("temporary_label"); CHECK(retired_text);
     CHECK(user_doc("{\"stock_label\":\"Local\"}"));
     CHECK(rearm_strings());
     CHECK(!count_key("temporary_label") && count_key("stock_label") == 1);
+    CHECK(sh_strids_cached_label("#str_temporary_label") == NULL);
+    CHECK(cached && !strcmp(cached, "Temporary"));
+    free(cached);
+    cached = sh_strids_cached_label("#str_stock_label");
+    CHECK(cached && !strcmp(cached, "Local"));
+    free(cached);
     CHECK(value_for("stock_label") && !strcmp(value_for("stock_label"), "Local"));
     CHECK(retired_text && !strcmp(retired_text, "Temporary")); /* Engine pool text is not freed. */
     CHECK(user_doc("{}"));

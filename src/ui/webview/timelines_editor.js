@@ -400,8 +400,7 @@
         s += '</div>';
       }
     } else {
-      if (def.args.length === 0) s += '<div class="ev-doc-summary">Takes no parameters.</div>';
-      else {
+      if (def.args.length) {
         s += '<div class="ev-doc-args">';
         for (var k = 0; k < def.args.length; k++) {
           var an2 = (def.args[k].name && def.args[k].name.length) ? def.args[k].name : def.args[k].type;
@@ -923,7 +922,7 @@
       ? '<span class="tl-tag tl-tag-warn">Unconnected</span>'
       : '<span class="tl-lane-dot tl-lane-' + (idx % timelineCanvas.LANES) + '" aria-hidden="true"></span>';
     var h = tlInspectorHead('Target entity', badge)
-       + (loose ? '<div class="tl-insp-warn">Not saved into the map until it is wired to the timeline. Drag from its left port onto the timeline, or click Connect below.</div>' : '')
+       + (loose ? '<div class="tl-insp-warn">Connect this entity to the timeline to save its events.</div>' : '')
        + '<div class="entity-picker">'
        + '<div class="combo grow"><input type="text" id="tlRunsOn" value="' + esc(entityText) + '" placeholder="(no entity)" autocomplete="off" aria-label="Runs on"><button type="button" class="combo-arrow icon-button" aria-label="Show entity options">' + iconSvg('chevron-down') + '</button><div class="combo-list"></div></div>'
        + '<div class="entity-picker-opts">'
@@ -948,17 +947,16 @@
     // Resolved once per render: the class slug that scopes the per-entity asset dropdowns. null while
     // unresolved (tlResolveEntitySlug fires the lazy fetch; the 'entityInherit' reply renders again).
     var tabEntitySlug = (tab && tab.entity) ? tlResolveEntitySlug(tab.entity) : null;
-    var status = tab ? '<span class="tl-insp-on" title="' + esc(tlEntityLabel(tab.entity)) + '">on ' + esc(tlTabLabel(tab)) + '</span>'
+    var status = tab && !ins.tabLoose ? '<span class="tl-insp-on" title="' + esc(tlEntityLabel(tab.entity)) + '">on ' + esc(tlTabLabel(tab)) + '</span>'
                      : '<span class="tl-tag tl-tag-warn">Unconnected</span>';
     var h = '<div class="event-row tl-insp-event" data-evcid="' + esc(ev.cid) + '">'
        + '<div class="tl-insp-head"><span class="tl-insp-title">Event call</span>' + status + '</div>';
-    if (!tab) h += '<div class="tl-insp-warn">Not saved into the map until it is wired to an entity. Drag from its left port onto an entity, or from an entity&rsquo;s right port onto it.</div>';
+    if (!tab) h += '<div class="tl-insp-warn">Connect this event to an entity to save it.</div>';
+    else if (ins.tabLoose) h += '<div class="tl-insp-warn">Connect the parent entity to the timeline to save this event.</div>';
     h += '<div class="ev-top"><label for="tlEvTime">Time</label><input type="text" class="ev-time" id="tlEvTime" value="' + esc(String(ev.time)) + '" placeholder="Immediate" autocomplete="off" spellcheck="false"><span class="muted">ms</span></div>'
        + '<div class="tl-time-note" id="tlTimeNote">' + esc(tlTimeNote(ev.time)) + '</div>'
        + '<div class="ev-top"><label>Event</label><div class="combo"><input type="text" class="ev-eventdef" value="' + esc(ev.eventDef) + '" autocomplete="off" placeholder="(pick an event)" aria-label="Event"><button type="button" class="combo-arrow icon-button" aria-label="Show event options">' + iconSvg('chevron-down') + '</button><div class="combo-list"></div></div></div>';
-    if (ev.args.length === 0) {
-      h += '<div class="ev-args-list muted">no parameters</div>';
-    } else {
+    if (ev.args.length) {
       h += '<div class="ev-args-list">';
       for (var a = 0; a < ev.args.length; a++) h += tlRenderArgRow(schema && schema.args[a], a, ev.args[a], tabEntitySlug);
       h += '</div>';
@@ -966,7 +964,7 @@
     // Show a collapsible explanation for picked events. Persist its state across inspector rebuilds.
     if (ev.eventDef) {
       h += '<div class="desc-panel' + (tlDescOpen[ev.cid] ? ' open' : '') + '" data-desckey="' + esc(ev.cid) + '">'
-         +   '<div class="desc-toggle"><span class="desc-caret">' + iconSvg('chevron-right') + '</span>What does this event do?</div>'
+         +   '<button type="button" class="desc-toggle" aria-expanded="' + !!tlDescOpen[ev.cid] + '"><span class="desc-caret">' + iconSvg('chevron-right') + '</span>What does this event do?</button>'
          +   '<div class="desc-body">' + tlEventDescHtml(ev.eventDef) + '</div>'
          + '</div>';
     }
@@ -979,7 +977,7 @@
     if (e) parts.push(e + (e === 1 ? ' entity' : ' entities'));
     if (w) parts.push(w + ' wire' + (w === 1 ? '' : 's'));
     var summaryText = parts.length > 2 ? (parts.slice(0, -1).join(', ') + ', and ' + parts[parts.length - 1]) : parts.join(' and ');
-    var h = tlInspectorHead('Selection', '<span class="badge">' + (n + e + w) + '</span>')
+    var h = tlInspectorHead('Selection', '')
           + '<div class="tl-insp-name">' + esc(summaryText) + ' selected</div>';
     if (n) {
       h += '<div class="tl-insp-section">Times</div>'
@@ -993,7 +991,7 @@
   }
   function tlWiresInspectorHtml(ins) {
     var wires = ins.wires || [];
-    var h = tlInspectorHead('Wires', '<span class="badge">' + wires.length + '</span>')
+    var h = tlInspectorHead('Wires', '')
           + '<div class="tl-insp-name">' + wires.length + ' wire' + (wires.length === 1 ? '' : 's') + ' selected</div>'
           + '<div class="tl-insp-section">Connections</div>'
           + '<div class="tl-chrono">';
@@ -1034,8 +1032,7 @@
            + tlIconBtn('tlDupSel', 'copy', 'Duplicate selected nodes')
            + (ins.tabs && ins.tabs.length ? tlIconBtn('tlAddEventToSel', 'plus', 'Add event call to each selected entity') : '');
     }
-    return tlIconBtn('tlInspLayout', 'workflow', 'Auto-Layout graph')
-         + '<span class="tl-foot-spacer"></span>'
+    return '<span class="tl-foot-spacer"></span>'
          + tlIconBtn('tlAddEntity', 'plus', 'Add target entity');
   }
   function renderTlInspector() {
@@ -1316,14 +1313,12 @@
       }
       var descPanel = e.target.closest('.desc-panel');
       if (descPanel) {
-        // Toggle explanations without rebuilding editable rows. Keep open state across later rebuilds;
-        // a text-selection drag must not close the panel before copying.
-        var descKey2 = descPanel.getAttribute('data-desckey');
-        var isOpen2 = descPanel.classList.contains('open');
-        if (isOpen2) {
-          if (!window.getSelection().toString()) { tlDescOpen[descKey2] = false; descPanel.classList.remove('open'); }
-        } else if (e.target.closest('.desc-toggle')) {
-          tlDescOpen[descKey2] = true; descPanel.classList.add('open');
+        var toggle = e.target.closest('.desc-toggle');
+        if (toggle) {
+          var open = !descPanel.classList.contains('open');
+          tlDescOpen[descPanel.getAttribute('data-desckey')] = open;
+          descPanel.classList.toggle('open', open);
+          toggle.setAttribute('aria-expanded', String(open));
         }
         return;
       }
@@ -1332,7 +1327,6 @@
       if (!btn) return;
       var ins = tlCanvas.inspect();
       if (id === 'tlAddEntity') { tlCanvas.addEntity(); return; }
-      if (id === 'tlInspLayout') { tlCanvas.autoLayout(); return; }
       if (ins.kind === 'entity') {
         if (id === 'tlAddEventcall') tlCanvas.addEventTo(ins.tab.cid, null);   // blank time -> no eventTime committed (the editor's default)
         else if (id === 'tlDisconnectEntity') tlCanvas.disconnect([ins.tab.cid]);

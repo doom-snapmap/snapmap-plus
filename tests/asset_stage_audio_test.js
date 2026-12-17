@@ -139,8 +139,9 @@ assert.equal(wb.placesOwnCard(), true);
 assert.equal(hosts.transport.hidden, true, 'no redundant bottom transport bar');
 
 const tb = hosts.toolbar.children;
-const [playBtn, loopBtn, timeEl, , variantSel] = tb;
-assert.equal(tb.length, 5, 'top bar holds only play, loop, timecode, sep, and variant combo');
+const [variantSel] = tb;
+const [playBtn, loopBtn, scrub, timeEl] = hosts.transport.children;
+assert.equal(tb.length, 1, 'top bar holds only the variant selector');
 assert.equal(playBtn.tagName, 'BUTTON');
 assert(playBtn.innerHTML.includes('#icon-play') && playBtn.classList.contains('icon-button'), 'play is an icon button');
 assert.equal(loopBtn.getAttribute('aria-pressed'), 'false');
@@ -158,10 +159,10 @@ assert(canvas);
 assert.equal(canvas.getAttribute('role'), 'slider');
 assert.equal(canvas.getAttribute('tabindex'), '0');
 assert.equal(canvas.getAttribute('aria-label'), 'Audio waveform');
-const badge = hosts.canvas.find('ab-audio-badge'), msg = hosts.canvas.find('ab-audio-msg');
-assert.equal(badge.hidden, true);
+const msg = hosts.canvas.find('ab-audio-msg');
+assert(!hosts.canvas.find('ab-audio-badge'));
 assert.equal(msg.hidden, false);
-assert.equal(hosts.transport.children.length, 0, 'transport host stays empty');
+assert.equal(scrub.type, 'range', 'one shared transport with a seek bar');
 
 assert.equal(sent.length, 1);
 assert.deepEqual({cmd: sent[0].cmd, op: sent[0].op, stage: sent[0].stage, action: sent[0].action, name: sent[0].name, args: sent[0].args},
@@ -190,7 +191,7 @@ assert.deepEqual(JSON.parse(sent[1].args), {variant: 0, buckets: 1024});
 assert(msg.textContent.includes('Decoding'));
 
 const text = hosts.insp.textContent;
-for (const want of ['Audition sandbox', 'Preview volume', '100%', 'Pitch / speed', 'Sound details', 'Play_Test_Sound', '123456', 'test.bnk',
+for (const want of ['Preview', 'Preview volume', '100%', 'Pitch / speed', 'Sound details', 'Play_Test_Sound', '123456', 'test.bnk',
   '2, picked at random', 'Full volume to 100, silent at 1000', '-6 dB', 'Priority', '50', 'At most 3 at once', 'World_SFX', '0.10s to 0.20s'])
   assert(text.includes(want), 'inspector shows ' + want + ' in: ' + text);
 const decl = hosts.insp.all(c => c.tagName === 'DETAILS')[0];
@@ -215,8 +216,9 @@ const WAVE0 = {variant: 0, variantTotal: 2, event: 'Play_Test_Sound', eventId: 1
   wavRate: 8000, wavChannels: 1, wavSeconds: 0.1, wavBytes: 1644, wav: 'data:audio/wav;base64,' + wav(1, 8000, samples).toString('base64')};
 wb.dispatch({kind: 'assetResult', id: sent[1].id, op: 'inspect', ok: true, data: WAVE0});
 assert.equal(msg.hidden, true);
-assert.equal(badge.hidden, false);
-assert.equal(badge.textContent, 'test.bnk  |  8 kHz  |  Mono  |  0.10s  |  Variant 1 of 2');
+assert(!hosts.canvas.find('ab-audio-badge'));
+assert.equal(hosts.transport.hidden, false);
+assert.equal(canvas.getAttribute('aria-description'), 'test.bnk  |  8 kHz  |  Mono  |  0.10s  |  Variant 1 of 2');
 assert.equal(timeEl.textContent, '0.00s / 0.10s');
 assert(hosts.insp.textContent.includes('Wwise IMA ADPCM, 300 bytes'), 'format and size live inside Sound details');
 const inspCards = hosts.insp.children;
@@ -241,7 +243,7 @@ assert.equal(src.buffer.length, 800);
 assert.equal(src.buffer.getChannelData(0)[0], 0.25);
 assert.equal(src.buffer.getChannelData(0)[1], -0.25);
 assert.equal(playBtn.getAttribute('aria-pressed'), 'true');
-assert(playBtn.innerHTML.includes('#icon-square'));
+assert(playBtn.innerHTML.includes('#icon-pause'));
 const [volIn, speedIn] = hosts.insp.all(c => c.tagName === 'INPUT');
 volIn.value = '50'; volIn.fire('input');
 assert.equal(gains[gains.length - 1].gain.value, 0.5);
@@ -279,7 +281,7 @@ for (const [rate, elapsed, length, tick] of [[150, '0.03', '0.07', 90.5], [50, '
   assert.equal(canvas.getAttribute('aria-valuenow'), elapsed);
   assert.equal(canvas.getAttribute('aria-valuemax'), length);
   assert(hosts.insp.textContent.includes('Length' + length + 's'));
-  assert(badge.textContent.includes(length + 's'));
+  assert(canvas.getAttribute('aria-description').includes(length + 's'));
   assert(canvas.labels.some(([label,x]) => label === elapsed + 's' && x > 300), 'hover');
   assert(canvas.labels.some(([,x]) => x === tick + 3), 'ruler');
   if (rate !== 100) assert(wb.copyItems()[1].text.includes('audio.play_wav("sound/clip.wav", { pitch = ' + rate / 100));
@@ -301,7 +303,7 @@ runFrames();
 assert.equal(playHtmlWrites, 0, 'animation frame does not rewrite play button DOM');
 delete playBtn.innerHTML;
 playBtn.fire('click');
-assert.equal(timeEl.textContent, '0.00s / 0.10s', 'Stop returns to the start');
+assert.equal(timeEl.textContent, '0.05s / 0.10s', 'Pause holds the playhead');
 canvas.fire('keydown', {key: 'End'});
 assert.equal(timeEl.textContent, '0.10s / 0.10s');
 canvas.fire('keydown', {key: 'Home'});
@@ -317,7 +319,7 @@ assert.equal(sources.length, before + 1);
 assert(Math.abs(sources[before].started - 0.04) < 1e-9);
 playBtn.fire('click');
 assert.equal(playBtn.getAttribute('aria-pressed'), 'false');
-assert.equal(timeEl.textContent, '0.00s / 0.10s', 'Stop returns to the start');
+assert.equal(timeEl.textContent, '0.04s / 0.10s', 'Pause holds the seek position');
 
 /* ---- the game's audition ---- */
 const posts = () => sent.filter(m => m.cmd === 'soundPreview').map(m => JSON.parse(JSON.stringify(m)));
@@ -372,7 +374,7 @@ wb.dispatch({kind: 'assetResult', id: wreq.id, op: 'inspect', ok: true,
   data: {variant: 1, decoded: false, codec: 'Vorbis', why: 'This recording uses a format the preview cannot read.'}});
 assert.equal(msg.hidden, false);
 assert(msg.textContent.includes('No waveform for this variant') && msg.textContent.includes('Play in game'));
-assert.equal(badge.hidden, true);
+assert(!hosts.canvas.find('ab-audio-badge'));
 playBtn.fire('click');
 assert.equal(posts().slice(-1)[0].name, 'play_test_sound', 'an undecodable variant plays in the game');
 getNativeBtn().fire('click');
@@ -380,7 +382,7 @@ getNativeBtn().fire('click');
 const n = sent.length;
 variantSel.value = '0'; variantSel.fire('change');
 assert.equal(sent.length, n);
-assert.equal(badge.textContent, 'test.bnk  |  8 kHz  |  Mono  |  0.10s  |  Variant 1 of 2');
+assert.equal(canvas.getAttribute('aria-description'), 'test.bnk  |  8 kHz  |  Mono  |  0.10s  |  Variant 1 of 2');
 assert.equal(msg.hidden, true);
 /* Random: the first play is the one on screen, the next one another recording (here the undecodable one,
    which goes to the game's audition). */
@@ -388,14 +390,14 @@ vm.runInContext('Math.random = function () { return 0; };', sandbox);
 variantSel.value = 'auto'; variantSel.fire('change');
 playBtn.fire('click');
 assert.equal(playBtn.getAttribute('aria-pressed'), 'true');
-assert(badge.textContent.endsWith('Variant 1 of 2'));
+assert(canvas.getAttribute('aria-description').endsWith('Variant 1 of 2'));
 playBtn.fire('click');
 const before2 = posts().length;
 playBtn.fire('click');
 assert.equal(posts().length, before2 + 1);
 assert.equal(getNativeBtn().getAttribute('aria-pressed'), 'true');
 assert.equal(variantSel.value, 'auto');
-assert.equal(badge.hidden, true);
+assert(!hosts.canvas.find('ab-audio-badge'));
 getNativeBtn().fire('click');
 
 /* ---- unmount ---- */
@@ -421,7 +423,7 @@ const msg2 = hosts.canvas.find('ab-audio-msg');
 assert(msg2.textContent.includes('Not in the sound banks'));
 assert.equal(hosts.toolbar.children[0].disabled, true);
 assert.equal(wb.copyItems()[1].disabled, true);
-assert(hosts.insp.textContent.includes('Not in the sound banks') && hosts.insp.textContent.includes('no sound declaration'));
+assert(hosts.insp.textContent.includes('Not in the sound banks') && !hosts.insp.textContent.includes('no sound declaration'));
 assert.equal(sent[sent.length - 1], infoReq, 'no waveform is asked for');
 
 /* ---- a generated sound, and a failed read ---- */

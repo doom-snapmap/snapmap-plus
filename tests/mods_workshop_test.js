@@ -584,7 +584,7 @@ test('Subscribed: one update action, shadowed copy, progress and centered empty 
   t.ui.open('subscribed');
   answer(t, true, '', list);
   const rows = t.host.all(c => (' ' + c.className + ' ').indexOf(' mods-ws-row ') >= 0);
-  assert.ok(cls(t, 'st-pill').length >= rows.length);
+  assert.equal(cls(t, 'st-pill').length, 0, 'ownership and status share one plain metadata line');
   ['Update available', 'Downloading', 'Needs newer Snapmap+', 'No longer on the Workshop', 'Removed', 'Local copy in mods',
     'Waiting', 'Yours'].forEach((text, i) => assert.ok(rows[i].querySelector('.st-dot-meta').textContent.includes(text), text));
   assert.ok(rows[0].button('Update'));

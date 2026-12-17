@@ -942,6 +942,30 @@ static void check_installed(const char *doom)
     printf("  icons: %d decoded to PNG, %d virtual-texture only, %d reticles with a style\n", decoded, vt, reticles);
     CHECK(decoded > 20 && vt > 20 && reticles > 50);
 
+    /* Consecutive playback, skipped frames and backwards seeks must agree with independent reads. */
+    {
+        const char *film = "video/UAC_LoadingScreen.bik";
+        const int frames[] = { 0, 1, 3, 4, 2 };
+        char *expected[5];
+        for (int stream = 0; stream <= 1; ++stream) {
+            for (int i = 0; i < 5; ++i) {
+                char args[80];
+                sprintf_s(args, sizeof args, "{\"max\":128,\"frame\":%d,\"stream\":%d}", frames[i], stream);
+                out = inspect(SH_ASSET_VIDEO, film, "video_frame", args, &ok);
+                CHECK(ok && out && json_int(out, "frame") == frames[i]);
+                if (!stream) expected[i] = out;
+                else {
+                    CHECK(out && expected[i] && !strcmp(expected[i], out));
+                    sh_iface_text_free(expected[i]);
+                    sh_iface_text_free(out);
+                }
+            }
+        }
+        out = inspect(SH_ASSET_VIDEO, film, "video_frame", "{\"close\":1}", &ok);
+        CHECK(ok && out && !strcmp(out, "{}"));
+        sh_iface_text_free(out);
+    }
+
     /* Videos: real Bink 1 (BIKi) and Bink 2 (KB2j .bik and .bk2) decode via installed bink2w64.dll. */
     out = inspect(SH_ASSET_VIDEO, "video/dossier.bik", "video_frame", "{\"frame\":30,\"max\":640}", &ok);
     CHECK(ok && out && json_int(out, "frame") == 30 && json_int(out, "w") == 640 && json_int(out, "h") == 360);

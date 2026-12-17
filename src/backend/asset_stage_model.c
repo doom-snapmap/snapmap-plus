@@ -26,6 +26,7 @@
 #include "asset_export.h"
 #include "asset_stage_model.h"
 #include "bcn.h"
+#include "vt_channel.h"
 
 /* ---- Budgets ---- */
 #define MS_BMODEL_READ_MAX (512u * 1024u * 1024u) /* whole-map _world.bmodel records (up to ~380 MiB) */
@@ -225,6 +226,7 @@ typedef struct ms_surface {
     char name[96];
     char material[MS_NAME];
     uint32_t first, count;
+    uint32_t vertex_base, vertex_count;
     int hidden;
     uint32_t blend_count, blend_vbase, blend_nv;
     float *blend_pos;   /* blend_count * blend_nv * 3 position deltas (shape-major) */
@@ -875,6 +877,69 @@ static int hidden_has(const hidden_names *h, const unsigned char *s, uint32_t n)
     return 0;
 }
 
+/* Packed MD6 surfaces use genericvmtr as a draw program. Material records
+ * following the meshes assign inclusive local vertex ranges to real materials.
+ * UV0 is already local to those materials. Keep the original vertex buffers,
+ * weights and blend allocations, splitting only the index draws. */
+typedef struct md6_range {
+    const unsigned char *name;
+    uint32_t len;
+} md6_range;
+
+static int md6_materials(mr *r, ms_mesh *m, uint32_t count)
+{
+    uint32_t ns = m->ns;
+    int ok = 0;
+    md6_range *ranges = NULL;
+    uint32_t *owner = NULL;
+    for (uint32_t i = 0; i < count; ++i) {
+        const unsigned char *name;
+        uint32_t len, mesh, lo, hi;
+        if (!mr_idstr(r, &name, &len) || !mr_u32(r, &mesh) || !mr_u32(r, &lo) || !mr_u32(r, &hi)) goto done;
+        if (mesh >= ns || !len) continue;
+        ms_surface *sf = &m->surf[mesh];
+        if (!sf->count || _stricmp(sf->material, "genericvmtr")) continue;
+        if (lo > hi || hi >= sf->vertex_count) goto done;
+        if (!ranges) {
+            ranges = (md6_range *)calloc(count, sizeof *ranges);
+            owner = (uint32_t *)calloc(m->nv, sizeof *owner);
+            if (!ranges || !owner) goto done;
+        }
+        ranges[i].name = name; ranges[i].len = len;
+        for (uint32_t j = lo; j <= hi; ++j) {
+            uint32_t *slot = &owner[sf->vertex_base + j];
+            if (*slot) goto done;
+            *slot = i + 1;
+        }
+    }
+    for (uint32_t i = 0; owner && i < ns; ++i) {
+        ms_surface *sf = &m->surf[i];
+        if (!sf->count || _stricmp(sf->material, "genericvmtr")) continue;
+        uint32_t end = sf->first + sf->count;
+        sf->count = 0;
+        for (uint32_t k = sf->first; k < end; k += 3) {
+            uint32_t id = owner[m->idx[k]];
+            if (!id || owner[m->idx[k + 1]] != id || owner[m->idx[k + 2]] != id) goto done;
+            md6_range rec = ranges[id - 1];
+            if (!sf->count) copy_str(sf->material, sizeof sf->material, rec.name, rec.len);
+            else if (strlen(sf->material) != rec.len || memcmp(sf->material, rec.name, rec.len)) {
+                /* Adding a surface can relocate m->surf. Never share the blend allocation. */
+                sf = ms_add_surface(m, (const unsigned char *)"", 0, rec.name, rec.len);
+                if (!sf) goto done;
+                memcpy(sf->name, m->surf[i].name, sizeof sf->name);
+                sf->first = k;
+                sf->hidden = m->surf[i].hidden;
+                if (sf->hidden) ++m->hidden_surfaces;
+            }
+            sf->count += 3;
+        }
+    }
+    ok = 1;
+done:
+    free(owner); free(ranges);
+    return ok;
+}
+
 /* md6mesh (src/md6_codec.py): magic 2b 02 4d 4d, two timestamps, idStr skeleton, 24 bytes bounds, u8, idStr,
  * BE u16 joint-remap count and bytes, 24 bytes, a named-shape table (BE u32 count, idStrs, 36 bytes of
  * bias/invScale/scale for quantized blend shapes), BE u32 mesh count; per mesh idStr name, idStr material,
@@ -939,6 +1004,7 @@ static int decode_md6mesh(const unsigned char *d, size_t n, ms_mesh *m, const hi
         m->source_tris += nt;
         ms_surface *sf = ms_add_surface(m, name, nl, mat, ml);
         if (!sf) return 0;
+        sf->vertex_base = m->nv; sf->vertex_count = nv;
         if (hidden_has(hidden, name, nl)) { sf->hidden = 1; m->hidden_surfaces++; if (!keep_hidden) continue; }
         if (!ms_reserve(m, nv, nt * 3u)) return 0;
         uint32_t base = m->nv;
@@ -977,7 +1043,7 @@ static int decode_md6mesh(const unsigned char *d, size_t n, ms_mesh *m, const hi
         }
     }
     if (!mr_u32(&r, &count) || count > MS_MAX_SURFACES) return 0;
-    for (uint32_t i = 0; i < count; ++i) if (!mr_idstr(&r, NULL, NULL) || !mr_take(&r, 12, NULL)) return 0;
+    if (!md6_materials(&r, m, count)) return 0;
     const unsigned char *tail;
     if (!mr_take(&r, 4, &tail) || memcmp(tail, magic, 4) != 0 || r.at != r.n) return 0;
     /* A mesh with no visible surface (an invisible placeholder, or all kit surfaces) still carries a rig. */
@@ -3183,6 +3249,24 @@ static int model_material_tex(const sh_asset_request *req, sh_text_buf *out, cha
         if (decl_pages_stem((const char *)txt, tl, pages_stem, sizeof pages_stem)) {
             ok = model_pages_tex(req, mat, pages_stem, out, why, why_cap);
             goto done;
+        }
+        if (mem_has(txt, tl, "usevirtualmapping")) {
+            unsigned w = 0, h = 0;
+            sh_vt_channel_info info;
+            if (sh_vt_channel_read(mat, NULL, SH_VT_PLANE_ALBEDO, (unsigned)size, &rgba, &w, &h, &info) == 1 &&
+                rgba && w && h && (png = png_encode(rgba, w, h, &pl)) != NULL) {
+                sh_text_append(out, "{", 1);
+                sh_asset_json_key(out, "material", 0); sh_asset_json_string(out, mat);
+                j_str(out, "image", mat);
+                j_int(out, "width", w); j_int(out, "height", h);
+                j_int(out, "srcWidth", info.rect[2]); j_int(out, "srcHeight", info.rect[3]);
+                j_key(out, "uri"); sh_text_append_str(out, "\"data:image/png;base64,");
+                b64_raw(out, png, pl);
+                sh_text_append(out, "\"}", 2);
+                ok = 1;
+                goto done;
+            }
+            free(rgba); rgba = NULL;
         }
         if (!decl_image((const char *)txt, tl, img, sizeof img)) {
             sh_asset_fail(why, why_cap, mem_has(txt, tl, "virtual") ? VT_SENTENCE : "This material names no image the viewer can read.");

@@ -684,10 +684,11 @@ function previewHandle(o) {
   }
   /* Browser-preview pins last for this session only. */
   /* A small sample tile exercises the same asynchronous image path as the installed catalog. */
-  else if (o.cmd === 'requestPreview') { onMessage({kind:'previewRequested', ok:o.name === previewTile, name:o.name}); }
+  else if (o.cmd === 'requestPreview') {
+    onMessage({kind:'previewRequested', ok:o.name === previewTile, name:o.name});
+    if (o.name === previewTile) onMessage({kind:'previewImage', ok:true, name:o.name, uri:previewTileUri});
+  }
   else if (o.cmd === 'cancelPreview')  { /* no pending decoder in the stand-in */ }
-  else if (o.cmd === 'getPreview')     { onMessage({kind:'previewImage', ok:o.name === previewTile, name:o.name,
-    uri:o.name === previewTile ? previewTileUri : ''}); }
   else if (o.cmd === 'findMaterial')   { onMessage({kind:'materialResult', found:false, name:o.name}); }
   // A real rect, so the browser-preview build can exercise the virtualmapping patch end to end:
   // material/snapmap/dynamic_block_textured_hell_cave_facade's actual .vmtr row.

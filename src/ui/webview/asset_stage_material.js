@@ -386,6 +386,7 @@
 
   function draw(ctx) {
     var st = ctx.mat;
+    if (st.movie) return;
     st.draws++;
     var base = albedoTex(ctx);
     var tex = base ? channelTex(ctx, st.channel) : null;
@@ -648,14 +649,13 @@
   function uvText(st) { return round3(st.uv.u).toFixed(2) + ', ' + round3(st.uv.v).toFixed(2); }
   function updateStatus(ctx) {
     var st = ctx.mat;
-    if (!st || !st.pill) return;
-    st.pill.textContent = surfaceLabel(st.surface) + (st.surface === 'mesh' && ctx.getTarget() ? ': ' + ctx.getTarget().name : '');
+    if (!st || !st.canvas) return;
     var parts = [], dims = dimsText(ctx);
     if (dims) parts.push(dims);
     parts.push('Tile ' + rateText(ctx));
     parts.push('Bloom ' + round3(previewBloom(st, mapping(ctx))));
     parts.push('UV ' + uvText(st));
-    st.statusText.textContent = ctx.localFile ? dims : parts.join(', ');
+    st.canvas.setAttribute('aria-description', ctx.localFile ? dims : parts.join(', '));
     if (st.uvOut) st.uvOut.textContent = uvText(st);
   }
   function updateToolbar(ctx) {
@@ -666,7 +666,7 @@
       var id = b.getAttribute('data-ab-material-surface');
       b.setAttribute('aria-pressed', String(id === st.surface));
       if (id === 'mesh') {
-        b.disabled = !target;
+        b.disabled = b.hidden = !target;
         b.setAttribute('title', target ? 'Wrap the texture on a proxy shaped like ' + target.name
           : 'Select an entity on the Entities tab to preview it here');
       }
@@ -695,7 +695,6 @@
   function savePref(ctx, key, val) { if (ctx && typeof ctx.setPref === 'function') ctx.setPref(key, val); }
   function prefKey(ctx, name) { return 'material.' + (ctx && ctx.type ? ctx.type : 'material') + '.' + name; }
   function validSurface(id) { return SURFACES.some(function (s) { return s.id === id; }); }
-  function validChannel(id) { return CHANNELS.some(function (c) { return c.id === id; }); }
 
   function setSurface(ctx, id) {
     var st = ctx.mat;
@@ -709,7 +708,6 @@
     var st = ctx.mat;
     if (!channelAvailable(ctx, id)) return;
     st.channel = id;
-    savePref(ctx, prefKey(ctx, 'channel'), id);
     pushState(ctx);
     refresh(ctx);
   }
@@ -854,7 +852,7 @@
   function renderSandboxCard(host, ctx) {
     var st = ctx.mat, map = mapping(ctx), rates = map.rates, rate = previewRate(st, map), bloom = previewBloom(st, map);
     var card = el('section', {className: 'ab-card ab-material-sandbox'});
-    card.appendChild(el('h3', null, 'Sandbox'));
+    card.appendChild(el('h3', null, isMaterial(ctx) && map.carrier === 'vm' ? 'Virtual mapping' : 'Preview'));
 
     var rateField = el('label', {className: 'ab-field'});
     var rateCap = el('span', null, 'Tile every');
@@ -870,7 +868,7 @@
       : map.ramp === 'none' ? 'Apply removes the tiling override: one repeat every ' + map.rampConst + ' units.'
       : rect && rect.w !== rect.h ? 'This texture is ' + rect.w + ' x ' + rect.h + ', so the rate is aspect-corrected to fit one undistorted copy.'
       : 'Distance between texture repeats on the surface.';
-    if (!ctx.localFile) rateCap.appendChild(el('span', {className: 'why'}, rateWhy));
+    rateIn.title = rateWhy;
     rateField.appendChild(rateCap);
     card.appendChild(rateField);
 
@@ -883,15 +881,11 @@
     var bloomOut = el('output', {className: 'ab-material-value'}, map.bloom === 'none' && typeof st.bloom !== 'number' ? 'Keep' : String(round3(bloom)));
     bloomRow.appendChild(bloomIn); bloomRow.appendChild(bloomOut);
     bloomCap.appendChild(bloomRow);
-    bloomCap.appendChild(el('span', {className: 'why'}, (channelEntry(ctx, 'emissive')
-      ? 'Scales the glow of this material\'s bloom mask. '
-      : 'This preview has no bloom mask, so it glows where the texture is brightest. ') + '100 is a good default.'));
+    bloomIn.title = channelEntry(ctx, 'emissive') ? 'Glow strength' : 'Preview glow from the brightest parts of the image';
     bloomField.appendChild(bloomCap);
     card.appendChild(bloomField);
 
     var dl = el('dl', {className: 'ab-material-facts'});
-    fact(dl, 'Surface', surfaceLabel(st.surface) + (st.surface === 'mesh' && ctx.getTarget() ? ' (' + ctx.getTarget().name + ')' : ''));
-    fact(dl, 'Channel', (CHANNELS.filter(function (c) { return c.id === st.channel; })[0] || {}).label);
     dl.appendChild(el('dt', null, 'UV offset'));
     st.uvOut = el('dd', {'data-ab-material': 'uv'}, uvText(st));
     dl.appendChild(st.uvOut);
@@ -902,7 +896,7 @@
          : map.canApply ? 'Tiling and bloom are written by Virtual Mapping. Choose it under Apply to selection to carry them into the map.'
          : 'This material applies by name and keeps its own tiling and bloom.')
       : 'Preview only: ' + (ctx.type === 'decal' ? 'decals' : 'images') + ' are used through materials.';
-    if (!ctx.localFile) card.appendChild(el('p', {className: 'ab-description'}, note));
+    if (!ctx.localFile) card.title = note;
 
     on(ctx, rateIn, 'input', function () {
       st.rate = rates[clamp(parseInt(rateIn.value, 10) || 0, 0, rates.length - 1)];
@@ -1025,6 +1019,19 @@
       st.meta = res.data || {};
       if (st.meta.rect) st.rect = st.meta.rect;
     }
+    var movie = st.meta && (st.meta.refs || []).find(function (r) { return r.type === 'video' && r.listed && r.path; });
+    if (movie && !ctx.localFile && !(st.meta.channels || []).length && st.transport) {
+      var ref = assetsWorkbench.embeddedStage(ctx, 'media', 'video', 27, movie.path);
+      if (ref) {
+        st.movie = ref;
+        if (st.resize) st.resize.disconnect();
+        if (st.watch) st.watch.disconnect();
+        st.toolbar.innerHTML = '';
+        ref.stage.mountStage(st.host, st.transport, ref.ctx);
+        ctx.refreshInspector();
+        return;
+      }
+    }
     /* Pixels: the decoded albedo for decl materials (or VT atlas-only materials with channels),
        the whole image for images and decals. */
     if (ctx.type === 'material') {
@@ -1049,8 +1056,9 @@
     renderToolbar: function (host, ctx) {
       ctx.mat = ctx.mat || newState(ctx);
       var st = ctx.mat, ui = {surfaces: []};
+      st.toolbar = host;
       SURFACES.forEach(function (s) {
-        if (ctx.localFile && s.id === 'mesh') return;
+        if (s.id === 'mesh' && ctx.localFile) return;
         var b = el('button', {type: 'button', className: 'btn tl-tool', 'data-ab-material-surface': s.id,
           'aria-pressed': String(s.id === st.surface), title: s.title}, ctx.localFile && s.id === 'tile' ? '2D' : s.label);
         on(ctx, b, 'click', function () { setSurface(ctx, s.id); });
@@ -1080,7 +1088,7 @@
       host.appendChild(grid);
       var reset = el('button', {type: 'button', className: 'btn tl-tool', 'data-ab-material': 'reset',
         title: 'Reset the zoom, the tiling offset, the view and the light'}, 'Reset View');
-      if (ctx.localFile) {
+      if (ctx.iconSvg) {
         reset.className = 'btn icon icon-button tl-tool';
         reset.setAttribute('aria-label', 'Reset view');
         reset.innerHTML = ctx.iconSvg('rotate-ccw');
@@ -1093,15 +1101,12 @@
     mountStage: function (canvasHost, transportHost, ctx) {
       ctx.mat = ctx.mat || newState(ctx);
       var st = ctx.mat;
+      st.host = canvasHost; st.transport = transportHost;
       var box = el('div', {className: 'ab-stage-preview ab-material-stage'});
       var canvas = el('canvas', {className: 'ab-material-canvas', tabindex: 0, role: 'application'});
       st.canvas = canvas;
       st.stage = box;
       st.g = canvas.getContext ? canvas.getContext('2d') : null;
-      var tag = el('div', {className: 'pc-preview-tag ab-material-tag'});
-      st.pill = el('span', {className: 'pc-kind-pill'});
-      st.statusText = el('span', {className: 'pc-preview-status', 'data-ab-material': 'status', role: 'status'});
-      tag.appendChild(st.pill); tag.appendChild(st.statusText);
       st.note = el('div', {className: 'ab-stage-empty ab-material-note'});
       st.noteTitle = el('strong', null, 'Loading the texture...');
       st.noteText = el('p', null, '');
@@ -1118,7 +1123,7 @@
         st.watch = new MutationObserver(function () { pageNote(ctx); });
         st.watch.observe(st.srcNote, {attributes: true, childList: true, characterData: true, subtree: true});
       }
-      box.appendChild(canvas); box.appendChild(tag); box.appendChild(st.note); box.appendChild(src);
+      box.appendChild(canvas); box.appendChild(st.note); box.appendChild(src);
       canvasHost.appendChild(box);
       bindCanvas(ctx);
       on(ctx, img, 'load', function () { takePreview(ctx, img.getAttribute('src') || img.src); });
@@ -1132,8 +1137,13 @@
       if (ctx.type !== 'decal' && ctx.paintPreview) ctx.paintPreview();
       schedule(ctx);
     },
+    beforeUnmount: function (ctx) {
+      var ref = ctx.mat && ctx.mat.movie;
+      if (ref) ref.stage.beforeUnmount(ref.ctx);
+    },
     unmount: function (ctx) {
       var st = ctx.mat;
+      if (st && st.movie) st.movie.stage.unmount(st.movie.ctx);
       if (!st) return;
       if (st.frame > 0 && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(st.frame);
       if (st.resize) st.resize.disconnect();
@@ -1143,10 +1153,19 @@
       st.tex = {}; st.derived = {}; st.glowCanvas = null; st.canvas = null; st.g = null;
       ctx.mat = null;
     },
-    onResize: function (ctx) { if (ctx.mat) schedule(ctx); },
+    onResize: function (ctx) {
+      var ref = ctx.mat && ctx.mat.movie;
+      if (ref) ref.stage.onResize(ref.ctx);
+      else if (ctx.mat) schedule(ctx);
+    },
     renderInspector: function (host, ctx) {
       var st = ctx.mat;
       if (!st) return;
+      if (st.movie) {
+        st.movie.stage.renderInspector(host, st.movie.ctx);
+        renderDeclCard(host, ctx);
+        return;
+      }
       /* Drop listeners bound to the previous drawer (the toolbar and canvas keep theirs). */
       st.inspOff.forEach(function (off) { off(); });
       var before = st.listeners.length;
@@ -1163,6 +1182,7 @@
     onBackendMessage: function (msg, ctx) {
       var st = ctx.mat;
       if (!st || !msg) return;
+      if (st.movie) return st.movie.stage.onBackendMessage(msg, st.movie.ctx);
       if (msg.kind === 'previewImage' && msg.name === ctx.path && msg.ok && msg.uri) takePreview(ctx, msg.uri);
       else if (msg.kind === 'previewImage' && msg.name === ctx.path && msg.reason && !albedoTex(ctx)) {
         st.loadError = msg.reason; refresh(ctx);
@@ -1197,8 +1217,9 @@
     var surf = pref(ctx, prefKey(ctx, 'surface'), 'tile');
     if (!validSurface(surf)) surf = 'tile';
     if (surf === 'mesh' && (!ctx || !ctx.getTarget || !ctx.getTarget())) surf = 'box';
-    var chan = pref(ctx, prefKey(ctx, 'channel'), 'lit');
-    if (!validChannel(chan)) chan = 'lit';
+    // Channel isolation belongs to one selection. An emissive mask on an
+    // unrelated non-emitting surface looks like a missing texture.
+    var chan = 'lit';
     var grid = !!pref(ctx, prefKey(ctx, 'grid'), false);
     var declOpen = !!pref(ctx, prefKey(ctx, 'declOpen'), false);
     return {localFile: !!ctx.localFile, surface: surf, channel: chan, face: 'cross', grid: grid, zoom: 1, uv: {u: 0, v: 0}, yaw: 0.62, pitch: 0.42,

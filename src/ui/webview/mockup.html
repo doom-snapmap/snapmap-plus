@@ -242,15 +242,15 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       <div class="panel-body pad editor-col" id="editor" style="display:none;">
         <div class="ident" id="entityIdRow">
           <div class="ident-sub">
-            <label>ID</label>
+            <label for="fEntityId">ID</label>
             <input type="text" id="fEntityId" readonly>
             <button type="button" class="btn icon icon-button" id="copyIdBtn" title="Copy this entity's ID to the clipboard" aria-label="Copy this entity's ID"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button>
           </div>
         </div>
         <div class="fields">
-          <div class="field grow"><label>Inherit</label><div class="combo grow" id="cInherit"><input type="text" id="fInherit" autocomplete="off"><button type="button" class="combo-arrow icon-button" aria-label="Show inherit options"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-chevron-down"></use></svg></button><div class="combo-list"></div></div></div>
-          <div class="field grow"><label>Classname</label><div class="combo grow" id="cClassname"><input type="text" id="fClassname" autocomplete="off"><button type="button" class="combo-arrow icon-button" aria-label="Show classname options"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-chevron-down"></use></svg></button><div class="combo-list"></div></div></div>
-          <div class="field grow"><label>Displayname</label><input type="text" id="fDisplayname" list="fScriptNames"><datalist id="fScriptNames"></datalist></div>
+          <div class="field grow"><label for="fInherit">Inherits</label><div class="combo grow" id="cInherit"><input type="text" id="fInherit" autocomplete="off"><button type="button" class="combo-arrow icon-button" aria-label="Show inherit options"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-chevron-down"></use></svg></button><div class="combo-list"></div></div></div>
+          <div class="field grow"><label for="fClassname">Class name</label><div class="combo grow" id="cClassname"><input type="text" id="fClassname" autocomplete="off"><button type="button" class="combo-arrow icon-button" aria-label="Show classname options"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-chevron-down"></use></svg></button><div class="combo-list"></div></div></div>
+          <div class="field grow"><label for="fDisplayname">Display name</label><input type="text" id="fDisplayname" list="fScriptNames"><datalist id="fScriptNames"></datalist></div>
         </div>
         <div class="ent-subtabs-bar" id="entSubtabsBar">
           <div class="ent-subtabs" role="tablist" aria-label="Entity state views">
@@ -268,8 +268,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <div class="code-editor" id="codeEditor">
             <div class="ce-gutter" aria-hidden="true"><div id="declGutter"></div></div>
             <pre aria-hidden="true"><code id="declHl"></code></pre>
-            <textarea id="declText" spellcheck="false" autocomplete="off" wrap="off"></textarea>
-            <div class="ac-popup" id="acPopup"></div>
+            <textarea id="declText" aria-label="Entity declaration" aria-autocomplete="list" aria-controls="acPopup" aria-keyshortcuts="Control+Space F8 Shift+F8" spellcheck="false" autocomplete="off" wrap="off"></textarea>
+            <div class="ac-popup" id="acPopup" role="listbox" aria-label="Suggestions"></div>
           </div>
           <div class="problems" id="problemsBar"></div>
         </div>
@@ -386,9 +386,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         <input type="text" class="pc-name" id="pcName" value="" readonly>
         <div id="pcReadOnly" class="pc-readonly" hidden>Read-only. Run the Snapmap+ installer to update this prefab.</div>
         <label for="pcDesc">Description</label>
-        <textarea class="pc-desc" id="pcDesc" placeholder="What is this prefab for? Saved automatically when you leave the field."></textarea>
+        <textarea class="pc-desc" id="pcDesc" placeholder="What is this prefab for?" title="Saved when you leave this field"></textarea>
         <label for="pcTags">Tags</label>
-        <input type="text" id="pcTags" placeholder="comma, separated, tags -- the filter box matches them">
+        <input type="text" id="pcTags" placeholder="Comma-separated tags">
       </div>
     </div>
     </div>
@@ -565,11 +565,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     <nav class="settings-nav" aria-label="Settings categories">
       <div class="settings-nav-head" id="settingsModalTitle">Settings</div>
       <div class="settings-nav-list" role="tablist" aria-orientation="vertical">
-        <button type="button" class="settings-nav-item active" id="settingsNavEditor" role="tab" aria-selected="true" data-settings-section="editor"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-monitor"></use></svg><span>Editor</span></button>
-        <button type="button" class="settings-nav-item" id="settingsNavMap" role="tab" aria-selected="false" data-settings-section="map"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-map"></use></svg><span>Map</span></button>
-        <button type="button" class="settings-nav-item" id="settingsNavMods" role="tab" aria-selected="false" data-settings-section="mods"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-puzzle"></use></svg><span>Mods</span></button>
-        <button type="button" class="settings-nav-item" id="settingsNavPublishing" role="tab" aria-selected="false" data-settings-section="publishing"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-package"></use></svg><span>Workshop &amp; Publishing</span></button>
-        <button type="button" class="settings-nav-item" id="settingsNavRawmaps" role="tab" aria-selected="false" data-settings-section="rawmaps"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-save"></use></svg><span>Rawmaps</span></button>
+        <button type="button" class="settings-nav-item active" id="settingsNavEditor" role="tab" aria-controls="settingsPaneEditor" aria-selected="true" data-settings-section="editor"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-monitor"></use></svg><span>Editor</span></button>
+        <button type="button" class="settings-nav-item" id="settingsNavMap" role="tab" aria-controls="settingsPaneMap" aria-selected="false" data-settings-section="map"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-map"></use></svg><span>Map</span></button>
+        <button type="button" class="settings-nav-item" id="settingsNavMods" role="tab" aria-controls="settingsPaneMods" aria-selected="false" data-settings-section="mods"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-puzzle"></use></svg><span>Mods</span></button>
+        <button type="button" class="settings-nav-item" id="settingsNavPublishing" role="tab" aria-controls="settingsPanePublishing" aria-selected="false" data-settings-section="publishing"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-package"></use></svg><span>Workshop &amp; Publishing</span></button>
+        <button type="button" class="settings-nav-item" id="settingsNavRawmaps" role="tab" aria-controls="settingsPaneRawmaps" aria-selected="false" data-settings-section="rawmaps"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-save"></use></svg><span>Rawmaps</span></button>
       </div>
     </nav>
     <div class="settings-main">
@@ -681,7 +681,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <div class="empty-state">
             <span class="empty-state-icon"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-search"></use></svg></span>
             <strong>No matching settings</strong>
-            <p>No settings match your current search.<br>Try another keyword or clear the filter.</p>
+            <p>Try another keyword or clear the filter.</p>
           </div>
         </div>
       </div>
@@ -730,10 +730,10 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="npTitle">
     <div class="modal-title" id="npTitle">Create prefab from selection</div>
     <div class="muted" id="npSelInfo" style="margin-bottom:4px;">From 5 selected entities</div>
-    <div class="muted" style="margin-bottom:8px;font-size:0.9em;">Tip: hover your mouse over one of the selected entities in the 3D view before clicking Create -- the editor requires it.</div>
-    <label>Name</label><input type="text" id="npName" placeholder="e.g. AirLock Door">
-    <label>Description</label><textarea id="npDesc" placeholder="Optional"></textarea>
-    <label>Tags</label><input type="text" id="npTags" placeholder="Optional, comma-separated">
+    <div class="muted" id="npHoverHint">Hover over a selected entity in the 3D view before choosing Create.</div>
+    <label for="npName">Name</label><input type="text" id="npName" placeholder="e.g. AirLock Door">
+    <label for="npDesc">Description</label><textarea id="npDesc" placeholder="Optional"></textarea>
+    <label for="npTags">Tags</label><input type="text" id="npTags" placeholder="Optional, comma-separated">
     <div class="modal-actions"><button class="btn" id="npCancel">Cancel</button><button class="btn primary" id="npCreate">Create</button></div>
   </div>
 </div>
@@ -749,16 +749,16 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   <div class="modal report" role="dialog" aria-modal="true" aria-labelledby="rpTitleHead">
     <div class="modal-title" id="rpTitleHead">Send feedback</div>
     <div class="muted" style="margin-bottom:4px;">Goes straight to the developers as a public issue on the project's tracker. No account needed.</div>
-    <label>Category</label>
+    <label for="rpCategory">Category</label>
     <select id="rpCategory">
       <option value="bug">Bug report</option>
       <option value="feature">Feature request</option>
       <option value="docs">Incorrect description / info</option>
       <option value="other">Other</option>
     </select>
-    <label>Title</label><input type="text" id="rpTitle" maxlength="120" placeholder="One-line summary">
-    <label>Details</label><textarea id="rpBody" maxlength="8000" placeholder="What happened? What did you expect instead? Steps to reproduce help a lot."></textarea>
-    <label>Contact (optional)</label><input type="text" id="rpContact" maxlength="200" placeholder="Email / Discord / GitHub -- only if you want a reply">
+    <label for="rpTitle">Title</label><input type="text" id="rpTitle" maxlength="120" placeholder="One-line summary">
+    <label for="rpBody">Details</label><textarea id="rpBody" maxlength="8000" placeholder="What happened? What did you expect instead? Steps to reproduce help a lot."></textarea>
+    <label for="rpContact">Contact (optional)</label><input type="text" id="rpContact" maxlength="200" placeholder="Email / Discord / GitHub -- only if you want a reply">
     <input type="text" id="rpWebsite" class="report-hp" tabindex="-1" autocomplete="off" aria-hidden="true">
     <div class="modal-actions"><button class="btn" id="rpCancel">Cancel</button><button class="btn primary" id="rpSend">Send</button></div>
   </div>
@@ -771,9 +771,9 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     <div class="muted" id="crashSub" style="margin-bottom:4px;"></div>
     <div class="crash-summary" id="crashSummary"></div>
     <div class="crash-stack" id="crashStack"></div>
-    <label>What were you doing when it happened? (optional)</label>
+    <label for="crDesc">What were you doing when it happened? (optional)</label>
     <textarea id="crDesc" maxlength="4000" placeholder="e.g. placing a prefab, wiring a timeline, loading a map... anything you remember helps."></textarea>
-    <label>Contact (optional)</label><input type="text" id="crContact" maxlength="200" placeholder="Email / Discord / GitHub -- only if you want a reply">
+    <label for="crContact">Contact (optional)</label><input type="text" id="crContact" maxlength="200" placeholder="Email / Discord / GitHub -- only if you want a reply">
     <label class="crash-attach"><input type="checkbox" id="crAttach" checked>
       Attach recent logs (recommended) -- log text is anonymized before sending: your Windows account and machine names are removed.</label>
     <input type="text" id="crWebsite" class="report-hp" tabindex="-1" autocomplete="off" aria-hidden="true">
@@ -1401,7 +1401,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // untouched. Otherwise a later save could undo portable Timeline normalization.
       var inhBox = document.getElementById('fInherit');
       if (inhBox.value === loaded.inherit && d.inherit !== loaded.inherit) {
-        inhBox.value = d.inherit; loaded.inherit = d.inherit; updateDirty();
+        inhBox.value = d.inherit; loaded.inherit = d.inherit; refreshDecl(); refreshEntityProps(false); updateDirty();
+        post({cmd:'enumClasses', inherit:d.inherit}); requestDesc();
       }
     } else if (d.kind === 'saveResult') {
       if (d.result === 1) {
@@ -1459,6 +1460,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       abMounts.forEach(function(m){ if (m.type === 'entityDef') abRenderInsp(m); });
     } else if (d.kind === 'classes') {
       if ((d.inherit || '') !== document.getElementById('fInherit').value) return;
+      classListInherit = d.inherit || '';
       classItems = d.items || []; if (classCombo) classCombo.refresh();
       // Recheck class validation when the matching enumeration arrives; initial rendering may
       // have used the previous entity's class list.
@@ -1475,6 +1477,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       onSoundPreviewResult(d);
     } else if (d.kind === 'assetList') {
       onAssetList(d);
+      if (typeof acCatalogReady === 'function') acCatalogReady();
     } else if (d.kind === 'previewImage') {
       onPreviewImage(d);
     } else if (d.kind === 'previewRequested') {
@@ -1867,7 +1870,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       labels[i].classList.remove('open');
       if (labels[i].hasAttribute('aria-expanded')) labels[i].setAttribute('aria-expanded', 'false');
     }
-    var popups = document.querySelectorAll('.menu-popup');
+    var popups = document.querySelectorAll('.menu > .menu-popup, #entFilterMenu');
     for (i = 0; i < popups.length; i++) popups[i].hidden = true;
     OPEN_MENU = null;
     if (!keepTrack) MENU_TRACK = false;
@@ -1935,7 +1938,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     document.addEventListener('pointerdown', function(e) {
       if ((OPEN_MENU || MENU_TRACK) && !e.target.closest('.menu')) closeMenus();
     });
-    var popups = document.querySelectorAll('.menu-popup');
+    var popups = document.querySelectorAll('.menu > .menu-popup');
     for (i = 0; i < popups.length; i++) popups[i].addEventListener('keydown', function(e) {
       if (pageKeys.menuKey(this, e, document)) { e.preventDefault(); return; }
       if (e.key === 'Escape' || e.key === 'Tab') {
@@ -2477,6 +2480,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (which === 'assets') {
         abActive = abTabMount;
         if (typeof abTabMount !== 'undefined' && abTabMount && abTabMount.wb) {
+          abTabMount.wb.dispatch({kind: 'abTabShown'});
           abTabMount.wb.resize();
           if (typeof requestAnimationFrame === 'function') {
             requestAnimationFrame(function(){ if (activeTabName === 'assets' && abTabMount && abTabMount.wb) abTabMount.wb.resize(); });
@@ -2493,6 +2497,11 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     });
   });
 
+
+  document.addEventListener('visibilitychange', function () {
+    if (activeTabName === 'assets' && abTabMount && abTabMount.wb)
+      abTabMount.wb.dispatch({kind:document.hidden ? 'abTabHidden' : 'abTabShown'});
+  });
 
   // reusable confirm modal
   var confirmModal = document.getElementById('confirmModal');

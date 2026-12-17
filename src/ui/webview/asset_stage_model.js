@@ -4,7 +4,7 @@
    geometry, rig, tags, skins and collision of the selection; `anims` lists its clips and skins;
    `pose` answers joint world transforms (3x4 row-major per joint per frame); `material_tex`
    answers a surface texture as a PNG. Virtual-textured materials have no image row, so their
-   pixels come through the page's material preview (requestPreview / getPreview).
+   pixels come through the page's material preview (requestPreview / previewImage).
    The canvas is WebGL2 in the Studio style of prefab_viewport.js (z-up orbit camera, fading
    ground grid); skinning runs on the CPU. The Apply state this stage publishes is
    {skinIndex, skinName, override:{name, mode:'vt'|'material', rect, period, bloom}}; the page's
@@ -21,8 +21,7 @@
   var SPEEDS = ['0.25', '0.5', '1', '1.5', '2'];
   var RAMP_RATES = [4, 16, 32, 64, 80, 128, 192, 256, 384, 512, 768, 1024], RAMP_DEFAULT = 80;
   var BLOOM_VALUES = [0, 1, 5, 8, 10, 20, 32, 50, 80, 100, 128, 200, 300], BLOOM_DEFAULT = 100;
-  var MAX_TEXTURES = 64, TEX_IN_FLIGHT = 2, TEX_SIZE = 256;
-  var PREVIEW_TRIES = 12, PREVIEW_MS = 250;
+  var MAX_TEXTURES = 64, TEX_IN_FLIGHT = 2, TEX_SIZE = 512;
   var PICK_RADIUS = 12, CLICK_SLOP = 4;
   var LIST_ROWS = 400, PICKER_HITS = 60;
   var TITLES = {model: 'Model', module: 'Module', bmodel: 'Brush model', clipmodel: 'Clip model',
@@ -97,10 +96,9 @@
     return h('section', {cls: 'ab-card' + (cls ? ' ' + cls : '')}, [h('h3', {text: title})].concat(kids));
   }
   function field(caption, control, why) {
-    return h('div', {cls: 'ab-field ab-model-field'}, [
+    return h('div', {cls: 'ab-field ab-model-field', title: why || ''}, [
       h('span', {cls: 'ab-model-field-cap', text: caption}),
-      control,
-      why ? h('span', {cls: 'why', text: why}) : null
+      control
     ]);
   }
   function setPressed(b, on) { if (b) b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
@@ -234,7 +232,7 @@
     ' }',
     ' if(uFade>0.5){ float r=length(vP.xy-uCenter.xy)/uReach; a*=r<=0.58?1.0:pow(max(0.0,(1.0-r)/0.42),1.25); }',
     ' float l=0.38+0.62*max(dot(normalize(vN),normalize(vec3(-0.45,0.35,0.82))),0.0);',
-    ' outColor=vec4(base*mix(l,1.0,uUnlit),a);',
+    ' outColor=vec4(base*mix(pow(l,1.0/2.2),1.0,uUnlit),a);',
     '}'].join('\n');
   var UNIFORMS = ['uVP', 'uPointSize', 'uColor', 'uAlpha', 'uUnlit', 'uTex', 'uTri', 'uPages', 'uPageGrid',
     'uPageTile', 'uPageAtlas', 'uDash', 'uRound', 'uFade', 'uReach', 'uPeriod', 'uOffset', 'uCenter',
@@ -332,7 +330,7 @@
     var b = S.bounds, raw = Math.max(S.radius / 7, 1), step = Math.pow(2, Math.floor(Math.log(raw) / Math.LN2));
     if (!isFinite(step) || step < 1) step = 1;
     var cx = Math.round((b[0] + b[3]) / 2 / step) * step, cy = Math.round((b[1] + b[4]) / 2 / step) * step;
-    var z = b[2] - step * 0.015, reach = 14, pts = [];
+    var z = S.floorZ !== undefined ? S.floorZ : b[2] - step * 0.015, reach = 14, pts = [];
     for (var i = -reach; i <= reach; i++) for (var j = -reach; j < reach; j++) {
       pts.push(cx + j * step, cy + i * step, z, cx + (j + 1) * step, cy + i * step, z);
       pts.push(cx + i * step, cy + j * step, z, cx + i * step, cy + (j + 1) * step, z);
@@ -570,6 +568,17 @@
     }
     return m;
   }
+  /* A detached mesh may be carried by one animated child of a stationary origin.
+     Find its actual driver from the weights, without relying on asset names. */
+  function rigidDriver(m, rig) {
+    if (!m || !m.skinned || !rig || rig.nj > 4) return -1;
+    var driver = -1;
+    for (var i = 0; i < m.vertexCount * 4; i++) if (m.wgt[i]) {
+      if (driver >= 0 && driver !== m.jnt[i]) return -1;
+      driver = m.jnt[i];
+    }
+    return driver >= 0 && driver < rig.nj ? driver : -1;
+  }
   function unpackRig(r) {
     var rig = {name: r.name || '', nj: r.jointCount | 0, names: r.joints || [], parents: r.parents || [],
       bind: f32(r.bind), inv: f32(r.invBind), index: {}};
@@ -600,7 +609,9 @@
   function frameCamera(S) {
     var b = S.bounds;
     S.cam.target = [(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2];
-    S.cam.distance = Math.max(S.radius * (S.primaryWire ? 2.95 : 2.25), 32);
+    var c = S.ui.canvas, aspect = c && c.clientWidth && c.clientHeight ? c.clientWidth / c.clientHeight : 1;
+    var angle = Math.atan(Math.tan(Math.PI / 8) * Math.min(1, aspect));
+    S.cam.distance = Math.max(S.radius * 1.06 / Math.sin(angle), 4);
     S.cam.yaw = 0.75; S.cam.pitch = 0.48;
     markDirty(S);
   }
@@ -623,7 +634,90 @@
     }
     return null;
   }
-  /* Set S.pose from the T-pose or the current frame and deform the mesh to it. */
+  /* Lower limb controls in MD6 clips are goal transforms and pole rotations.
+     Solve in model space before skinning. Preserve directly animated chains
+     on skeletons without these controls, and leave the bind pose untouched. */
+  function legChains(rig) {
+    var chains = [];
+    ['left', 'right'].forEach(function (side) {
+      var ix = rig.index, thigh = ix[side+'upleg'], shin = ix[side+'leg'], foot = ix[side+'foot'];
+      var target = ix['rig_leg_'+side+'_target'], pole = ix['rig_leg_'+side+'_pole'];
+      if ([thigh,shin,foot,target,pole].some(function (i) { return i === undefined; }) ||
+          rig.parents[foot] !== shin || rig.parents[shin] !== thigh || rig.parents[thigh] < 0) return;
+      var links = [thigh,shin,foot], followers = [];
+      for (var j = 0; j < rig.nj; j++) {
+        if (links.indexOf(j) >= 0 || j === target || j === pole) continue;
+        var k = rig.parents[j];
+        while (k >= 0 && k < j) {
+          if (links.indexOf(k) >= 0) { followers.push([j,k]); break; }
+          if (rig.parents[k] >= k) break;
+          k = rig.parents[k];
+        }
+      }
+      chains.push({thigh:thigh, shin:shin, foot:foot, target:target, pole:pole, followers:followers});
+    });
+    return chains;
+  }
+  function minus(a,b) { return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+  function offset(a,b,s) { return [a[0]+b[0]*s, a[1]+b[1]*s, a[2]+b[2]*s]; }
+  function origin(p,j) { var o = j*12; return [p[o+3], p[o+7], p[o+11]]; }
+  function column(p,j,i) { var o = j*12+i; return [p[o], p[o+4], p[o+8]]; }
+  function rotateTo(from,to) {
+    var a = normalize(from), b = normalize(to), axis = cross(a,b), c = dot(a,b);
+    if (c < -0.99999) {
+      var normal = normalize(cross(a, Math.abs(a[0]) < 0.9 ? [1,0,0] : [0,1,0]));
+      return function (v) { return offset(offset([0,0,0], normal, 2*dot(normal,v)),v,-1); };
+    }
+    return function (v) {
+      var w = cross(axis,v);
+      return offset(offset(v,w,1), cross(axis,w), 1/(1+c));
+    };
+  }
+  function solveLegs(rig, P) {
+    if (!rig.legs) rig.legs = legChains(rig);
+    rig.legs.forEach(function (l) {
+      var B = rig.bind, a = origin(P,l.thigh), b = origin(P,l.shin), f = origin(P,l.foot), goal = origin(P,l.target);
+      var targetParent = rig.parents[l.target];
+      if (targetParent < 0 || Math.hypot.apply(null,minus(goal,origin(P,targetParent))) < 0.001) return;
+      var reach = minus(goal,a), len = Math.hypot.apply(null,reach), axis = normalize(reach);
+      var u = minus(origin(B,l.shin),origin(B,l.thigh)), v = minus(origin(B,l.foot),origin(B,l.shin));
+      var upper = Math.hypot.apply(null,u), lower = Math.hypot.apply(null,v);
+      if (len < 0.001 || upper < 0.001 || lower < 0.001) return;
+      var dist = Math.min(upper+lower, Math.max(Math.abs(upper-lower),len));
+      var along = (upper*upper-lower*lower+dist*dist)/(2*dist);
+      var height = Math.sqrt(Math.max(0,upper*upper-along*along));
+      var rest = normalize(minus(origin(B,l.foot),origin(B,l.thigh)));
+      var bend = offset(u,rest,-dot(u,rest));
+      var parent = rig.parents[l.thigh], guide = [0,0,0];
+      for (var i = 0; i < 3; ++i) guide = offset(guide,column(P,parent,i),dot(column(B,parent,i),bend));
+      guide = normalize(offset(guide,axis,-dot(axis,guide)));
+      if (dot(guide,guide) < 0.5) guide = normalize(cross(axis, Math.abs(axis[1]) < 0.9 ? [0,1,0] : [1,0,0]));
+      var pp = rig.parents[l.pole], y = column(P,l.pole,1);
+      var swivel = pp < 0 ? 0 : Math.atan2(dot(y,column(P,pp,2)),dot(y,column(P,pp,1)));
+      var dir = offset(offset([0,0,0],guide,Math.cos(swivel)),cross(axis,guide),Math.sin(swivel));
+      var knee = offset(offset(a,axis,along),dir,height), ankle = offset(a,axis,dist);
+      var upperRot = rotateTo(minus(b,a),minus(knee,a)), lowerRot = rotateTo(minus(f,b),minus(ankle,knee));
+      var basis = [0,1,2].map(function (i) { return normalize(column(P,l.foot,i)); });
+      function footRot(vec) {
+        var r = [0,0,0];
+        for (var i = 0; i < 3; ++i) r = offset(r,column(P,l.target,i),dot(basis[i],vec));
+        return r;
+      }
+      function move(j,prev,next,rotate) {
+        var o = j*12, pos = offset(next,rotate(minus(origin(P,j),prev)),1);
+        for (var i = 0; i < 3; ++i) {
+          var r = rotate(column(P,j,i));
+          P[o+i] = r[0]; P[o+4+i] = r[1]; P[o+8+i] = r[2]; P[o+4*i+3] = pos[i];
+        }
+      }
+      move(l.thigh,a,a,upperRot); move(l.shin,b,knee,lowerRot); move(l.foot,f,ankle,footRot);
+      l.followers.forEach(function (pair) {
+        if (pair[1] === l.foot) move(pair[0],f,ankle,footRot);
+        else if (pair[1] === l.shin) move(pair[0],b,knee,lowerRot);
+        else move(pair[0],a,a,upperRot);
+      });
+    });
+  }
   function applyPose(S) {
     var rig = S.rig;
     if (!rig) return;
@@ -638,13 +732,54 @@
     var P = S.pose;
     for (var i = 0; i < rig.nj * 12; i++) P[i] = src[off + i];
     if (S.inPlace && src !== rig.bind && rig.nj) {
-      /* Root motion rides on joint 0 (origin): hold it over the bind spot so a run or leap stays in view. */
-      var dx = P[3] - rig.bind[3], dy = P[7] - rig.bind[7];
-      for (var j = 0; j < rig.nj; j++) { P[j * 12 + 3] -= dx; P[j * 12 + 7] -= dy; }
+      // Leave vertical motion intact on articulated rigs so a jump remains a jump.
+      var pivot = S.driver >= 0 ? S.driver * 12 : 0;
+      var dx = P[pivot + 3] - rig.bind[pivot + 3], dy = P[pivot + 7] - rig.bind[pivot + 7];
+      var dz = S.driver >= 0 ? P[pivot + 11] - rig.bind[pivot + 11] : 0;
+      for (var j = 0; j < rig.nj; j++) {
+        P[j * 12 + 3] -= dx; P[j * 12 + 7] -= dy; P[j * 12 + 11] -= dz;
+      }
     }
+    if (src !== rig.bind && S.anim && !S.anim.additive) solveLegs(rig, P);
     skin(S);
+    if (S.gl && S.mesh && S.mesh.skinned && S.bounds) {
+      var key = src === rig.bind ? 'bind' : S.clipIndex + '/' + S.inPlace;
+      if (S.floorClip !== key) {
+        var z = S.bounds[2], minZ = Infinity;
+        if (src !== rig.bind && S.driver >= 0) {
+          // Ground the entire rotation, not just the mesh's rest orientation.
+          z = rigidFloor(S, c);
+        } else if (src !== rig.bind && rig.legs && rig.legs.length && S.frame === 0) {
+          for (var v = 2; v < S.mesh.pos.length; v += 3) minZ = Math.min(minZ, S.mesh.pos[v]);
+          if (Math.abs(minZ - z) < S.radius * 0.055) z = minZ;
+        }
+        S.floorClip = key;
+        S.floorZ = z - Math.max(0.02, S.radius * 0.001);
+        if (S.gl.grid) { S.gl.gl.deleteBuffer(S.gl.grid.vbo); S.gl.gl.deleteVertexArray(S.gl.grid.vao); }
+        S.gl.grid = glGrid(S.gl, S);
+      }
+    }
     glSkinUpload(S);
     markDirty(S);
+  }
+  function rigidFloor(S, chunk) {
+    var rig = S.rig, o = S.driver * 12, p = S.mesh.basePos, min = Infinity;
+    var K = new Float32Array(12), stride = rig.nj * 12;
+    // Bound work on large props. The sphere centred on the bone encloses every rotation.
+    var envelope = p.length * chunk.count > 3000000 || chunk.count < S.anim.frames;
+    var reach = 0;
+    if (envelope) for (var v = 0; v < p.length; v += 3) {
+      reach = Math.max(reach, Math.hypot(p[v] - rig.bind[o + 3], p[v + 1] - rig.bind[o + 7], p[v + 2] - rig.bind[o + 11]));
+    }
+    for (var f = 0; f < chunk.count; f++) {
+      var at = f * stride + o;
+      var drop = S.inPlace ? chunk.world[at + 11] - rig.bind[o + 11] : 0;
+      if (envelope) { min = Math.min(min, chunk.world[at + 11] - drop - reach); continue; }
+      mul34(chunk.world, at, rig.inv, o, K, 0);
+      for (var i = 0; i < p.length; i += 3)
+        min = Math.min(min, p[i] * K[8] + p[i + 1] * K[9] + p[i + 2] * K[10] + K[11] - drop);
+    }
+    return isFinite(min) ? min : S.bounds[2];
   }
   function skin(S) {
     var m = S.mesh, rig = S.rig;
@@ -686,6 +821,14 @@
       if (S.dead || gen !== S.clipGen) return;
       delete S.chunkPending[start];
       if (!res.ok) {
+        if (/stand-in|_defaulted_/i.test(res.error || '')) {
+          var resume = S.playing;
+          S.clips = S.clips.filter(function (item) { return item.anim !== clip.anim; });
+          S.clipIndex = -1; S.clipGen++; S.playing = false;
+          if (S.clips.length) { fillClips(S); selectClip(S, 0, resume); }
+          else { S.ctx.showTransport(false); applyPose(S); syncToolbar(S); }
+          return;
+        }
         S.animError = res.error || 'This clip could not be played.';
         S.playing = false;
         syncTransport(S); S.ctx.refreshInspector();
@@ -693,7 +836,8 @@
       }
       var d = res.data || {};
       S.animError = '';
-      S.anim = {frames: Math.max(1, d.frames | 0), fps: d.fps > 0 ? d.fps : 30};
+      S.anim = {frames: Math.max(1, d.frames | 0), fps: d.fps > 0 ? d.fps : 30, additive:!!d.additive, motion:d.rootMotion};
+      if (S.anim.frames <= 1) S.playing = false;
       S.chunks[d.start | 0] = {start: d.start | 0, count: d.count | 0, world: f32(d.world)};
       var keys = Object.keys(S.chunks);
       while (keys.length > POSE_CHUNKS_KEPT) {          /* drop the chunk farthest from the playhead */
@@ -713,9 +857,10 @@
   function selectClip(S, i, play) {
     if (i < 0 || i >= S.clips.length) return;
     S.clipIndex = i; S.clipGen++; S.chunks = {}; S.chunkPending = {}; S.anim = null; S.clipReady = false;
-    if (S.ui.clip) S.ui.clip.setTitle(S.clips[i].label);
+    if (S.ui.clip) S.ui.clip.setTitle(S.clips[i].display || S.clips[i].label);
     S.time = 0; S.frame = 0; S.animError = '';
     S.playing = !!play;
+    S.floorClip = null;
     if (S.view.tpose) { S.view.tpose = false; setPressed(S.ui.t_tpose, false); }
     requestChunk(S, 0);
     syncTransport(S);
@@ -733,7 +878,7 @@
     syncReadout(S);
   }
   function frame(S, now) {
-    if (S.dead) return;
+    if (S.dead || S.hidden) return;
     if (S.playing && S.anim && !S.view.tpose) {
       var dt = S.lastTick ? Math.min(0.25, (now - S.lastTick) / 1000) : 0;
       S.lastTick = now;
@@ -753,7 +898,7 @@
     if (!S.clips.length || S.clipIndex < 0) return;
     if (on && S.view.tpose) { S.view.tpose = false; setPressed(S.ui.t_tpose, false); applyPose(S); }
     if (on && S.anim && !S.loop && S.frame >= S.anim.frames - 1) { S.time = 0; setFrame(S, 0); }
-    S.playing = !!on;
+    S.playing = !!on && (!S.anim || S.anim.frames > 1);
     S.lastTick = 0;
     syncTransport(S);
     markDirty(S);
@@ -825,30 +970,17 @@
   function nextPreview(S) {
     if (S.dead || S.preview || !S.previewQueue.length) return;
     var entry = S.previewQueue.shift();
-    S.preview = {entry: entry, tries: 0, timer: 0};
+    S.preview = {entry: entry};
     S.ctx.post({cmd: 'requestPreview', name: entry.name, assetKind: KIND_MATERIAL});
   }
   function endPreview(S, ok, uri, why) {
     var p = S.preview;
     if (!p) return;
-    if (p.timer) clearTimeout(p.timer);
     S.preview = null;
     if (ok) loadImage(S, p.entry, uri);
     else { p.entry.state = 'none'; p.entry.why = why || 'No preview for this material.'; S.ctx.refreshInspector(); }
     nextPreview(S);
   }
-  function pollPreview(S) {
-    var p = S.preview;
-    if (!p || S.dead) return;
-    p.timer = setTimeout(function () {
-      if (S.preview !== p || S.dead) return;
-      p.timer = 0;
-      if (++p.tries > PREVIEW_TRIES) { endPreview(S, false, null, 'No preview for this material.'); return; }
-      S.ctx.post({cmd: 'getPreview', name: p.entry.name});
-      pollPreview(S);
-    }, PREVIEW_MS);
-  }
-
   /* ------------------------------------------------------------------ skins and the Try sub-tool */
   function publishApply(S) {
     var v = S.variants[S.skin], o = S.override;
@@ -1122,7 +1254,7 @@
     el.appendChild(h('span', {cls: 'tl-tool-sep'}));
     var reset = h('button', {type: 'button', cls: 'btn tl-tool', title: 'Frame the whole model again (Home)',
       'data-ab-model': 'reset', text: 'Reset Camera', onclick: function () { frameCamera(S); }});
-    if (S.ctx.localFile) {
+    if (S.ctx.iconSvg) {
       reset.className = 'btn icon icon-button tl-tool';
       reset.setAttribute('aria-label', 'Reset camera');
       reset.innerHTML = S.ctx.iconSvg('rotate-ccw');
@@ -1133,7 +1265,7 @@
     if (!host || S.profile === 'space') return;
     var ui = S.ui;
     ui.play = h('button', {type: 'button', cls: 'btn icon icon-button tl-tool ab-model-play', 'data-ab-model': 'play',
-      'aria-pressed': 'false', 'aria-label': 'Play the clip', title: 'Play or pause the clip (Space on the view)',
+      'aria-label': 'Play the clip', title: 'Play or pause the clip (Space on the view)',
       html: S.ctx.iconSvg('play'), onclick: function () { setPlaying(S, !S.playing); }});
     ui.play._shIconKey = 'play';
     ui.clip = combo(S, 'trCombos', {
@@ -1141,8 +1273,8 @@
       attrs: {'data-ab-model': 'clip'}, options: [], value: String(S.clipIndex),
       onChange: function (v) { selectClip(S, +v, S.playing || !S.clipReady); }
     });
-    ui.copyClip = h('button', {type: 'button', cls: 'btn tl-tool', 'data-ab-model': 'copyClip',
-      text: 'Copy path', title: 'Copy the selected animation path', onclick: function () {
+    ui.copyClip = h('button', {type: 'button', cls: 'btn icon icon-button tl-tool', 'data-ab-model': 'copyClip',
+      html: S.ctx.iconSvg('copy'), 'aria-label': 'Copy clip path', title: 'Copy the selected animation path', onclick: function () {
         var clip = S.clips[S.clipIndex];
         if (clip) S.ctx.copy(clip.label);
       }});
@@ -1167,27 +1299,33 @@
       title: 'Hold the root in place so a run or leap stays in view', text: 'In place',
       onclick: function () { S.inPlace = !S.inPlace; savePref(S.ctx, 'model.inPlace', S.inPlace); setPressed(ui.inPlace, S.inPlace); applyPose(S); }});
     ui.readout = h('span', {cls: 'ab-model-readout', 'data-ab-model': 'readout', 'aria-live': 'off'});
-    host.appendChild(h('div', {cls: 'ab-model-choice'}, [ui.clip, ui.copyClip]));
-    host.appendChild(h('div', {cls: 'ab-model-controls'}, [ui.play, ui.loop, ui.scrub, ui.speed, ui.inPlace, ui.readout]));
+    ui.choice = h('div', {cls: 'ab-model-choice'}, [ui.clip, ui.copyClip]);
+    ui.controls = h('div', {cls: 'ab-model-controls'}, [ui.play, ui.loop, ui.scrub, ui.speed, ui.inPlace, ui.readout]);
+    ui.tr = host;
+    host.appendChild(ui.choice); host.appendChild(ui.controls);
   }
   function fillClips(S) {
     var sel = S.ui.clip;
     if (!sel || !sel.setOptions) return;
-    sel.setOptions(S.clips.map(function (c, i) { return {value: String(i), label: c.label, title: c.label + "\n" + c.anim}; }));
+    sel.setOptions(S.clips.map(function (c, i) { return {value: String(i), label: c.display || c.label, title: c.label + "\n" + c.anim}; }));
     sel.value = String(S.clipIndex);
   }
   function syncTransport(S) {
     var ui = S.ui;
     if (!ui.play) return;
-    var key = S.playing ? 'stop' : 'play';
+    var key = S.playing ? 'pause' : 'play';
     if (ui.play._shIconKey !== key) {
       ui.play._shIconKey = key;
-      ui.play.innerHTML = S.ctx.iconSvg(S.playing ? 'square' : 'play');
+      ui.play.innerHTML = S.ctx.iconSvg(S.playing ? 'pause' : 'play');
     }
     ui.play.title = S.playing ? 'Pause the clip (Space on the view)' : 'Play the clip (Space on the view)';
     ui.play.setAttribute('aria-label', S.playing ? 'Pause the clip' : 'Play the clip');
-    setPressed(ui.play, S.playing);
-    ui.play.disabled = S.clipIndex < 0 || !!S.animError;
+    ui.play.disabled = S.clipIndex < 0 || !!S.animError || !S.anim;
+    var moving = S.anim && S.anim.frames > 1 && !S.animError;
+    ui.choice.hidden = S.clips.length <= 1;
+    ui.controls.hidden = !moving;
+    ui.tr.hidden = ui.controls.hidden && ui.choice.hidden;
+    ui.inPlace.hidden = !S.mesh && !S.rig;
     if (ui.clip) ui.clip.value = String(S.clipIndex);
     if (ui.scrub) { ui.scrub.max = String(S.anim ? S.anim.frames - 1 : 0); ui.scrub.disabled = !S.anim; }
     syncReadout(S);
@@ -1196,9 +1334,9 @@
     var ui = S.ui;
     if (ui.scrub && document.activeElement !== ui.scrub) ui.scrub.value = String(S.frame);
     if (!ui.readout) return;
-    if (S.animError) { ui.readout.textContent = S.animError; return; }
-    if (!S.anim) { ui.readout.textContent = S.clipIndex >= 0 ? 'Reading the clip...' : ''; return; }
-    ui.readout.textContent = 'Frame ' + (S.frame + 1) + ' / ' + S.anim.frames + '  ' + (S.frame / S.anim.fps).toFixed(2) + ' s';
+    if (!S.anim || S.animError) { ui.readout.textContent = ''; return; }
+    ui.readout.textContent = (S.frame + 1) + ' / ' + S.anim.frames;
+    ui.readout.title = ui.scrub.title = 'Frame ' + ui.readout.textContent + ' at ' + (S.frame / S.anim.fps).toFixed(2) + ' s';
   }
   function syncOffset(S) {
     if (S.ui.offset && S.override) S.ui.offset.textContent = offsetText(S.override);
@@ -1239,6 +1377,7 @@
       S.pose = new Float32Array(S.rig.bind);
       S.skinMats = new Float32Array(S.rig.nj * 12);
     }
+    S.driver = rigidDriver(S.mesh, S.rig);
     S.bounds = boundsOf(S, d);
     var b = S.bounds;
     S.radius = Math.max(1, 0.5 * Math.sqrt((b[3] - b[0]) * (b[3] - b[0]) + (b[4] - b[1]) * (b[4] - b[1]) + (b[5] - b[2]) * (b[5] - b[2])));
@@ -1272,7 +1411,7 @@
         !S.data.related.some(function (r) { return r.type === 'animation' && r.path === d.animWeb; })) {
       S.data.related.push({type: 'animation', path: d.animWeb, label: 'Animation web'});
     }
-    var clips = (d.clips || []).filter(function (c) { return c && c.anim; });
+    var clips = (d.clips || []).filter(function (c) { return c && c.anim && !/(^|\/)_(?:defaulted_|default)(?:\.md6anim)?$/i.test(c.anim); });
     S.clipCount = clips.length;
     S.clips = clips.flatMap(function (c) {
       var alias = c.name && !/\.md6anim$/i.test(c.name) ? c.name : c.anim.split('/').pop().replace(/\.md6anim$/i, '');
@@ -1280,12 +1419,16 @@
         return {name: c.name, anim: c.anim, label: label};
       });
     });
-    S.missingClips = d.missingClips | 0;
+    var counts = new Map();
+    S.clips.forEach(function (c) { counts.set(c.label, (counts.get(c.label) || 0) + 1); });
+    S.clips.forEach(function (c) {
+      if (counts.get(c.label) > 1) c.display = c.label + '  (' + c.name + ')';
+    });
     if (!S.variants.length && Array.isArray(d.variants)) S.variants = d.variants;
     if (!S.rig || !S.clips.length) { syncToolbar(S); S.ctx.refreshInspector(); return; }
     var first = 0;
     if (S.ctx.type !== 'animation') {
-      for (var i = 0; i < S.clips.length; i++) if (/idle/i.test(S.clips[i].name || S.clips[i].anim)) { first = i; break; }
+      for (var i = 0; i < S.clips.length; i++) if (/idle/i.test(S.clips[i].name || S.clips[i].anim) && !/additive/i.test(S.clips[i].anim)) { first = i; break; }
     }
     S.clipIndex = first;
     fillClips(S);
@@ -1338,7 +1481,7 @@
     if (d.format === 'dmodel' && (d.pieceCount || (S.collision && S.mesh)))
       rows.push(stat('Pieces', String(d.pieceCount || S.collision.areas)));
     else if (S.collisionPath) rows.push(stat('Collision', leaf(S.collisionPath), true));
-    if (S.clips.length) rows.push(stat('Clips', thousands(S.clipCount) + (S.missingClips ? ' (' + S.missingClips + ' not in the game files)' : '')));
+    if (S.clips.length) rows.push(stat('Clips', thousands(S.clips.length)));
     if (d.anim) {
       rows.push(stat('Frames', thousands(d.anim.frames) + ' at ' + d.anim.fps + ' fps'));
       rows.push(stat('Length', num(d.anim.duration) + ' s'));
@@ -1356,7 +1499,7 @@
   function surfaceCard(S) {
     var kids = [], m = S.mesh;
     if (S.profile !== 'space' && S.variants.length) {
-      var opts = [{value: '-1', label: 'Its own materials'}].concat(S.variants.map(function (v, i) { return {value: String(i), label: v.name}; }));
+      var opts = [{value: '-1', label: 'Original materials'}].concat(S.variants.map(function (v, i) { return {value: String(i), label: v.name}; }));
       kids.push(field('Skin', combo(S, 'inspCombos', {
         attrs: {'data-ab-model': 'skin'}, ariaLabel: 'Skin', title: 'Skin', options: opts, value: String(S.skin),
         onChange: function (v) { setSkin(S, +v); }
@@ -1400,7 +1543,7 @@
       if (!S.override) {
         kids.push(h('button', {type: 'button', cls: 'btn ab-model-try-btn', 'data-ab-model': 'try',
           'aria-expanded': (!hasModal && S.picker.open) ? 'true' : 'false',
-          title: 'Wrap another material or virtual texture onto this model', text: 'Try Material / VT...',
+          title: 'Wrap another material or virtual texture onto this model', text: 'Try material...',
           onclick: openTry}));
       }
       if (!hasModal && S.picker.open) kids.push(pickerSearchBlock(S));
@@ -1431,7 +1574,6 @@
     if (S.picker.focus) setTimeout(function () { if (!S.dead && S.ui.search === search && search.focus) search.focus(); }, 0);
     return h('div', {cls: 'ab-sect ab-model-picker'}, [
       searchBox(search, S.ctx),
-      h('span', {cls: 'why', text: 'Cross-platform textures come first; they look the same on PC and consoles.'}),
       S.ui.hits
     ]);
   }
@@ -1512,7 +1654,7 @@
   }
   function selectionDetail(S) {
     var sel = S.sel;
-    if (!sel) return h('p', {cls: 'ab-description', text: 'Click a bone or tag here or on the model to read its position.'});
+    if (!sel) return null;
     var rows = [], name;
     if (sel.kind === 'bone' && S.rig && sel.index < S.rig.nj) {
       var j = sel.index, P = S.pose, p = S.rig.parents[j], world = [P[j * 12 + 3], P[j * 12 + 7], P[j * 12 + 11]];
@@ -1570,7 +1712,7 @@
       cam: {yaw: 0.75, pitch: 0.48, distance: 100, target: [0, 0, 0]}, bounds: null, radius: 32,
       mesh: null, rig: null, pose: null, skinMats: null, tags: [], variants: [], skin: -1, skeleton: '',
       primaryWire: null, collision: null, collisionPath: '', collisionAsked: false, collisionNote: '',
-      clips: [], clipIndex: -1, clipGen: 0, clipReady: false, anim: null, animError: '', missingClips: 0,
+      clips: [], clipIndex: -1, clipGen: 0, clipReady: false, anim: null, animError: '',
       chunks: {}, chunkPending: {}, playing: false, loop: pref(ctx, 'model.loop', true) !== false,
       inPlace: pref(ctx, 'model.inPlace', true) !== false, speed: spd, time: 0, frame: 0, lastTick: 0,
       sel: null, filter: '', picker: {open: false, query: '', focus: false}, override: null,
@@ -1618,7 +1760,6 @@
       S.dead = true;
       if (S.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(S.raf);
       S.raf = 0;
-      if (S.preview && S.preview.timer) clearTimeout(S.preview.timer);
       S.preview = null;
       S.observers.forEach(function (o) { try { o.disconnect(); } catch (e) { /* already gone */ } });
       S.observers = [];
@@ -1648,12 +1789,12 @@
       }
       if (S.loading) {
         appendPlace();
-        el.appendChild(card(DETAIL_TITLES[ctx.type] || 'Model details', [h('p', {cls: 'ab-description', text: 'Reading the model...'})], 'ab-model-card ab-model-meta'));
+
         return;
       }
       if (!S.data) {
         appendPlace();
-        el.appendChild(card(DETAIL_TITLES[ctx.type] || 'Model details', [h('p', {cls: 'ab-description', text: S.error})], 'ab-model-card ab-model-meta'));
+
         return;
       }
       var hasSurface = (S.mesh && !S.mesh.points) || (S.profile !== 'space' && S.variants.length);
@@ -1669,14 +1810,15 @@
         el.appendChild(statsCard(S));
         if (hasRig) el.appendChild(skeletonCard(S));
       }
-      if (S.profile !== 'space' && S.animError) el.appendChild(card('Animation', [h('p', {cls: 'ab-description', text: S.animError})], 'ab-model-card'));
+      if (S.animError) el.appendChild(h('span', {cls:'ab-description', text:'Clip unavailable', title:S.animError}));
     },
     onBackendMessage: function (msg, ctx) {
       var S = ctx.mdl;
       if (!S || !msg) return;
+      if (msg.kind === 'abTabHidden') S.hidden = true;
+      if (msg.kind === 'abTabShown') { S.hidden = false; S.lastTick = 0; markDirty(S); }
       if (msg.kind === 'previewRequested' && S.preview && msg.name === S.preview.entry.name) {
         if (!msg.ok) endPreview(S, false, null, 'No preview for this material.');
-        else if (!S.preview.timer) pollPreview(S);
       } else if (msg.kind === 'previewImage' && S.preview && msg.name === S.preview.entry.name) {
         if (msg.ok && msg.uri) endPreview(S, true, msg.uri);
         else if (msg.reason) endPreview(S, false, null, msg.reason);
@@ -1694,13 +1836,13 @@
         renderHits(S);
       }
     },
-    internals: {camera: camera, project: project},     /* for tests: where a world point lands on the canvas */
+    internals: {camera: camera, project: project, solveLegs: solveLegs, rigidDriver: rigidDriver, rigidFloor: rigidFloor},
     related: function (ctx) {
       var S = ctx.mdl;
       if (!S || !S.data || !Array.isArray(S.data.related)) return [];
       return S.data.related.filter(function (r) {
-        return r && r.type && r.path && !(ctx.type === 'module' && r.type === 'clipmodel');
-      }).map(function (r) { return {type: r.type, path: r.path, label: r.label || leaf(r.path)}; });
+        return r && r.type && r.path && !(ctx.type === r.type && lower(ctx.path) === lower(r.path)) && !(ctx.type === 'module' && r.type === 'clipmodel');
+      }).map(function (r) { return {type: r.type, path: r.path, label: r.label && r.label !== leaf(r.path) ? r.label + ' - ' + leaf(r.path) : leaf(r.path)}; });
     }
   });
 })();

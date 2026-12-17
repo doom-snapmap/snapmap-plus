@@ -359,7 +359,7 @@ static void make_md6mesh(buf *b)
     b_be32(b, 2);
     const char *names[2] = { "body", "gore_a" };
     for (int m = 0; m < 2; ++m) {
-        b_idstr(b, names[m]); b_idstr(b, m ? "models/test/gore" : "models/test/skinmat"); b_u8(b, 0);
+        b_idstr(b, names[m]); b_idstr(b, m ? "models/test/gore" : "genericvmtr"); b_u8(b, 0);
         b_be32(b, 1); b_be32(b, 3); b_be32(b, 1); b_zero(b, 24);
         b_vert(b, 0, 0, 0, 0, 0, 0, 0, j0);
         b_vert(b, 10, 0, 10, 1, 0, 0, 0, j1);
@@ -368,7 +368,8 @@ static void make_md6mesh(buf *b)
         b_be32(b, 0); b_be32(b, 2); b_be32(b, 0); b_u8(b, 0); b_be32(b, 0);
     }
     b_be32(b, 2);
-    for (int m = 0; m < 2; ++m) { b_idstr(b, names[m]); b_zero(b, 12); }
+    b_idstr(b, "models/test/skinmat"); b_be32(b, 0); b_be32(b, 0); b_be32(b, 2);
+    b_idstr(b, "models/test/gore"); b_be32(b, 1); b_be32(b, 0); b_be32(b, 2);
     b_put(b, "\x2b\x02\x4d\x4d", 4);
 }
 
@@ -710,6 +711,8 @@ static void check_md6(void)
     CHECK(!json_has(out, "\"animWeb\"")); /* mesh preview does not scan the web catalog */
     CHECK(json_has(out, "\"skinned\":true"));
     CHECK(json_int(out, "vertexCount") == 3 && json_int(out, "hiddenSurfaces") == 1);
+    CHECK(json_has(out, "\"name\":\"body\",\"material\":\"models/test/skinmat\""));
+    CHECK(!json_has(out, "genericvmtr"));
     CHECK(json_has(out, "\"name\":\"gore_a\",\"material\":\"models/test/gore\",\"first\":3,\"count\":0,\"hidden\":true"));
     CHECK(json_int(out, "jointCount") == 2 && json_has(out, "\"joints\":[\"origin\",\"child\"]"));
     CHECK(json_has(out, "\"parents\":[-1,0]"));
@@ -970,6 +973,14 @@ static void check_installed(const char *doom)
     printf("installed imp md6Def: %lld triangles, %lld vertices, %lld hidden surfaces, %lld clips, %zu bytes JSON, %.0f ms\n",
            json_int(out, "triangleCount"), json_int(out, "vertexCount"), json_int(out, "hiddenSurfaces"), json_int(out, "clipCount"),
            out ? strlen(out) : 0, (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart);
+    sh_iface_text_free(out);
+
+    /* The 19 ranges of this merged surface must resolve to the door,
+     * not the black placeholder in the mesh header. */
+    out = inspect(SH_ASSET_ANIMATION, "interact/doors/airlock_large", "mesh", NULL, &ok);
+    CHECK(ok && json_int(out, "vertexCount") == 3535);
+    CHECK(json_has(out, "\"material\":\"models/mapobjects/uac/doors/airlock_door\""));
+    CHECK(!json_has(out, "genericvmtr"));
     sh_iface_text_free(out);
 
     out = inspect(SH_ASSET_MODEL, "zion/characters/monsters/imp/base/imp.md6", "anims", NULL, &ok);

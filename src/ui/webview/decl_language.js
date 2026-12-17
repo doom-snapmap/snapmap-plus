@@ -2,7 +2,13 @@
 var SnapmapDecl = (function () {
   function create(schema) {
     var SCHEMA = schema || null;
-    var rollupCache = {};
+    var rollupCache = Object.create(null);
+    var editorBlocks = {
+      'door interaction': {initalState: 'r:idTypeInfoGraphPath'},
+      vec3: {x:'n:float', y:'n:float', z:'n:float'},
+      color: {r:'n:float', g:'n:float', b:'n:float', a:'n:float'}
+    };
+    var own = function (obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
 
     // schema field specs are compact strings: "b" bool | "n:<t>" number | "s" string | "r:<t>" ref
     // (string-valued pointer) | "S:<struct>" nested block | "e:<enum>" | "A:<elem-spec>" array |
@@ -23,13 +29,20 @@ var SnapmapDecl = (function () {
     // The slice stores own-fields + a parent pointer; resolving here keeps the table ~4x smaller.
     function fieldsFor(structName) {
       if (!SCHEMA || !structName) return null;
-      if (rollupCache.hasOwnProperty(structName)) return rollupCache[structName];
-      var chain = [], seen = {}, cur = structName;
-      while (cur && SCHEMA.structs[cur] && !seen[cur]) { seen[cur] = true; chain.push(SCHEMA.structs[cur]); cur = SCHEMA.structs[cur].p; }
+      if (own(editorBlocks, structName)) return editorBlocks[structName];
+      if (own(rollupCache, structName)) return rollupCache[structName];
+      var chain = [], seen = Object.create(null), cur = structName;
+      while (cur && own(SCHEMA.structs, cur) && !seen[cur]) { seen[cur] = true; chain.push(SCHEMA.structs[cur]); cur = SCHEMA.structs[cur].p; }
       var merged = null;
       if (chain.length) {
-        merged = {};
+        merged = Object.create(null);
         for (var i = chain.length - 1; i >= 0; i--) { var f = chain[i].f; for (var k in f) merged[k] = f[k]; }
+      }
+      // GridApplyEntityTree writes the interaction graph path when applying door
+      // properties, even on a cap without a reflected interaction component.
+      // Preserve the engine spelling. props.initialState is a different field.
+      if (merged && merged.props === 'S:snapDoorProperties_t' && !merged.interaction) {
+        merged.interaction = 'S:door interaction';
       }
       rollupCache[structName] = merged;
       return merged;
@@ -60,7 +73,7 @@ var SnapmapDecl = (function () {
           var s = i; i++;
           var term = false;
           while (i < n) {
-            if (text[i] === '\\') { i += 2; continue; }
+            if (text[i] === '\\') { i += text[i+1] && text[i+1] !== '\n' ? 2 : 1; continue; }
             if (text[i] === '"') { term = true; i++; break; }
             if (text[i] === '\n') break;
             i++;
@@ -68,7 +81,7 @@ var SnapmapDecl = (function () {
           push('str', s, i, {unterminated: !term});
           continue;
         }
-        if (/[0-9]/.test(ch) || (ch === '-' && /[0-9.]/.test(text[i+1] || '')) || (ch === '.' && /[0-9]/.test(text[i+1] || ''))) {
+        if (/[0-9]/.test(ch) || (ch === '-' && /^(?:[0-9]|\.[0-9])/.test(text.slice(i+1,i+3))) || (ch === '.' && /[0-9]/.test(text[i+1] || ''))) {
           m = /^-?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][-+]?[0-9]+)?/.exec(text.slice(i));
           push('num', i, i + m[0].length); i += m[0].length; continue;
         }
@@ -244,7 +257,7 @@ var SnapmapDecl = (function () {
       function parseValue(keyTok, depth) {
         var v = peek();
         if (v && v.text === '!') { next(); v = peek(); }   // override-block prefix: `key = ! { ... }`
-        if (!v) { diag(keyTok, 'err', "Missing value for '" + keyTok.text + "'."); return null; }
+        if (!v || v.text === '}' || v.isKey) { diag(keyTok, 'err', "Missing value for '" + keyTok.text + "'."); return null; }
         if (v.text === '{') {
           next();
           var blk = parseEntries(depth + 1);
@@ -327,6 +340,7 @@ var SnapmapDecl = (function () {
     function sdiag(diags, tok, cat, msg) { diags.push({tok: tok, sev: SCHEMA_SEV[cat] || 'warn', cat: cat, msg: msg}); }
     function checkEntry(e, spec, owner, diags) {
       var k = spec[0];
+      if (spec === 'o:idTypeInfoGraphPath') { spec = 'r:idTypeInfoGraphPath'; k = 'r'; }
       if (k === 'o') return;   // lists/templates/unmapped types: unchecked by design
       if (k === 'A') {
         var elem = specArg(spec);
@@ -337,6 +351,8 @@ var SnapmapDecl = (function () {
           for (var j = 0; j < e.entries.length; j++) {
             var se = e.entries[j], sk = unq(se.key.text);
             if (stripIdx(sk) === base && sk !== base) checkEntry(se, elem, owner, diags);
+            else if (sk === 'num') checkEntry(se, 'n:int', owner, diags);
+            else if (sk !== stripIdx(sk)) unknownField(diags, se, base, [base]);
           }
         } else if (e.kind === 'tuple') {
           if (elem[0] === 'n') {
@@ -369,10 +385,16 @@ var SnapmapDecl = (function () {
         var vals = SCHEMA.enums[specArg(spec)];
         if (vals && vals.length) {
           // flag enums serialize as ONE string of space-separated constants -- check each token
-          var parts = unq(v.text).split(/\s+/).filter(Boolean);
-          for (var q = 0; q < parts.length; q++)
-            if (vals.indexOf(parts[q]) === -1)
-              sdiag(diags, v, 'enum-value', "'" + parts[q] + "' is not among the known " + specArg(spec) + ' values (' + vals.slice(0, 4).join(', ') + (vals.length > 4 ? ', ...' : '') + ') -- double-check.');
+          var match, words = /[^\s"]+/g;
+          while ((match = words.exec(v.text))) {
+            var word = match[0];
+            if (vals.indexOf(word) >= 0) continue;
+            var guess = correction(word, vals);
+            var bad = {start: v.start + match.index, end: v.start + match.index + word.length,
+                       line: v.line, type: v.type, text: word, tokenStart: v.start};
+            sdiag(diags, bad, 'enum-value', "'" + word + "' is not a known " + specArg(spec) + ' value.' +
+              (guess ? " Did you mean '" + guess + "'?" : ''));
+          }
         }
       }
     }
@@ -405,7 +427,7 @@ var SnapmapDecl = (function () {
       if (!extraSchema) return null;
       var list = Array.isArray(extraSchema) ? extraSchema : (Array.isArray(extraSchema.properties) ? extraSchema.properties : null);
       if (!list || !list.length) return null;
-      var out = {};
+      var out = Object.create(null);
       for (var i = 0; i < list.length; i++) {
         var f = list[i];
         if (!f || typeof f !== 'object') continue;
@@ -415,8 +437,8 @@ var SnapmapDecl = (function () {
         if (t === 'bool' || t === 'boolean') out[k] = { spec: 'b', field: f };
         else if (t === 'int' || t === 'integer') out[k] = { spec: 'n:int', field: f };
         else if (t === 'float' || t === 'number') out[k] = { spec: 'n:float', field: f };
-        else if (t === 'vec3') out[k] = { spec: 'o:vec3', field: f };
-        else if (t === 'color') out[k] = { spec: 'o:color', field: f };
+        else if (t === 'vec3') out[k] = { spec: 'S:vec3', field: f };
+        else if (t === 'color') out[k] = { spec: 'S:color', field: f };
         else if (t === 'enum') out[k] = { spec: 'o:enum', field: f };
         else if (t === 'decl' || t === 'asset') out[k] = { spec: 'r:decl', field: f };
         else out[k] = { spec: 's', field: f };
@@ -424,33 +446,99 @@ var SnapmapDecl = (function () {
       return out;
     }
 
-    function checkBlock(entries, table, owner, diags, suppressUnknown, isEditRoot) {
+    function fieldSpec(table, name) {
+      if (!table) return null;
+      if (own(table, name)) return table[name];
+      var base = stripIdx(name);
+      if (base !== name && own(table, base) && table[base][0] === 'A') return specArg(table[base]);
+      return null;
+    }
+    // A single unambiguous edit (also handle swapped neighbours). Scope suggestions
+    // to the current block and keep the diagnostic on the actual misspelling.
+    function correction(name, candidates) {
+      var q = name.toLowerCase(), match = '', count = 0;
+      if (q.length < 2 || q.length > 128) return '';
+      for (var i = 0; i < candidates.length; i++) {
+        var v = candidates[i].toLowerCase();
+        if (q === v) return candidates[i];
+        if (Math.abs(q.length - v.length) > 1) continue;
+        var j = 0;
+        while (j < q.length && q[j] === v[j]) j++;
+        if (q.length === v.length) {
+          if (q.slice(j+1) !== v.slice(j+1) &&
+              !(q[j+1] === v[j] && q[j] === v[j+1] && q.slice(j+2) === v.slice(j+2))) continue;
+        } else if (q.length > v.length ? q.slice(j+1) !== v.slice(j) : q.slice(j) !== v.slice(j+1)) continue;
+        match = candidates[i]; count++;
+      }
+      return count === 1 ? match : '';
+    }
+    function unknownField(diags, entry, owner, names) {
+      var name = unq(entry.key.text), guess = correction(name, names);
+      sdiag(diags, entry.key, 'unknown-field', "'" + name + "' is not a known field of " + owner + '.' +
+        (guess ? " Did you mean '" + guess + "'?" : ''));
+    }
+    function optionValues(field) {
+      var opts = field.options || field.values || [];
+      if (!Array.isArray(opts)) return [];
+      return opts.map(function (v) {
+        if (v && typeof v === 'object') v = v.value;
+        return v === undefined || v === null ? '' : String(v);
+      }).filter(Boolean);
+    }
+    function checkProperties(entries, props, diags) {
+      if (!props) return; // A relay can have a mod-defined schema that has not arrived yet.
+      entries.forEach(function (e) {
+        var key = unq(e.key.text), entry = props[key];
+        if (!entry) { unknownField(diags, e, 'sh_props', Object.keys(props)); return; }
+        checkEntry(e, entry.spec, 'sh_props', diags);
+        if (entry.spec === 'o:enum') {
+          var vals = optionValues(entry.field);
+          if (vals.length && (!e.val || vals.indexOf(unq(e.val.text)) < 0))
+            sdiag(diags, e.val || e.key, 'enum-value', "'" + key + "' expects one of " + vals.slice(0, 5).join(', ') + '.');
+        }
+        if (entry.spec[0] === 'n' && e.val && e.val.type === 'num') {
+          var n = Number(e.val.text), f = entry.field;
+          if (entry.spec === 'n:int' && !Number.isInteger(n))
+            sdiag(diags, e.val, 'type', "'" + key + "' expects a whole number.");
+          else if ((typeof f.min === 'number' && n < f.min) || (typeof f.max === 'number' && n > f.max))
+            sdiag(diags, e.val, 'type', "'" + key + "' must be " + (n < f.min ? 'at least ' + f.min : 'at most ' + f.max) + '.');
+        }
+      });
+    }
+    function checkBlock(entries, table, owner, diags, suppressUnknown, node, props) {
       for (var i = 0; i < entries.length; i++) {
-        var e = entries[i], keyName = unq(e.key.text), spec = table[keyName];
-        if (!spec) {
-          // inline array rows: `additiveLag[0] = {...}` looks up its base name's element spec
-          var base = stripIdx(keyName);
-          if (base !== keyName && table[base]) { var as = table[base]; spec = as[0] === 'A' ? specArg(as) : as; }
+        var e = entries[i], keyName = unq(e.key.text), spec = fieldSpec(table, keyName);
+        if (!spec && (node || props) && keyName === 'sh_props') {
+          if (e.kind !== 'block') sdiag(diags, e.key, 'type', "'sh_props' expects a { ... } block.");
+          else checkProperties(e.entries, props, diags);
+          continue;
         }
-        if (!spec && isEditRoot && SH_CUSTOM_EDIT_FIELDS[keyName]) {
-          if (keyName === 'sh_props') {
-            if (e.kind !== 'block') sdiag(diags, e.key, 'type', "'sh_props' expects a { ... } block.");
-            continue;
-          }
-          spec = SH_CUSTOM_EDIT_FIELDS[keyName];
-        }
+        if (!spec && node) spec = fieldSpec(SH_CUSTOM_EDIT_FIELDS, keyName);
         if (!spec) {
-          // deserializer aliases the engine accepts in shipped game data don't warn
           var isAlias = SCHEMA.aliases && SCHEMA.aliases.indexOf(stripIdx(keyName)) !== -1;
-          if (!suppressUnknown && !isAlias) sdiag(diags, e.key, 'unknown-field', "'" + keyName + "' is not a known field of " + owner + '.');
+          if (!suppressUnknown && !isAlias) unknownField(diags, e, owner, Object.keys(table));
           continue;
         }
         checkEntry(e, spec, owner, diags);
       }
     }
+    function explicitClass(entries) {
+      for (var i = 0; i < entries.length; ++i) {
+        var e = entries[i], key = unq(e.key.text);
+        if (key === 'class' && e.val) return unq(e.val.text);
+        if ((key === 'entityDef' || key === 'entity') && e.entries) return explicitClass(e.entries);
+      }
+      return '';
+    }
+    function boundProperties(extra, node, inherit) {
+      return node || (extra && inherit && extra.boundTo === inherit) ? schemaFieldsFromExtra(extra) : null;
+    }
     // Returns 'exact' (class in the schema), 'base' (unknown class -> checked against the idEntity
     // base fields, unknown-key warnings suppressed since we can't know its own fields), or false.
-    function schemaCheck(rootEntries, className, diags, inherit) {
+    function schemaCheck(rootEntries, className, diags, inherit, extraSchema) {
+      className = className || explicitClass(rootEntries);
+      var node = logicNode(rootEntries, className, inherit);
+      var props = boundProperties(extraSchema, node, inherit);
       var mode = 'exact';
       var clsFields = fieldsFor(className);
       if (!clsFields) { clsFields = fieldsFor('idEntity'); mode = clsFields ? 'base' : false; }
@@ -460,10 +548,10 @@ var SnapmapDecl = (function () {
           if ((key === 'entity' || key === 'entityDef') && e.kind === 'block') { walk(e.entries); continue; }
           if (key === 'edit') {
             if (e.kind !== 'block') diags.push({tok: e.key, sev: 'err', cat: 'structural', msg: "'edit' expects a { ... } block."});
-            else if (clsFields) checkBlock(e.entries, clsFields, mode === 'base' ? 'idEntity (base)' : className, diags, mode === 'base', logicNode(entries, className, inherit));
+            else if (clsFields) checkBlock(e.entries, clsFields, mode === 'base' ? 'idEntity (base)' : className, diags, mode === 'base', node, props);
             continue;
           }
-          if (DECL_META_KEYS[key]) continue;
+          if (own(DECL_META_KEYS, key)) continue;
           sdiag(diags, e.key, 'top', "'" + key + "' -- unexpected top-level key (expected inherit / class / edit / editorVars ...).");
         }
       }
@@ -474,9 +562,13 @@ var SnapmapDecl = (function () {
     function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
     // -- overlay renderer: colored tokens + squiggles into the <pre> behind the textarea --
     function renderHl(text, toks, diags) {
-      var byStart = {};
+      var byStart = {}, parts = {};
       for (var i = 0; i < diags.length; i++) {
-        var d = diags[i], id = d.tok.start;
+        var d = diags[i], id = d.tok.tokenStart === undefined ? d.tok.start : d.tok.tokenStart;
+        if (d.tok.tokenStart !== undefined) {
+          (parts[id] || (parts[id] = [])).push(d.tok);
+          continue;
+        }
         if (!byStart[id] || (d.sev === 'err' && byStart[id].sev !== 'err')) byStart[id] = d;
       }
       var h = '', last = 0;
@@ -492,118 +584,177 @@ var SnapmapDecl = (function () {
                 : tk.type === 'bad' ? 'tk-bad' : 'tk-punc';
         var dg = byStart[tk.start];
         if (dg) cls += dg.sev === 'err' ? ' sq-err' : ' sq-warn';
-        h += '<span class="' + cls + '">' + esc(tk.text) + '</span>';
+        h += '<span class="' + cls + '">';
+        var words = !dg && parts[tk.start], pos = tk.start;
+        if (words) for (var w = 0; w < words.length; w++) {
+          var span = words[w];
+          h += esc(text.slice(pos, span.start)) + '<span class="sq-warn">' + esc(span.text) + '</span>';
+          pos = span.end;
+        }
+        h += esc(text.slice(pos, tk.end)) + '</span>';
         last = tk.end;
       }
       h += esc(text.slice(last)) + '\n';
       return h;
     }
 
-    function acContext(declTokens, cur) {
-      // walk the significant tokens before the cursor, tracking the {key -> block} nesting stack and
-      // whether the cursor sits in key position or in value position (after 'key =')
-      var stack = [], pendingKey = null, lastIdent = null, state = 'key', touched = null;
-      for (var i = 0; i < declTokens.length; i++) {
-        var tk = declTokens[i];
-        if (tk.type === 'cmt') continue;
-        if (tk.start >= cur) break;
-        if (tk.end >= cur && (tk.type === 'ident' || tk.type === 'num')) { touched = tk; break; }
-        if (tk.type === 'ident' && !tk.isBool) lastIdent = tk;
-        if (tk.text === '=') { pendingKey = lastIdent; state = 'value'; }
-        else if (tk.text === '{') { stack.push(pendingKey ? pendingKey.text : null); pendingKey = null; state = 'key'; }
-        else if (tk.text === '}') { stack.pop(); pendingKey = null; state = 'key'; }
-        else if (tk.text === ';') { pendingKey = null; state = 'key'; }
-        else if (state === 'value' && (tk.type === 'str' || tk.type === 'num' || tk.isBool)) state = 'done';
+    // Reconstruct the current block from the prefix. The rest of a partially
+    // typed token still belongs to the replacement range. Never edit comments.
+    function acContext(tokens, cur) {
+      var stack = [], pending = '', previous = '', state = 'key', token = null;
+      var from = cur, to = cur, prefix = '', quoted = false, inTuple = 0;
+      for (var i = 0; i < tokens.length; i++) {
+        var tk = tokens[i];
+        if (tk.start > cur) break;
+        if (tk.type === 'cmt') {
+          if (cur < tk.end || (cur === tk.end && (tk.unterminated || tk.text.slice(0, 2) === '//'))) return null;
+          continue;
+        }
+        if (tk.type === 'str' && (cur < tk.end || (tk.unterminated && cur === tk.end))) {
+          if (cur > tk.start) {
+            token = tk; quoted = true;
+            from = tk.start + 1; to = tk.end - (tk.unterminated ? 0 : 1);
+          }
+          break;
+        }
+        if (tk.end >= cur && (tk.type === 'ident' || tk.type === 'num')) {
+          token = tk; from = tk.start; to = tk.end; break;
+        }
+        if (tk.start === cur) break;
+        if (tk.text === '=') { pending = previous; state = 'value'; }
+        else if (tk.text === '{') {
+          stack.push(pending || previous || null);
+          state = 'key'; pending = previous = '';
+        } else if (tk.text === '}' || tk.text === ';') {
+          if (tk.text === '}') stack.pop();
+          state = 'key'; pending = previous = ''; inTuple = 0;
+        } else if (tk.text === '(') inTuple++;
+        else if (tk.text === ')') { inTuple--; state = 'done'; }
+        else if (tk.type === 'ident' || tk.type === 'str' || tk.type === 'num') {
+          if (state === 'value') state = 'done';
+          if (previous !== 'entityDef') previous = unq(tk.text);
+        }
       }
-      var prefix = '', replaceFrom = cur;
-      if (touched) { prefix = touched.text.slice(0, cur - touched.start); replaceFrom = touched.start; }
-      return {stack: stack, state: state, pendingKey: pendingKey, prefix: prefix, replaceFrom: replaceFrom};
+      if (inTuple || state === 'done') return null;
+      if (token) prefix = token.text.slice(from - token.start, cur - token.start);
+      return {stack: stack, pending: pending, state: state, prefix: prefix, from: from, to: to, token: token, quoted: quoted};
     }
     function normalizedEditStack(stack) {
       var s = stack.slice();
-      while (s.length && (s[0] === 'entity' || s[0] === 'entityDef' || s[0] === null)) s = s.slice(1);
+      while (s.length && (s[0] === 'entity' || s[0] === 'entityDef' || s[0] === null)) s.shift();
       return s;
     }
-    function tableForStack(stack, cls, includeCustomSh) {
+    function tableForStack(stack, cls, node, props) {
       if (!SCHEMA) return null;
-      if (stack.length === 0) return {edit: 'o:the editable block'};
-      var s = normalizedEditStack(stack);
-      if (!s.length || s[0] !== 'edit') return null;
-      var table = fieldsFor(cls) || fieldsFor('idEntity');   // unknown class -> base-field completion
+      if (!stack.length) return {edit: 'o:the editable block'};
+      if (stack[0] !== 'edit') return null;
+      var table = fieldsFor(cls) || fieldsFor('idEntity');
       if (!table) return null;
-      if (s.length === 1 && includeCustomSh) {
-        var withCustom = {};
-        for (var fk in table) withCustom[fk] = table[fk];
-        for (var ck in SH_CUSTOM_EDIT_FIELDS) if (!withCustom[ck]) withCustom[ck] = SH_CUSTOM_EDIT_FIELDS[ck];
-        return withCustom;
+      if (stack.length === 1) {
+        if (!node && !props) return table;
+        return Object.assign(Object.create(null), node ? SH_CUSTOM_EDIT_FIELDS : {sh_props: SH_CUSTOM_EDIT_FIELDS.sh_props}, table);
       }
-      for (var i = 1; i < s.length; i++) {
-        var key = stripIdx(unq(s[i]));
-        var spec = table[key];
-        if (spec && spec[0] === 'A') spec = specArg(spec);   // array rows complete as their element type
-        if (!spec || spec[0] !== 'S') return null;
+      if (stack[1] === 'sh_props' && props) {
+        table = Object.create(null);
+        for (var pk in props) table[pk] = props[pk].spec;
+      }
+      for (var i = stack[1] === 'sh_props' && props ? 2 : 1; i < stack.length; i++) {
+        var key = stack[i], spec = fieldSpec(table, key);
+        if (!spec) return null;
+        if (spec[0] === 'A') {
+          // A serializer can wrap indexed rows inside another block with the
+          // same name, e.g. mat = { mat[0] = { x = 1; } }.
+          if (i + 1 < stack.length && stripIdx(stack[i+1]) === key) i++;
+          spec = specArg(spec);
+        }
+        if (spec[0] !== 'S') return null;
         table = fieldsFor(specArg(spec));
         if (!table) return null;
       }
       return table;
     }
-    function complete(declTokens, cursor, className, forced, extraSchema, inherit) {
-      var ctx = acContext(declTokens, cursor);
-      var out = [];
-      var s = normalizedEditStack(ctx.stack);
-      var wantsCustomSh = s[0] === 'edit' && (s.length === 1 || (s.length === 2 && unq(s[1]) === 'sh_props')) &&
-        logicNode(className ? [] : parseDecl(declTokens).rootEntries, className, inherit);
-      if (wantsCustomSh && s.length === 2) {
-        var propMap = schemaFieldsFromExtra(extraSchema);
-        if (propMap) {
-          if (ctx.state === 'key') {
-            for (var pk in propMap) {
-              if (!ctx.prefix || pk.toLowerCase().indexOf(ctx.prefix.toLowerCase()) === 0)
-                out.push({label: pk, type: specLabel(propMap[pk].spec)});
-            }
-            out.sort(function(a, b){ return a.label < b.label ? -1 : 1; });
-          } else if (ctx.state === 'value' && ctx.pendingKey) {
-            var pEntry = propMap[unq(ctx.pendingKey.text)];
-            if (pEntry) {
-              if (pEntry.spec === 'b') {
-                ['true', 'false'].forEach(function(v){ if (!ctx.prefix || v.indexOf(ctx.prefix) === 0) out.push({label: v, type: 'bool'}); });
-              } else if (pEntry.field && Array.isArray(pEntry.field.options)) {
-                var pq2 = unq(ctx.prefix);
-                pEntry.field.options.forEach(function(opt){
-                  var ov = (opt && typeof opt === 'object') ? String(opt.value || '') : String(opt || '');
-                  if (ov && (!pq2 || ov.toLowerCase().indexOf(pq2.toLowerCase()) === 0))
-                    out.push({label: '"' + ov + '"', type: 'enum'});
-                });
-              }
-            }
-          }
-          if (!forced && !ctx.prefix) return {items: [], from: ctx.replaceFrom};
-          return {items: out.slice(0, 60), from: ctx.replaceFrom};
-        }
+    // Reference kinds are keyed by reflected type, never by a property's spelling.
+    // A catalog is optional. Its absence is not evidence that a mod asset is invalid.
+    var ASSET_TYPES = {
+      'idMaterial*':'material', 'idImage*':'image', 'idRenderModel*':'model', 'idStrClipModel':'model',
+      'idSoundShader*':'sound', 'idDeclFX*':'fx', 'idDeclParticle*':'particle', 'idDeclRibbon*':'ribbon',
+      'idDeclElectricBolt*':'ebolt', 'idDeclFlare*':'flare', 'idDeclEnv*':'env', 'idDeclSkins*':'skin',
+      'idDeclSnapEditorEntity*':'snapDef', 'idDeclEntityDef*':'entityDef', 'idDeclWeapon*':'weapon',
+      'idDeclProjectile*':'projectile', 'idDeclPerk*':'perk', 'idDeclAmmo*':'ammo', 'idDeclDamage*':'damage',
+      'idDeclExplosion*':'explosion', 'idDeclStatusEffect*':'statusEffect', 'idDeclThrowable*':'throwable',
+      'idDeclInventory*':'inventory', 'idDeclLootDrop*':'lootDrop', 'idDeclSnapAIEncounter*':'encounter',
+      'idDeclRumble*':'rumble', 'idDeclTable*':'table', 'idDeclBreakable*':'breakable', 'idDeclGoreBehavior*':'gore'
+    };
+    function referenceItems(names, kind, query, quoted, close) {
+      var first = [], contains = [];
+      for (var i = 0; i < names.length && first.length < 60; i++) {
+        var name = names[i], at = query ? name.toLowerCase().indexOf(query) : 0;
+        if (at < 0 || (at && contains.length >= 60)) continue;
+        var literal = JSON.stringify(name);
+        (at ? contains : first).push({label: name, type: kind, insert: quoted ? literal.slice(1, -1) + close : literal});
+      }
+      return first.concat(contains).slice(0, 60);
+    }
+    function complete(declTokens, cursor, className, forced, extraSchema, inherit, catalog) {
+      var ctx = acContext(declTokens, cursor), none = {items: [], from: cursor, to: cursor};
+      if (!ctx || !SCHEMA || (!forced && !ctx.prefix && !ctx.quoted)) return none;
+      var stack = normalizedEditStack(ctx.stack);
+      var root = className ? [] : parseDecl(declTokens).rootEntries;
+      className = className || explicitClass(root);
+      var node = logicNode(root, className, inherit);
+      var props = boundProperties(extraSchema, node, inherit);
+      var table = tableForStack(stack, className, node, props);
+      if (!table) return none;
+      var out = [], query = ctx.prefix.toLowerCase(), close = ctx.quoted && ctx.token.unterminated ? '"' : '';
+      function add(label, type, raw) {
+        if (query && raw.toLowerCase().indexOf(query) !== 0) return;
+        out.push({label: label, type: type});
       }
       if (ctx.state === 'key') {
-        var table = tableForStack(ctx.stack, className, wantsCustomSh);
-        if (table) for (var k in table) {
-          if (!ctx.prefix || k.toLowerCase().indexOf(ctx.prefix.toLowerCase()) === 0)
-            out.push({label: k, type: specLabel(table[k])});
+        for (var k in table) add(k + close, specLabel(table[k]), k);
+        if (forced && !out.length && query) {
+          var guess = correction(query, Object.keys(table));
+          if (guess) out.push({label: guess + close, type: specLabel(table[guess])});
         }
-        out.sort(function(a, b){ return a.label < b.label ? -1 : 1; });
-      } else if (ctx.state === 'value' && ctx.pendingKey) {
-        var tbl = tableForStack(ctx.stack, className);
-        var spec = tbl && tbl[ctx.pendingKey.text];
-        if (spec && spec[0] === 'b') {
-          ['true', 'false'].forEach(function(v){ if (!ctx.prefix || v.indexOf(ctx.prefix) === 0) out.push({label: v, type: 'bool'}); });
-        } else if (spec && spec[0] === 'e') {
-          var vals = SCHEMA.enums[specArg(spec)] || [];
-          var pq = unq(ctx.prefix);
-          vals.forEach(function(v){ if (!pq || v.toLowerCase().indexOf(pq.toLowerCase()) === 0) out.push({label: '"' + v + '"', type: specArg(spec)}); });
+        out.sort(function (a, b) { return a.label < b.label ? -1 : 1; });
+      } else {
+        var spec = fieldSpec(table, ctx.pending);
+        if (!spec) return none;
+        var custom = props && stack.length === 2 && stack[1] === 'sh_props' && props[ctx.pending];
+        var kind = custom && custom.field.assetKind || ASSET_TYPES[specArg(spec)];
+        if (catalog && kind && (forced || query.length >= 2)) {
+          var names = catalog(kind);
+          if (!names) return {items: [], from: ctx.from, to: ctx.to, pending: kind};
+          out = referenceItems(names, kind, query, ctx.quoted, close);
+        } else if (spec === 'b' && !ctx.quoted) {
+          ['true', 'false'].forEach(function (v) { add(v, 'bool', v); });
+        } else if (spec[0] === 'e' || (custom && spec === 'o:enum')) {
+          var vals = custom ? optionValues(custom.field) : (SCHEMA.enums[specArg(spec)] || []);
+          var used = [];
+          if (!custom && ctx.quoted) {
+            // Flags share one quoted string. Replace only the flag under the caret.
+            var right = ctx.token.text.slice(cursor - ctx.token.start, ctx.to - ctx.token.start);
+            var left = ctx.prefix.slice(0, ctx.prefix.search(/\S*$/));
+            var tail = right.replace(/^\S*/, '');
+            query = ctx.prefix.slice(left.length).toLowerCase();
+            ctx.from += left.length; ctx.to -= tail.length;
+            used = (left + ' ' + tail).split(/\s+/);
+          }
+          var available = vals.filter(function (v) { return used.indexOf(v) < 0; });
+          if (forced && query && !available.some(function (v) { return v.toLowerCase().indexOf(query) === 0; })) {
+            var corrected = correction(query, available);
+            if (corrected) { query = ''; available = [corrected]; }
+          }
+          available.forEach(function (v) {
+            var literal = JSON.stringify(v);
+            add(ctx.quoted ? literal.slice(1, -1) + close : literal, custom ? 'enum' : specArg(spec), v);
+          });
         }
       }
-      if (!forced && !ctx.prefix) return {items: [], from: ctx.replaceFrom};   // only pop up unprompted once the user is typing a name
-      return {items: out.slice(0, 60), from: ctx.replaceFrom};
+      return {items: out.slice(0, 60), from: ctx.from, to: ctx.to};
     }
 
-    // -- Declaration comment extraction and re-injection (for map-side persistence) --
+    // Comments anchor to the nearest field path across serializer round trips.
     function lineIndentOf(line) {
       var m = /^[\t ]*/.exec(line || '');
       return m ? m[0] : '';

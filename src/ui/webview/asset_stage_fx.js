@@ -1,18 +1,12 @@
-/* Asset Workbench stage "fx": FX, particle, ribbon, flare and electric-bolt decls (Wave 2 Track 4).
-   An fx decl opens as a multi-track timeline of its timed actions, in Timelines' lane colours; a particle,
-   ribbon, flare or bolt opens in a 2D simulator driven by the parsed decl and its material's decoded sprite
-   (a soft procedural glow when the texture cannot be decoded). Both play, loop and scrub from the toolbar
-   and the transport bar; the drawer lists the actions or stages, their numbers, the materials and the
-   declaration text. The data comes from the backend's "fx" stage (src/backend/asset_stage_fx.c, action
-   "parse"). The simulators approximate the engine's placement in a side view: they show timing, counts,
-   colours, sizes and motion, not the exact pixels of the game. Pure ASCII. */
+/* Asset Workbench effects. The preview and the optional action timeline share
+   one clock. Component records and material images are read on demand. */
 (function () {
   'use strict';
   if (typeof assetsWorkbench === 'undefined') return;
 
   var TYPES = ['fx', 'particle', 'ribbon', 'flare', 'ebolt'];
   var LANES = ['Particles', 'Sounds', 'Lights', 'Ribbons', 'Decals, flares and shakes', 'Screen, render and other'];
-  var TITLES = {fx: 'FX timeline', particle: 'Particle system', ribbon: 'Ribbon', flare: 'Lens flare', ebolt: 'Electric bolt'};
+  var TITLES = {fx: 'Effect', particle: 'Particle system', ribbon: 'Ribbon', flare: 'Lens flare', ebolt: 'Electric bolt'};
   var KIND_NAMES = {fx: 'Effect', particle: 'Particle system', ribbon: 'Ribbon', flare: 'Lens flare', ebolt: 'Electric bolt'};
   var MAX_PARTICLES = 600;          // drawn per stage; a larger count is thinned evenly
   var MAX_TOTAL = 4000;             // drawn per frame across stages
@@ -169,21 +163,18 @@
     if (age > life) return null;
     var origin = distribute(s.distribution, R, tables);
     var dir = launchDir(s.direction, origin, R);
-    var su = R(), sv = R() * 2 - 1;
+    var su = R(), sv = R() * 2 - 1, samples = [[su, sv], [R(), R() * 2 - 1], [R(), R() * 2 - 1]];
     function placeAt(a) {
       var f = clamp(a / life, 0, 1), p = origin.slice(), speed = s.speed || [];
-      var dx = distanceAt(speed[0], f, life, su, sv, tables), dy = distanceAt(speed[1], f, life, su, sv, tables), dz = distanceAt(speed[2], f, life, su, sv, tables);
       var type = String((s.direction && s.direction.type) || 'PDIR_CONE');
-      if (type === 'PDIR_SPEED') { p[0] += dx; p[1] += dy; p[2] += dz; }
-      else {
-        var mag = Math.sqrt(dx * dx + dy * dy + dz * dz) * ((dx + dy + dz) < 0 ? -1 : 1);
-        p[0] += dir[0] * mag; p[1] += dir[1] * mag; p[2] += dir[2] * mag;
-      }
       for (var k = 0; k < 3; k++) {
+        var r = samples[k], dist = distanceAt(speed[k], f, life, r[0], r[1], tables);
+        p[k] += type === 'PDIR_SPEED' ? dist : dir[k] * dist;
+        if (s.spawn) p[k] += parmAt(s.spawn[k], f, r[0], r[1], tables);
         if (speed[k] && speed[k].bias) p[k] += num(speed[k].bias) * a;
         p[k] += parmAt((s.offset || [])[k], f, su, sv, tables);
         var acc = (s.acceleration || [])[k];
-        if (acc) p[k] += 0.5 * parmAt(acc, f, su, sv, tables) * a * a;
+        if (acc) p[k] += parmAt(acc, f, r[0], r[1], tables) * a * (s.gpu ? 0.5 * a : 1);
       }
       p[2] -= parmAt(s.gravity, f, su, sv, tables) * a * a;
       return p;
@@ -208,30 +199,59 @@
 
   /* ---- ribbon, bolt and flare geometry ---- */
 
-  /* A ribbon's emitter path through the stage (a slow figure eight), in stage units. */
-  function ribbonEmitter(t, span) {
-    var w = span * 0.36;
-    return [Math.sin(t * 1.1) * w, Math.sin(t * 2.2) * w * 0.35, 0];
+  /* Sample in emitter space, then orbit the camera independently. A beam
+     has two fixed endpoints. A trail keeps the owner's earlier positions. */
+  function emitter(st, t, span) {
+    var path = st && st.path, w = span * 0.38, travel = (st && st.travel) || 2;
+    if (path === 'beam') return [w * (1 - 2 * t), 0, 0];
+    if (path === 'line') return [w * (2 * clamp(t / travel, 0, 1) - 1), 0, 0];
+    if (path === 'orbit') return [w * Math.cos(t * 2), w * Math.sin(t * 2), w * 0.32 * Math.sin(t * 3)];
+    if (path === 'draw' && st.stroke && st.stroke.length > 1) {
+      var a = st.stroke, f = clamp(t / travel, 0, 1) * (a.length - 1);
+      var i = Math.min(a.length - 2, Math.floor(f)), u = f - i;
+      return [(a[i][0] * (1 - u) + a[i+1][0] * u - 0.5) * span, 0,
+              (0.5 - a[i][1] * (1 - u) - a[i+1][1] * u) * span * st.h / st.w];
+    }
+    return [Math.sin(t * 1.7) * w, Math.sin(t * 3.4) * w * 0.46, Math.cos(t * 1.7) * w * 0.42];
   }
-  /* The ribbon's nodes at time t: newest first, each {pos, age, f} with f the fraction of its life. */
-  function ribbonNodes(r, t, span) {
+  function ribbonNodes(r, t, span, st) {
+    var beam = st && st.path === 'beam', line = st && (st.path === 'line' || st.path === 'draw');
     var life = num(r.duration) > 0 ? num(r.duration) : 0.5;
-    var steps = clamp(Math.round(life * 60), 8, 160), out = [];
-    var vel = r.velocity || [0, 0, 0], grav = r.gravity || [0, 0, 0];
-    var tb = r.turbulence || {}, hx = r.helix || {};
+    var end = line ? Math.min(st.travel || 2, t) : t;
+    var travel = beam ? 1 : Math.max(0, end - Math.max(0, t - life));
+    var steps = clamp(Math.max(Math.round(travel * 60), num(r.nodeSubdivision) | 0), 8, 192);
+    var out = [], last, length = 0, gap = Math.max(0, num(r.minNodeDistance));
+    var vel = r.velocity || [], grav = r.gravity || [], tb = r.turbulence || {}, hx = r.helix || {};
     for (var k = 0; k <= steps; k++) {
-      var age = life * k / steps, born = t - age;
-      if (born < 0) break;
-      var p = ribbonEmitter(born, span);
-      p[0] += num(vel[0]) * age + 0.5 * num(grav[0]) * age * age;
-      p[1] += num(vel[2]) * age + 0.5 * num(grav[2]) * age * age;
+      var u = k / steps, born = end - travel * u, age = beam ? 0 : t - born;
+      if (age > life + 0.00001) break;
+      var p = emitter(st, beam ? u : born, span);
+      var drag = Math.max(0, num(r.drag)), delta = drag > 0 ? -Math.expm1(-drag * age) / drag : age;
+      for (var j = 0; j < 3; j++) p[j] += num(vel[j]) * delta + 0.5 * num(grav[j]) * age * delta;
       if (num(tb.magnitude)) {
-        var seed = tb.electric ? Math.floor(t / Math.max(0.02, num(tb.electricMin, 0.05) || 0.05)) : 0;
-        var ph = born * 7 + num(tb.velocity) * t * 0.01 + seed * 1.7;
-        p[1] += Math.sin(ph * (1 + num(tb.frequency) * 40)) * num(tb.magnitude) * 6 * (age / life);
+        var phase = tb.electric ? Math.floor(t / Math.max(0.02, num(tb.electricMin) || 0.05)) : t;
+        var freq = num(tb.frequency), drift = num(tb.velocity) * 0.01 * age;
+        for (j = 0; j < 3; j++) p[j] += (Math.sin(p[(j + 1) % 3] * freq + phase + j) +
+          Math.sin(p[(j + 2) % 3] * freq - phase * 2)) * num(tb.magnitude) * (0.5 + drift);
       }
-      if (num(hx.radius)) p[1] += Math.sin(born * 12 + num(hx.velocity) * t) * num(hx.radius);
-      out.push({pos: p, age: age, f: age / life});
+      if (num(hx.radius)) {
+        var angle = born * 12 + num(hx.velocity) * t;
+        p[1] += Math.sin(angle) * hx.radius;
+        p[2] += Math.cos(angle) * hx.radius;
+      }
+      if (last) {
+        var dist = Math.hypot(p[0]-last[0], p[1]-last[1], p[2]-last[2]);
+        if (dist < gap && k < steps) continue;
+        if (r.maxLength > 0 && length + dist > r.maxLength) {
+          var ratio = (r.maxLength - length) / dist;
+          for (j = 0; j < 3; j++) p[j] = last[j] + ratio * (p[j] - last[j]);
+          dist = r.maxLength - length;
+        }
+        length += dist;
+      }
+      out.push({pos:p, age:age, f:beam ? u : age/life, length:length});
+      last = p;
+      if (r.maxLength > 0 && length >= r.maxLength) break;
     }
     return out;
   }
@@ -314,9 +334,10 @@
       var bg = pref(ctx, 'fx.backdrop', 'dark');
       var bl = pref(ctx, 'fx.blend', '');
       ctx.fx = {type: ctx.type, data: null, error: '', loading: true, playing: false, loop: pref(ctx, 'fx.loop', true) !== false, time: 0,
-        duration: 1, raf: 0, last: 0, sel: -1, backdrop: bg === 'light' ? 'light' : 'dark', blend: (bl === 'add' || bl === 'alpha') ? bl : '',
+        duration: 1, speed: 1, raf: 0, last: 0, sel: -1, backdrop: bg === 'light' ? 'light' : 'dark', blend: (bl === 'add' || bl === 'alpha') ? bl : '',
         declText: null, declError: '', declOpen: !!pref(ctx, 'fx.declOpen', false),
-        ui: {}, sprite: null, tints: {}, hits: [], flareLight: null, dragging: null, palette: null, paletteKey: '', listeners: []};
+        ui: {}, mode: 'preview', yaw: 0.32, pitch: 0.28, zoom: 1, path: 'loop',
+        sprites: new Map(), queue: [], pending: 0, layers: [], sprite: null, tints: {}, hits: [], flareLight: null, dragging: null, palette: null, paletteKey: '', listeners: []};
     }
     return ctx.fx;
   }
@@ -370,7 +391,7 @@
   }
   function schedule(ctx) {
     var st = state(ctx);
-    if (st.raf || typeof requestAnimationFrame !== 'function') return;
+    if (st.hidden || st.raf || typeof requestAnimationFrame !== 'function') return;
     st.raf = requestAnimationFrame(function (ts) { st.raf = 0; tick(ctx, ts); });
   }
   /* Advance one animation frame: the playhead moves with the clock and wraps (Loop) or stops at the end. */
@@ -379,7 +400,7 @@
     if (!ctx.alive() || !st.playing) return;
     var dt = st.last ? Math.min(0.1, Math.max(0, (ts - st.last) / 1000)) : 0;
     st.last = ts;
-    var t = st.time + dt;
+    var t = st.time + dt * st.speed;
     if (t >= st.duration) {
       if (st.loop) t = st.duration > 0 ? t % st.duration : 0;
       else { st.time = st.duration; setPlaying(ctx, false); syncTransport(ctx); draw(ctx); return; }
@@ -391,25 +412,31 @@
   }
   function syncControls(ctx) {
     var st = state(ctx), ui = st.ui, ready = !!st.data;
-    [ui.play, ui.tplay].forEach(function (b) {
-      if (!b) return;
-      b.textContent = st.playing ? 'Pause' : 'Play';
-      b.setAttribute('aria-pressed', st.playing ? 'true' : 'false');
-      b.disabled = !ready;
-    });
+    if (ui.play) {
+      var label = st.playing ? 'Pause' : 'Play';
+      ui.play.innerHTML = ctx.iconSvg(st.playing ? 'pause' : 'play');
+      ui.play.title = label + ' (Space)';
+      ui.play.setAttribute('aria-label', label);
+      ui.play.disabled = !ready;
+    }
     if (ui.loop) { ui.loop.setAttribute('aria-pressed', st.loop ? 'true' : 'false'); ui.loop.disabled = !ready; }
     if (ui.restart) ui.restart.disabled = !ready;
-    if (ui.dark) ui.dark.setAttribute('aria-pressed', st.backdrop === 'dark' ? 'true' : 'false');
-    if (ui.light) ui.light.setAttribute('aria-pressed', st.backdrop === 'light' ? 'true' : 'false');
-    if (ui.add) ui.add.setAttribute('aria-pressed', st.blend === 'add' ? 'true' : 'false');
-    if (ui.alpha) ui.alpha.setAttribute('aria-pressed', st.blend === 'alpha' ? 'true' : 'false');
-    if (ui.note) ui.note.textContent = st.type === 'fx' ? '' : (st.blend ? '' : 'Blend as authored');
+    if (ui.bg) ui.bg.value = st.backdrop;
+    if (ui.blend) ui.blend.value = st.blend;
+    if (ui.paths) ui.paths.value = st.path;
+    if (ui.mode) {
+      ui.mode.setAttribute('aria-pressed', String(st.mode === 'timeline'));
+      ui.mode.disabled = !ready;
+    }
+    [ui.bg, ui.blend, ui.reset, ui.paths].forEach(function (b) { if (b) b.hidden = st.mode === 'timeline'; });
+    if (ui.trigger && st.type === 'fx') ui.trigger.hidden = st.mode === 'timeline' || !st.multipleEvents;
     if (ui.range) ui.range.disabled = !ready;
   }
   function syncTransport(ctx) {
     var st = state(ctx), ui = st.ui;
     if (ui.range) ui.range.value = String(st.duration > 0 ? Math.round(st.time / st.duration * 1000) : 0);
     if (ui.time) ui.time.textContent = fmtTime(st.time) + ' / ' + fmtTime(st.duration);
+    if (ui.range) ui.range.setAttribute('aria-valuetext', fmtTime(st.time) + ' of ' + fmtTime(st.duration));
   }
 
   /* ---- drawing ---- */
@@ -419,14 +446,77 @@
     if (!cv || !host) return false;
     var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
     var w = Math.max(1, Math.floor(host.clientWidth || 0)), h = Math.max(1, Math.floor(host.clientHeight || 0));
-    if (st.type === 'fx' && st.data) h = Math.max(h - 1, timelineLayout(st.data).height);
-    if (st.type === 'fx' && st.data && host.clientHeight && h > host.clientHeight) w = Math.max(1, w - 14);
+    if (st.mode === 'timeline' && st.data) h = Math.max(h - 1, timelineLayout(st.data).height);
+    if (st.mode === 'timeline' && st.data && host.clientHeight && h > host.clientHeight) w = Math.max(1, w - 14);
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
       cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
       if (cv.style) { cv.style.width = w + 'px'; cv.style.height = h + 'px'; }
     }
     st.w = w; st.h = h; st.dpr = dpr;
     return true;
+  }
+  // Composite all refractive sprites in one pass. A neutral vector leaves
+  // the scene intact. Never show an unshaded vector field as a color sprite.
+  function distortionTarget(st, g) {
+    var root = st.parent || st;
+    if (!g.getTransform || !root.canvas) return null;
+    if (!root.vectors) root.vectors = makeCanvas(1, 1);
+    var cv = root.vectors, dst = cv.getContext('2d');
+    if (!root.refract) {
+      var w = root.canvas.width, h = root.canvas.height;
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      dst.setTransform(1, 0, 0, 1, 0, 0);
+      dst.globalAlpha = 1; dst.fillStyle = 'rgb(128,128,0)'; dst.fillRect(0, 0, w, h);
+      root.refract = true;
+    }
+    dst.setTransform(g.getTransform());
+    return dst;
+  }
+  function createRefraction() {
+    var cv = makeCanvas(1, 1), gl = cv && cv.getContext('webgl2', {alpha:false, antialias:false});
+    if (!gl || !gl.createShader) return null;
+    var program = gl.createProgram();
+    function shader(type, src) {
+      var sh = gl.createShader(type);
+      gl.shaderSource(sh, '#version 300 es\n' + src);
+      gl.compileShader(sh); gl.attachShader(program, sh); gl.deleteShader(sh);
+    }
+    shader(gl.VERTEX_SHADER, 'out vec2 uv; void main(){ vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); uv=vec2(p.x,1.-p.y); gl_Position=vec4(p*2.-1.,0.,1.); }');
+    shader(gl.FRAGMENT_SHADER, 'precision highp float; in vec2 uv; uniform sampler2D scene,field; out vec4 col; void main(){ vec2 d=texture(field,uv).rg-vec2(128./255.); col=texture(scene,uv+d*0.04); }');
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) { gl.deleteProgram(program); return null; }
+    gl.useProgram(program);
+    var textures = ['scene', 'field'].map(function (name, i) {
+      var t = gl.createTexture();
+      gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.uniform1i(gl.getUniformLocation(program, name), i);
+      return t;
+    });
+    return {
+      draw:function (scene, field, g) {
+        if (cv.width !== scene.width || cv.height !== scene.height) {
+          cv.width = scene.width; cv.height = scene.height;
+          gl.viewport(0, 0, cv.width, cv.height);
+        }
+        [scene, field].forEach(function (src, i) {
+          gl.activeTexture(gl.TEXTURE0 + i);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+        });
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (!gl.isContextLost()) {
+          g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(cv, 0, 0); g.restore();
+        }
+      },
+      dispose:function () {
+        textures.forEach(function (t) { gl.deleteTexture(t); });
+        gl.deleteProgram(program);
+        var ext = gl.getExtension('WEBGL_lose_context');
+        if (ext) ext.loseContext();
+      }
+    };
   }
   function draw(ctx) {
     var st = state(ctx);
@@ -435,16 +525,22 @@
     g.setTransform(st.dpr, 0, 0, st.dpr, 0, 0);
     g.globalCompositeOperation = 'source-over';
     g.globalAlpha = 1;
+    st.refract = false;
     g.clearRect(0, 0, st.w, st.h);
-    if (st.type === 'fx') drawTimeline(ctx, g);
+    if (st.mode === 'timeline') drawTimeline(ctx, g);
     else {
       var bg = '';
       try { bg = typeof getComputedStyle === 'function' ? getComputedStyle(st.stageEl).backgroundColor : ''; } catch (e) { bg = ''; }
       if (bg) { g.fillStyle = bg; g.fillRect(0, 0, st.w, st.h); }
-      if (st.type === 'particle') drawParticles(ctx, g);
+      if (st.type === 'fx') drawEffect(ctx, g);
+      else if (st.type === 'particle') drawParticles(ctx, g);
       else if (st.type === 'ribbon') drawRibbon(ctx, g);
       else if (st.type === 'flare') drawFlare(ctx, g);
       else if (st.type === 'ebolt') drawBolt(ctx, g);
+      if (st.refract) {
+        if (st.warp === undefined) st.warp = createRefraction();
+        if (st.warp) st.warp.draw(st.canvas, st.vectors, g);
+      }
     }
   }
 
@@ -538,9 +634,20 @@
     for (var i = 0; i < w * h * 4; i++) img.data[i] = bin.charCodeAt(i);
     for (i = 3; i < w * h * 4; i += 4) if (img.data[i] < 250) { opaque = false; break; }
     /* An opaque texture drawn with alpha blending would show its square: use its brightness as coverage. */
-    if (opaque && sp.blend !== 'add') {
+    if (sp.blend === 'distort') {
+      // Liquid sheets store signed refraction and coverage in RG. Other
+      // distortion sheets carry a 2D vector around neutral grey.
+      var liquid = /liquid/i.test(sp.program);
+      for (i = 0; i < w * h * 4; i += 4) {
+        if (liquid) {
+          img.data[i + 3] = img.data[i + 3] * img.data[i + 1] / 255;
+          img.data[i + 1] = 128;
+        }
+      }
+    } else if (opaque && sp.blend !== 'add') {
       for (i = 0; i < w * h * 4; i += 4) img.data[i + 3] = Math.max(img.data[i], img.data[i + 1], img.data[i + 2]);
     }
+    c.pixels = img.data;
     g.putImageData(img, 0, 0);
     c.bands = spriteBands(img.data, w, h);
     return c;
@@ -575,8 +682,250 @@
       img.data[o] = img.data[o + 1] = img.data[o + 2] = 255;
       img.data[o + 3] = Math.round(a * 255);
     }
+    c.pixels = img.data;
     g.putImageData(img, 0, 0);
     return c;
+  }
+  /* The browser has one shared asset worker. Bound both outstanding reads and
+     retained decoded sheets, and discard old trigger results on a switch. */
+  function pump(ctx) {
+    var st = ctx.fx;
+    if (!st || !ctx.alive()) return;
+    while (st.pending < 3 && st.queue.length) {
+      var job = st.queue.shift();
+      st.pending++;
+      ctx.request('inspect', job.params, complete(job));
+    }
+    function complete(job) {
+      return function (reply) {
+        st.pending--;
+        if (job.generation === st.generation) job.done(reply.ok && reply.data);
+        pump(ctx);
+      };
+    }
+  }
+  function read(ctx, params, done) {
+    var st = ctx.fx;
+    st.queue.push({generation:st.generation, params:params, done:done});
+    pump(ctx);
+  }
+  function loadMaterials(ctx, layer) {
+    var st = ctx.fx, data = layer.data;
+    layer.sprites = st.sprites;
+    layer.materials = new Map();
+    (data.materials || []).forEach(function (m) {
+      layer.materials.set(m.name, m);
+      if (m.mask) request(m.mask, 128);
+      if (!m.sprite) return;
+      var sheet = (data.stages || []).some(function (s) {
+        return s.material === m.name && s.tex && s.tex.columns * s.tex.rows > 1;
+      });
+      request(m.name, sheet ? 512 : 128);
+    });
+    function request(name, edge) {
+      if (st.sprites.has(name) || st.sprites.size >= 80) return;
+      st.sprites.set(name, null);
+      read(ctx, {action:'sprite', args:{material:name, size:edge}}, function (s) {
+        var c = decodeSprite(s);
+        if (!c) return;
+        c.assetKey = name;
+        st.sprites.set(name, c);
+        if (!st.playing) draw(ctx);
+      });
+    }
+  }
+  function texture(st, name) {
+    return st.sprites.get(name) || (st.data.sprite && name === st.data.sprite.material ? st.spriteCanvas : null);
+  }
+  var PARTS = {particle:5, ribbon:22, flare:23, ebolt:24};
+  function visualRefs(d, a) {
+    return (a.refs || []).map(function (i) { return d.assets && d.assets[i]; })
+      .filter(function (r) { return r && PARTS[r.type] && r.path; });
+  }
+  // A sound cue is playable in its own right. Keep the FX selection (and its
+  // declaration, placement and export), but route reads to the sound stage.
+  function mountCue(ctx, sound) {
+    var st = ctx.fx;
+    if (!st.toolbar || !st.transport) return false;
+    st.cue = assetsWorkbench.embeddedStage(ctx, 'audio', 'sound', 3, sound.path);
+    if (!st.cue) return false;
+    var audio = st.cue.stage, child = st.cue.ctx;
+    st.toolbar.innerHTML = st.host.innerHTML = st.transport.innerHTML = '';
+    ctx.showTransport(true);
+    audio.renderToolbar(st.toolbar, child);
+    audio.mountStage(st.host, st.transport, child);
+    return true;
+  }
+  // Extra conditions are variants of an event, not simultaneous layers.
+  function conditions(a) {
+    return (a.extra || []).filter(function (k) { return k && k !== 'FX_EXTRA_COND_NONE'; }).sort().join('+');
+  }
+  function triggerOptions(actions, triggers) {
+    var choices = [];
+    (triggers.length ? triggers : ['']).forEach(function (trigger) {
+      var variants = new Set();
+      actions.forEach(function (a) {
+        if (!trigger || (a.startOn || []).indexOf(trigger) >= 0) variants.add(conditions(a));
+      });
+      function title(s) {
+        var label = s.replace(/^FX_(EXTRA_COND_)?/, '').replace(/_/g, ' ').toLowerCase();
+        return label ? label.charAt(0).toUpperCase() + label.slice(1) : 'Default';
+      }
+      Array.from(variants).sort().forEach(function (c) {
+        choices.push({value:trigger + (c ? '|' + c : ''), label:title(trigger) + (c ? ' / ' + c.split('+').map(title).join(', ') : '')});
+      });
+    });
+    return choices;
+  }
+  function prepareEffect(ctx) {
+    var st = state(ctx), d = st.data, events = new Set(), visual = false;
+    d.actions.forEach(function (a) {
+      if (!visualRefs(d, a).length && a.type !== 'FX_LIGHT') return;
+      visual = true;
+      (a.startOn || []).forEach(function (v) { if (v && v !== 'FX_NONE') events.add(v); });
+    });
+    if (!visual && d.actions.length === 1) {
+      var cue = (d.assets || []).find(function (ref) { return ref.type === 'sound' && ref.path; });
+      if (cue && mountCue(ctx, cue)) return;
+    }
+    if (!visual) { st.mode = 'timeline'; st.onlyTiming = true; st.ui.mode.hidden = true; return; }
+    var options = triggerOptions(d.actions.filter(function (a) {
+      return visualRefs(d, a).length || a.type === 'FX_LIGHT';
+    }), Array.from(events));
+    var initial = options.find(function (o) { return /PROJECTILE_TRAIL|WEAPON_START_FIRE/.test(o.value); }) || options[0];
+    st.trigger = initial ? initial.value : '';
+    var sel = st.ui.trigger;
+    st.multipleEvents = options.length > 1;
+    sel.hidden = !st.multipleEvents;
+    sel.innerHTML = options.map(function (o) {
+      return '<option value="' + ctx.esc(o.value) + '">' + ctx.esc(o.label) + '</option>';
+    }).join('');
+    sel.value = st.trigger;
+    startLayers(ctx);
+  }
+  function startLayers(ctx) {
+    var st = state(ctx), records = new Map();
+    st.generation = (st.generation || 0) + 1;
+    st.layers = []; st.queue = []; st.sprites = new Map();
+    st.projectile = /PROJECTILE_TRAIL/.test(st.trigger);
+    st.visualEnd = 0;
+    var choice = st.trigger.split('|'), trigger = choice[0], variant = choice[1] || '';
+    var actions = st.data.actions.filter(function (a) {
+      return !trigger || !a.startOn || !a.startOn.length || a.startOn.indexOf(trigger) >= 0 || a.startOn.indexOf('FX_NONE') >= 0;
+    });
+    actions.forEach(function (a) {
+      var extra = conditions(a);
+      if (extra && !extra.split('+').every(function (key) { return variant.split('+').indexOf(key) >= 0; })) return;
+      if (!extra && variant && actions.some(function (other) {
+        // A conditional replacement at the same attachment supersedes the default.
+        return conditions(other) === variant && other.type === a.type && other.group === a.group &&
+          (other.tags || []).join('/') === (a.tags || []).join('/') && other.start === a.start &&
+          String(other.offset) === String(a.offset);
+      })) return;
+      if (!visualRefs(st.data, a).length && a.type !== 'FX_LIGHT') return;
+      st.visualEnd = Math.max(st.visualEnd, actionEnd(a, timelineSpan(st.data)));
+      if (a.type === 'FX_LIGHT') st.layers.push({action:a, type:'light'});
+      visualRefs(st.data, a).forEach(function (ref) {
+        var key = ref.type + '/' + ref.path;
+        if (st.layers.length >= 64) return;
+        var layer = {type:ref.type, action:a, ui:{}, parent:st, sel:-1, tints:{}, backdrop:st.backdrop, path:'line'};
+        st.layers.push(layer);
+        function attach(d) {
+          if (!d) return;
+          layer.data = d;
+          layer.duration = ref.type === 'particle' ? systemDuration(d) : Math.max(num(d.duration), 0.1);
+          if (layer.type === 'particle') layer.fit = particleFit(layer);
+          spriteOf(layer);
+          loadMaterials(ctx, layer);
+        }
+        var owner = records.get(key);
+        if (owner) { owner.push(attach); return; }
+        var watchers = [attach];
+        records.set(key, watchers);
+        read(ctx, {assetKind:PARTS[ref.type], action:'parse', name:ref.path}, function (d) {
+          watchers.forEach(function (fn) { fn(d); });
+          if (d && !st.playing) draw(ctx);
+          if (!d && !st.layers.some(function (l) { return l.type === 'light' || l.data; })
+              && !st.pending && !st.queue.length) {
+            st.ui.mode.hidden = true; st.onlyTiming = true; setMode(ctx, 'timeline');
+          }
+        });
+      });
+    });
+    st.duration = st.visualEnd || timelineSpan(st.data);
+  }
+  // Fit the projected bounds of the whole effect, including attachments.
+  // Sample each system once, so the camera stays put as particles expire.
+  function effectView(st) {
+    var bounds, unit = camera({w:0, h:0, yaw:st.yaw, pitch:st.pitch}, 1, 0, 0);
+    if (!st.projectile) st.layers.forEach(function (part) {
+      var a = part.action, f = part.fit;
+      if (!f || (st.sel >= 0 && st.sel !== a.index)) return;
+      var off = st.sel < 0 && a.offset || [], k = num(a.size, 1) || 1;
+      var p = project([num(off[0]), num(off[1]), num(off[2])], unit);
+      var box = [p[0] + f.minX * k, p[1] + f.minY * k, p[0] + f.maxX * k, p[1] + f.maxY * k];
+      if (!bounds) bounds = box;
+      else for (var j = 0; j < 4; ++j) bounds[j] = (j < 2 ? Math.min : Math.max)(bounds[j], box[j]);
+    });
+    var x = 0, y = 0;
+    st.worldSpan = 256;
+    if (bounds) {
+      x = (bounds[0] + bounds[2]) / 2; y = (bounds[1] + bounds[3]) / 2;
+      var extent = Math.max((bounds[2] - bounds[0]) / st.w, (bounds[3] - bounds[1]) / st.h);
+      st.worldSpan = clamp(extent * Math.min(st.w, st.h) * 1.32, 12, 4096);
+    }
+    return camera(st, st.zoom * Math.min(st.w, st.h) / st.worldSpan, x, y);
+  }
+  function drawEffect(ctx, g) {
+    var st = ctx.fx, flares = new Set();
+    st.remaining = MAX_TOTAL;
+    // Use one camera and clock for all of a trigger's visual layers. A ribbon
+    // samples the owner's history while particles originate at the head.
+    var view = effectView(st);
+    st.travel = st.projectile ? Math.max(0.1, st.layers.reduce(function (end, layer) {
+      return Math.max(end, num(layer.action.start) + num(layer.action.duration));
+    }, 0)) : st.duration;
+    st.layers.forEach(function (part) {
+      var a = part.action, age = st.time - num(a.start);
+      if (age < 0 || (!a.infinite && a.duration > 0 && st.time > actionEnd(a, st.duration))) return;
+      if (st.sel >= 0 && a.index !== st.sel) return;
+      if (part.type === 'flare') {
+        var stamp = part.data && part.data.name + '/' + (a.offset || []).join(',');
+        if (!stamp || flares.has(stamp)) return;
+        flares.add(stamp);
+      }
+      var off = st.sel < 0 && a.offset || [];
+      if (st.projectile && part.type !== 'ribbon') {
+        var head = emitter({path:'line', travel:st.travel}, st.time, st.worldSpan);
+        off = [num(off[0]) + head[0], num(off[1]), num(off[2])];
+      }
+      var o = project([num(off[0]), num(off[1]), num(off[2])], view);
+      g.save();
+      g.translate(o[0] - st.w / 2, o[1] - st.h / 2);
+      var fade = a.fadeIn > 0 ? Math.min(1, age / a.fadeIn) : 1;
+      if (a.fadeOut > 0 && !a.infinite) fade = Math.min(fade, (actionEnd(a, st.duration) - st.time) / a.fadeOut);
+      part.opacity = clamp(fade * (a.hasColor ? num(a.color[3], 1) : 1), 0, 1);
+      g.globalAlpha = part.opacity;
+      if (part.type === 'light') {
+        var c = a.hasColor && a.color || [1, 1, 1], radius = Math.max(8, Math.min(st.w, st.h) * 0.3 * st.zoom);
+        var x = st.w / 2, y = st.h / 2, gradient = g.createRadialGradient(x, y, 0, x, y, radius);
+        gradient.addColorStop(0, 'rgba(' + c.slice(0, 3).map(function (v) { return Math.round(clamp(v, 0, 1) * 255); }).join(',') + ',0.25)');
+        gradient.addColorStop(1, 'rgba(0,0,0,0)');
+        g.globalCompositeOperation = 'lighter'; g.fillStyle = gradient;
+        g.fillRect(x - radius, y - radius, 2 * radius, 2 * radius);
+      } else if (part.data) {
+        part.travel = st.travel;
+        part.time = part.type === 'ribbon' ? st.time : (a.looping || a.infinite) ? age % part.duration : age;
+        part.w = st.w; part.h = st.h; part.stageEl = st.stageEl; part.blend = st.blend;
+        part.yaw = st.yaw; part.pitch = st.pitch; part.zoom = st.zoom * (num(a.size, 1) || 1);
+        var sub = {fx:part};
+        if (part.type === 'particle') drawParticles(sub, g);
+        if (part.type === 'ribbon') drawRibbon(sub, g);
+        if (part.type === 'flare') drawFlare(sub, g);
+        if (part.type === 'ebolt') drawBolt(sub, g);
+      }
+      g.restore();
+    });
   }
   function spriteOf(st) {
     if (st.spriteCanvas === undefined) {
@@ -587,19 +936,31 @@
   }
   /* The sprite tinted by an RGB colour (cached in 1/16 steps), alpha kept. */
   function tinted(st, rgb, which) {
-    var src = which || spriteOf(st);
+    var src = which || texture(st, st.data.material) || spriteOf(st);
     if (!src) return null;
+    if (st.action && st.action.hasColor) {
+      // Event colors are linear multipliers. Encode for the sRGB preview after multiplication.
+      rgb = rgb.map(function (v, i) { return v * Math.pow(Math.max(0, num(st.action.color[i], 1)), 1 / 2.2); });
+    }
     var q = [Math.round(clamp(rgb[0], 0, 1) * 15), Math.round(clamp(rgb[1], 0, 1) * 15), Math.round(clamp(rgb[2], 0, 1) * 15)];
-    var key = (src === st.glowCanvas ? 'g' : 's') + q.join(',');
+    var key = (src.assetKey || (src === st.glowCanvas ? 'g' : 's')) + ':' + q.join(',');
     if (st.tints[key]) return st.tints[key];
     var c = makeCanvas(src.width, src.height), g = c && c.getContext('2d');
     if (!g) return src;
-    g.drawImage(src, 0, 0);
-    g.globalCompositeOperation = 'multiply';
-    g.fillStyle = 'rgb(' + Math.round(q[0] * 17) + ',' + Math.round(q[1] * 17) + ',' + Math.round(q[2] * 17) + ')';
-    g.fillRect(0, 0, c.width, c.height);
-    g.globalCompositeOperation = 'destination-in';
-    g.drawImage(src, 0, 0);
+    // Multiply straight RGB. Canvas multiply over translucent pixels adds the tint
+    // itself to the transparent part and makes dark edges glow.
+    if (!src.pixels) return src;
+    var out = g.createImageData(src.width, src.height), raw = src.pixels;
+    for (var i = 0; i < raw.length; i += 4) {
+      out.data[i] = raw[i] * q[0] / 15;
+      out.data[i + 1] = raw[i + 1] * q[1] / 15;
+      out.data[i + 2] = raw[i + 2] * q[2] / 15;
+      out.data[i + 3] = raw[i + 3];
+    }
+    g.putImageData(out, 0, 0);
+    var area = c.width * c.height;
+    st.tintPixels = (st.tintPixels || 0) + area;
+    if (st.tintPixels > (st.parent ? 524288 : 4194304)) { st.tints = {}; st.tintPixels = area; }
     st.tints[key] = c;
     return c;
   }
@@ -608,16 +969,22 @@
     return (b === 'add' || b === 'distort') ? 'lighter' : 'source-over';
   }
 
-  /* Side view: x to the right, z up, y receding a little. */
+  /* Orbit around the emitter. Each particle remains a camera-facing quad. */
+  function camera(st, scale, x, y) {
+    var yaw = num(st.yaw), pitch = num(st.pitch), pan = st.pan || [0, 0];
+    return {cx:st.w / 2 + pan[0], cy:st.h / 2 + pan[1], ox:x, oy:y, scale:scale,
+      c:Math.cos(yaw), s:Math.sin(yaw), cp:Math.cos(pitch), sp:Math.sin(pitch)};
+  }
   function project(v, view) {
-    var sx = (v[0] * 0.94 - v[1] * 0.34), sy = -(v[2] * 0.96 + v[1] * 0.18);
-    return [view.cx + (sx - view.ox) * view.scale, view.cy + (sy - view.oy) * view.scale];
+    var x = v[0] * view.c - v[1] * view.s;
+    var y = -v[2] * view.cp - (v[0] * view.s + v[1] * view.c) * view.sp;
+    return [view.cx + (x - view.ox) * view.scale, view.cy + (y - view.oy) * view.scale];
   }
   /* The middle 94% of where the particles actually go over the whole preview (16 moments, up to 60
      particles a stage), in the unit side view: the decl's bounds include rare far debris and would shrink
      everything else to a dot. */
   function particleFit(st) {
-    var d = st.data, xs = [], ys = [], unit = {cx: 0, cy: 0, ox: 0, oy: 0, scale: 1}, tables = d.tableCurves || [];
+    var d = st.data, xs = [], ys = [], unit = camera({w:0, h:0, yaw:0.32, pitch:0.28}, 1, 0, 0), tables = d.tableCurves || [];
     (d.stages || []).forEach(function (s, si) {
       var tm = stageTiming(s), count = Math.max(0, Math.floor(num(s.count))), n = Math.min(count, 60);
       for (var k = 0; k < 16; k++) {
@@ -636,10 +1003,11 @@
     return {minX: xs[lo], maxX: xs[hi], minY: ys[lo], maxY: ys[hi]};
   }
   function particleView(st) {
+    if (st.parent) return camera(st, Math.min(st.w, st.h) * st.zoom / st.parent.worldSpan, 0, 0);
     if (st.fit === undefined) st.fit = particleFit(st);
     if (st.fit) {
       var f = st.fit, sc = Math.min(st.w * 0.8 / Math.max(8, f.maxX - f.minX), st.h * 0.8 / Math.max(8, f.maxY - f.minY));
-      return {cx: st.w / 2, cy: st.h / 2, ox: (f.minX + f.maxX) / 2, oy: (f.minY + f.maxY) / 2, scale: sc};
+      return camera(st, sc * st.zoom, (f.minX + f.maxX) / 2, (f.minY + f.maxY) / 2);
     }
     var d = st.data, b = d.bounds;
     function ok(bb) { return bb && bb[0] && bb[1] && (Math.abs(bb[1][0] - bb[0][0]) + Math.abs(bb[1][1] - bb[0][1]) + Math.abs(bb[1][2] - bb[0][2])) > 1; }
@@ -652,14 +1020,14 @@
       });
     }
     if (!b) b = [[-32, -32, -16], [32, 32, 64]];
-    var xs = [], ys = [], unit = {cx: 0, cy: 0, ox: 0, oy: 0, scale: 1};
+    var xs = [], ys = [], unit = camera({w:0, h:0, yaw:0.32, pitch:0.28}, 1, 0, 0);
     for (var i = 0; i < 8; i++) {
       var p = project([b[i & 1][0], b[(i >> 1) & 1][1], b[(i >> 2) & 1][2]], unit);
       xs.push(p[0]); ys.push(p[1]);
     }
     var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs), minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
     var scale = Math.min(st.w * 0.8 / Math.max(8, maxX - minX), st.h * 0.8 / Math.max(8, maxY - minY));
-    return {cx: st.w / 2, cy: st.h / 2, ox: (minX + maxX) / 2, oy: (minY + maxY) / 2, scale: scale};
+    return camera(st, scale * st.zoom, (minX + maxX) / 2, (minY + maxY) / 2);
   }
   function drawGround(st, g, view) {
     var p = palette(st), o = project([0, 0, 0], view);
@@ -669,48 +1037,68 @@
   }
   function drawParticles(ctx, g) {
     var st = state(ctx), d = st.data, view = particleView(st), tables = d.tableCurves || [];
-    var stages = d.stages || [], budget = MAX_TOTAL, src = spriteOf(st);
-    drawGround(st, g, view);
+    var stages = d.stages || [], budget = st.parent ? st.parent.remaining : MAX_TOTAL, src = spriteOf(st);
+    if (!st.parent) drawGround(st, g, view);
     stages.forEach(function (s, si) {
       var tm = stageTiming(s), count = Math.max(0, Math.floor(num(s.count)));
+      if (st.time < tm.start || st.time > tm.end) return;
       var n = Math.min(count, MAX_PARTICLES, budget);
       if (n <= 0) return;
       budget -= n;
+      if (st.parent) st.parent.remaining -= n;
       var stride = count / n, dim = st.sel >= 0 && st.sel !== si;
-      var useSprite = d.sprite && s.material === d.sprite.material ? st.spriteCanvas : null;
+      var useSprite = texture(st, s.material);
+      var distort = s.blend === 'distort';
+      var target = distort ? (useSprite && distortionTarget(st, g)) : g;
+      if (!target) return;
       var tex = s.tex || {}, frames = Math.max(1, num(tex.columns, 1) * num(tex.rows, 1));
-      g.globalCompositeOperation = blendOf(st, s.blend);
+      target.globalCompositeOperation = distort ? 'source-over' : blendOf(st, s.blend);
       for (var i = 0; i < n; i++) {
         var pa = particleAt(s, si, Math.floor(i * stride), count, st.time, tables, tm);
         if (!pa) continue;
-        var a = clamp(pa.rgba[3] * (dim ? 0.18 : 1), 0, 1);
+        var a = clamp(pa.rgba[3] * num(st.opacity, 1) * (dim ? 0.18 : 1), 0, 1);
         if (a <= 0.004) continue;
         var rgb = [pa.rgba[0] * pa.bright, pa.rgba[1] * pa.bright, pa.rgba[2] * pa.bright];
-        var img = tinted(st, rgb, useSprite || st.glowCanvas || src);
+        var img = distort ? useSprite : tinted(st, rgb, useSprite || st.glowCanvas || src);
         var at = project(pa.pos, view), size = Math.max(1.5, pa.size * view.scale), w = size * pa.aspect, h = size;
         var orient = String((s.orientation && s.orientation.type) || 'POR_VIEW');
-        g.globalAlpha = a;
-        g.save();
-        g.translate(at[0], at[1]);
+        if (st.parent && st.parent.projectile) {
+          var past = Math.max(0, st.parent.time - pa.age);
+          var shift = 0.76 * st.parent.worldSpan * (past - st.parent.time) / st.parent.travel;
+          at[0] += shift * view.c * view.scale;
+          at[1] -= shift * view.s * view.sp * view.scale;
+        }
+        target.globalAlpha = a;
+        target.save();
+        target.translate(at[0], at[1]);
         if (orient.indexOf('AIMED') >= 0 || orient.indexOf('TRAIL') >= 0) {
           var pr = project(pa.prev, view), dx = at[0] - pr[0], dy = at[1] - pr[1], len = Math.sqrt(dx * dx + dy * dy);
-          g.rotate(Math.atan2(dy, dx));
+          target.rotate(Math.atan2(dy, dx));
           w = Math.max(w, len + h * 0.5);
-          if (img) g.drawImage(img, -w + h * 0.25, -h / 2, w, h);
         } else {
-          if (orient === 'POR_Z' || orient === 'POR_XYZ' || orient === 'POR_X' || orient === 'POR_Y') g.scale(1, orient === 'POR_Z' ? 0.4 : 0.75);
-          g.rotate(pa.angle * Math.PI / 180);
-          if (img && useSprite && frames > 1) {
-            var cols = Math.max(1, num(tex.columns, 1)), rows = Math.max(1, num(tex.rows, 1));
-            var rate = parmAt(tex.rate, pa.f, pa.frameSeed, 0, tables);
-            var fr = String(tex.type || '').indexOf('RANDOM') >= 0 ? Math.floor(pa.frameSeed * frames)
-              : rate > 0 ? Math.floor(num(tex.startFrame) + pa.age * rate) : Math.floor(pa.f * frames);
-            fr = ((fr % frames) + frames) % frames;
-            var fw = img.width / cols, fh = img.height / rows;
-            g.drawImage(img, (fr % cols) * fw, Math.floor(fr / cols) * fh, fw, fh, -w / 2, -h / 2, w, h);
-          } else if (img) g.drawImage(img, -w / 2, -h / 2, w, h);
+          if (orient === 'POR_Z' || orient === 'POR_XYZ' || orient === 'POR_X' || orient === 'POR_Y') target.scale(1, orient === 'POR_Z' ? 0.4 : 0.75);
+          target.rotate(pa.angle * Math.PI / 180);
         }
-        g.restore();
+        if (s.flipS || s.flipT) target.scale(s.flipS ? -1 : 1, s.flipT ? -1 : 1);
+        var left = /AIMED|TRAIL/.test(orient) ? -w + h * 0.25 : -w / 2;
+        if (img && useSprite && frames > 1) {
+          var cols = Math.max(1, num(tex.columns, 1)), rows = Math.max(1, num(tex.rows, 1));
+          /* Some packed flipbooks write a frame count in numColumns and
+             omit numRows. Only fold a strip when square cells tile exactly. */
+          var across = Math.round(Math.sqrt(frames * img.width / img.height));
+          if (rows === 1 && cols >= 8 && across > 1 && across < cols && !(frames % across)
+              && across * across * img.height === frames * img.width) {
+            cols = across; rows = frames / across;
+          }
+          var rate = parmAt(tex.rate, pa.f, pa.frameSeed, 0, tables);
+          var start = num(tex.startFrame) < 0 ? Math.floor(pa.frameSeed * frames) : num(tex.startFrame);
+          var fr = String(tex.type || '').indexOf('RANDOM') >= 0 ? Math.floor(pa.frameSeed * frames)
+            : rate > 0 ? Math.floor(start + pa.age * rate) : /CYLE_RATE|CYCLE_RATE/.test(tex.type) ? start : Math.floor(pa.f * frames);
+          fr = /SINGLE/.test(tex.type) ? clamp(fr, 0, frames - 1) : ((fr % frames) + frames) % frames;
+          var fw = img.width / cols, fh = img.height / rows;
+          target.drawImage(img, (fr % cols) * fw, Math.floor(fr / cols) * fh, fw, fh, left, -h / 2, w, h);
+        } else if (img) target.drawImage(img, left, -h / 2, w, h);
+        target.restore();
       }
     });
     g.globalCompositeOperation = 'source-over';
@@ -734,10 +1122,11 @@
      along the segment that is wider and longer than the quad, so mitred corners are covered and no inner
      edge is drawn twice (a doubled edge shows as a bright line under additive blending). The texture runs
      along the strip once every uScale pixels; band [y0, y1] picks rows of it across the width. */
-  function drawStrip(st, g, pts, widths, alphas, rgb, img, uScale, band) {
+  function drawStrip(st, g, pts, widths, alphas, rgb, img, uScale, band, us, uv) {
     var n = pts.length;
     if (n < 2 || !img) return;
     var L = [], R = [];
+    var pattern = us && g.createPattern ? g.createPattern(img, 'repeat') : null;
     for (var i = 0; i < n; i++) {
       var a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)];
       var tx = b[0] - a[0], ty = b[1] - a[1], tl = Math.sqrt(tx * tx + ty * ty) || 1, h = widths[i] / 2;
@@ -752,6 +1141,12 @@
       u += len;
       if (len < 0.01 || al <= 0.004) continue;
       if (ua + len * du > sw) ua = Math.max(0, sw - len * du);   /* a segment that wraps the texture keeps its end */
+      if (us) {
+        ua = (us[i-1] % 1) * sw;
+        du = (us[i] - us[i-1]) * sw / len;
+        v0 = (st.time * uv[3] % 1) * img.height;
+        v1 = v0 + img.height * (uv[1] || 1);
+      }
       var ux = dx / len, uy = dy / len, nx = -uy, ny = ux;
       var hw = Math.max(widths[i - 1], widths[i]) / 2, ext = hw + 1;
       /* the frame: from ext before p0 to ext past p1 along the segment, hw either side of it */
@@ -768,52 +1163,49 @@
       g.globalAlpha = al;
       g.transform(m[0], m[1], m[2], m[3], m[4], m[5]);
       var c0 = clamp(s0, 0, sw), c1 = clamp(s1, 0, sw);
-      if (c1 - c0 > 0.01) g.drawImage(img, c0, v0, c1 - c0, v1 - v0, c0, v0, c1 - c0, v1 - v0);
+      if (pattern) {
+        g.fillStyle = pattern;
+        g.fillRect(s0, v0, s1 - s0, v1 - v0);
+      } else if (c1 - c0 > 0.01) g.drawImage(img, c0, v0, c1 - c0, v1 - v0, c0, v0, c1 - c0, v1 - v0);
       g.restore();
     }
   }
-  /* Where a ribbon goes over its whole preview, in stage units: the view fits that rather than a fixed span
-     (gravity can carry an old node far below its emitter). */
-  function ribbonFit(r, duration, span) {
-    var xs = [], ys = [], sw = Math.max(num(r.startWidth), num(r.endWidth), 1) / 2;
-    for (var k = 0; k < 24; k++) ribbonNodes(r, duration * (k + 0.5) / 24, span).forEach(function (nd) {
-      xs.push(nd.pos[0] - sw, nd.pos[0] + sw); ys.push(nd.pos[1] - sw, nd.pos[1] + sw);
-    });
-    if (!xs.length) return {cx: 0, cy: 0, ex: span, ey: span};
-    xs.sort(function (a, b) { return a - b; }); ys.sort(function (a, b) { return a - b; });
-    var lo = Math.floor(xs.length * 0.02), hi = Math.ceil(xs.length * 0.98) - 1;
-    return {cx: (xs[lo] + xs[hi]) / 2, cy: (ys[lo] + ys[hi]) / 2, ex: Math.max(16, xs[hi] - xs[lo]), ey: Math.max(16, ys[hi] - ys[lo])};
-  }
   function drawRibbon(ctx, g) {
     var st = state(ctx), r = st.data, sw = Math.max(num(r.startWidth), num(r.endWidth), 1);
-    var span = Math.max(256, num(r.maxLength), sw * 10);
-    if (!st.fit) st.fit = ribbonFit(r, st.duration, span);
-    var fit = st.fit, scale = Math.min(st.w * 0.85 / fit.ex, st.h * 0.85 / fit.ey);
-    var nodes = ribbonNodes(r, st.time, span), col = r.color || [1, 1, 1, 1];
-    var pts = [], widths = [], alphas = [];
-    var fi = num(r.fadeIn), fo = num(r.fadeOut);
+    var span = st.parent ? st.parent.worldSpan : Math.max(200, sw * 7, Math.min(num(r.maxLength), 1600));
+    var scale = Math.min(st.w, st.h * (st.parent ? 1 : 1.25)) * st.zoom / span;
+    if (st.path === 'draw') scale = st.w / span;
+    var view = camera(st, scale, 0, 0), nodes = ribbonNodes(r, st.time, span, st);
+    var mat = st.materials && st.materials.get(r.material) || {}, tint = mat.tint || [1,1,1,1];
+    var col = (r.color || [1,1,1,1]).map(function (c, i) { return c * tint[i] * (i === 3 ? 1 : num(mat.factor,1)); });
+    var pts = [], widths = [], alphas = [], fi = num(r.fadeIn), fo = num(r.fadeOut);
     nodes.forEach(function (nd) {
-      pts.push([st.w / 2 + (nd.pos[0] - fit.cx) * scale, st.h / 2 - (nd.pos[1] - fit.cy) * scale]);
+      pts.push(project(nd.pos, view));
       widths.push(Math.max(1, (num(r.startWidth) + (num(r.endWidth) - num(r.startWidth)) * nd.f) * scale));
-      var k = 1;
-      if (fi > 0 && nd.f < fi) k = nd.f / fi;
-      if (fo > 0 && nd.f > 1 - fo) k = Math.min(k, (1 - nd.f) / fo);
-      alphas.push(clamp(k * num(col[3], 1), 0, 1));
+      var a = nd.f < fi ? nd.f / fi : fo > 0 ? Math.min(1, (1 - nd.f) / fo) : 1;
+      alphas.push(clamp(a * num(st.opacity, 1) * num(col[3], 1), 0, 1));
     });
     g.globalCompositeOperation = blendOf(st, r.blend);
     var img = tinted(st, col, null);
-    var total = 0;
-    for (var i = 1; i < pts.length; i++) total += Math.sqrt(Math.pow(pts[i][0] - pts[i - 1][0], 2) + Math.pow(pts[i][1] - pts[i - 1][1], 2));
-    var uScale = r.textureRepeat ? (num(r.textureRepeatDistance) > 0 ? num(r.textureRepeatDistance) * scale : Math.max(8, sw * scale * 4))
-      : Math.max(1, total + 0.01);
-    drawStrip(st, g, pts, widths, alphas, col, img, uScale);
-    g.globalCompositeOperation = 'source-over';
-    g.globalAlpha = 1;
+    var mask = mat.mask && st.sprites.get(mat.mask);
+    if (mask && img && st.maskedSource !== img) {
+      var masked = makeCanvas(img.width, img.height), mg = masked.getContext('2d');
+      mg.drawImage(img, 0, 0); mg.globalCompositeOperation = 'destination-in';
+      mg.drawImage(mask, 0, 0, img.width, img.height);
+      st.maskedSource = img; st.masked = masked;
+    }
+    var uv = mat.tiling || [1,1,0,0];
+    var us = nodes.map(function (node, i) {
+      var u = r.textureRepeat && r.textureRepeatDistance > 0 ? node.length / r.textureRepeatDistance : i / Math.max(1, nodes.length - 1);
+      return u * (uv[0] || 1) + st.time * uv[2];
+    });
+    drawStrip(st, g, pts, widths, alphas, col, mask ? st.masked : img, 1, null, us, uv);
+    g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
   }
   function drawBolt(ctx, g) {
     var st = state(ctx), b = st.data, col = b.color || [1, 1, 1, 1];
-    var len = Math.max(256, num(b.startWidth) * 6), scale = st.w * 0.7 / len;
-    var a = [st.w * 0.15, st.h / 2], z = [st.w * 0.85, st.h / 2];
+    var len = Math.max(256, num(b.startWidth) * 6), scale = st.w * 0.7 * st.zoom / len;
+    var view = camera(st, scale, 0, 0), a = project([-len/2,0,0], view), z = project([len/2,0,0], view);
     var period = 0.05 / Math.max(0.1, num(b.jitterSpeed, 1) || 1);
     var dur = num(b.duration) > 0 ? num(b.duration) : st.duration;
     var flash = st.time % dur, seed = Math.floor(st.time / period) + 1;
@@ -825,8 +1217,10 @@
     var bright = additive ? 1 : clamp(num(b.brightness, 1) / 4, 0.3, 1);
     var life = clamp(1 - flash / dur * 0.6, 0.4, 1);
     g.globalCompositeOperation = blendOf(st, b.blend);
-    var img = tinted(st, col, null);
-    var bands = (st.spriteCanvas && st.spriteCanvas.bands) || null;
+    var src = texture(st, b.material) || spriteOf(st);
+    var mat = st.materials.get(b.material) || {}, tint = mat.tint || [1, 1, 1, 1];
+    var img = tinted(st, col.map(function (v, i) { return v * tint[i]; }), src);
+    var bands = (src && src.bands) || null;
     var band = bands ? bands[seed % bands.length] : null;
     function run(points, w0, w1) {
       var widths = [], alphas = [], total = 0;
@@ -834,7 +1228,7 @@
       points.forEach(function (p, i) {
         var f = points.length > 1 ? i / (points.length - 1) : 0;
         widths.push(Math.max(1.5, (w0 + (w1 - w0) * f) * scale));
-        alphas.push(clamp(num(col[3], 1) * bright * life * (b.gradient ? 1 - f * 0.8 : 1), 0, 1));
+        alphas.push(clamp(num(col[3], 1) * num(st.opacity, 1) * bright * life * (b.gradient ? 1 - f * 0.8 : 1), 0, 1));
       });
       for (var k = 0; k < passes; k++) drawStrip(st, g, points, widths, alphas, col, img, Math.max(1, total + 0.01), band);
     }
@@ -845,23 +1239,27 @@
   }
   function flareLight(st) {
     if (st.flareLight) return [st.flareLight[0] * st.w, st.flareLight[1] * st.h];
+    if (st.parent) return [st.w / 2, st.h / 2];
     var t = st.time;
     return [st.w / 2 + Math.cos(t * 0.8) * st.w * 0.32, st.h / 2 + Math.sin(t * 1.1) * st.h * 0.28];
   }
   function drawFlare(ctx, g) {
     var st = state(ctx), f = st.data, light = flareLight(st), centre = [st.w / 2, st.h / 2];
-    var base = Math.min(st.w, st.h) * 1.5, bright = clamp(num(f.brightness, 1), 0, 4);
+    var base = Math.min(st.w, st.h) * (st.parent ? 0.32 : 1.15) * st.zoom, bright = clamp(num(f.brightness, 1), 0, 4);
     var p = palette(st);
     g.globalAlpha = 0.6; g.strokeStyle = p.border2; g.lineWidth = 1;
-    g.beginPath(); g.arc(light[0], light[1], 6, 0, Math.PI * 2); g.stroke();
+    if (!st.parent) { g.beginPath(); g.arc(light[0], light[1], 6, 0, Math.PI * 2); g.stroke(); }
     g.globalAlpha = 1;
     flarePoints(f, light, centre).forEach(function (fp, i) {
       var s = fp.s, col = s.color || [1, 1, 1, 1];
       var w = Math.max(2, num(s.width) * base), h = Math.max(2, num(s.height) * base);
-      var img = tinted(st, [col[0] * bright, col[1] * bright, col[2] * bright], f.sprite && s.material === f.sprite.material ? st.spriteCanvas : st.glowCanvas);
+      // Full-screen flare coordinates are normalized to the authored widescreen viewport.
+      if (Math.abs(w / h - 9 / 16) < 0.001) h = w;
+      var mat = st.materials.get(s.material) || {}, tint = mat.tint || [1, 1, 1, 1];
+      var img = tinted(st, col.map(function (v, j) { return v * bright * tint[j]; }), texture(st, s.material) || st.glowCanvas);
       if (!img) return;
       g.globalCompositeOperation = blendOf(st, s.blend);
-      g.globalAlpha = clamp(num(col[3], 1) * (st.sel >= 0 && st.sel !== i ? 0.2 : 1), 0, 1);
+      g.globalAlpha = clamp(num(col[3], 1) * num(st.opacity, 1) * (st.parent ? 0.36 : 1) * (st.sel >= 0 && st.sel !== i ? 0.2 : 1), 0, 1);
       g.drawImage(img, fp.x - w / 2, fp.y - h / 2, w, h);
     });
     g.globalCompositeOperation = 'source-over';
@@ -870,31 +1268,52 @@
 
   /* ---- mounting ---- */
 
+  function fxButton(ctx, key, icon, label) {
+    return '<button type="button" class="btn icon icon-button tl-tool" data-fx="' + key + '" title="' + label
+      + '" aria-label="' + label + '">' + ctx.iconSvg(icon) + '</button>';
+  }
   function renderToolbar(el, ctx) {
-    var st = state(ctx), fx = ctx.type === 'fx';
-    var h = '<button type="button" class="btn tl-tool" data-fx="play" aria-pressed="false" disabled title="Play or pause the preview (Space)">Play</button>'
-      + '<button type="button" class="btn tl-tool" data-fx="loop" aria-pressed="true" disabled title="Start again when the effect ends">Loop</button>'
-      + '<button type="button" class="btn tl-tool" data-fx="restart" disabled title="Go back to the start (Home)">Restart</button>';
-    if (!fx) h += '<span class="tl-tool-sep" aria-hidden="true"></span>'
-      + '<span class="ab-fx-group" role="group" aria-label="Backdrop">'
-      + '<button type="button" class="btn tl-tool" data-fx="dark" aria-pressed="true" title="Preview on a dark backdrop">Dark</button>'
-      + '<button type="button" class="btn tl-tool" data-fx="light" aria-pressed="false" title="Preview on a light backdrop">Light</button></span>'
-      + '<span class="tl-tool-sep" aria-hidden="true"></span>'
-      + '<span class="ab-fx-group" role="group" aria-label="Blend">'
-      + '<button type="button" class="btn tl-tool" data-fx="add" aria-pressed="false" title="Draw every layer additively; press again to use each material\'s own blend">Additive</button>'
-      + '<button type="button" class="btn tl-tool" data-fx="alpha" aria-pressed="false" title="Draw every layer alpha blended; press again to use each material\'s own blend">Alpha</button></span>';
-    h += '<span class="ab-tool-note" data-fx="note"></span>';
-    el.innerHTML = h;
-    var ui = st.ui;
-    ['play', 'loop', 'restart', 'dark', 'light', 'add', 'alpha', 'note'].forEach(function (k) { ui[k] = el.querySelector('[data-fx="' + k + '"]'); });
-    listen(st, ui.play, 'click', function () { setPlaying(ctx, !st.playing); });
-    listen(st, ui.loop, 'click', function () { st.loop = !st.loop; savePref(ctx, 'fx.loop', st.loop); syncControls(ctx); });
-    listen(st, ui.restart, 'click', function () { st.time = 0; syncTransport(ctx); draw(ctx); if (!st.playing) setPlaying(ctx, true); });
-    listen(st, ui.dark, 'click', function () { setBackdrop(ctx, 'dark'); });
-    listen(st, ui.light, 'click', function () { setBackdrop(ctx, 'light'); });
-    listen(st, ui.add, 'click', function () { st.blend = st.blend === 'add' ? '' : 'add'; savePref(ctx, 'fx.blend', st.blend); syncControls(ctx); draw(ctx); });
-    listen(st, ui.alpha, 'click', function () { st.blend = st.blend === 'alpha' ? '' : 'alpha'; savePref(ctx, 'fx.blend', st.blend); syncControls(ctx); draw(ctx); });
+    var st = state(ctx), ui = st.ui, fx = st.type === 'fx';
+    st.toolbar = el;
+    var paths = st.type === 'ribbon';
+    el.innerHTML = (fx ? '<button type="button" class="btn tl-tool" data-fx="mode" aria-pressed="false">Timeline</button>'
+        + '<select data-fx="trigger" aria-label="Trigger" title="Trigger" hidden></select>' : '')
+      + (paths ? '<select data-fx="paths" aria-label="Emitter path" title="Emitter path"><option value="loop">Figure eight</option>'
+        + '<option value="line">Projectile</option><option value="beam">Beam</option><option value="orbit">Orbit</option>'
+        + '<option value="draw">Draw path</option></select>' : '')
+      + '<select data-fx="bg" aria-label="Background" title="Background"><option value="dark">Dark</option><option value="light">Light</option></select>'
+      + '<select data-fx="blend" aria-label="Blend mode" title="Blend mode"><option value="">Original blend</option>'
+      + '<option value="alpha">Alpha</option><option value="add">Additive</option></select>'
+      + fxButton(ctx, 'reset', 'rotate-ccw', 'Reset view');
+    ['mode','trigger','paths','bg','blend','reset'].forEach(function (k) { ui[k] = el.querySelector('[data-fx="' + k + '"]'); });
+    listen(st, ui.mode, 'click', function () { setMode(ctx, st.mode === 'timeline' ? 'preview' : 'timeline'); });
+    listen(st, ui.trigger, 'change', function () { st.trigger = ui.trigger.value; st.sel = -1; startLayers(ctx); setTime(ctx, 0, true); ctx.refreshInspector(); });
+    listen(st, ui.paths, 'change', function () { st.path = ui.paths.value; st.stroke = null;
+      if (st.data) st.duration = /^(line|draw)$/.test(st.path) ? 2 + clamp(num(st.data.duration, 0.5), 0.05, 20)
+        : clamp(Math.max(4, num(st.data.duration) * 3), 1, 30);
+      setTime(ctx, 0, true); });
+    listen(st, ui.bg, 'change', function () { setBackdrop(ctx, ui.bg.value); });
+    listen(st, ui.blend, 'change', function () { st.blend = ui.blend.value; savePref(ctx, 'fx.blend', st.blend); draw(ctx); });
+    listen(st, ui.reset, 'click', function () {
+      st.yaw = 0.32; st.pitch = 0.28; st.zoom = 1; st.pan = null; st.flareLight = null; st.stroke = null;
+      draw(ctx);
+    });
     syncControls(ctx);
+  }
+  function setMode(ctx, mode) {
+    var st = state(ctx);
+    if (!st.stageEl) return;
+    st.mode = mode;
+    st.duration = mode === 'timeline' ? timelineSpan(st.data) : st.visualEnd || timelineSpan(st.data);
+    if (st.time >= st.duration) st.time = 0;
+    if (mode === 'preview') st.sel = -1;
+    syncTransport(ctx);
+    st.stageEl.className = 'ab-fx-stage ' + (mode === 'timeline' ? 'ab-fx-timeline' : 'ab-fx-sim ab-fx-' + st.backdrop);
+    st.stageEl.scrollTop = 0;
+    st.canvas.setAttribute('aria-label', canvasLabel(st));
+    ctx.refreshInspector();
+    syncControls(ctx);
+    draw(ctx);
   }
   function setBackdrop(ctx, which) {
     var st = state(ctx);
@@ -910,6 +1329,7 @@
 
   function canvasLabel(st) {
     var d = st.data;
+    if (st.type === 'fx' && st.mode !== 'timeline') return 'Effect preview. Drag to orbit, scroll to zoom, Space to play or pause.';
     if (st.type === 'fx') return 'FX timeline with ' + ((d && d.actions) || []).length
       + ' actions. Left and right arrows choose an action, Enter opens its asset, Space plays or pauses.';
     if (st.type === 'flare') return 'Lens flare preview. Drag or use the arrow keys to move the light; Space plays or pauses.';
@@ -920,16 +1340,23 @@
     var st = state(ctx);
     canvas.innerHTML = '<div class="ab-stage-empty"><p>Reading the effect...</p></div>';
     if (transport) {
-      transport.innerHTML = '<button type="button" class="btn" data-fx="tplay" aria-pressed="false" disabled title="Play or pause the preview">Play</button>'
+      transport.innerHTML = fxButton(ctx, 'play', 'play', 'Play') + fxButton(ctx, 'restart', 'rotate-ccw', 'Replay')
+        + fxButton(ctx, 'loop', 'repeat', 'Loop')
         + '<input type="range" class="ab-fx-scrub" data-fx="range" min="0" max="1000" step="1" value="0" disabled aria-label="Preview time" title="Drag to move through the effect">'
+        + '<select class="ab-fx-speed" data-fx="speed" title="Playback speed" aria-label="Playback speed">'
+        + '<option value="0.25">0.25x</option><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option></select>'
         + '<span class="ab-fx-time" data-fx="time" aria-live="off">0.00s / 0.00s</span>';
-      st.ui.tplay = transport.querySelector('[data-fx="tplay"]');
+      ['play','restart','loop'].forEach(function (key) { st.ui[key] = transport.querySelector('[data-fx="' + key + '"]'); });
+      listen(st, st.ui.loop, 'click', function () { st.loop = !st.loop; savePref(ctx, 'fx.loop', st.loop); syncControls(ctx); });
+      listen(st, st.ui.restart, 'click', function () { setTime(ctx, 0); setPlaying(ctx, true); });
+      st.ui.speed = transport.querySelector('[data-fx="speed"]');
+      listen(st, st.ui.speed, 'change', function () { st.speed = Number(st.ui.speed.value) || 1; });
       st.ui.range = transport.querySelector('[data-fx="range"]');
       st.ui.time = transport.querySelector('[data-fx="time"]');
-      listen(st, st.ui.tplay, 'click', function () { setPlaying(ctx, !st.playing); });
+      listen(st, st.ui.play, 'click', function () { setPlaying(ctx, !st.playing); });
       listen(st, st.ui.range, 'input', function () { setTime(ctx, num(st.ui.range.value) / 1000 * st.duration); });
     }
-    st.host = canvas;
+    st.host = canvas; st.transport = transport;
     ctx.request('inspect', {action: 'parse', args: {}}, function (res) {
       st.loading = false;
       if (!res.ok) {
@@ -973,21 +1400,24 @@
       : st.type === 'ribbon' ? clamp(Math.max(4, num(d.duration) * 3), 1, 30)
       : st.type === 'ebolt' ? clamp(num(d.duration) > 0 ? Math.max(num(d.duration), 1) : 2, 0.2, 30)
       : 8;
-    var cls = st.type === 'fx' ? 'ab-fx-stage ab-fx-timeline' : 'ab-fx-stage ab-fx-sim ab-fx-' + st.backdrop;
+    if (st.type === 'ribbon' && (num(d.duration) < 0.05 || /laser|beam|fence/.test(ctx.path))) st.path = 'beam';
+    if (st.type === 'fx') prepareEffect(ctx);
+    if (st.cue) return;
+    var cls = st.mode === 'timeline' ? 'ab-fx-stage ab-fx-timeline' : 'ab-fx-stage ab-fx-sim ab-fx-' + st.backdrop;
     var role = st.type === 'fx' ? 'application' : 'img';
     canvas.innerHTML = '<div class="' + cls + '" data-fx="stage"><canvas class="ab-fx-canvas" data-fx="canvas" tabindex="0" role="' + role
       + '" aria-label="' + ctx.esc(canvasLabel(st)) + '"></canvas></div>';
     st.stageEl = canvas.querySelector('[data-fx="stage"]');
     st.canvas = canvas.querySelector('[data-fx="canvas"]');
     st.g = st.canvas && st.canvas.getContext ? st.canvas.getContext('2d') : null;
-    if (st.type !== 'fx') { spriteOf(st); }
+    if (st.type !== 'fx') { spriteOf(st); loadMaterials(ctx, st); }
     bindCanvas(ctx);
     if (typeof ResizeObserver === 'function' && st.stageEl) {
       st.ro = new ResizeObserver(function () { if (ctx.alive()) draw(ctx); });
       st.ro.observe(st.stageEl);
     }
     ctx.showTransport(true);
-    if (st.ui.note && st.type !== 'fx' && d.sprite === undefined) st.ui.note.title = 'No decoded texture: drawn with a soft glow';
+    syncControls(ctx);
     syncTransport(ctx);
     draw(ctx);
     setPlaying(ctx, !reducedMotion());
@@ -1016,6 +1446,17 @@
   function select(ctx, index) {
     var st = state(ctx);
     st.sel = st.sel === index ? -1 : index;
+    if (st.type === 'fx' && st.sel >= 0 && st.mode !== 'timeline') {
+      var a = actionByIndex(st.data, index);
+      if (!a || (!visualRefs(st.data, a).length && a.type !== 'FX_LIGHT')) setMode(ctx, 'timeline');
+      else {
+        if ((a.startOn || []).length && a.startOn.indexOf(st.trigger.split('|')[0]) < 0 && a.startOn.indexOf('FX_NONE') < 0) {
+          st.trigger = a.startOn[0] + (conditions(a) ? '|' + conditions(a) : ''); st.ui.trigger.value = st.trigger;
+          startLayers(ctx);
+        }
+        setTime(ctx, num(a.start) + Math.min(0.1, num(a.duration, 1) * 0.3), true);
+      }
+    }
     draw(ctx);
     ctx.refreshInspector();
   }
@@ -1037,7 +1478,7 @@
     function scrubTo(x) { if (st.tl) setTime(ctx, (x - st.tl.x0) / st.tl.pps); }
     listen(st, cv, 'mousedown', function (e) {
       var p = localPoint(st, e);
-      if (st.type === 'fx') {
+      if (st.mode === 'timeline') {
         if (p[1] < RULER) { st.dragging = 'scrub'; scrubTo(p[0]); return; }
         var i = hitAction(st, p[0], p[1]);
         if (i >= 0) select(ctx, i);
@@ -1046,9 +1487,14 @@
         st.flareLight = [clamp(p[0] / st.w, 0, 1), clamp(p[1] / st.h, 0, 1)];
         draw(ctx);
       } else {
-        st.dragging = 'time';
-        st.dragFrom = [p[0], st.time];
-        if (st.playing) setPlaying(ctx, false);
+        st.dragging = e.shiftKey ? 'pan' : st.path === 'draw' ? 'stroke' : 'orbit';
+        st.dragFrom = p;
+        if (st.dragging === 'stroke') {
+          st.yaw = st.pitch = 0; st.zoom = 1; st.pan = null;
+          st.stroke = [[p[0] / st.w, p[1] / st.h]];
+          setTime(ctx, 2);
+        }
+        if (e.preventDefault) e.preventDefault();
       }
     });
     var win = typeof window !== 'undefined' ? window : null;
@@ -1057,11 +1503,31 @@
       var p = localPoint(st, e);
       if (st.dragging === 'scrub') scrubTo(p[0]);
       else if (st.dragging === 'light') { st.flareLight = [clamp(p[0] / st.w, 0, 1), clamp(p[1] / st.h, 0, 1)]; draw(ctx); }
-      else if (st.dragging === 'time') setTime(ctx, st.dragFrom[1] + (p[0] - st.dragFrom[0]) / Math.max(1, st.w) * st.duration);
+      else {
+        var dx = p[0] - st.dragFrom[0], dy = p[1] - st.dragFrom[1];
+        if (st.dragging === 'stroke') {
+          if (st.stroke.length < 512) st.stroke.push([p[0] / st.w, p[1] / st.h]);
+        } else if (st.dragging === 'pan') {
+          st.pan = [(st.pan || [0, 0])[0] + dx, (st.pan || [0, 0])[1] + dy];
+        } else {
+          st.yaw += dx * 0.01; st.pitch = clamp(st.pitch + dy * 0.01, -1.54, 1.54);
+        }
+        st.dragFrom = p;
+        draw(ctx);
+      }
     });
-    listen(st, win, 'mouseup', function () { st.dragging = null; });
+    listen(st, win, 'mouseup', function () {
+      if (st.dragging === 'stroke') { setTime(ctx, 0); setPlaying(ctx, true); }
+      st.dragging = null;
+    });
+    listen(st, cv, 'wheel', function (e) {
+      if (st.mode === 'timeline') return;
+      e.preventDefault();
+      st.zoom = clamp(st.zoom * Math.exp(-e.deltaY * 0.001), 0.2, 12);
+      draw(ctx);
+    }, {passive: false});
     listen(st, cv, 'dblclick', function (e) {
-      if (st.type !== 'fx') return;
+      if (st.mode !== 'timeline') return;
       var p = localPoint(st, e), i = hitAction(st, p[0], p[1]);
       if (i >= 0) jump(ctx, primaryRef(st, actionByIndex(st.data, i)));
     });
@@ -1093,12 +1559,14 @@
   function unmount(ctx) {
     var st = ctx.fx;
     if (!st) return;
+    if (st.warp) st.warp.dispose();
+    if (st.cue) st.cue.stage.unmount(st.cue.ctx);
     if (st.raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(st.raf);
     st.raf = 0; st.playing = false;
     if (st.ro && st.ro.disconnect) st.ro.disconnect();
     st.listeners.forEach(function (off) { off(); });
     st.listeners = [];
-    st.tints = {};
+    st.tints = {}; st.layers = []; st.queue = []; st.sprites.clear();
     st.g = null; st.canvas = null; st.stageEl = null; st.ui = {};
   }
 
@@ -1122,33 +1590,34 @@
   function blendName(b) { return b === 'add' ? 'Additive' : b === 'distort' ? 'Distortion' : 'Alpha'; }
   function jumpButton(ctx, ref, text) {
     if (!ref || !ref.type || !ref.path) return '';
-    return '<button type="button" class="btn ab-related-link ab-fx-jump" data-fx-jump="' + ctx.esc(ref.type) + '" data-fx-path="' + ctx.esc(ref.path)
+    return '<button type="button" class="ab-related-link ab-fx-jump" data-fx-jump="' + ctx.esc(ref.type) + '" data-fx-path="' + ctx.esc(ref.path)
       + '" title="Show ' + ctx.esc(ref.path) + ' in the Assets tab">' + ctx.iconSvg('link') + '<span>' + ctx.esc(text || ref.path) + '</span></button>';
   }
 
   function summaryCard(ctx, st) {
-    var d = st.data, h = '<section class="ab-card ab-summary"><h3>' + ctx.esc(KIND_NAMES[st.type]) + '</h3><dl class="ab-fx-metrics">';
+    var d = st.data, h = '<section class="ab-card ab-fx-summary"><h3>' + ctx.esc(KIND_NAMES[st.type]) + '</h3><dl class="ab-fx-metrics">';
     if (st.type === 'fx') {
-      h += metric(ctx, 'Duration', ctx.esc(fmtTime(num(d.duration))) + (num(d.span) > num(d.duration) ? ' <span class="ab-description">(' + ctx.esc(fmtTime(num(d.span))) + ' with its endless actions)</span>' : ''));
-      h += metric(ctx, 'Looping', d.looping ? 'Yes, some actions repeat or never end' : 'No');
-      h += metric(ctx, 'Actions', String((d.actions || []).length));
+      h += metric(ctx, 'Duration', ctx.esc(fmtTime(st.mode === 'timeline' ? num(d.duration) : st.duration)) + (st.mode === 'timeline' && num(d.span) > num(d.duration) ? ' <span class="ab-description">(' + ctx.esc(fmtTime(num(d.span))) + ' with its endless actions)</span>' : ''));
+      h += metric(ctx, 'Looping', d.looping ? 'Yes' : 'No');
       var lanes = timelineLayout(d).lanes;
-      h += metric(ctx, 'Tracks', lanes.map(function (l) { return '<span class="ab-fx-lane tl-lane-' + l.lane + '">' + ctx.esc(l.label) + ' ' + l.rows.length + '</span>'; }).join(' '));
+      if (st.mode === 'timeline') h += metric(ctx, 'Tracks', lanes.map(function (l) { return '<span class="ab-fx-lane tl-lane-' + l.lane + '">' + ctx.esc(l.label) + ' ' + l.rows.length + '</span>'; }).join(' '));
     } else if (st.type === 'particle') {
       var stages = d.stages || [], total = 0, endless = false, blends = {};
       stages.forEach(function (s) { total += num(s.count); if (!num(s.cycles)) endless = true; blends[s.blend || 'alpha'] = 1; });
       h += metric(ctx, 'Duration', ctx.esc(fmtTime(st.duration)) + (num(d.maxSystemDuration) > 0 ? '' : ' <span class="ab-description">(estimated)</span>'));
-      h += metric(ctx, 'Looping', endless ? 'Yes, at least one stage never stops' : 'No, every stage runs a fixed number of cycles');
+      h += metric(ctx, 'Looping', endless ? 'Yes' : 'No');
       h += metric(ctx, 'Stages', stages.length + ', ' + total + ' particles');
       h += metric(ctx, 'Blend', Object.keys(blends).map(blendName).join(', '));
-      h += metric(ctx, 'Colours', stages.slice(0, 12).map(function (s) {
+      h += metric(ctx, 'Colors', stages.slice(0, 12).map(function (s) {
         return swatch(ctx, (s.color || []).map(function (p) { return num(p && p.val0, 1); }), s.name || ('Stage ' + (s.index + 1)));
       }).join(''));
     } else if (st.type === 'ribbon') {
       h += metric(ctx, 'Lifetime', ctx.esc(fmtTime(num(d.duration))));
-      h += metric(ctx, 'Width', fmtNum(d.startWidth) + ' to ' + fmtNum(d.endWidth) + ' units');
+      h += metric(ctx, 'Width', fmtNum(d.startWidth) + (d.startWidth === d.endWidth ? '' : ' to ' + fmtNum(d.endWidth)) + ' units');
       if (num(d.maxLength)) h += metric(ctx, 'Length', 'At most ' + fmtNum(d.maxLength) + ' units');
-      h += metric(ctx, 'Colour', swatch(ctx, d.color, 'Colour') + ' fades in over ' + Math.round(num(d.fadeIn) * 100) + '%, out over ' + Math.round(num(d.fadeOut) * 100) + '%');
+      h += metric(ctx, 'Color', swatch(ctx, d.color, 'Color'));
+      if (num(d.fadeIn)) h += metric(ctx, 'Fade in', Math.round(d.fadeIn * 100) + '%');
+      if (num(d.fadeOut)) h += metric(ctx, 'Fade out', Math.round(d.fadeOut * 100) + '%');
       h += metric(ctx, 'Blend', blendName(d.blend));
       var tb = d.turbulence || {};
       if (num(tb.magnitude)) h += metric(ctx, 'Turbulence', fmtNum(tb.magnitude) + ' at ' + fmtNum(tb.frequency) + (tb.electric ? ', as electricity' : ''));
@@ -1156,27 +1625,19 @@
     } else if (st.type === 'flare') {
       h += metric(ctx, 'Subflares', String((d.subflares || []).length));
       h += metric(ctx, 'Brightness', fmtNum(d.brightness));
-      h += metric(ctx, 'Colours', (d.subflares || []).slice(0, 16).map(function (s) { return swatch(ctx, s.color, 'Subflare ' + (s.index + 1)); }).join(''));
+      h += metric(ctx, 'Colors', (d.subflares || []).slice(0, 16).map(function (s) { return swatch(ctx, s.color, 'Subflare ' + (s.index + 1)); }).join(''));
     } else if (st.type === 'ebolt') {
       h += metric(ctx, 'Lifetime', num(d.duration) > 0 ? ctx.esc(fmtTime(num(d.duration))) : 'Until its owner stops it');
-      h += metric(ctx, 'Width', fmtNum(d.startWidth) + ' to ' + fmtNum(d.endWidth) + ' units');
+      h += metric(ctx, 'Width', fmtNum(d.startWidth) + (d.startWidth === d.endWidth ? '' : ' to ' + fmtNum(d.endWidth)) + ' units');
       h += metric(ctx, 'Arc', 'Up to ' + fmtNum(d.maxDeviation) + ' units off line, ' + fmtNum(d.subdivisions) + ' subdivisions');
       if (num(d.branchProbability)) h += metric(ctx, 'Branches', Math.round(num(d.branchProbability) * 100) + '% chance, ' + fmtNum((d.branchLength || [])[0]) + ' to ' + fmtNum((d.branchLength || [])[1]) + ' units');
-      h += metric(ctx, 'Colour', swatch(ctx, d.color, 'Colour') + ' brightness ' + fmtNum(d.brightness));
+      h += metric(ctx, 'Color', swatch(ctx, d.color, 'Color') + ' brightness ' + fmtNum(d.brightness));
       h += metric(ctx, 'Blend', blendName(d.blend));
     }
-    h += '</dl>';
     (d.inherit || []).forEach(function (parent, i) {
-      h += '<div class="ab-fx-inherit">' + (i ? 'which inherits ' : 'Inherits ') + jumpButton(ctx, {type: st.type, path: parent}, parent) + '</div>';
+      h += metric(ctx, i ? 'Ancestor' : 'Inherits', jumpButton(ctx, {type: st.type, path: parent}, parent));
     });
-    if (st.type !== 'fx' && d.sprite === undefined) h += '<p class="ab-description">'
-      + (d.primaryMaterial || d.material ? 'Drawn with a soft glow: this material\'s texture is packed in an atlas the Workbench cannot read yet.' : 'Drawn with a soft glow: this effect names no material.') + '</p>';
-    var note = {particle: 'The preview is a side view that follows the decl\'s timing, counts, colours, sizes and motion; the game draws it in the world.',
-      ribbon: 'The preview pulls the ribbon along a looping path so its width, fades, gravity and turbulence show; in the game it follows its owner.',
-      flare: 'Drag the light, or use the arrow keys, to see how the subflares line up across the screen.',
-      ebolt: 'The preview strikes the bolt across the stage and re-forms it at its jitter speed; in the game it runs between its two ends.'}[st.type];
-    if (note) h += '<p class="ab-description">' + ctx.esc(note) + '</p>';
-    return h + '</section>';
+    return h + '</dl></section>';
   }
 
   function itemLine(ctx, st, it) {
@@ -1194,11 +1655,11 @@
     }
     var ref = primaryRef(st, it), sel = st.sel === it.index;
     var dot = st.type === 'fx' ? '<span class="ab-fx-dot tl-lane-' + lane + '" aria-hidden="true"></span>'
-      : swatch(ctx, st.type === 'particle' ? (it.color || []).map(function (p) { return num(p && p.val0, 1); }) : it.color, 'Colour');
+      : swatch(ctx, st.type === 'particle' ? (it.color || []).map(function (p) { return num(p && p.val0, 1); }) : it.color, 'Color');
     return '<li class="ab-fx-row' + (sel ? ' ab-fx-selected' : '') + '"><button type="button" class="ab-fx-item" data-fx-item="' + it.index + '" aria-pressed="'
       + (sel ? 'true' : 'false') + '" title="' + (sel ? 'Show every layer again' : 'Highlight this on the stage') + '">' + dot
       + '<span class="ab-fx-item-text"><span class="ab-fx-item-name">' + ctx.esc(name) + '</span><span class="ab-fx-item-sub">' + ctx.esc(sub) + '</span></span></button>'
-      + (ref ? '<button type="button" class="btn icon icon-button ab-fx-open" data-fx-jump="' + ctx.esc(ref.type) + '" data-fx-path="' + ctx.esc(ref.path)
+      + (ref ? '<button type="button" class="icon-button ab-fx-open" data-fx-jump="' + ctx.esc(ref.type) + '" data-fx-path="' + ctx.esc(ref.path)
         + '" title="Show ' + ctx.esc(ref.path) + '" aria-label="Show ' + ctx.esc(ref.path) + '">' + ctx.iconSvg('link') + '</button>' : '') + '</li>';
   }
 
@@ -1210,7 +1671,7 @@
       h += metric(ctx, 'Starts', ctx.esc(num(it.startMax) > num(it.start) ? fmtTime(num(it.start)) + ' to ' + fmtTime(num(it.startMax)) + ' (random)' : fmtTime(num(it.start))));
       h += metric(ctx, 'Runs', it.infinite ? 'Until the effect is stopped' : ctx.esc(fmtTime(num(it.duration))) + (it.looping ? ', looping' : ''));
       if (num(it.fadeIn) || num(it.fadeOut)) h += metric(ctx, 'Fades', 'In ' + ctx.esc(fmtTime(num(it.fadeIn))) + ', out ' + ctx.esc(fmtTime(num(it.fadeOut))));
-      if (it.hasColor) h += metric(ctx, 'Colour', swatch(ctx, it.color, 'Colour') + ' ' + (it.color || []).map(fmtNum).join(', '));
+      if (it.hasColor) h += metric(ctx, 'Color', swatch(ctx, it.color, 'Color') + ' ' + (it.color || []).map(fmtNum).join(', '));
       if (num(it.size) !== 1) h += metric(ctx, 'Size', fmtNum(it.size));
       if ((it.startOn || []).length) h += metric(ctx, 'Starts on', ctx.esc(it.startOn.join(', ')));
       if ((it.stopOn || []).length) h += metric(ctx, 'Stops on', ctx.esc(it.stopOn.join(', ')));
@@ -1230,7 +1691,7 @@
       if (num(it.timeOffset)) h += metric(ctx, 'Starts at', ctx.esc(fmtTime(num(it.timeOffset))));
       h += metric(ctx, 'Births', num(it.bunching) <= 0 ? 'All at once' : 'Spread over ' + Math.round(clamp(num(it.bunching), 0, 1) * 100) + '% of the life');
       h += metric(ctx, 'Size', ctx.esc(parmText(it.size, ' units')));
-      h += metric(ctx, 'Colour', swatch(ctx, (it.color || []).map(function (p) { return num(p && p.val0, 1); }), 'Start')
+      h += metric(ctx, 'Color', swatch(ctx, (it.color || []).map(function (p) { return num(p && p.val0, 1); }), 'Start')
         + swatch(ctx, (it.color || []).map(function (p) { return num(p && p.val1, 1); }), 'End')
         + ' fades ' + Math.round(num(it.fadeIn) * 100) + '% in, ' + Math.round(num(it.fadeOut) * 100) + '% out to ' + swatch(ctx, it.fadeColor, 'Fade colour'));
       var sp = (it.speed || []).map(function (p) { return parmText(p, ''); });
@@ -1246,7 +1707,7 @@
     }
     h += metric(ctx, 'Position', fmtNum(it.position) + ' along the axis');
     h += metric(ctx, 'Size', fmtNum(it.width) + ' x ' + fmtNum(it.height) + ' of the screen');
-    h += metric(ctx, 'Colour', swatch(ctx, it.color, 'Colour') + ' ' + (it.color || []).map(fmtNum).join(', '));
+    h += metric(ctx, 'Color', swatch(ctx, it.color, 'Color') + ' ' + (it.color || []).map(fmtNum).join(', '));
     h += metric(ctx, 'Blend', blendName(it.blend));
     h += '</dl>';
     return h + (it.material ? '<div class="ab-fx-links">' + jumpButton(ctx, {type: 'material', path: it.material}, 'Material: ' + it.material) + '</div>' : '') + '</div>';
@@ -1256,7 +1717,11 @@
     var items = itemsOf(st);
     if (!items.length) return '';
     var title = st.type === 'fx' ? 'Actions' : st.type === 'particle' ? 'Stages' : 'Subflares';
-    var ordered = st.type === 'fx' ? timelineLayout(st.data).lanes.reduce(function (acc, l) {
+    if (st.type === 'fx' && st.mode === 'preview') {
+      title = 'Layers';
+      items = items.filter(function (a) { return st.layers.some(function (part) { return part.action === a; }); });
+    }
+    var ordered = st.type === 'fx' && st.mode === 'timeline' ? timelineLayout(st.data).lanes.reduce(function (acc, l) {
       return acc.concat(l.rows.map(function (r) { return r.action; }));
     }, []) : items;
     var h = '<section class="ab-card"><h3>' + title + ' <span class="ab-description">' + items.length + '</span></h3>'
@@ -1267,21 +1732,12 @@
     return h + '</section>';
   }
 
-  function fieldsCard(ctx, st) {
-    var f = st.data.fields || [];
-    if (!f.length) return '';
-    return '<section class="ab-card"><h3>Written values</h3><table class="ab-fx-params"><tbody>' + f.map(function (p) {
-      return '<tr><th scope="row">' + ctx.esc(p[0]) + '</th><td>' + ctx.esc(p[1]) + '</td></tr>';
-    }).join('') + '</tbody></table></section>';
-  }
-
   function materialsCard(ctx, st) {
     var mats = st.data.materials || [];
     if (!mats.length) return '';
     return '<section class="ab-card"><h3>Materials</h3>' + mats.map(function (m) {
-      var why = !m.found ? 'Not in the game\'s files' : m.sprite ? blendName(m.blend) + ', texture shown' : blendName(m.blend) + ', drawn with a glow';
-      return '<div class="ab-fx-mat">' + (m.found ? jumpButton(ctx, {type: 'material', path: m.name}, m.name) : '<span class="ab-fx-missing">' + ctx.esc(m.name) + '</span>')
-        + '<span class="ab-description">' + ctx.esc(why) + '</span></div>';
+      return m.found ? jumpButton(ctx, {type:'material', path:m.name}, m.name)
+        : '<span class="ab-fx-missing" title="Material unavailable">' + ctx.esc(m.name) + '</span>';
     }).join('') + '</section>';
   }
 
@@ -1293,8 +1749,8 @@
     else body = '<div class="ab-decl ab-fx-decl-text"><pre class="ab-decl-text" tabindex="0">'
       + (st.declText.length <= DECL_HIGHLIGHT_MAX ? ctx.highlight(st.declText) : ctx.esc(st.declText)) + '</pre></div>';
     return '<section class="ab-card"><details class="ab-fx-decl" data-fx-decl="1"' + (st.declOpen ? ' open' : '') + '><summary>Declaration</summary>'
-      + body + '</details>'
-      + (st.declText ? '<button type="button" class="btn" data-fx-copy="1" title="Copy the declaration text">Copy text</button>' : '') + '</section>';
+      + body
+      + (st.declText ? '<button type="button" class="btn" data-fx-copy="1" title="Copy the declaration text">Copy text</button>' : '') + '</details></section>';
   }
 
   function renderInspector(el, ctx) {
@@ -1305,9 +1761,15 @@
       el.addEventListener('click', onInspectorClick);
       el.addEventListener('toggle', onInspectorToggle, true);
     }
-    if (st.loading) { el.innerHTML = '<section class="ab-card"><p class="ab-description">Reading the effect...</p></section>'; return; }
-    if (st.error) { el.innerHTML = '<section class="ab-card"><h3>' + ctx.esc(KIND_NAMES[st.type]) + '</h3><p class="ab-description">' + ctx.esc(st.error) + '</p></section>' + declCard(ctx, st); return; }
-    el.innerHTML = summaryCard(ctx, st) + listCard(ctx, st) + (st.type === 'ribbon' || st.type === 'ebolt' ? fieldsCard(ctx, st) : '')
+    if (st.loading) { el.innerHTML = ''; return; }
+    if (st.error) { el.innerHTML = declCard(ctx, st); return; }
+    if (st.cue) {
+      el.innerHTML = '';
+      st.cue.stage.renderInspector(el, st.cue.ctx);
+      el.insertAdjacentHTML('beforeend', declCard(ctx, st));
+      return;
+    }
+    el.innerHTML = summaryCard(ctx, st) + listCard(ctx, st)
       + materialsCard(ctx, st) + declCard(ctx, st);
   }
   function onInspectorClick(e) {
@@ -1331,8 +1793,9 @@
   function related(ctx) {
     var st = ctx.fx, d = st && st.data;
     if (!d) return [];
-    var out = (d.inherit || []).map(function (p) { return {type: ctx.type, path: p, label: 'Inherits ' + p}; });
+    var out = [];
     (d.assets || []).forEach(function (a) {
+      if (a.type === 'material' || a.type === ctx.type && (d.inherit || []).indexOf(a.path) >= 0) return;
       out.push({type: a.type, path: a.path, label: a.path + (a.count > 1 ? ' (' + a.count + ' uses)' : '')});
     });
     return out;
@@ -1354,11 +1817,17 @@
     renderToolbar: renderToolbar,
     mountStage: mountStage,
     unmount: unmount,
-    onResize: function (ctx) { draw(ctx); },
+    onBackendMessage: function (msg, ctx) {
+      var st = ctx.fx;
+      if (st.cue) return st.cue.stage.onBackendMessage(msg, st.cue.ctx);
+      if (msg.kind === 'abTabHidden') st.hidden = true;
+      if (msg.kind === 'abTabShown') { st.hidden = false; st.last = 0; if (st.playing) schedule(ctx); }
+    },
+    onResize: function (ctx) { var cue = ctx.fx.cue; if (cue) cue.stage.onResize(cue.ctx); else draw(ctx); },
     renderInspector: renderInspector,
     related: related,
     /* Pure helpers, for tests. */
-    lib: {parmAt: parmAt, distanceAt: distanceAt, tableAt: tableAt, stageTiming: stageTiming, systemDuration: systemDuration,
+    lib: {effectView: effectView, triggerOptions: triggerOptions, parmAt: parmAt, distanceAt: distanceAt, tableAt: tableAt, stageTiming: stageTiming, systemDuration: systemDuration,
       particleAt: particleAt, triMatrix: triMatrix, ribbonNodes: ribbonNodes, boltPoints: boltPoints, flarePoints: flarePoints, timelineLayout: timelineLayout,
       timelineSpan: timelineSpan, rulerStep: rulerStep, fmtTime: fmtTime, rng: rng, onKey: onKey, select: select}
   };

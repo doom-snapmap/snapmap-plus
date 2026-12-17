@@ -620,14 +620,6 @@ static void cmd_list_assets(const std::wstring &json)
 static void cmd_asset_request(const std::wstring &json) { ui_asset_request(json); }
 static void cmd_export_asset(const std::wstring &json) { ui_begin_export(json, false); }
 static void cmd_export_asset_folder(const std::wstring &json) { ui_begin_export(json, true); }
-static void cmd_get_preview(const std::wstring &json)
-{
-    std::wstring nm;
-    sh_webview_json::get_string(json, L"name", nm);
-    std::string n8 = sh_webview_json::to_utf8(nm);
-    ui_send_preview(n8.c_str());
-}
-
 static void cmd_request_preview(const std::wstring &json)
 {
     std::wstring nm;
@@ -851,7 +843,6 @@ static const CmdRoute kCmdRoutes[] = {
     { L"assetRequest",         cmd_asset_request },
     { L"exportAsset",          cmd_export_asset },
     { L"exportAssetFolder",    cmd_export_asset_folder },
-    { L"getPreview",           cmd_get_preview },
     { L"requestPreview",       cmd_request_preview },
     { L"cancelPreview",        cmd_cancel_preview },
 

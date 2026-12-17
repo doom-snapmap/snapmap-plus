@@ -147,6 +147,71 @@ char *sh_strids_label(const char *tag)
     return text;
 }
 
+/* Archive readers run off the game thread. Publish owned strings only after
+ * the dictionary is stable, so readers never touch engine pointers or hashes. */
+typedef struct { const char *tag, *label; } label_row;
+static SRWLOCK g_labels_lock = SRWLOCK_INIT;
+static label_row *g_labels;
+static size_t g_labels_count;
+
+static int label_compare(const void *a, const void *b)
+{
+    return _stricmp(((const label_row *)a)->tag, ((const label_row *)b)->tag);
+}
+
+static void publish_labels(void)
+{
+    label_row *rows = NULL;
+    size_t n = 0;
+    __try {
+        unsigned char *base;
+        uint32_t count;
+        if (strids_table(&base, &count) && count && count <= 500000) {
+            size_t cap = (size_t)count * sizeof(label_row);
+            for (int pass = 0; pass < 2; ++pass) {
+                size_t bytes = (size_t)count * sizeof(label_row);
+                for (uint32_t i = 0; i < count; ++i) {
+                    unsigned char *row = base + (size_t)i * 32;
+                    const char *tag = *(const char **)(row + 8), *label = *(const char **)(row + 16);
+                    if (!tag || !label || !*label || _strnicmp(tag, "#str_", 5)) continue;
+                    size_t k = strnlen(tag, 512), v = strnlen(label, 4096);
+                    if (k == 512 || v == 4096) continue;
+                    if (pass) {
+                        if (bytes + k + v + 2 > cap) break;
+                        char *dst = (char *)rows + bytes;
+                        memcpy(dst, tag, k + 1);
+                        memcpy(dst + k + 1, label, v + 1);
+                        rows[n++] = (label_row){dst, dst + k + 1};
+                    }
+                    bytes += k + v + 2;
+                }
+                if (!pass) {
+                    cap = bytes;
+                    if (cap > 64u * 1024u * 1024u || !(rows = (label_row *)malloc(cap))) break;
+                }
+            }
+            if (n > 1) qsort(rows, n, sizeof(*rows), label_compare);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { free(rows); rows = NULL; n = 0; }
+    AcquireSRWLockExclusive(&g_labels_lock);
+    label_row *old = g_labels;
+    g_labels = rows;
+    g_labels_count = n;
+    ReleaseSRWLockExclusive(&g_labels_lock);
+    free(old);
+}
+
+char *sh_strids_cached_label(const char *tag)
+{
+    if (!tag) return NULL;
+    label_row key = {tag, NULL};
+    AcquireSRWLockShared(&g_labels_lock);
+    const label_row *row = g_labels_count ? bsearch(&key, g_labels, g_labels_count, sizeof(*g_labels), label_compare) : NULL;
+    char *text = row ? _strdup(row->label) : NULL;
+    ReleaseSRWLockShared(&g_labels_lock);
+    return text;
+}
+
 static int strids_index_compare(const void *a, const void *b)
 {
     const strids_index_row *x = a, *y = b;
@@ -886,6 +951,7 @@ static void resort_table(void)
         }
         if (live_arr != NULL && live_cnt > 1)
             g_sort_orig(g_table_desc, live_arr, live_cnt, SORT_RADIX);
+        publish_labels();
     } __except (EXCEPTION_EXECUTE_HANDLER) { g_pass_failed = 1; }
 }
 
@@ -979,6 +1045,7 @@ static void sh_sort_detour(void *ctx, void *arr, uint32_t count, uint32_t radix)
     }
 
     g_sort_orig(ctx, arr, count, radix);
+    if (dictionary) publish_labels();
     /* The sort returns void; work after the call clobbers EAX, which the caller does not consume. */
     InterlockedDecrement(&g_in_sort);
 }

@@ -755,6 +755,9 @@ typedef struct {
     const char *self_name;
 } gp_ctx;
 
+static char *(*gp_label)(const char *tag);
+void sh_asset_gameplay_labels(char *(*lookup)(const char *tag)) { gp_label = lookup; }
+
 /* {"label","key","value"[,"from"][,"ref"][,"via"]}; `comma` before it. `from`: the ancestor the value is
  * inherited from; `via`: the decl a derived value was read from. */
 static void gp_json_stat_via(gp_ctx *g, int comma, const char *label, const char *key, const char *value, const char *from,
@@ -766,6 +769,14 @@ static void gp_json_stat_via(gp_ctx *g, int comma, const char *label, const char
     sh_asset_json_key(g->out, "label", 0); sh_asset_json_string(g->out, label);
     sh_asset_json_key(g->out, "key", 1);   sh_asset_json_string(g->out, key);
     sh_asset_json_key(g->out, "value", 1); sh_asset_json_string(g->out, value);
+    if (gp_label && value && !_strnicmp(value, "#str_", 5)) {
+        char *caption = gp_label(value);
+        if (caption && *caption && _stricmp(caption, value)) {
+            sh_asset_json_key(g->out, "caption", 1);
+            sh_asset_json_string(g->out, caption);
+        }
+        free(caption);
+    }
     if (from) { sh_asset_json_key(g->out, "from", 1); sh_asset_json_string(g->out, from); }
     if (gp_resolve(key, value, g->self_kind, g->self_name, &r)) { sh_asset_json_key(g->out, "ref", 1); gp_json_ref(g->out, &r); }
     if (via) { sh_asset_json_key(g->out, "via", 1); gp_json_ref(g->out, via); }

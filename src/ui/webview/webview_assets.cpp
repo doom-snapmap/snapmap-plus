@@ -12,11 +12,15 @@
 
 /* ---- Asset previews ---------------------------------------------------------------------------- */
 
-/* Fetch the latest worker-published PNG data URI. Probe its size before copying;
- * no rendering or engine access occurs here. */
-void ui_send_preview(const char *name)
+/* Auto-reset handles live as long as their workers. Only the UI thread
+ * updates the selection or sends WebView messages. */
+HANDLE g_preview_completion, g_asset_completion;
+static std::string g_preview_name;
+void ui_deliver_preview()
 {
-    if (!g_webview) return;
+    if (!g_webview || g_preview_name.empty()) return;
+    std::string name;
+    name.swap(g_preview_name);
     std::string uri, reason;
     if (g_iface && g_iface->vtbl && g_iface->vtbl->get_preview) uri = ui_take(g_iface->vtbl->get_preview(g_iface));
     if (uri.empty() && SH_IFACE_HAS_SLOT(g_iface, preview_failure))
@@ -27,17 +31,19 @@ void ui_send_preview(const char *name)
     json += L",\"uri\":\"";
     json += sh_webview_json::escape_wide(uri.c_str());
     json += L"\",\"name\":\"";
-    json += sh_webview_json::escape_wide(name ? name : "");
+    json += sh_webview_json::escape_wide(name.c_str());
     json += L"\"}";
     ui_post_json(json.c_str());
 }
 
-/* Queue preview decoding on the backend worker. The page polls for publication. */
+/* Queue preview decoding on the backend worker. Publication wakes the window. */
 void ui_request_preview(const char *name, int asset_kind)
 {
     if (!g_webview) return;
     int ok = 0;
-    if (g_iface && g_iface->vtbl && g_iface->vtbl->request_preview && name && *name) {
+    if (!g_preview_completion && SH_IFACE_HAS_SLOT(g_iface, preview_event))
+        g_preview_completion = (HANDLE)g_iface->vtbl->preview_event(g_iface);
+    if (g_preview_completion && g_iface && g_iface->vtbl && g_iface->vtbl->request_preview && name && *name) {
         std::string request_name;
         const char *request = name;
         if (asset_kind == SH_ASSET_IMAGE) {
@@ -46,6 +52,7 @@ void ui_request_preview(const char *name, int asset_kind)
             request = request_name.c_str();
         }
         ok = g_iface->vtbl->request_preview(g_iface, request);
+        if (ok) g_preview_name = name;
     }
 
     std::wstring json = L"{\"kind\":\"previewRequested\",\"ok\":";
@@ -58,6 +65,7 @@ void ui_request_preview(const char *name, int asset_kind)
 
 void ui_cancel_preview()
 {
+    g_preview_name.clear();
     if (g_iface && g_iface->vtbl && g_iface->vtbl->request_preview)
         g_iface->vtbl->request_preview(g_iface, "");
 }
@@ -120,7 +128,6 @@ struct UiAssetJob {
 static SRWLOCK g_asset_lock = SRWLOCK_INIT;
 static std::vector<UiAssetJob> g_asset_queue, g_asset_done;   /* guarded by g_asset_lock */
 static bool g_asset_worker = false;                            /* guarded by g_asset_lock */
-static volatile LONG g_asset_ready = 0;
 
 static const wchar_t *ui_asset_op_name(int op)
 {
@@ -189,14 +196,15 @@ static DWORD WINAPI asset_thread(LPVOID)
 
         AcquireSRWLockExclusive(&g_asset_lock);
         g_asset_done.push_back(std::move(job));
+        if (g_asset_done.size() == 1) SetEvent(g_asset_completion);
         ReleaseSRWLockExclusive(&g_asset_lock);
-        InterlockedExchange(&g_asset_ready, 1);
     }
 }
 
 static void ui_enqueue_asset_job(UiAssetJob job)
 {
-    if (!job.op || !SH_IFACE_HAS_SLOT(g_iface, assets)) {
+    if (!g_asset_completion) g_asset_completion = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (!g_asset_completion || !job.op || !SH_IFACE_HAS_SLOT(g_iface, assets)) {
         job.out = job.op ? "This build of Snapmap+ cannot read assets here." : "This Workbench request is not supported.";
         ui_post_asset_result(job);
         return;
@@ -290,11 +298,9 @@ void ui_material_dims(const std::wstring &json)
 }
 
 /* Finished Workbench requests, posted from the UI thread. */
-void ui_poll_asset_requests()
+void ui_deliver_assets()
 {
-    if (InterlockedCompareExchange(&g_asset_ready, 0, 0) == 0) return;
     std::vector<UiAssetJob> done;
-    InterlockedExchange(&g_asset_ready, 0);
     AcquireSRWLockExclusive(&g_asset_lock);
     done.swap(g_asset_done);
     ReleaseSRWLockExclusive(&g_asset_lock);

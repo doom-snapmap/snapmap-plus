@@ -219,6 +219,7 @@ void sh_iface_bind_engine_slots(const sh_iface_engine_slots *s)
     g_iface_vtbl_live.sound_refusal            = s->sound_refusal;
     g_iface_vtbl_live.settings                 = s->settings;
     g_iface_vtbl_live.assets                   = s->assets;
+    g_iface_vtbl_live.preview_event            = s->preview_event;
     g_iface_vtbl_live.sound_params             = s->sound_params;
 }
 

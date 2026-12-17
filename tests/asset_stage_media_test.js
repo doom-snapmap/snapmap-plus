@@ -72,7 +72,7 @@ const H = spec.helpers;
 check(!/[^\x09\x0a\x0d\x20-\x7e]/.test(stageSrc), 'asset_stage_media.js is pure ASCII');
 check(!/localStorage|sessionStorage/.test(stageSrc), 'the stage never uses web storage');
 check(!/#[0-9a-f]{3,6}\b(?!')/i.test(stageSrc.replace(/'#ffffff'|"#ffffff"|'#' \+|#\?|\^#|#\(|#\[/g, '')), 'no hard-coded colours beyond the white tint default');
-const ICONS = new Set(['minus', 'square', 'copy', 'x', 'play', 'triangle-alert', 'crosshair', 'film', 'type', 'grid', 'clapperboard', 'swatch-book', 'image', 'layers']);
+const ICONS = new Set(['search', 'minus', 'square', 'copy', 'x', 'play', 'triangle-alert', 'crosshair', 'film', 'type', 'grid', 'clapperboard', 'swatch-book', 'image', 'layers']);
 (stageSrc.match(/iconSvg\('([a-z0-9-]+)'\)/g) || []).forEach(m => {
   const name = m.slice(9, -2);
   check(ICONS.has(name), 'icon ' + name + ' is in the page sprite');
@@ -273,7 +273,7 @@ const insp = element(), foot = element();
 controller.show(sel('icon', 'snapicons/star', 25));
 let req = lastRequest();
 check(req && req.op === 'inspect' && req.stage === 'media' && req.action === 'icon' && req.name === 'snapicons/star' && req.assetKind === 0x119, 'icon mount asks for the icon');
-check(/data-media-zoom/.test(hosts.toolbar.innerHTML) && /data-media-bg="dark"/.test(hosts.toolbar.innerHTML) && !/Crosshair/.test(hosts.toolbar.innerHTML), 'icon toolbar: zoom and backdrop, no guide');
+check(/data-media-zoom/.test(hosts.toolbar.innerHTML) && /data-media="background"/.test(hosts.toolbar.innerHTML) && !/Crosshair/.test(hosts.toolbar.innerHTML), 'icon toolbar: zoom and backdrop, no guide');
 calls.length = 0;
 reply(req, {name: 'snapicons/star', type: 'snapCustomIcon', fields: [['paletteIcon', 'snap/icon_mat'], ['poiType', 'POI_ARMOR']],
   images: [{role: 'paletteIcon', material: 'snap/icon_mat', hasMaterial: true, image: 'textures/icons/star', vt: false, w: 32, h: 16, fullW: 32, fullH: 16, uri: 'data:image/png;base64,AA'},
@@ -299,9 +299,7 @@ check(pv.cmd === 'requestPreview' && pv.name === 'snap/vt_mat' && pv.assetKind =
 controller.dispatch({kind: 'previewRequested', name: 'other', ok: true});
 check(timers.size === 0, 'previews for other names are ignored');
 controller.dispatch({kind: 'previewRequested', name: 'snap/vt_mat', ok: true});
-check(timers.size === 1, 'the stage polls for the preview');
-tick();
-check(sent[sent.length - 1].cmd === 'getPreview' && sent[sent.length - 1].name === 'snap/vt_mat', 'polling asks for the preview');
+check(timers.size === 0 && !sent.some(m => m.cmd === 'getPreview'), 'icons await a single completion without a timer');
 calls.length = 0;
 controller.dispatch({kind: 'previewImage', name: 'snap/vt_mat', ok: true, uri: 'data:image/png;base64,AA'});
 check(timers.size === 0 && calls.some(c => c[0] === 'drawImage'), 'the preview arrives and draws');
@@ -324,9 +322,9 @@ check(calls.some(c => c[0] === 'fill'), 'the matched reticle shape is drawn');
 const rt = calls.find(c => c[0] === 'setTransform' && c[1][0] > 1);
 check(rt && rt[1][4] > 400 && near(rt[1][5], 250), 'the reticle jumps to its roll-on frame (moved right) about the stage centre');
 const reticleTimer = timers.size;
-check(reticleTimer === 1, 'a reticle with a timeline animates');
+check(reticleTimer === 0, 'a reticle parked at its authored stop frame schedules no work');
 controller.renderInspector(insp, foot);
-check(/<option value="shotgun" selected>/.test(insp.innerHTML) && /style&#39;s name|style's name/.test(insp.innerHTML), 'the reticle inspector names the matched shape');
+check(/<option value="shotgun" selected>/.test(insp.innerHTML) && /aria-label="Reticle shape"/.test(insp.innerHTML), 'the reticle inspector names the matched shape');
 const retCopy = controller.copyItems();
 check(retCopy && retCopy.some(c => c.label === 'Copy style' && c.text === 'RETICLE_STYLE_SHOTGUN'), 'reticle copyItems include Copy style');
 rel = controller.related();
@@ -337,7 +335,7 @@ controller.show(sel('font', 'test font', 26));
 check(timers.size === 0, 'unmount stops the reticle timer');
 req = lastRequest();
 check(req.action === 'font', 'font mount asks for the font');
-check(/Live type tester/.test(hosts.toolbar.innerHTML) && /data-media-size="1.5"/.test(hosts.toolbar.innerHTML), 'font toolbar');
+check(/data-media-size="fit"/.test(hosts.toolbar.innerHTML) && /data-media-size="1.5"/.test(hosts.toolbar.innerHTML), 'font toolbar');
 calls.length = 0;
 reply(req, {name: 'test font', pointSize: 64, ascender: 52, descender: -12, glyphCount: 3, distanceField: true,
   glyphs: [[65, 10, 12, 11, 1, 12, 0, 0], [66, 9, 12, 11, -2, 10, 12, 0], [32, 0, 0, 0, 0, 16, 0, 0]],
@@ -367,19 +365,21 @@ req = lastRequest();
 check(req.action === 'swfatlas', 'a movie with an atlas reads it');
 check(hosts.transport.hidden === false && /data-media="scrub"/.test(hosts.transport.innerHTML) && /max="3"/.test(hosts.transport.innerHTML), 'the transport scrubs the frames');
 const host = hosts.canvas.kids['[data-media="swf"]'];
-check(/Text and strings/.test(host.innerHTML) && /txtVar/.test(host.innerHTML) && /data-media-copy="Hi there"/.test(host.innerHTML), 'overview table');
-check(/1280 x 720, 60 fps, 3 frames/.test(host.innerHTML), 'the stage frame caption');
+check(!/framecap/.test(host.innerHTML), 'no caption above the movie');
+host.kids['[data-media="fold"]'].events.click();
+const movieRows = host.kids['[data-media="rows"]'];
+check(/txtVar/.test(movieRows.innerHTML) && /data-media-copy="Hi there"/.test(movieRows.innerHTML), 'expanded text table');
 controller.renderInspector(insp, foot);
-check(/Movie/.test(insp.innerHTML) && /data-media="filter"/.test(insp.innerHTML) && /generated\/swf\/test\.bimage/.test(insp.innerHTML), 'movie inspector');
+check(/Movie/.test(insp.innerHTML) && !/data-media="filter"/.test(insp.innerHTML), 'filter belongs to the table');
 const swfCopy = controller.copyItems();
 check(swfCopy && swfCopy.some(c => c.label === 'Copy path' && c.text === 'generated/swf/test.bswf'), 'movie copyItems include the archive path');
-const filter = insp.kids['[data-media="filter"]'];
+const filter = host.kids['[data-media="filter"]'];
 filter.value = 'nothing-here';
 filter.events.input();
-check(/Nothing matches the filter/.test(host.innerHTML), 'the filter narrows the table');
-filter.value = 'intro';
+check(/No matches/.test(movieRows.innerHTML), 'the filter narrows the table');
+filter.value = 'Hi there';
 filter.events.input();
-check(/1 match/.test(host.innerHTML), 'the filter counts matches');
+check(/Hi there/.test(movieRows.innerHTML), 'the filter restores matching text');
 const play = hosts.transport.kids['[data-media="play"]'];
 play.events.click();
 check(timers.size === 1, 'play starts the timeline');
@@ -397,10 +397,11 @@ calls.length = 0;
 reply(req, {name: 'video/intro/logo.bik', codec: 'Bink 2', revision: 'j', width: 1920, height: 1080, frames: 300, fps: 29.97, seconds: 10.01,
   audioTracks: 1, bytes: 2097152, canDecode: true, frame: 0, frameW: 640, frameH: 360, uri: 'data:image/png;base64,AA',
   materials: ['gui/video_mat', 'gui/video_mat2']});
-check(/Bink 2/.test(hosts.canvas.innerHTML) && /1920 x 1080/.test(hosts.canvas.innerHTML) && /0:10.01/.test(hosts.canvas.innerHTML) && /2.0 MB/.test(hosts.canvas.innerHTML), 'video card');
+controller.renderInspector(insp, foot);
+check(/Bink 2/.test(insp.innerHTML) && /1920 x 1080/.test(insp.innerHTML) && /0:10.01/.test(insp.innerHTML) && /2.0 MB/.test(insp.innerHTML), 'video inspector');
 check(/data-media="vcv"/.test(hosts.canvas.innerHTML) && calls.some(c => c[0] === 'drawImage'), 'decoded poster frame draws on the video canvas');
 check(hosts.transport.hidden === false && /data-media="vscrub"/.test(hosts.transport.innerHTML) && /max="300"/.test(hosts.transport.innerHTML), 'video transport scrubs frames');
-check(/data-media-jump="gui\/video_mat2"/.test(hosts.canvas.innerHTML), 'jump buttons for each material');
+check(!/data-media-jump="gui\/video_mat2"/.test(hosts.canvas.innerHTML), 'unobstructed screen');
 check(controller.info().badge === 'Bink 2, 0:10.01' && controller.info().title === 'Video', 'video header');
 const vscrub = hosts.transport.kids['[data-media="vscrub"]'];
 vscrub.value = '42';
@@ -409,13 +410,20 @@ req = lastRequest();
 check(req.action === 'video_frame' && JSON.parse(req.args).frame === 41, 'scrubbing asks for video_frame');
 calls.length = 0;
 reply(req, {name: 'video/intro/logo.bik', frame: 41, frames: 300, width: 1920, height: 1080, w: 640, h: 360, uri: 'data:image/png;base64,AA'});
-check(calls.some(c => c[0] === 'drawImage') && /Frame 42 of 300/.test(hosts.transport.kids['[data-media="vframenum"]'].textContent), 'scrubbed video frame draws and updates readout');
+check(calls.some(c => c[0] === 'drawImage') && /Frame 42 of 300/.test(vscrub.title), 'scrubbed video frame draws and updates readout');
 controller.renderInspector(insp, foot);
-check(/data-ab-jump="material" data-ab-path="gui\/video_mat"/.test(insp.innerHTML), 'video inspector links the materials');
+check(!/data-ab-jump="material" data-ab-path="gui\/video_mat"/.test(insp.innerHTML), 'materials listed only once in the shared links');
 const vidCopy = controller.copyItems();
 check(vidCopy && vidCopy.some(c => c.label === 'Copy path' && c.text === 'base/video/intro/logo.bik'), 'video copyItems include the file path');
 rel = controller.related();
 check(rel.length === 2 && rel[1].type === 'material', 'video related links');
+
+// Never keep the video stream playing behind another Studio tab.
+const vplay = hosts.transport.kids['[data-media="vplay"]'];
+vplay.events.click();
+check(timers.size === 1 && vplay.title === 'Pause', 'playback exposes the same Pause control');
+controller.dispatch({kind:'abTabHidden'});
+check(!timers.size && vplay.title === 'Play', 'leaving Assets stops video playback');
 
 /* A video the game folder lacks. */
 controller.show(sel('video', 'video/short.bik', 27));

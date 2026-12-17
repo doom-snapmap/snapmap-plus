@@ -955,6 +955,7 @@
     if (filtersRow) filtersRow.hidden = !!m.picker;
     matches.disabled = !!m.picker || !abHasTarget();
     matches.checked = !matches.disabled && m.matches;
+    matchLabel.hidden = matches.disabled;
     matchLabel.title = matches.disabled ? 'Select an entity first to filter by compatibility.'
       : 'Show assets you can apply to the selected entity.';
     var curSrc = m.xplat ? 'all' : m.source;
@@ -1169,13 +1170,13 @@
 
   /* ---- Asset Workbench: the Assets tab's center stage and inspector drawer (assets_workbench.js).
    * The tab mirrors Timelines: explorer | stage toolbar + stage + transport | splitter | inspector,
-   * whose sticky footer carries Apply, Place in map and Copy. The modal keeps the two-pane picker. */
+   * whose sticky footer carries Apply and Place in map. The modal keeps the two-pane picker. */
   var AB_INSP_MIN = 220, AB_INSP_MAX = 640, AB_INSP_DEFAULT = 300, AB_STAGE_MIN = 220;
   var AB_INSP_WIDTH_KEY = 'assets.inspector_width', AB_INSP_OPEN_KEY = 'assets.inspector_open', AB_STAGE_PREFS_KEY = 'assets.stage_prefs';
   function abWorkbenchMarkup() {
     return '<div class="panel right-pane ab-workbench" data-ab="wb">'
-      + '<div class="panel-head"><span class="panel-title" data-ab="wbTitle">Asset Workbench</span>'
-      + '<span class="ab-status" data-ab="pvstatus" role="status"></span></div>'
+      + '<div class="panel-head ab-workbench-head"><div data-ab="wbTitle"><span class="panel-title">Asset Workbench</span></div>'
+      + '<span class="ab-status" data-ab="pvstatus" role="status"></span><div data-ab="headActions" class="ab-head-actions"></div></div>'
       + '<div class="ab-export-progress" data-ab="exportProgress" hidden>'
       + '<div class="mods-ws-prog-head"><span class="mods-ws-prog-stage" data-ab="exportLabel"></span>'
       + '<span class="mods-ws-prog-meta" data-ab="exportCount"></span></div>'
@@ -1187,7 +1188,7 @@
       + '<div class="tl-toolbar ab-toolbar" role="toolbar" aria-label="Asset stage">'
       + '<div class="ab-stage-tools" data-ab="tools"></div><span class="spacer"></span>'
       + '<button type="button" class="btn tl-tool" data-ab="inspBtn" aria-pressed="true" aria-controls="abInspector"'
-      + ' title="Show or hide the inspector">' + iconSvg('sliders') + 'Inspector</button></div>'
+      + ' title="Show or hide the inspector" aria-label="Inspector">' + iconSvg('sliders') + '<span>Inspector</span></button></div>'
       + '<div class="tl-stage">'
       + '<div class="ab-stage-col"><div class="ab-stage-canvas" data-ab="canvas"></div>'
       + '<div class="ab-transport" data-ab="transport" hidden></div></div>'
@@ -1200,7 +1201,7 @@
       + '<div class="tl-insp-foot" data-ab="foot"></div></aside>'
       + '</div></div></div>';
   }
-  /* The source of the selected row, for the header badge and the backend read. */
+  /* The source of the selected row, for the header and the backend read. */
   function abSelSource(m) {
     if (!m.sel) return '';
     if (m.type === 'material' && abXplatOf(m.sel) && (m.xplat || !abSources.material || !abSources.material[m.sel.toLowerCase()]))
@@ -1229,6 +1230,38 @@
   function abEdMode() {
     return typeof edMode !== 'undefined' && edMode ? edMode : {known: false, entityMode: 0, blueprint: 0, modules: -1, mapOpen: -1};
   }
+  /* The name and file actions must stay available when the drawer is collapsed. */
+  function abHeader(m, sel) {
+    var title = m.el('wbTitle'), actions = m.el('headActions');
+    if (!title || !actions) return;
+    if (!sel) {
+      m.headerText = m.headerActions = '';
+      title.innerHTML = '<span class="panel-title">Asset Workbench</span>';
+      actions.innerHTML = '';
+      return;
+    }
+    var src = abSourceLabel(sel.source);
+    var html = abTypeIcon(abType(sel.type)) + '<strong title="' + abEsc(sel.path) + '">' + abEsc(sel.label) + '</strong>'
+      + '<span class="ab-head-type">' + abEsc(sel.typeLabel) + '</span>'
+      + (src ? '<span class="ab-head-src">' + abEsc(src) + '</span>' : '');
+    if (m.headerText !== html || !title.innerHTML) title.innerHTML = html;
+    m.headerText = html;
+    var copyList = abCopyItems(m);
+    var copyHtml = '';
+    if (copyList.length > 1) {
+      copyHtml = '<button type="button" class="btn st-btn ab-copy-menu-btn" data-ab-copy-menu="1" title="Copy..."'
+        + ' aria-label="Copy" aria-haspopup="menu" aria-expanded="false">' + iconSvg('copy') + '<span>Copy</span></button>';
+    } else {
+      var one = copyList[0];
+      var cTitle = abEsc(one.title || one.label || 'Copy path');
+      copyHtml = '<button type="button" class="btn st-btn" data-copy="' + abEsc(one.text) + '" title="' + cTitle
+        + '" aria-label="' + cTitle + '">' + iconSvg(one.icon || 'copy') + '<span>Copy</span></button>';
+    }
+    var buttons = abStar(sel.path, false, true) + copyHtml
+      + '<button type="button" class="btn st-btn ab-export-btn" data-ab-export="1" title="Export..." aria-label="Export" aria-haspopup="menu" aria-expanded="false">' + iconSvg('upload') + '<span>Export</span></button>';
+    if (buttons !== m.headerActions || !actions.innerHTML) actions.innerHTML = buttons;
+    m.headerActions = buttons;
+  }
   /* Target status plus the single-row compact actions in the inspector's sticky footer. */
   function abDefaultFooter(m) {
     if (!m.sel) return '';
@@ -1240,41 +1273,16 @@
     var place = abNewOptions(m.type, m.sel);
     var placeReason = place ? abPlaceReason(m) : null;
     var name = abHasTarget() ? abEsc(abTargetName()) : '';
-    var copyList = abCopyItems(m);
-    var copyHtml = '';
-    if (copyList.length > 1) {
-      copyHtml = '<button type="button" class="btn icon icon-button ab-copy-menu-btn" data-ab-copy-menu="1" title="Copy..."'
-        + ' aria-label="Copy" aria-haspopup="menu" aria-expanded="false">' + iconSvg('copy') + '</button>';
-    } else {
-      var one = copyList[0];
-      var cTitle = abEsc(one.title || one.label || 'Copy path');
-      copyHtml = '<button type="button" class="btn icon icon-button" data-copy="' + abEsc(one.text) + '" title="' + cTitle
-        + '" aria-label="' + cTitle + '">' + iconSvg(one.icon || 'copy') + '</button>';
-    }
-    var statusText;
+    if (!isBp && !place && !applyOpts.length) return '';
+    var status = isBp && em.known && !em.blueprint ? 'Object mode' :
+      (reason && !place && !name ? 'Select a compatible entity' : '');
+    var h = (status ? '<div class="ab-foot-target"><span class="ab-foot-target-text">' + status + '</span></div>' : '')
+      + '<div class="ab-foot-row">';
     if (isBp) {
-      statusText = !em.known ? 'Blueprint mode'
-        : em.mapOpen === 0 ? 'No map open'
-        : em.blueprint ? 'Blueprint mode'
-        : 'Object mode (Tab for Blueprint)';
-    } else if (applyOpts.length) {
-      statusText = em.known && em.blueprint ? 'Blueprint mode (Tab for Object mode)'
-        : name ? 'Selected: <strong>' + name + '</strong>' : 'No entity selected';
-    } else {
-      statusText = 'Reference only: copy its name into your mod.';
-    }
-    var h = '<div class="ab-foot-target"><span class="ab-foot-target-text">' + statusText + '</span></div>'
-      + '<div class="ab-foot-row">'
-      + copyHtml
-      + (m.mode === 'tab' ? '<button type="button" class="btn icon icon-button ab-export-btn" data-ab-export="1" title="Export..."'
-        + ' aria-label="Export" aria-haspopup="menu" aria-expanded="false">' + iconSvg('upload') + '</button>' : '');
-    if (isBp) {
-      h += '<span class="tl-tool-sep" aria-hidden="true"></span>'
-        + '<button type="button" class="btn' + (placeReason ? '' : ' primary') + ' ab-foot-primary" data-ab-new="1"'
+      h += '<button type="button" class="btn' + (placeReason ? '' : ' primary') + ' ab-foot-primary" data-ab-new="1"'
         + (placeReason ? ' disabled title="' + abEsc(placeReason) + '"' : ' title="Place this room module under the Blueprint cursor (Space places, Esc cancels)"')
         + '>' + iconSvg('plus') + '<span>Place in Blueprint</span></button>';
     } else if (place || applyOpts.length) {
-      h += '<span class="tl-tool-sep" aria-hidden="true"></span>';
       var applyLabel = name ? 'Apply to ' + name : 'Apply to selection';
       if (place && applyOpts.length) {
         var mainApply = !reason;
@@ -1457,23 +1465,23 @@
     menu.style.left = Math.round(Math.max(4, left)) + 'px';
     menu.style.top = Math.round(Math.max(4, top)) + 'px';
   }
-  /* The footer's Export button: the selected asset's formats. */
+  /* The header's Export button: the selected asset's formats. */
   function abExportOpen(m, trigger, focus) {
     if (!m.sel || m.mode !== 'tab') return;
     var st = m.wb ? m.wb.getApplyState() : {};
     abExportMenuToggle(trigger, 'foot', abExportItems(m.type, {variants: st.variants}), function(item){
       var msg = abExportMessage(m, item.format);
       if (msg) post(msg);
-    }, {label:'Export', up:true, focus:focus,
-        fallback:function(){ return m.el('foot').querySelector('[data-ab-export]'); }});
+    }, {label:'Export', up:false, focus:focus,
+        fallback:function(){ return m.el('headActions').querySelector('[data-ab-export]'); }});
   }
-  /* The footer's Copy menu when a stage offers more than one copy target. */
+  /* The header's Copy menu when a stage offers more than one copy target. */
   function abCopyMenuOpen(m, trigger, focus) {
     if (!m.sel || m.mode !== 'tab') return;
     abExportMenuToggle(trigger, 'copy', abCopyItems(m), function(item){
       if (item && item.text) abCopy(item.text);
-    }, {label:'Copy', up:true, focus:focus,
-        fallback:function(){ return m.el('foot').querySelector('[data-ab-copy-menu]'); }});
+    }, {label:'Copy', up:false, focus:focus,
+        fallback:function(){ return m.el('headActions').querySelector('[data-ab-copy-menu]'); }});
   }
   /* The footer's split primary caret menu: Place in map + Apply to selection. */
   function abMapMenuOpen(m, trigger, focus) {
@@ -1565,7 +1573,7 @@
     if (!items.length) return '';
     return '<section class="ab-card ab-related"><h3>Related assets</h3>' + items.map(function(it) {
       var t = abType(it.type);
-      return '<button type="button" class="btn ab-related-link" data-ab-jump="' + abEsc(it.type) + '" data-ab-path="'
+      return '<button type="button" class="ab-related-link" data-ab-jump="' + abEsc(it.type) + '" data-ab-path="'
         + abEsc(it.path) + '" title="Show ' + abEsc(it.path) + '">' + (t ? abTypeIcon(t) : '')
         + '<span>' + abEsc(it.label || it.path) + '</span></button>';
     }).join('') + '</section>';
@@ -1681,6 +1689,11 @@
         }
       },
       extendContext: function(ctx){
+        ctx.readEditorSheets = function(done) {
+          if (abIdsPending) { done({message:'Another tile is loading.'}); return; }
+          abIdsPending = {mount:m, tile:m.sel, done:done};
+          post({cmd:'modsAction', action:'editorIds', arg:m.sel});
+        };
         ctx.paintPreview = function(){ abApplyImage(m); };
         ctx.getMapping = function(){ return abStageMapping(m); };
         ctx.openMaterialPicker = function(opts){ abOpenMaterialPicker(opts); };
@@ -1770,7 +1783,7 @@
   function abMount(host, mode) {
     var m = {host:host, mode:mode, type:null, source:'all', q:'', sel:null, carrier:'cm', xplat:false, matches:false, matchClass:null,
              open:new Set(), searchRoots:null, searchFolded:new Set(), rows:[], vrows:[], winStart:-1, winEnd:-1, scrollQueued:false,
-             cursor:null, pvTimer:null, pvTries:0, kbSelectTimer:null, groups:{}};
+             cursor:null, kbSelectTimer:null, groups:{}};
     host.innerHTML =
         '<div class="panel left-pane"><div class="panel-head"><span class="panel-title">Assets</span>'
       + '<span class="badge" data-ab="cnt" title="Assets in known catalogs">0</span></div>'
@@ -1899,7 +1912,7 @@
       var target = e.target.closest('[data-row]');
       if (!target) return;
       var row = m.rows[Number(target.dataset.row)];
-      if (row && row.kind === 'file') { abSelect(m, row.type, row.path); abPickAsset(m); }
+      if (row && row.kind === 'file') { abSelect(m, row.path, row.type); abPickAsset(m); }
     });
     /* Clicking another row can leave the same tree focused and still matching
        :focus-visible after arrow navigation. Keep the cursor for the next key. */
@@ -1924,7 +1937,7 @@
       if (mm) { abMapMenuOpen(m, mm, e.detail === 0); return; }
       if (e.target.closest('[data-pin]')) {
         abPinToggle(m.type, m.sel);
-        var pin = m.el('insp').querySelector('[data-pin]');
+        var pin = m.el(m.wb ? 'headActions' : 'insp').querySelector('[data-pin]');
         if (pin) pin.focus({preventScroll:true});
         return;
       }
@@ -2046,7 +2059,8 @@
     m.el('insp').addEventListener('click', inspClick);
     if (mode === 'tab') {
       m.el('foot').addEventListener('click', inspClick);
-      m.el('foot').addEventListener('keydown', function(e){
+      m.el('headActions').addEventListener('click', inspClick);
+      function menuKey(e){
         if (e.key !== 'ArrowDown' || !e.target || !e.target.closest) return;
         var ex = e.target.closest('[data-ab-export]');
         if (ex) { e.preventDefault(); if (!abExportMenuState || abExportMenuState.key !== 'foot') abExportOpen(m, ex, true); return; }
@@ -2054,7 +2068,9 @@
         if (cm) { e.preventDefault(); if (!abExportMenuState || abExportMenuState.key !== 'copy') abCopyMenuOpen(m, cm, true); return; }
         var mm = e.target.closest('[data-ab-map-menu]');
         if (mm) { e.preventDefault(); if (!abExportMenuState || abExportMenuState.key !== 'map') abMapMenuOpen(m, mm, true); }
-      });
+      }
+      m.el('headActions').addEventListener('keydown', menuKey);
+      m.el('foot').addEventListener('keydown', menuKey);
       abWorkbenchInit(m);
     }
     m.el('insp').addEventListener('change', function(e){
@@ -2360,11 +2376,12 @@
     return abEsc(text.slice(0, at)) + '<mark>' + abEsc(text.slice(at, at + query.length)) + '</mark>'
       + abEsc(text.slice(at + query.length));
   }
-  function abStar(path, inTree) {
+  function abStar(path, inTree, header) {
     var saved = abIsPinned(path), label = saved ? 'Remove from Favorites' : 'Add to Favorites';
-    return '<button type="button" class="icon-button ab-pin' + (inTree ? ' ab-quick' : ' btn') + (saved ? ' on' : '')
+    return '<button type="button" class="' + (header ? 'btn st-btn ab-pin' : 'icon-button ab-pin' + (inTree ? ' ab-quick' : ' btn')) + (saved ? ' on' : '')
       + '" data-pin' + (inTree ? ' tabindex="-1"' : '') + (abPinsReady ? '' : ' disabled')
-      + ' aria-pressed="' + saved + '" aria-label="' + label + '" title="' + label + '">' + iconSvg('star') + '</button>';
+      + ' aria-pressed="' + saved + '" aria-label="' + label + '" title="' + label + '">' + iconSvg('star')
+      + (header ? '<span>' + (saved ? 'Favorited' : 'Favorite') + '</span>' : '') + '</button>';
   }
   /* Mount at most AB_WINDOW_ROWS rows at once, stepping in AB_WINDOW_STEP chunks with overscan. */
   function abWindowBounds(total, scrollTop) {
@@ -2565,6 +2582,7 @@
     if (tree.scrollTop !== undefined) tree.scrollTop = Math.min(scroll, vrows.length * AB_ROW_HEIGHT);
     abRenderWindow(m, true);
     m.el('cnt').textContent = (query ? hits : total).toLocaleString();
+    m.el('cnt').hidden = !query && types.some(function(t){ return abCounts[t.id] === undefined; });
     m.el('cnt').title = query ? 'Matching assets' : 'Assets in known catalogs';
     var notice = m.el('notice');
     notice.textContent = !query || !types.length ? '' : truncated ? 'Showing first ' + AB_MAX_HITS + ' matches'
@@ -2720,7 +2738,8 @@
     if (pending.mount.sel !== pending.tile) return;
     pending.mount.editorIds = {tile:pending.tile, pages:data.sheets || [],
       message:data.message || msg.message || ''};
-    abRenderInsp(pending.mount);
+    if (pending.done) pending.done(pending.mount.editorIds);
+    else abRenderInsp(pending.mount);
   }
   function abEditorBindings(m, path) {
     var result = m.editorIds;
@@ -2802,10 +2821,7 @@
   }
   function abReferenceCard(m, t) {
     var path = m.sel, type = m.type;
-    if (m.wb) {
-      if (type !== 'snapDef') return '';
-      return '<section class="ab-card ab-reference"><h3>Property IDs</h3>' + abEditorBindings(m, path) + '</section>';
-    }
+    if (m.wb) return '';
     return '<section class="ab-card ab-reference"><h3>Copy &amp; reference</h3>'
       + (t.guide ? '<p class="ab-description">' + t.guide + '</p>' : '')
       + '<div class="ab-pathrow"><input type="text" readonly data-ab="path" aria-label="Asset path" value="' + abEsc(path) + '">'
@@ -2914,7 +2930,6 @@
     var label = pk.actionLabel || 'Choose';
     return '<section class="ab-card ab-picker-action">'
       + '<button type="button" class="btn primary" data-ab-pick="1">' + abEsc(label) + '</button>'
-      + '<p class="ab-description">Tip: double-click any item in the list to pick it immediately.</p>'
       + '</section>';
   }
   function abRenderInsp(m) {
@@ -2927,6 +2942,7 @@
        * the Entities-tab picker is open the preview is the picker's own, and closing it stops it. */
       if (stageKey !== (m.wbKey || '')) {
         m.wbKey = stageKey;
+        body.scrollTop = 0;
         if (typeof assetModalOpen !== 'function' || !assetModalOpen()) abAuditionStop();
         if (abExportMenuState && (abExportMenuState.key === 'foot' || abExportMenuState.key === 'copy' || abExportMenuState.key === 'map')) abExportMenuClose(false);
       }
@@ -2934,6 +2950,7 @@
       if (wbEmpty) wbEmpty.hidden = !!stageSel;
       if (wbBody) wbBody.hidden = !stageSel;
       m.wb.show(stageSel, '');
+      abHeader(m, stageSel);
     }
     if (!m.sel) {
       body.innerHTML = m.wb ? '' : empty;
@@ -2962,21 +2979,21 @@
     /* The tab's drawer keeps the settings here and the buttons in its sticky footer. */
     var inline = !m.wb;
     var inlinePlace = !!(m.wb && m.wb.placesOwnCard && m.wb.placesOwnCard());
-    body.innerHTML = abIdentity(m, t) + (m.wb ? '<div class="ab-stage-insp" data-ab="stageInsp"></div>' : '')
+    body.innerHTML = (m.wb ? '<div class="ab-stage-insp" data-ab="stageInsp"></div>' : abIdentity(m, t))
       + (applyOpts.length ? abApplyCard(m, applyOpts, reason, inline) : '')
       + (place && !inlinePlace ? abPlaceCard(m, place, !applyOpts.length || !!reason, inline) : '') + abReferenceCard(m, t)
       + (m.wb ? abRelatedCard(m, abRelatedItems(m)) : '');
     if (m.wb) abRenderFoot(m);
     abApplyImage(m);
   }
-  /* The drawer's stage sections and footer: the stage's own footer, or Apply / Place / Copy. */
+  /* The drawer's stage sections and footer: the stage's own footer, or Apply / Place. */
   function abRenderFoot(m) {
     if (!m.wb) return;
     var foot = m.el('foot');
     if (!m.wb.renderInspector(m.el('stageInsp'), foot)) foot.innerHTML = abDefaultFooter(m);
   }
   /* Paint whatever pixels this mount already has for its selection. Kept separate from
-   * abRenderInsp so a poll answer does not have to rebuild the whole inspector. */
+   * abRenderInsp so an image reply does not have to rebuild the whole inspector. */
   function abApplyImage(m) {
     var img = m.el('img'), no = m.el('nothumb'), dims = m.el('dims');
     if (!img || !no) return;
@@ -2989,18 +3006,18 @@
       if (dims) dims.textContent = '';
     }
   }
-  function abStatus(m, s) { var e = m.el('pvstatus'); if (e) e.textContent = s || ''; }
+  function abStatus(m, s) {
+    var e = m.el('pvstatus');
+    if (e) e.textContent = m.wb ? '' : s || '';
+  }
 
-  /* Request asynchronous backend decoding, then poll within a bounded preview budget. */
-  var AB_MAX_TRIES = 12, AB_INTERVAL_MS = 250;   /* ~3 s */
-  function abStopPoll(m) { if (m.pvTimer) { clearInterval(m.pvTimer); m.pvTimer = null; } m.pvTries = 0; }
+  /* Request asynchronous decoding. The worker signals success or failure. */
 
   /* Drop complete preview data URIs when no view presents them to release strings and pixels. */
   function abForgetPreview(m) {
     if (abPendingVM && abPendingVM.m === m) abPendingVM = null;
     if (abPendingNewVM && abPendingNewVM.m === m) abPendingNewVM = null;
-    var hadRequest = !!(m.sel || m.pvTimer || m.pvUri);
-    abStopPoll(m);
+    var hadRequest = !!(m.sel || m.pvUri);
     m.sel = null;
     m.pvUri = null;
     m.pvNote = null;
@@ -3010,7 +3027,7 @@
     if (hadRequest && abActive === m) post({cmd:'cancelPreview'});
   }
 
-  /* Only materials and images have pixel previews; other types skip polling. */
+  /* Only materials and images have pixel previews; the other stages request their own data. */
   function abPreviewable(type) { return type === 'material' || type === 'image'; }
 
   function abPreviewKind(m) {
@@ -3099,40 +3116,24 @@
     var m = abActive; if (!m) return;
     if (!m.sel || d.name !== m.sel || !abPreviewable(m.type)) return;
     if (!d.ok) {
-      abStopPoll(m);
       m.pvUri = null;
       m.pvNote = 'No preview for this asset.';
       abStatus(m, 'no preview'); abApplyImage(m);
       return;
     }
-    abStopPoll(m);
     abStatus(m, 'decoding...');
-    m.pvTimer = setInterval(function(){
-      if (++m.pvTries > AB_MAX_TRIES) {
-        abStopPoll(m);
-        m.pvUri = null;
-        m.pvNote = 'No preview for this asset.';
-        abStatus(m, 'no preview'); abApplyImage(m);
-        return;
-      }
-      post({cmd:'getPreview', name:m.sel});
-    }, AB_INTERVAL_MS);
   }
   function onPreviewImage(d) {
     var m = abActive; if (!m) return;
     if (!m.sel || d.name !== m.sel || !abPreviewable(m.type)) return;
     if (d.ok && d.uri) {
-      abStopPoll(m);
       m.pvUri = d.uri; m.pvNote = null;
       abStatus(m, ''); abApplyImage(m);
     } else if (d.reason) {
       /* The decode failed and the backend says why: stop waiting and show it. */
-      abStopPoll(m);
       m.pvUri = null; m.pvNote = d.reason;
       abStatus(m, 'no preview'); abApplyImage(m);
     }
-    /* An empty answer mid-poll only means the decode has not landed yet -- saying so every 250 ms
-     * would be noise. The try budget is what reports a real miss. */
   }
 
   /* Fetch an expanded catalog with its qualifier: atlas-only names for materials

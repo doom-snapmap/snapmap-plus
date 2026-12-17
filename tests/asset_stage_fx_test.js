@@ -19,6 +19,7 @@ let rafQueue = [], rafNext = 0, cancelled = 0, drawCalls = {};
 const windowListeners = {};
 function recorder() {
   const target = {
+    createRadialGradient() { return {addColorStop() {}}; },
     createImageData(w, h) { return {width: w, height: h, data: new Uint8ClampedArray(w * h * 4)}; },
     measureText(s) { return {width: String(s).length * 6}; }
   };
@@ -74,6 +75,19 @@ vm.runInContext(STAGE_SRC, sandbox);
 const wbApi = sandbox.assetsWorkbench;
 const spec = wbApi.getStage('fx');
 const lib = spec.lib;
+const fireChoices = lib.triggerOptions([
+  {startOn:['FX_WEAPON_START_FIRE']},
+  {startOn:['FX_WEAPON_START_FIRE'], extra:['FX_EXTRA_COND_QUAD','FX_EXTRA_COND_PRIMARY_FIRE']}
+], ['FX_WEAPON_START_FIRE']);
+assert.equal(fireChoices.length, 2);
+assert.equal(fireChoices[0].value, 'FX_WEAPON_START_FIRE');
+assert.match(fireChoices[1].label, /Quad/);
+const camera = lib.effectView({w:480,h:640,yaw:0,pitch:0,sel:-1,zoom:1,layers:[
+  {action:{offset:[0,0,20],size:1.3},fit:{minX:-5,maxX:5,minY:-5,maxY:5}},
+  {action:{offset:[0,0,0],size:1},fit:{minX:-1,maxX:1,minY:-1,maxY:1}}
+]});
+assert(Math.abs(camera.oy + 12.75) < 0.001, 'frame the offset muzzle flash and energy core together');
+assert((26.5 + camera.oy) * camera.scale < 320, 'the muzzle flash fits vertically');
 /* Values made inside the sandbox carry its prototypes: compare them as JSON. */
 const same = (a, b, msg) => assert.equal(JSON.stringify(a), JSON.stringify(b), msg);
 function frame(ts) { const q = rafQueue; rafQueue = []; q.forEach(f => f(ts)); }
@@ -119,10 +133,9 @@ const FX = {name: 'fx/test/boom', type: 'fx', source: 'snapmap', kind: 'fx', inh
     {type: 'light', path: 'lights/test/round', key: 'lightMtr', count: 2}, {type: 'table', path: 'tables/test/flicker', key: 'intensityTable', count: 1}]};
 
 assert.equal(wb.show(sel('fx', 'fx/test/boom', 4)), true);
-assert.match(hosts.toolbar.innerHTML, /data-fx="play"[^>]*>Play</);
-assert.match(hosts.toolbar.innerHTML, /data-fx="loop" aria-pressed="true"/);
-assert.match(hosts.toolbar.innerHTML, /data-fx="restart"/);
-assert.doesNotMatch(hosts.toolbar.innerHTML, /data-fx="dark"|data-fx="add"/, 'an fx timeline has no backdrop or blend toggles');
+assert.doesNotMatch(hosts.toolbar.innerHTML, /data-fx="(play|loop|restart)"/);
+assert.match(hosts.toolbar.innerHTML, /data-fx="mode"/);
+for (const key of ['play','loop','restart']) assert(hosts.transport.innerHTML.includes('data-fx="' + key + '"'));
 assert.equal(hosts.transport.hidden, false);
 assert.match(hosts.transport.innerHTML, /type="range"[^>]*aria-label="Preview time"/);
 assert.match(hosts.canvas.innerHTML, /Reading the effect/);
@@ -132,15 +145,18 @@ same([parseReq.cmd, parseReq.stage, parseReq.action, parseReq.args, parseReq.nam
   ['assetRequest', 'fx', 'parse', '{}', 'fx/test/boom', 0x104]);
 assert(declReq && declReq.name === 'fx/test/boom');
 wb.renderInspector(hosts.inspector, hosts.footer);
-assert.match(hosts.inspector.innerHTML, /Reading the effect/);
+assert.doesNotMatch(hosts.inspector.innerHTML, /Reading the effect/);
 
 reply(parseReq, FX);
-assert.match(hosts.canvas.innerHTML, /<canvas class="ab-fx-canvas" data-fx="canvas" tabindex="0" role="application" aria-label="FX timeline with 4 actions/);
-same([header.title, header.badge], ['FX timeline', '4 actions, 2.00s']);
-const tb = {play: q(hosts.toolbar, 'play'), loop: q(hosts.toolbar, 'loop'), restart: q(hosts.toolbar, 'restart')};
-const tr = {play: q(hosts.transport, 'tplay'), range: q(hosts.transport, 'range'), time: q(hosts.transport, 'time')};
-assert.equal(tb.play.textContent, 'Pause', 'the timeline plays once it has data');
-assert.equal(tb.play.getAttribute('aria-pressed'), 'true');
+const child = drain().find(m => m.name === 'particles/test/spark');
+assert(child && child.action === 'parse' && child.assetKind === 5, 'the composite requests its particle layer');
+assert.match(hosts.canvas.innerHTML, /<canvas class="ab-fx-canvas"/);
+const tb = {play: q(hosts.transport, 'play'), loop: q(hosts.transport, 'loop'), restart: q(hosts.transport, 'restart')};
+const tr = {play: tb.play, range: q(hosts.transport, 'range'), time: q(hosts.transport, 'time')};
+assert.equal(tb.play.getAttribute('aria-label'), 'Pause');
+assert.match(hosts.inspector.innerHTML, /<h3>Layers /);
+assert.doesNotMatch(hosts.inspector.innerHTML, /data-fx-item="1"/, 'sound has no visual layer');
+q(hosts.toolbar, 'mode').fire('click');
 assert.equal(tr.time.textContent, '0.00s / 2.00s');
 assert(drawCalls.fillText > 0 && drawCalls.fillRect > 0, 'the ruler, lanes and bars are drawn');
 
@@ -154,14 +170,14 @@ tb.loop.fire('click');
 assert.equal(tb.loop.getAttribute('aria-pressed'), 'false');
 for (let t = 3200; t <= 5200; t += 100) frame(t);
 assert.equal(tr.time.textContent, '2.00s / 2.00s');
-assert.equal(tb.play.textContent, 'Play', 'without Loop the preview stops at the end');
+assert.equal(tb.play.getAttribute('aria-label'), 'Play', 'without Loop the preview stops at the end');
 tb.restart.fire('click');
 assert.equal(tr.time.textContent, '0.00s / 2.00s');
-assert.equal(tb.play.textContent, 'Pause');
+assert.equal(tb.play.getAttribute('aria-label'), 'Pause');
 tr.range.value = '500';
 tr.range.fire('input');
 assert.equal(tr.time.textContent, '1.00s / 2.00s');
-assert.equal(tb.play.textContent, 'Play', 'scrubbing pauses');
+assert.equal(tb.play.getAttribute('aria-label'), 'Play', 'scrubbing pauses');
 
 /* click a bar, then double-click it to open its asset */
 const stageCanvas = hosts.canvas.querySelector('[data-fx="canvas"]');
@@ -192,7 +208,7 @@ assert.match(hosts.inspector.innerHTML, /data-fx-item="1" aria-pressed="true"/);
 key('Enter');
 same(jumps.pop(), ['sound', 'effects/test/bang']);
 key(' ');
-assert.equal(tb.play.textContent, 'Pause');
+assert.equal(tb.play.getAttribute('aria-label'), 'Pause');
 key(' ');
 key('Home');
 assert.equal(tr.time.textContent, '0.00s / 2.00s');
@@ -202,7 +218,7 @@ assert.equal(key('x'), false);
 const ins = hosts.inspector;
 assert.match(ins.innerHTML, /<h3>Effect<\/h3>/);
 assert.match(ins.innerHTML, /<dt>Duration<\/dt><dd>2.00s<\/dd>/);
-assert.match(ins.innerHTML, /<dt>Looping<\/dt><dd>Yes, some actions repeat or never end<\/dd>/);
+assert.match(ins.innerHTML, /<dt>Looping<\/dt><dd>Yes<\/dd>/);
 assert.match(ins.innerHTML, /class="ab-fx-lane tl-lane-0">Particles 1<\/span>/);
 assert.match(ins.innerHTML, /data-fx-jump="particle" data-fx-path="particles\/test\/spark"/);
 assert.match(ins.innerHTML, /Reading the declaration/);
@@ -241,13 +257,13 @@ reply(parseReq, FX);
 /* ---- a parse failure and an empty effect ---- */
 wb.show(sel('fx', 'fx/test/none', 4));
 reqs = drain();
-reply(reqs.find(m => m.op === 'inspect'), null, false, "This asset is not in the game's files.");
+reply(reqs.find(m => m.op === 'inspect' && m.action === 'parse'), null, false, "This asset is not in the game's files.");
 assert.match(hosts.canvas.innerHTML, /<strong>No preview<\/strong><p>This asset is not in the game's files.<\/p>/);
 assert.equal(hosts.transport.hidden, true);
-assert.match(hosts.inspector.innerHTML, /This asset is not in the game/);
+assert.doesNotMatch(hosts.inspector.innerHTML, /This asset is not in the game/, "the canvas already contains the error");
 wb.show(sel('fx', 'fx/test/empty', 4));
 reqs = drain();
-reply(reqs.find(m => m.op === 'inspect'), {kind: 'fx', actions: [], duration: 0, span: 0, assets: []});
+reply(reqs.find(m => m.op === 'inspect' && m.action === 'parse'), {kind: 'fx', actions: [], duration: 0, span: 0, assets: []});
 assert.match(hosts.canvas.innerHTML, /Nothing to play<\/strong><p>This effect has no timed actions./);
 
 /* ---- a particle system ---- */
@@ -271,9 +287,9 @@ const PRT = {name: 'particles/test/spark', kind: 'particle', inherit: [], maxSys
   sprite: {material: 'textures/test/spark_mat', image: 'textures/test/spark.tga', program: 'basicadd', blend: 'add', width: 8, height: 8, w: 2, h: 2, rgba: sprite}};
 
 wb.show(sel('particle', 'particles/test/spark', 5));
-for (const k of ['dark', 'light', 'add', 'alpha']) assert.match(hosts.toolbar.innerHTML, new RegExp('data-fx="' + k + '"'));
+for (const k of ['bg', 'blend', 'reset']) assert.match(hosts.toolbar.innerHTML, new RegExp('data-fx="' + k + '"'));
 reqs = drain();
-reply(reqs.find(m => m.op === 'inspect'), PRT);
+reply(reqs.find(m => m.op === 'inspect' && m.action === 'parse'), PRT);
 assert.match(hosts.canvas.innerHTML, /class="ab-fx-stage ab-fx-sim ab-fx-dark"/);
 assert.match(hosts.canvas.innerHTML, /role="img" aria-label="Particle system preview/);
 assert.equal(header.title, 'Particle system');
@@ -284,40 +300,34 @@ drawCalls = {};
 for (let t = 10000; t <= 10400; t += 100) frame(t);
 assert.equal(ptr.time.textContent, '0.40s / 4.50s');
 assert(drawCalls.drawImage > 0, 'particles are drawn with the sprite');
-const ptb = {dark: q(hosts.toolbar, 'dark'), light: q(hosts.toolbar, 'light'), add: q(hosts.toolbar, 'add'), alpha: q(hosts.toolbar, 'alpha'), note: q(hosts.toolbar, 'note')};
+const bg = q(hosts.toolbar, 'bg'), blend = q(hosts.toolbar, 'blend');
 const simStage = hosts.canvas.querySelector('[data-fx="stage"]');
-assert.equal(ptb.note.textContent, 'Blend as authored');
-ptb.light.fire('click');
+bg.value = 'light'; bg.fire('change');
 assert(simStage.classes.has('ab-fx-light') && !simStage.classes.has('ab-fx-dark'));
-assert.equal(ptb.light.getAttribute('aria-pressed'), 'true');
-assert.equal(ptb.dark.getAttribute('aria-pressed'), 'false');
-ptb.add.fire('click');
-assert.equal(ptb.add.getAttribute('aria-pressed'), 'true');
-assert.equal(ptb.note.textContent, '');
-ptb.alpha.fire('click');
-same([ptb.add.getAttribute('aria-pressed'), ptb.alpha.getAttribute('aria-pressed')], ['false', 'true']);
-ptb.alpha.fire('click');
-assert.equal(ptb.note.textContent, 'Blend as authored');
-/* dragging across the stage scrubs */
+for (const value of ['add', 'alpha', '']) {
+  blend.value = value; blend.fire('change');
+  assert.equal(blend.value, value);
+}
+/* Orbiting is independent of the playhead. */
 const simCanvas = hosts.canvas.querySelector('[data-fx="canvas"]');
 simCanvas.fire('mousedown', {clientX: 100, clientY: 100});
 windowListeners.mousemove.forEach(f => f({clientX: 100 + 300, clientY: 100}));
 windowListeners.mouseup.forEach(f => f({}));
-assert.equal(ptr.time.textContent, '2.65s / 4.50s');
+assert.equal(ptr.time.textContent, '0.40s / 4.50s');
 let p2 = hosts.inspector.innerHTML;
 assert.match(p2, /<dt>Stages<\/dt><dd>2, 112 particles<\/dd>/);
 assert.match(p2, /<dt>Duration<\/dt><dd>4.50s <span class="ab-description">\(estimated\)<\/span><\/dd>/);
 assert.match(p2, /<dt>Blend<\/dt><dd>Additive, Alpha<\/dd>/);
 assert.match(p2, /data-fx-item="0"[^]*Sparks[^]*12 x 0.5s to 0.75s/);
-assert.match(p2, /data-fx-jump="material" data-fx-path="textures\/test\/smoke_mat"[^]*Alpha, drawn with a glow/);
+assert.match(p2, /data-fx-jump="material" data-fx-path="textures\/test\/smoke_mat"/);
 ins.fire('click', {target: closestFor({'[data-fx-item]': {getAttribute: () => '1'}})});
 p2 = hosts.inspector.innerHTML;
 assert.match(p2, /<dt>Particles<\/dt><dd>100, endless<\/dd>/);
 assert.match(p2, /<dt>Births<\/dt><dd>Spread over 100% of the life<\/dd>/);
 assert.match(p2, /<dt>Size<\/dt><dd>10 units to 0 units along a curve<\/dd>/);
 assert.match(p2, /<dt>Facing<\/dt><dd>aimed<\/dd>/);
-same(wb.related().map(r => r.type), ['material', 'table']);
-assert.equal(wb.related()[0].label, 'textures/test/spark_mat');
+same(wb.related().map(r => r.type), ['table'], 'material links already appear under Materials');
+assert.equal(wb.related()[0].label, 'tables/test/ramp');
 
 /* ---- ribbon, flare and bolt ---- */
 const RIB = {name: 'ribbon/test/beam', kind: 'ribbon', inherit: ['ribbon/test/base'], material: 'textures/test/spark_mat', blend: 'add', startWidth: 10, endWidth: 2,
@@ -327,18 +337,18 @@ const RIB = {name: 'ribbon/test/beam', kind: 'ribbon', inherit: ['ribbon/test/ba
   fields: [['endWidth', '2'], ['color.z', '0.25'], ['helix.radius', '3']], materials: PRT.materials.slice(0, 1), assets: PRT.assets.slice(0, 1), sprite: PRT.sprite};
 wb.show(sel('ribbon', 'ribbon/test/beam', 22));
 reqs = drain();
-reply(reqs.find(m => m.op === 'inspect'), RIB);
+reply(reqs.find(m => m.op === 'inspect' && m.action === 'parse'), RIB);
 assert.equal(q(hosts.transport, 'time').textContent, '0.00s / 4.00s');
 drawCalls = {};
 for (let t = 20000; t <= 20300; t += 100) frame(t);
 assert(drawCalls.drawImage > 5, 'the ribbon is drawn as a textured strip');
 const r1 = hosts.inspector.innerHTML;
-assert.match(r1, /Inherits <button type="button" class="btn ab-related-link ab-fx-jump" data-fx-jump="ribbon" data-fx-path="ribbon\/test\/base"/);
+assert.match(r1, /Inherits<\/dt><dd><button type="button" class="ab-related-link ab-fx-jump" data-fx-jump="ribbon" data-fx-path="ribbon\/test\/base"/);
 assert.match(r1, /<dt>Width<\/dt><dd>10 to 2 units<\/dd>/);
 assert.match(r1, /<dt>Turbulence<\/dt><dd>1 at 0.02, as electricity<\/dd>/);
-assert.match(r1, /<h3>Written values<\/h3>[^]*<th scope="row">helix.radius<\/th><td>3<\/td>/);
+assert.doesNotMatch(r1, /<h3>Written values<\/h3>[^]*<th scope="row">helix.radius<\/th><td>3<\/td>/);
 assert.equal(header.badge, 'Additive');
-assert.equal(JSON.stringify(wb.related()[0]), JSON.stringify({type: 'ribbon', path: 'ribbon/test/base', label: 'Inherits ribbon/test/base'}));
+assert.equal(wb.related().length, 0, 'the parent and material each have a direct link');
 
 const FLARE = {name: 'flares/test/glow', kind: 'flare', inherit: [], brightness: 0.5, altView: false, viewAngleFade: 0,
   subflares: [{index: 0, material: 'textures/test/spark_mat', blend: 'add', width: 0.4, height: 0.2, position: 0.3, color: [1, 0.5, 1, 0.75]},
@@ -346,7 +356,7 @@ const FLARE = {name: 'flares/test/glow', kind: 'flare', inherit: [], brightness:
   primaryMaterial: 'textures/test/spark_mat', materials: [], assets: [], sprite: PRT.sprite};
 wb.show(sel('flare', 'flares/test/glow', 23));
 reqs = drain();
-reply(reqs.find(m => m.op === 'inspect'), FLARE);
+reply(reqs.find(m => m.op === 'inspect' && m.action === 'parse'), FLARE);
 assert.equal(header.badge, '2 subflares');
 const flareCanvas = hosts.canvas.querySelector('[data-fx="canvas"]');
 assert.match(hosts.canvas.innerHTML, /aria-label="Lens flare preview. Drag or use the arrow keys/);
@@ -365,7 +375,7 @@ const BOLT = {name: 'ebolt/test/arc', kind: 'ebolt', source: 'campaign', inherit
   jitterFalloffTable: '', jitterSpeed: 0.6, jitterLeft: [0, 0], jitterUp: [0, 0], duration: 0, fields: [], materials: [], assets: [], sprite: PRT.sprite};
 wb.show(sel('ebolt', 'ebolt/test/arc', 24));
 reqs = drain();
-reply(reqs.find(m => m.op === 'inspect'), BOLT);
+reply(reqs.find(m => m.op === 'inspect' && m.action === 'parse'), BOLT);
 assert.equal(q(hosts.transport, 'time').textContent, '0.00s / 2.00s');
 drawCalls = {};
 frame(30000); frame(30100);

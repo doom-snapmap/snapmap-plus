@@ -2,10 +2,8 @@
    Owns the Workbench view for the Gameplay & Logic catalogs (every type in that folder but Skeletons).
    - Tables: the stored curve as a plot (grid, value range, hover crosshair, a pulse that walks the curve),
      the Snap / Clamp / Spline flags, and the source.
-   - Editor tiles (snapDef): the tile's ID, its picture and key values, and a filterable table of the
-     property sheet page IDs and property IDs the editor uses, each copied with one click; and the source.
-   - Every other declaration: a strip of key values (its parent, numbers, links to the assets it uses) over
-     the highlighted source, with search in the declaration and a copyable mod override.
+   - Editor tiles (snapDef): named properties with copyable IDs from the stock tile or active mods.
+   - Other declarations open on searchable source with optional key values and a copyable mod override.
    The drawer adds Key stats, the lists a declaration carries, and the mod override path; Related assets
    come from related(ctx). The backend half is src/backend/asset_stage_gameplay.c (action "analyze").
    Contract: STAGE_CONTRACT.md of the assets-tab-redesign campaign. Pure ASCII. */
@@ -21,8 +19,6 @@
   var HITS_MAX = 2000;          /* search matches marked */
   var SEARCH_DELAY = 120;
   var PULSE_MS = 2400;          /* one pass of the pulse over the curve */
-  var PREVIEW_TRIES = 12, PREVIEW_MS = 250;
-  var STRIP_PILLS = 8, STRIP_CHIPS = 10;
 
   function modeOf(type) { return type === 'table' ? 'table' : type === 'snapDef' ? 'tile' : 'decl'; }
   function leaf(path) { path = String(path || ''); return path.slice(path.lastIndexOf('/') + 1) || path; }
@@ -65,12 +61,6 @@
       + '// Edit the values you want to change; Snapmap+ keeps only your differences from the game\'s copy.\n'
       + g.text + (/\n$/.test(g.text) ? '' : '\n');
   }
-  function copyScaffold(ctx) {
-    var text = scaffold(ctx);
-    if (text) ctx.copy(text);
-    else ctx.toast('The declaration is still loading.', 'warn');
-  }
-
   /* ---- search in the declaration ---- */
   function findHits(text, query) {
     var hits = [];
@@ -144,8 +134,8 @@
     var g = state(ctx), ui = g.ui || {};
     if (ui.count) ui.count.textContent = !g.q ? '' : g.hits.length
       ? (g.hit + 1) + ' of ' + g.hits.length + (g.hits.length >= HITS_MAX ? '+' : '') : 'No matches';
-    if (ui.prev) ui.prev.disabled = g.hits.length < 2;
-    if (ui.next) ui.next.disabled = g.hits.length < 2;
+    if (ui.prev) ui.prev.hidden = ui.prev.disabled = g.hits.length < 2;
+    if (ui.next) ui.next.hidden = ui.next.disabled = g.hits.length < 2;
   }
   function runSearch(ctx, query) {
     var g = state(ctx);
@@ -169,36 +159,40 @@
     if (cur && cur.scrollIntoView) cur.scrollIntoView({block: 'center', inline: 'nearest'});
   }
 
-  /* ---- the key-value strip ---- */
-  function stripHtml(ctx, tile) {
-    var g = state(ctx), d = g.data;
-    if (!d) return '<div class="ab-gameplay-strip"><span class="ab-tool-note">'
-      + (g.dataErr ? 'Key values are not available: ' + esc(g.dataErr) : 'Reading key values...') + '</span></div>';
-    var h = '', chips = [], seen = {}, pills = 0;
-    if (d.inherit) {
-      h += '<span class="ab-gameplay-inherit">Inherits '
-        + (d.inherit.found
-          ? '<button type="button" class="ab-gameplay-chip ab-gameplay-parent"' + jumpAttrs(d.inherit, 'gp') + '>' + esc(d.inherit.path) + '</button>'
-          : '<code title="Not in the game\'s files">' + esc(d.inherit.name) + '</code>')
-        + '</span>';
+  function words(text) {
+    return String(text || '').replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ')
+      .replace(/^\w/, function (c) { return c.toUpperCase(); });
+  }
+  function displayValue(s) {
+    if (s.caption) return s.caption;
+    if (s.ref) return leaf(s.ref.path);
+    var raw = String(s.value);
+    if (/^#str_/i.test(raw)) return '';
+    if (/^(?:WEAPON_CATEGORY_|WEAPONSELECTIONGROUP_|SNAP_ENTITY_PLACE_|DAMAGEINTENSITY_|GORETYPE_|SYNCFLAG_|SYNCFILTER_)/.test(raw)) {
+      return raw.split(/\s+/).map(function (v) { return words(v.replace(/^(?:WEAPON_CATEGORY_|WEAPONSELECTIONGROUP_|SNAP_ENTITY_PLACE_|DAMAGEINTENSITY_|GORETYPE_|SYNCFLAG_|SYNCFILTER_)/, '').toLowerCase()); }).join(', ');
     }
-    (d.stats || []).concat(d.derived || []).forEach(function (s) {
-      if (s.ref) {
-        var key = s.ref.type + '\n' + s.ref.path.toLowerCase();
-        if (!seen[key] && !(tile && s.key === 'edit/previewImage')) { seen[key] = 1; chips.push(s); }
-        return;
-      }
-      if (pills >= STRIP_PILLS || /^#str_/.test(s.value)) return;
-      pills++;
-      h += '<span class="ab-gameplay-pill" title="' + esc(s.key + (s.from ? ' (from ' + s.from + ')' : '')) + '">'
-        + '<span class="ab-gameplay-pill-k">' + esc(s.label) + '</span>' + esc(s.value) + '</span>';
-    });
-    chips.slice(0, STRIP_CHIPS).forEach(function (s) {
-      h += '<button type="button" class="ab-gameplay-chip"' + jumpAttrs(s.ref, 'gp') + '>'
-        + '<span class="ab-gameplay-pill-k">' + esc(s.label) + '</span>' + esc(leaf(s.ref.path)) + '</button>';
-    });
-    if (!h) h = '<span class="ab-tool-note">No key values for this declaration.</span>';
-    return '<div class="ab-gameplay-strip" role="region" aria-label="Key values">' + h + '</div>';
+    return raw;
+  }
+  function visibleStats(d) {
+    return (d.stats || []).filter(function (s) { return displayValue(s) !== ''; });
+  }
+  function statValue(s, attr) {
+    var text = displayValue(s);
+    if (s.ref) return '<button type="button" class="ab-gameplay-link"' + jumpAttrs(s.ref, attr) + '>' + esc(text) + '</button>';
+    return text !== String(s.value) ? '<span title="' + esc(s.value) + '">' + esc(text) + '</span>' : esc(text);
+  }
+  function statRows(stats, attr) {
+    return stats.map(function (s) {
+      var source = (s.from ? 'Inherited from ' + s.from : s.via && s.via.path ? 'From ' + s.via.path : '');
+      return '<dt' + (source ? ' title="' + esc(source) + '"' : '') + '>' + esc(s.label) + '</dt><dd>' + statValue(s, attr) + '</dd>';
+    }).join('');
+  }
+  function overview(ctx) {
+    var d = state(ctx).data;
+    if (!d) return '';
+    var rows = visibleStats(d).concat((d.derived || []).filter(displayValue));
+    if (d.inherit && d.inherit.found) rows.unshift({label: 'Inherits', value: d.inherit.path, ref: d.inherit});
+    return rows.length ? '<dl class="ab-gameplay-kv ab-gameplay-strip">' + statRows(rows, 'gp') + '</dl>' : '';
   }
 
   /* ---- tables: the curve ---- */
@@ -240,10 +234,8 @@
     return '<div class="ab-gameplay-plotwrap">'
       + '<canvas class="ab-gameplay-plot" data-gp="plot" tabindex="0" role="img" aria-label="Curve of ' + t.count
       + ' points, values from ' + esc(fmt(t.vmin)) + ' to ' + esc(fmt(t.vmax)) + '. Arrow keys step through the points."></canvas></div>'
-      + '<div class="ab-gameplay-plotfoot"><span class="ab-gameplay-readout" data-gp="readout" aria-live="polite">'
-      + (c.keyed ? 'Point the curve to read a time and value.' : 'Point the curve to read a value.') + '</span>'
-      + '<span class="ab-tool-note">Stored points as written. ' + (c.snap ? 'Snap draws steps.' : c.spline ? 'Spline draws a smooth curve.'
-        : 'Straight lines join the points.') + (c.keyed ? '' : ' The points are evenly spaced.') + '</span></div>';
+      + '<div class="ab-gameplay-plotfoot"><button type="button" class="btn icon icon-button tl-tool" data-gp="play"></button>'
+      + '<span class="ab-gameplay-readout" data-gp="readout" aria-live="polite"></span></div>';
   }
   function colors(el) {
     var cs = null;
@@ -351,7 +343,7 @@
   function frame(ctx) {
     var g = state(ctx);
     g.frame = 0;
-    if (!ctx.alive() || !g.playing || g.view !== 'curve') return;
+    if (!ctx.alive() || g.hidden || !g.playing || g.view !== 'curve') return;
     drawPlot(ctx, Date.now());
     g.frame = typeof requestAnimationFrame === 'function'
       ? requestAnimationFrame(function () { frame(ctx); }) : setTimeout(function () { frame(ctx); }, 33);
@@ -367,15 +359,19 @@
     g.playing = !!playing;
     if (ui.play) {
       ui.play.setAttribute('aria-pressed', g.playing ? 'true' : 'false');
-      ui.play.setAttribute('title', g.playing ? 'Pause the pulse' : 'Play a pulse that walks the curve over time');
+      var label = g.playing ? 'Pause' : 'Play';
+      ui.play.setAttribute('title', label);
+      ui.play.setAttribute('aria-label', label);
+      ui.play.innerHTML = ctx.iconSvg(label.toLowerCase());
     }
-    if (ui.playLabel) ui.playLabel.textContent = g.playing ? 'Pause' : 'Play';
     stopFrames(g);
     if (g.playing) { g.start = Date.now(); frame(ctx); } else drawPlot(ctx);
   }
   function wirePlot(ctx) {
     var g = state(ctx), cv = q(g.root, 'plot');
     g.plot = cv;
+    g.ui.play = q(g.root, 'play');
+    on(g.ui.play, 'click', function () { setPlaying(ctx, !g.playing); });
     g.colors = null;
     if (!cv) return;
     function toX(ev) {
@@ -407,50 +403,47 @@
   }
 
   /* ---- editor tiles: the tile and its property IDs ---- */
+  function idButton(ctx, value, kind) {
+    return '<button type="button" class="ab-gameplay-id" data-gp-copy="' + esc(value) + '" title="Copy ' + kind
+      + ' ID" aria-label="Copy ' + kind + ' ID ' + esc(value) + '"><code>' + esc(value) + '</code>' + ctx.iconSvg('copy') + '</button>';
+  }
+  function tileSheets(g) { return g.activeSheets || (g.data && g.data.sheets) || []; }
   function idRows(ctx) {
-    var g = state(ctx), sheets = (g.data && g.data.sheets) || [], f = g.idq.toLowerCase(), rows = '', shown = 0;
-    sheets.forEach(function (page) {
-      var props = page.properties || [];
-      var pageHit = !f || String(page.id).toLowerCase().indexOf(f) >= 0;
-      var hits = props.filter(function (p) { return pageHit || String(p).toLowerCase().indexOf(f) >= 0; });
-      if (!pageHit && !hits.length) return;
-      shown++;
-      rows += '<tr><th scope="row"><button type="button" class="ab-gameplay-id" data-gp-copy="' + esc(page.id)
-        + '" title="Copy page ID">' + esc(page.id) + '</button></th><td>'
-        + (hits.length ? hits.map(function (p) {
-          return '<button type="button" class="ab-gameplay-id" data-gp-copy="' + esc(p) + '" title="Copy property ID">' + esc(p) + '</button>';
-        }).join('') : '<span class="ab-tool-note">No properties</span>') + '</td></tr>';
+    var g = state(ctx), f = g.idq.trim().toLowerCase(), rows = '';
+    tileSheets(g).forEach(function (page) {
+      var all = !f || String(page.id).toLowerCase().indexOf(f) >= 0;
+      var hits = (page.properties || []).filter(function (p) { return all || (p + ' ' + words(p)).toLowerCase().indexOf(f) >= 0; });
+      if (!hits.length && !all) return;
+      rows += '<section class="ab-gameplay-page"><div class="ab-gameplay-pageid">Page ' + idButton(ctx, page.id, 'page') + '</div>'
+        + hits.map(function (p) { return '<div class="ab-gameplay-prop"><span>' + esc(words(leaf(p))) + '</span>'
+          + idButton(ctx, p, 'property') + '</div>'; }).join('') + '</section>';
     });
-    g.idShown = shown;
-    return rows || '<tr><td colspan="2" class="ab-tool-note">' + (sheets.length ? 'No IDs match.' : 'No property sheets.') + '</td></tr>';
+    return rows || '<p class="ab-description">' + (f ? 'No matching properties' : 'No editable properties') + '</p>';
   }
   function tileImage(ctx) {
     var t = state(ctx).tile;
-    if (t && t.uri) return '<img class="ab-gameplay-tileimg" src="' + esc(t.uri) + '" alt="Tile picture">';
-    return '<div class="ab-gameplay-tileimg ab-gameplay-noimg">' + (t && t.state === 'loading' ? 'Loading...' : 'No picture') + '</div>';
+    return t && t.uri ? '<img class="ab-gameplay-tileimg" src="' + esc(t.uri) + '" alt="">' : '';
   }
   function tileHtml(ctx) {
-    var g = state(ctx), d = g.data, sheets = d && d.sheets;
-    var h = '<div class="ab-gameplay-tile"><div class="ab-gameplay-tilehead"><div data-gp="tileimg">' + tileImage(ctx) + '</div>'
-      + '<div class="ab-gameplay-tilemeta"><div class="ab-gameplay-tileid"><span class="ab-gameplay-pill-k">Editor tile ID</span>'
-      + '<button type="button" class="ab-gameplay-id" data-gp-copy="' + esc(ctx.path) + '" title="Copy editor ID">' + esc(ctx.path) + '</button></div>'
-      + stripHtml(ctx, true) + '</div></div>';
-    if (!d) return h + '</div>';
-    h += '<div class="ab-gameplay-idsbar"><h3>Property sheets</h3><input type="text" data-gp="idq" value="' + esc(g.idq)
-      + '" placeholder="Filter IDs" aria-label="Filter page and property IDs" title="Show only the IDs that contain this text">'
-      + '<span class="ab-tool-note">' + (sheets && sheets.length ? sheets.length + (sheets.length === 1 ? ' page' : ' pages') + '. Click an ID to copy it.' : '') + '</span></div>'
-      + '<table class="ab-gameplay-ids"><thead><tr><th scope="col">Page ID</th><th scope="col">Property IDs</th></tr></thead>'
-      + '<tbody data-gp="idrows">' + idRows(ctx) + '</tbody></table>'
-      + '<p class="ab-tool-note ab-gameplay-tilenote">' + esc(d.sheetsNote || 'Read from the game\'s copy of this tile and the tiles it inherits. '
-        + 'For a tile your mods change, use Show property IDs in the drawer.') + '</p>';
-    return h + '</div>';
+    var g = state(ctx), d = g.data;
+    if (!d) return g.dataErr ? '<div class="ab-stage-empty">' + esc(g.dataErr) + '</div>' : '';
+    var stats = visibleStats(d), name = stats.find(function (s) { return s.label === 'Display name'; });
+    var desc = stats.find(function (s) { return s.label === 'Description'; });
+    var sheets = tileSheets(g), count = sheets.reduce(function (n, p) { return n + (p.properties || []).length; }, 0);
+    return '<div class="ab-gameplay-tile"><div class="ab-gameplay-tilehead"><div data-gp="tileimg">' + tileImage(ctx) + '</div>'
+      + '<div class="ab-gameplay-tilemeta"><h3>' + esc(name ? displayValue(name) : words(leaf(ctx.path))) + '</h3>'
+      + (desc ? '<p>' + esc(displayValue(desc)) + '</p>' : '') + idButton(ctx, ctx.path, 'editor') + '</div></div>'
+      + '<div class="ab-gameplay-idsbar"><h3>Properties</h3>'
+      + (count > 8 ? '<input type="text" data-gp="idq" value="' + esc(g.idq) + '" placeholder="Filter properties" aria-label="Filter properties">' : '')
+      + (ctx.readEditorSheets ? '<label><input type="checkbox" data-gp="active"' + (g.activeSheets ? ' checked' : '') + '> Include mods</label>' : '') + '</div>'
+      + '<div data-gp="idrows">' + idRows(ctx) + '</div></div>';
   }
   function requestTile(ctx) {
     var g = state(ctx), d = g.data;
     if (g.tile || !d) return;
     var img = (d.stats || []).filter(function (s) { return s.key === 'edit/previewImage' && s.ref && s.ref.type === 'material'; })[0];
     if (!img) { g.tile = {name: '', state: 'none'}; return; }
-    g.tile = {name: img.ref.path, state: 'loading', tries: 0};
+    g.tile = {name: img.ref.path, state: 'loading'};
     ctx.post({cmd: 'requestPreview', name: img.ref.path, assetKind: 0});
   }
   function paintTile(ctx) {
@@ -467,6 +460,18 @@
     if (g.view === 'curve') { g.root.innerHTML = plotHtml(ctx); wirePlot(ctx); }
     else if (g.view === 'tile') {
       g.root.innerHTML = tileHtml(ctx);
+      var active = q(g.root, 'active');
+      on(active, 'change', function () {
+        g.idq = '';
+        if (!active.checked) { g.activeSheets = null; render(ctx); return; }
+        active.disabled = true;
+        ctx.readEditorSheets(function (result) {
+          if (!ctx.alive()) return;
+          if (result.message) ctx.toast(result.message, 'warn');
+          else g.activeSheets = result.pages;
+          render(ctx);
+        });
+      });
       var input = q(g.root, 'idq');
       on(input, 'input', function () {
         g.idq = String(input.value || '');
@@ -474,7 +479,7 @@
         if (rows) rows.innerHTML = idRows(ctx);
       });
     } else {
-      g.root.innerHTML = (g.view === 'source' ? '' : stripHtml(ctx, false)) + declHtml(ctx);
+      g.root.innerHTML = (g.view === 'source' ? '' : overview(ctx)) + declHtml(ctx);
       assetsWorkbench.bindDeclScroll(g.root);
     }
   }
@@ -483,7 +488,7 @@
   function initialView(ctx) {
     var m = modeOf(ctx.type);
     var def = m === 'table' ? 'curve' : m === 'tile' ? 'tile' : 'overview';
-    var saved = pref(ctx, 'gameplay.' + m + '.view', def);
+    var saved = pref(ctx, 'gameplay.' + m + '.view', m === 'decl' ? 'source' : def);
     return (saved === def || saved === 'source') ? saved : def;
   }
 
@@ -493,8 +498,9 @@
     savePref(ctx, 'gameplay.' + modeOf(ctx.type) + '.view', view);
     (ui.views || []).forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-gp-view') === view ? 'true' : 'false'); });
     if (ui.source) ui.source.setAttribute('aria-pressed', view === 'source' ? 'true' : 'false');
-    if (ui.play) ui.play.disabled = view !== 'curve' || !(g.data && g.data.table && g.data.table.count);
     render(ctx);
+    ctx.refreshInspector();
+    if (view === 'curve') setPlaying(ctx, g.playing);
   }
   function flagsHtml(t) {
     function pill(on, label, why) {
@@ -507,12 +513,13 @@
   }
   function updateToolbar(ctx) {
     var g = state(ctx), ui = g.ui || {}, d = g.data, t = d && d.table;
+    if (modeOf(ctx.type) === 'decl' && d && ui.views) {
+      var available = !d.binary && !!overview(ctx);
+      ui.views.forEach(function (b) { b.hidden = !available; });
+      if (ui.search) ui.search.hidden = !!d.binary;
+    }
     if (ui.flags) ui.flags.innerHTML = t ? flagsHtml(t) : '';
-    if (ui.play) ui.play.disabled = g.view !== 'curve' || !(t && t.count);
-    if (ui.override) ui.override.disabled = g.text === undefined || g.binary || !!(d && d.binary);
-    if (ui.note) ui.note.textContent = t ? t.count + (t.count === 1 ? ' point' : ' points') + (t.truncated ? ' (first ' + t.count + ')' : '')
-      : d && d.binaryInfo ? d.binaryInfo.bytes + ' bytes (binary)'
-      : d && typeof d.lines === 'number' ? d.lines + (d.lines === 1 ? ' line' : ' lines') : '';
+    if (ui.note) ui.note.textContent = t && t.truncated ? 'First ' + t.count + ' points' : '';
   }
 
   var spec = {
@@ -530,36 +537,29 @@
       var g = state(ctx), mode = modeOf(ctx.type), h = '';
       g.view = initialView(ctx);
       if (mode === 'table') {
-        h = '<button type="button" class="btn tl-tool ab-gameplay-play" data-gp="play" aria-pressed="false" disabled'
-          + ' title="Play a pulse that walks the curve over time"><span class="ab-gameplay-dot" aria-hidden="true"></span>'
-          + '<span data-gp="playLabel">Play</span></button><span class="tl-tool-sep"></span>'
-          + '<span class="ab-gameplay-flags" data-gp="flags"></span><span class="tl-tool-sep"></span>'
-          + '<button type="button" class="btn tl-tool" data-gp="source" aria-pressed="' + (g.view === 'source' ? 'true' : 'false') + '" title="Show the declaration text instead of the plot">View source</button>';
+        h = '<span class="ab-gameplay-flags" data-gp="flags"></span><span class="tl-tool-sep"></span>'
+          + '<button type="button" class="btn tl-tool" data-gp="source" aria-pressed="' + (g.view === 'source' ? 'true' : 'false') + '" title="Show the declaration text instead of the plot">Source</button>';
       } else {
-        var views = mode === 'tile' ? [['tile', 'Tile & IDs', 'The tile, its key values and its property IDs'], ['source', 'Source', 'The declaration text']]
-          : [['overview', 'Overview + source', 'Key values above the declaration text'], ['source', 'Source only', 'Only the declaration text']];
+        var views = mode === 'tile' ? [['tile', 'Properties', 'Editor properties and IDs'], ['source', 'Source', 'The declaration text']]
+          : [['overview', 'Overview', 'Key values above the declaration text'], ['source', 'Source', 'Only the declaration text']];
         h = views.map(function (v) {
           return '<button type="button" class="btn tl-tool" data-gp-view="' + v[0] + '" aria-pressed="' + (v[0] === g.view ? 'true' : 'false')
             + '" title="' + esc(v[2]) + '">' + esc(v[1]) + '</button>';
-        }).join('') + '<span class="tl-tool-sep"></span>';
-        if (mode === 'decl') h += '<input type="text" class="ab-gameplay-search" data-gp="q" placeholder="Search in decl" aria-label="Search in the declaration"'
+        }).join('') + (mode === 'decl' ? '<span class="tl-tool-sep"></span>' : '');
+        if (mode === 'decl') h += '<input type="text" class="ab-gameplay-search" data-gp="q" placeholder="Find in source" aria-label="Search in the declaration"'
           + ' title="Find text in the declaration. Enter: next match, Shift+Enter: previous, Esc: clear.">'
           + '<span class="ab-tool-note" data-gp="count" aria-live="polite"></span>'
-          + '<button type="button" class="btn tl-tool" data-gp="prev" disabled title="Previous match">Previous</button>'
-          + '<button type="button" class="btn tl-tool" data-gp="next" disabled title="Next match">Next</button>'
-          + '<span class="tl-tool-sep"></span>';
-        h += '<button type="button" class="btn tl-tool" data-gp="override" disabled title="Copy this declaration with the mod folder path to save it under">Copy mod override</button>';
+          + '<button type="button" class="btn icon icon-button tl-tool" data-gp="prev" hidden disabled aria-label="Previous match" title="Previous match">' + ctx.iconSvg('chevron-left') + '</button>'
+          + '<button type="button" class="btn icon icon-button tl-tool" data-gp="next" hidden disabled aria-label="Next match" title="Next match">' + ctx.iconSvg('chevron-right') + '</button>';
       }
       h += '<span class="ab-tool-note" data-gp="note"></span>';
       el.innerHTML = h;
-      var ui = g.ui = {play: q(el, 'play'), playLabel: q(el, 'playLabel'), flags: q(el, 'flags'), source: q(el, 'source'),
-        search: q(el, 'q'), count: q(el, 'count'), prev: q(el, 'prev'), next: q(el, 'next'), override: q(el, 'override'),
+      var ui = g.ui = {flags: q(el, 'flags'), source: q(el, 'source'),
+        search: q(el, 'q'), count: q(el, 'count'), prev: q(el, 'prev'), next: q(el, 'next'),
         note: q(el, 'note'), views: []};
       if (el.querySelectorAll) ui.views = Array.prototype.slice.call(el.querySelectorAll('[data-gp-view]') || []);
       ui.views.forEach(function (b) { on(b, 'click', function () { setView(ctx, b.getAttribute('data-gp-view')); }); });
-      on(ui.play, 'click', function () { setPlaying(ctx, !g.playing); });
       on(ui.source, 'click', function () { setView(ctx, g.view === 'source' ? 'curve' : 'source'); });
-      on(ui.override, 'click', function () { copyScaffold(ctx); });
       on(ui.prev, 'click', function () { stepHit(ctx, -1); });
       on(ui.next, 'click', function () { stepHit(ctx, 1); });
       on(ui.search, 'input', function () {
@@ -629,30 +629,33 @@
     },
     onBackendMessage: function (msg, ctx) {
       var g = state(ctx), t = g.tile;
+      if (msg && msg.kind === 'abTabHidden') { g.hidden = true; stopFrames(g); }
+      if (msg && msg.kind === 'abTabShown' && g.hidden) { g.hidden = false; if (g.playing) frame(ctx); }
       if (!t || t.state !== 'loading' || !msg || msg.name !== t.name) return;
       if (msg.kind === 'previewRequested') {
         if (!msg.ok) { t.state = 'none'; paintTile(ctx); return; }
-        var poll = function () {
-          if (t.state !== 'loading') return;
-          if (++t.tries > PREVIEW_TRIES) { t.state = 'none'; paintTile(ctx); return; }
-          ctx.post({cmd: 'getPreview', name: t.name});
-          later(ctx, 'tile', poll, PREVIEW_MS);
-        };
-        later(ctx, 'tile', poll, PREVIEW_MS);
       } else if (msg.kind === 'previewImage') {
-        if (msg.ok && msg.uri) { t.state = 'ready'; t.uri = msg.uri; paintTile(ctx); }
+        if (msg.ok && msg.uri) {
+          t.state = 'ready';
+          if (typeof Image === 'undefined') { t.uri = msg.uri; paintTile(ctx); return; }
+          // A missing tile can resolve to an opaque solid atlas sample. Omit that placeholder.
+          var img = new Image();
+          img.onload = function () {
+            if (!ctx.alive()) return;
+            var cv = document.createElement('canvas'); cv.width = cv.height = 32;
+            var c = cv.getContext('2d');
+            c.drawImage(img, 0, 0, 32, 32);
+            var pixels = new Uint32Array(c.getImageData(0, 0, 32, 32).data.buffer);
+            if (pixels.some(function (v) { return v !== pixels[0]; })) { t.uri = msg.uri; paintTile(ctx); }
+          };
+          img.src = msg.uri;
+        }
         else if (msg.reason) { t.state = 'none'; paintTile(ctx); }
       }
     },
     renderInspector: function (el, ctx) {
       var g = state(ctx), d = g.data, h = '';
-      function value(s) {
-        return s.ref ? '<button type="button" class="ab-gameplay-link"' + jumpAttrs(s.ref, 'ab') + '>' + esc(s.value) + '</button>' : esc(s.value);
-      }
-      function row(s) {
-        return '<dt>' + esc(s.label) + '</dt><dd>' + value(s)
-          + (s.from ? '<span class="ab-gameplay-from" title="' + esc(s.from) + '">from ' + esc(leaf(s.from)) + '</span>' : '') + '</dd>';
-      }
+      function value(s) { return statValue(s, 'ab'); }
       if (!d) {
         h = '<section class="ab-card"><h3>Key stats</h3><p class="ab-description">'
           + (g.dataErr ? esc(g.dataErr) : 'Reading the declaration...') + '</p></section>';
@@ -662,8 +665,7 @@
         fields.push(['Flags', [t.snap ? 'snap' : '', t.clamp ? 'clamp' : '', t.spline ? 'spline' : ''].filter(Boolean).join(', ') || 'none']);
         h = '<section class="ab-card ab-gameplay-card"><h3>Curve</h3><dl class="ab-gameplay-kv">'
           + fields.map(function (f) { return '<dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd>'; }).join('') + '</dl>'
-          + '<p class="ab-description">' + (t.form === 'keyed' ? 'Each point is a time and a value.' : 'The points are values in order, without times.')
-          + ' The stated fields are shown as written.</p></section>';
+          + '</section>';
       } else if (d.binary && d.binaryInfo) {
         var b = d.binaryInfo;
         var bfields = [['Format', b.magic || 'unknown'], ['Size', String(b.bytes) + ' bytes']];
@@ -673,24 +675,29 @@
         h = '<section class="ab-card ab-gameplay-card"><h3>Binary summary</h3><dl class="ab-gameplay-kv">'
           + bfields.map(function (f) { return '<dt>' + esc(f[0]) + '</dt><dd>' + esc(f[1]) + '</dd>'; }).join('') + '</dl></section>';
       } else {
-        var stats = d.stats || [], derived = d.derived || [];
-        h = '<section class="ab-card ab-gameplay-card"><h3>Key stats</h3>'
-          + (stats.length ? '<dl class="ab-gameplay-kv">' + stats.map(row).join('') + '</dl>'
-            : '<p class="ab-description">No key values for this declaration.</p>')
-          + (derived.length ? '<div class="ab-sect"><div class="ab-gameplay-sub">Through its references</div><dl class="ab-gameplay-kv">'
-            + derived.map(row).join('') + '</dl></div>' : '');
-        if (d.inherit) {
+        var stats = visibleStats(d), derived = (d.derived || []).filter(displayValue);
+        if (ctx.type === 'snapDef') stats = stats.filter(function (s) {
+          return s.label !== 'Display name' && s.label !== 'Description';
+        });
+        if (g.view === 'overview' && overview(ctx)) { stats = []; derived = []; }
+        var showParent = d.inherit && (g.view !== 'overview' || d.chainLoop || d.chainCut || d.chainMissing);
+        if (stats.length || derived.length || showParent) h = '<section class="ab-card ab-gameplay-card"><h3>'
+          + (ctx.type === 'snapDef' ? 'Editor' : 'Key stats') + '</h3>'
+          + (stats.length ? '<dl class="ab-gameplay-kv">' + statRows(stats, 'ab') + '</dl>' : '')
+          + (derived.length ? '<div class="ab-sect"><div class="ab-gameplay-sub">Linked values</div><dl class="ab-gameplay-kv">'
+            + statRows(derived, 'ab') + '</dl></div>' : '');
+        if (showParent) {
           var chain = d.chain || [];
           h += '<div class="ab-sect"><div class="ab-gameplay-sub">Inherits</div>'
             + (chain.length ? chain.map(function (name) {
               return '<button type="button" class="ab-gameplay-link" data-ab-jump="' + esc(ctx.type) + '" data-ab-path="' + esc(name)
-                + '" title="Show ' + esc(name) + '">' + esc(name) + '</button>';
+                + '" title="Show ' + esc(name) + '">' + esc(leaf(name)) + '</button>';
             }).join('<span class="ab-gameplay-arrow" aria-hidden="true"> &gt; </span>') : '')
             + (d.chainMissing ? '<p class="ab-description">' + esc(d.chainMissing) + ' is not in the game\'s files.</p>' : '')
             + (d.chainLoop ? '<p class="ab-description">The parents inherit from each other in a loop.</p>' : '')
             + (d.chainCut ? '<p class="ab-description">Only the nearest parents are read.</p>' : '') + '</div>';
         }
-        h += '</section>';
+        if (h) h += '</section>';
         (d.lists || []).forEach(function (list) {
           var cols = list.columns || [];
           h += '<section class="ab-card ab-gameplay-card"><h3>' + esc(list.title) + (typeof list.count === 'number' ? ' (' + list.count + ')' : '') + '</h3>'
@@ -707,14 +714,9 @@
         });
       }
       var path = overridePath(ctx);
-      h += '<section class="ab-card ab-gameplay-card"><h3>Mod override</h3>'
-        + '<p class="ab-description">To change this declaration in a mod, save an edited copy in your mod folder as:</p>'
-        + '<code class="ab-gameplay-path">' + esc(path || 'native/generated/decls/...') + '</code>'
-        + '<p class="ab-description">Edit the values you want to change; Snapmap+ keeps only your differences from the game\'s copy.</p>'
-        + '<div class="ab-sect"><button type="button" class="btn" data-gp="scaffold"' + (g.text === undefined || g.binary ? ' disabled' : '')
-        + ' title="Copy this declaration with a header naming the file to save it as">Copy override scaffold</button></div></section>';
+      if (path && !g.binary && !(d && d.binary)) h += '<section class="ab-card ab-gameplay-card"><h3>Mod override</h3>'
+        + '<code class="ab-gameplay-path">' + esc(path) + '</code></section>';
       el.innerHTML = h;
-      on(q(el, 'scaffold'), 'click', function () { copyScaffold(ctx); });
     },
     copyItems: function (ctx) {
       var out = [ctx.type === 'snapDef'
@@ -733,7 +735,10 @@
         seen[key] = 1;
         out.push({type: type, path: path, label: label || path});
       }
-      if (d.inherit && d.inherit.found) add(d.inherit.type, d.inherit.path, 'Inherits ' + d.inherit.path);
+      if (d.inherit && d.inherit.found) seen[d.inherit.type + '\n' + d.inherit.path.toLowerCase()] = 1;
+      (d.stats || []).concat(d.derived || []).forEach(function (stat) {
+        if (stat.ref) seen[stat.ref.type + '\n' + stat.ref.path.toLowerCase()] = 1;
+      });
       (d.related || []).forEach(function (r) { add(r.type, r.path); });
       return out;
     },

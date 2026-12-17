@@ -600,13 +600,13 @@ var prefabViewport = (function () {
       var parts = [];
       if (boxes > 0) parts.push(boxes + (boxes === 1 ? ' module' : ' modules') + ' drawn as bounds');
       if (unavailable > 0) parts.push(unavailable + (unavailable === 1 ? ' model' : ' models') + ' unavailable');
-      return 'Interactive preview - ' + parts.join(', ');
+      return parts.join(', ');
     }
     if (unavailable > 0) return unavailable + (unavailable === 1 ? ' model' : ' models') + ' unavailable';
     if (skipped > 0)
-      return 'Interactive preview - ' + skipped + (skipped === 1 ? ' model' : ' models') +
+      return skipped + (skipped === 1 ? ' model' : ' models') +
              ' over the triangle budget';
-    return 'Interactive preview';
+    return '';
   }
 
   /* A module draws as its bounds when its model is missing or failed; over-budget ones come from the draw. */
@@ -621,7 +621,7 @@ var prefabViewport = (function () {
     for (i = 0; i < modules.length; i++) if (moduleUnavailable(modules[i])) boxes++;
     var text = statusText(entities.length, pending, unavailable, budgetSkips,
                           modules.length ? {count: modules.length, boxes: boxes + moduleSkips} : null);
-    setStatus(statusNote ? text + ' \u00b7 ' + statusNote : text);
+    setStatus([text, statusNote].filter(Boolean).join(' \u00b7 '));
   }
 
   /* The models the scene draws, as a set: built once per eviction, not once per cached mesh. */

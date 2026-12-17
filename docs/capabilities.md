@@ -882,22 +882,23 @@ row; per-stage view preferences persist in `assets.stage_prefs`):
 
 - **Material / Image / Decal (`asset_stage_material.js`):** 2D tile, 3D box, 3D sphere, and selected-mesh
   preview with PBR channel inspection (albedo, normal, specular, smoothness, emissive, alpha), cubemap face
-  inspection, BC1/3/4/5/6H/7 and `.pages` v3 / Mega2 decoding, and tile-grid overlay.
+  inspection, BC1/3/4/5/6H/7 and `.pages` v3 / Mega2 decoding, and tile-grid overlay. Each selection starts in Lit view. Movie materials have playback controls.
 - **3D Model / Module / Animation / Skin / Skeleton (`asset_stage_model.js`):** Orbitable 3D viewport for
   `.lwo`, `.bmodel`, `.md6`, `.dmodel`, particle meshes, clip models, modules, skins, skeletons and animation
   clips, with clip playback/scrubbing, bone/attach-tag inspection, and live **Try Material / VT...** preview.
-  Animation choices show the declaration path for each state that plays a clip. **Copy path**
+  Animation choices show the declaration path for each state that plays a clip. The copy icon next to the clip selector
   copies that path, with the model alias or clip stem available for animations outside a web.
 - **Audio (`asset_stage_audio.js`):** Waveform display, full bank/locale/event inspection, and in-game
   audition with live volume and pitch controls.
-- **FX / Particles / Ribbons / Flares / Electric bolts (`asset_stage_fx.js`):** Structured stage timeline,
-  sprite atlas previews, and effect parameter cards.
+- **FX / Particles / Ribbons / Flares / Electric bolts (`asset_stage_fx.js`):** Choose a trigger or
+  variant and orbit the combined effect. Inspect its timeline, isolate a layer, or draw a ribbon
+  path. Single sound cues use the waveform player. Lighting, movement and refraction are simulated.
 - **Environments & Lights (`asset_stage_env.js`):** Fog, color grading, bloom, exposure, lens effects, and
   light projection inspection.
-- **Media (`asset_stage_media.js`):** Icons/reticles, legacy `idf*` and modern fonts, full SWF/Flash
-  rendering, and Bink video frame decoding.
-- **Gameplay & Logic (`asset_stage_gameplay.js`):** Structured declaration inspection, Editor defs property ID
-  lookup (**Copy editor ID**, **Show property IDs**), and mod override copy helpers.
+- **Media (`asset_stage_media.js`):** Icons/reticles, legacy `idf*` and modern fonts, Flash timeline previews
+  without script execution, and muted Bink video playback with frame seeking.
+- **Gameplay & Logic (`asset_stage_gameplay.js`):** Search declarations, compare key values and
+  look up editor property IDs. Use the header's Copy menu to copy a mod override.
 
 **Built-in Export (`asset_export.c`).** Export individual assets or whole category folders directly from the
 Workbench to a user-chosen path (remembered in `dialogs.asset_export`), keeping canonical DOOM relative paths

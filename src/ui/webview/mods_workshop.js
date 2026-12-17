@@ -267,7 +267,10 @@ var modsWorkshop = (function () {
       st.openMenuId = '';
       var host = byId('modsWorkshopHost');
       if (host && host.querySelectorAll) {
-        Array.prototype.forEach.call(host.querySelectorAll('.mods-ws-more-menu'), function (m) { m.hidden = true; });
+        Array.prototype.forEach.call(host.querySelectorAll('.mods-ws-more-menu'), function (m) {
+          if (m.hidePopover && m.matches(':popover-open')) m.hidePopover();
+          m.hidden = true;
+        });
         Array.prototype.forEach.call(host.querySelectorAll('.mods-ws-more-btn'), function (b) {
           b.setAttribute('aria-expanded', 'false');
         });
@@ -291,13 +294,17 @@ var modsWorkshop = (function () {
       if (item) item.focus();
     }
     function placeMenu(btn, menu) {
-      if (menu.classList) menu.classList.remove('mods-ws-more-up');
-      if (st.bodyEl && btn.getBoundingClientRect && menu.getBoundingClientRect && st.bodyEl.getBoundingClientRect) {
-        var br = btn.getBoundingClientRect(), mr = menu.getBoundingClientRect(), sr = st.bodyEl.getBoundingClientRect();
-        if (mr.height > 0 && br.bottom + mr.height + 6 > sr.bottom && br.top - mr.height - 6 >= sr.top) {
-          if (menu.classList) menu.classList.add('mods-ws-more-up');
-        }
-      }
+      // The top layer escapes the scrolling card while retaining modal focus and event ancestry.
+      if (menu.showPopover && !menu.matches(':popover-open')) menu.showPopover();
+      if (!btn.getBoundingClientRect || !menu.getBoundingClientRect) return;
+      var br = btn.getBoundingClientRect(), mr = menu.getBoundingClientRect();
+      var view = doc.defaultView || window, pad = 4;
+      var left = Math.min(br.right - mr.width, view.innerWidth - mr.width - pad);
+      var top = br.bottom + pad;
+      if (top + mr.height > view.innerHeight - pad && br.top > view.innerHeight - br.bottom)
+        top = br.top - pad - mr.height;
+      menu.style.left = Math.max(pad, left) + 'px';
+      menu.style.top = Math.max(pad, Math.min(top, view.innerHeight - mr.height - pad)) + 'px';
     }
 
     /* ---- the window */
@@ -515,7 +522,7 @@ var modsWorkshop = (function () {
       st.renderedPage = st.page;
       if (scroll) body.scrollTop = scroll;
       if (st.page === 'subscribed') {
-        body.addEventListener('scroll', function () { readVisibleCover(body); }, {passive: true});
+        body.addEventListener('scroll', function () { closeRowMenus(false); readVisibleCover(body); }, {passive: true});
         readVisibleCover(body);
       }
       if (st.openMenuId) {
@@ -610,11 +617,11 @@ var modsWorkshop = (function () {
       var meta = el('div', 'st-dot-meta mods-ws-meta-line');
       var sz = formatSize(s.size);
       if (sz) meta.appendChild(el('span', '', sz));
-      if (s.owned) meta.appendChild(el('span', 'st-pill', 'Yours'));
+      if (s.owned) meta.appendChild(el('span', '', 'Yours'));
       else if (s.author) meta.appendChild(el('span', '', 'by ' + s.author));
       var status = subStatus(s);
       if (status) {
-        var badge = el('span', 'st-pill ' + (s.updateAvailable ? 'accent mods-ws-update' : s.state === 'newer' ? 'warn' : ''), status);
+        var badge = el('span', s.updateAvailable ? 'mods-ws-update' : s.state === 'newer' ? 'mods-ws-warning' : '', status);
         if (s.sentence) badge.title = s.sentence;
         meta.appendChild(badge);
       }
@@ -639,6 +646,7 @@ var modsWorkshop = (function () {
       moreBtn.appendChild(icon('ellipsis'));
 
       var menu = el('div', 'menu-popup mods-ws-more-menu');
+      if (menu.showPopover) menu.setAttribute('popover', 'manual');
       menu.setAttribute('role', 'menu');
       menu.setAttribute('aria-label', 'Actions for ' + s.name);
       menu.hidden = st.openMenuId !== s.id;
@@ -1747,6 +1755,7 @@ var modsWorkshop = (function () {
           if (e.target === ov) close();
         });
       }
+      if (doc.defaultView) doc.defaultView.addEventListener('resize', function () { closeRowMenus(false); });
       if (doc.addEventListener) {
         doc.addEventListener('keydown', function (e) {
           if (!st.open || e.defaultPrevented) return;

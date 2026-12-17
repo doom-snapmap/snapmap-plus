@@ -9,7 +9,7 @@ Studio enables the WebView2 DevTools shortcuts only in a diagnostic build with a
 profile `devtools-port`. Editing and navigation use the normal WebView2 shortcuts.
 
 The Model Workbench's animation selector shows the selected model's animWeb state paths.
-**Copy path** copies the selected state, or the clip alias or filename stem when no state
+The copy icon beside the animation selector copies the selected state, or the clip alias or filename stem when no state
 names it. Multiple states can play the same clip.
 
 ## Source layout
@@ -78,6 +78,20 @@ change to `mockup.html`; `-ImagePath <png-or-jpeg>` uses a local image without a
 download. Declaration-language tests run directly against the module, and
 `tests/ui_assets_test.js` checks embedding and avatar updates without networking.
 
+### Entity declaration assistance
+
+The declaration checker and completion menu share the reflected class hierarchy,
+the editor's serialization rules and the Properties tab's registered schema.
+Door properties illustrate why those rules matter. SnapMap also writes
+`interaction.initalState` on caps. This graph path uses the game's spelling
+and is distinct from the `props.initialState` enum. The native save path still
+validates class and inherit compatibility.
+
+Ctrl+Space requests completions at the caret. For typed asset references the
+page can request the matching Assets catalog. Missing catalog entries are
+allowed because a mod can supply additional paths. Enter and Tab accept a
+suggestion, Escape dismisses it, and F8 or Shift+F8 moves between problems.
+
 ## Engine interface
 
 The header defines the complete ABI. These are the main entry points:
@@ -127,14 +141,14 @@ extend to the left edge of the list.
 The shared splitter saves a width fraction to `assets.tab_split` or
 `assets.modal_split` on a completed drag or keyboard resize. Double-click restores 40%.
 
-The dialog is a two-pane picker: explorer and inspector. The Assets tab follows Timelines'
-layout: the explorer, then the Asset Workbench, whose toolbar holds the stage's controls and the
-**Inspector** toggle, over the stage and an optional transport bar, then the inspector drawer
-behind its own splitter. The drawer is 220 to 640 pixels wide (300 by default, double-click
-restores it); its width and whether it is shown are saved to `assets.inspector_width` and
-`assets.inspector_open`. The drawer holds the identity card, the stage's own sections, the Apply
-and Place settings, Copy & reference and Related assets; its sticky footer carries the target and
-the Copy, Export, **Place in map** and **Apply** buttons. `assets_workbench.js` picks the highest-priority
+The dialog has an explorer and inspector. In the Assets tab the selection, source,
+Favorite, Copy and Export stay in the header even when the inspector is closed.
+The stage owns its view controls and, for time-based assets, a single playback bar.
+The inspector contains properties, related assets and settings for placing or
+applying the selection. Its footer holds map actions when available. The drawer
+is 220 to 640 pixels wide, initially 300. Double-click the splitter to restore the
+default. Studio saves the width and visibility in `assets.inspector_width` and
+`assets.inspector_open`. `assets_workbench.js` picks the highest-priority
 stage for the selected asset from the 7 registered Workbench stages (`material` for materials, images and
 decal atlases with 2D/3D PBR channel inspection; `model` for 3D models, modules, brush models, clip models,
 animations, skins and skeletons with clip playback and Try Material/VT; `audio` for sounds with waveform,
@@ -142,6 +156,35 @@ audition and in-game volume/pitch; `fx` for FX, particles, ribbons, flares and e
 environments and lights; `media` for icons, fonts, SWF/Flash and Bink videos; and `gameplay` for gameplay
 and logic declarations), falling back to the built-in `decl` stage (syntax-highlighted declaration text, or
 the first 256 bytes in hex for a binary row). Per-stage preferences persist in `assets.stage_prefs`.
+
+Gameplay declarations open on searchable source with key values in the inspector.
+Overview moves those values next to the source. Copy mod override is in the header
+Copy menu. Editor definitions expose property names alongside their copyable IDs.
+Include mods requests the editor's active property sheets. Translated labels come
+from an owned copy of the language dictionary published after sorting. Archive
+workers never access the live dictionary.
+
+Each new material opens in Lit view. You can isolate individual maps without
+carrying an empty mask over to the next selection. Materials driven by a
+movie use the video viewer. The model stage resolves merged MD6 surfaces
+from their per-vertex material ranges before sampling the virtual atlas.
+
+FX previews combine the visual layers of the chosen trigger. Conditional
+variants such as Quad Damage are separate choices. A single sound cue opens
+the waveform player. Timeline shows timed actions including nonvisual events. Drag to orbit, Shift-drag to pan
+and use the wheel to zoom. For standalone ribbons choose an emitter path or draw
+one. These previews use decoded textures and parameters with simulated emitters.
+They approximate owner transforms, scene lighting, distortion and shader behavior.
+The model stage uses leg controls where available. In place removes movement of
+the driving joint on a rigid part and horizontal root travel on an articulated rig.
+
+Static Flash frames have no transport. A single-frame root with animated children
+has a play control on the preview. Multi-frame roots have a scrubber. Flash scripts
+do not run. The Bink viewer plays muted, requests frames according to the source
+clock and skips late frames. The worker keeps one decoder open during playback,
+advances adjacent frames sequentially, and releases it on pause, tab change or
+selection change. Scrubbing still supports random access.
+
 Single-asset and folder-batch export run through `asset_export.c` on the `assets` slot (raw archive
 bytes, PNG, channel sets, glTF 2.0 `.glb`, `.obj` + `.mtl`, full-length `.wav`, and UTF-8 `.decl`) and
 remember their destination in `dialogs.asset_export`. GLB and OBJ render meshes use counterclockwise
@@ -169,12 +212,12 @@ Weapons, Projectiles, Perks and the other 19 gameplay catalogs (24 total) sit in
 folder after them (45 categories in all). The folder opens by itself while a search or Matches selection narrows its
 contents, until it is folded by hand. Lights also requests the lightatlas-only names and Models
 the particle meshes; both stay browsable and copyable with nothing to apply or place. The star beside an asset
-and the star in its inspector update both views when the pin list changes.
+and the Favorite action in the header update both views when the pin list changes.
 
 **Matches selection** starts off in the tab and turns on each time the Apply asset
 dialog opens for an entity. It uses the same carrier and class rules as Apply.
 The tree, Favorites, and search results also respect the source and cross-platform
-filters. With no single loaded entity the switch is disabled. A new or cleared
+filters. With no single loaded entity the tab hides the switch and the picker disables it. A new or cleared
 selection updates the tree, target name and actions in both views.
 
 Search starts with open categories, or with resident catalogs when all categories are closed.
@@ -1011,6 +1054,13 @@ WebView callbacks capture pending edits. The host applies them from its UI
 think-loop under the loop mutex, then pumps window messages and sleeps about
 33 ms. The loop runs on the frontend thread. Engine commands and declaration
 commits have a separate main-thread path in the backend.
+
+The message wait also listens for two auto-reset events. The asset worker
+signals when the first reply enters an empty completion queue. The image
+worker signals success or failure for the current request generation.
+Replacing or canceling the request clears its signal under the same lock.
+The window delivers the result directly and the page never polls for pixels.
+Video playback schedules one frame deadline after each decoder reply.
 
 `apply_sync` returns an applied count after the main-thread operation completes.
 Off-main callers submit a copied batch through `clone_bss_apply`; missing thread

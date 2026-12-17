@@ -4,7 +4,7 @@
  *
  * Actions (asset_inspect.h, STAGE_CONTRACT.md):
  *   parse   {}                        -> {kind, record identity, inherit, ...per kind, assets, materials, sprite?}
- *   sprite  {material, size 16..128}  -> {material, image, program, blend, width, height, w, h, rgba (base64)}
+ *   sprite  {material, size 16..512}  -> {material, image, program, blend, width, height, w, h, rgba (base64)}
  *
  * The decls are DOOM 2016's text form (`key = value;`, `key = { ... }`, `item[n] = { ... }`, an optional
  * top-level `inherit = "parent";`). The decl writer leaves out a field that holds its reset value, so a field
@@ -37,7 +37,7 @@
 #define FX_MAX_PARAMS   40             /* flattened parameter leaves per fx action */
 #define FX_SPRITE_DEF   64
 #define FX_SPRITE_MIN   16
-#define FX_SPRITE_MAX   128
+#define FX_SPRITE_MAX   512
 #define FX_MAT_READ_MAX (256u * 1024u)
 #define FX_IMG_READ_MAX (32u * 1024u * 1024u)
 
@@ -436,6 +436,8 @@ typedef struct {
     char program[64];
     char image[256];
     char pages_stem[256];
+    double tiling[4], tint[4], factor;
+    char mask[256];
     int  image_kind;     /* SH_ASSET_IMAGE or SH_ASSET_LIGHTATLAS */
     int  is_vt;          /* decoded via vt_channel.h instead of a .bimage record */
     int  found;          /* the material decl exists */
@@ -546,6 +548,8 @@ static void material_describe(int flags, const char *name, fx_mat *m)
     memset(m, 0, sizeof *m);
     strncpy_s(m->name, sizeof m->name, name, _TRUNCATE);
     m->blend = "alpha";
+    m->tiling[0] = m->tiling[1] = m->factor = 1;
+    for (int c = 0; c < 4; ++c) m->tint[c] = 1;
     unsigned char *bytes = NULL;
     size_t len = 0;
     if (sh_imgpreview_read_record(SH_ASSET_MATERIAL | flags, name, FX_MAT_READ_MAX, NULL, &bytes, &len)
@@ -583,13 +587,31 @@ static void material_describe(int flags, const char *name, fx_mat *m)
         size_t vlen = e - v;
         if (vlen >= sizeof raw) vlen = sizeof raw - 1;
         memcpy(raw, bytes + v, vlen); raw[vlen] = 0;
-        if (strcmp(key, "stageprogram") == 0 && !m->program[0]) {
+        if ((!strcmp(key, "stageprogram") && !m->program[0]) || !strcmp(key, "blendprogram")) {
             char clean[64];
             size_t cn = 0;
             for (const char *p = raw; *p && *p != ' ' && *p != '\t' && *p != ';' && cn + 1 < sizeof clean; ++p)
                 if (*p != '"') clean[cn++] = *p;
             clean[cn] = 0;
-            strncpy_s(m->program, sizeof m->program, clean, _TRUNCATE);
+            /* The blend pass can consume displacement even when the stage is named liquidblend. */
+            if (!strcmp(key, "blendprogram")) {
+                if (!strcmp(blend_of(clean), "distort")) m->blend = "distort";
+            } else strncpy_s(m->program, sizeof m->program, clean, _TRUNCATE);
+            continue;
+        }
+        if (!strcmp(key, "tiling") || !strcmp(key, "color2")) {
+            double v[4];
+            if (sscanf_s(raw, " { %lf , %lf , %lf , %lf", v, v + 1, v + 2, v + 3) == 4)
+                memcpy(!strcmp(key, "tiling") ? m->tiling : m->tint, v, sizeof v);
+            continue;
+        }
+        if (!strcmp(key, "factor")) {
+            double scale;
+            if (sscanf_s(raw, "%lf", &scale) == 1) m->factor = scale;
+            continue;
+        }
+        if (!strcmp(key, "ribbonmask")) {
+            fx_map_name(raw, m->mask, sizeof m->mask);
             continue;
         }
         if (strcmp(key, "landpagefile") == 0 && !m->pages_stem[0]) {
@@ -605,7 +627,22 @@ static void material_describe(int flags, const char *name, fx_mat *m)
         if (rank >= best) continue;
         char img[256];
         int kind = 0;
-        if (image_resolve(flags, raw, img, sizeof img, &kind)) {
+        /* The .tga can be a separate opaque image at the same stem. An atlas
+         * sampler needs the cooked luminance/alpha record for this material. */
+        int resolved = 0;
+        if (!strcmp(key, "transsortmap") || !strcmp(key, "transatlasmap")) {
+            size_t n = strlen(clean);
+            char stem[256];
+            strcpy_s(stem, sizeof stem, clean);
+            if (n > 4 && !_stricmp(stem + n - 4, ".tga")) stem[n - 4] = 0;
+            sh_imgpreview_record rec;
+            if (sh_imgpreview_lookup(SH_ASSET_IMAGE | flags, stem, &rec) && rec.type && !_stricmp(rec.type, "transsortatlas")) {
+                strncpy_s(img, sizeof img, rec.name, _TRUNCATE);
+                kind = SH_ASSET_IMAGE;
+                resolved = 1;
+            }
+        }
+        if (resolved || image_resolve(flags, raw, img, sizeof img, &kind)) {
             best = rank;
             strncpy_s(m->image, sizeof m->image, img, _TRUNCATE);
             m->image_kind = kind;
@@ -615,7 +652,7 @@ static void material_describe(int flags, const char *name, fx_mat *m)
         }
     }
     material_probe_vt(m);
-    m->blend = blend_of(m->program);
+    if (strcmp(m->blend, "distort")) m->blend = blend_of(m->program);
     free(bytes);
 }
 
@@ -644,6 +681,16 @@ static void j_mats(sh_text_buf *o, const fx_mats *ms)
         jkv_str(o, "blend", m->blend);
         jkv_str(o, "image", m->image);
         jkv_bool(o, "sprite", m->has_image);
+        jkv_num(o, "factor", m->factor);
+        jkv_str(o, "mask", m->mask);
+        for (int j = 0; j < 2; ++j) {
+            jkey(o, j ? "tint" : "tiling", 1);
+            for (int c = 0; c < 4; ++c) {
+                sh_text_append(o, c ? "," : "[", 1);
+                jnum(o, j ? m->tint[c] : m->tiling[c]);
+            }
+            sh_text_append(o, "]", 1);
+        }
         sh_text_append(o, "}", 1);
     }
     sh_text_append(o, "]", 1);
@@ -1101,6 +1148,15 @@ static void j_stage_cpu(sh_text_buf *o, const fxd_tree *t, fxv st)
         _snprintf_s(p, sizeof p, _TRUNCATE, "offset/offset/offset[%d]", a);
         if (a) sh_text_append(o, ",", 1);
         j_parm(o, t, fxv_at(t, st, p), 0, 0, "generic");
+    }
+    sh_text_append(o, "]", 1);
+    jkey(o, "spawn", 1);
+    sh_text_append(o, "[", 1);
+    for (int a = 0; a < 3; a++) {
+        char p[64];
+        _snprintf_s(p, sizeof p, _TRUNCATE, "spawnLocation/spawnLocation/spawnLocation[%d]", a);
+        if (a) sh_text_append(o, ",", 1);
+        j_parm(o, t, fxv_at(t, st, p), 0, 0, "integrate");
     }
     sh_text_append(o, "]", 1);
     jkey(o, "acceleration", 1);

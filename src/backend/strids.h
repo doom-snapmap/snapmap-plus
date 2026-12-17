@@ -28,6 +28,8 @@ void sh_strids_set_language_reader(char *(*read_language)(void));
 const char *sh_strids_locale(void);
 /* An owned copy of a current native UI label, or NULL when the dictionary has no matching tag. */
 char *sh_strids_label(const char *tag);
+/* Any thread. Owned copy of the last published dictionary value, or NULL. */
+char *sh_strids_cached_label(const char *tag);
 
 /* Any thread: a serving index was published, so the bundle layer may have changed. Only marks the refresh pending. */
 void sh_strids_request_refresh(void);

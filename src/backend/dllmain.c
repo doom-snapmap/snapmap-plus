@@ -22,6 +22,7 @@
 #include "../fault_shield/load_screen_stop.h"
 #include "process_heap_scope.h"
 #include "strids.h"
+#include "asset_inspect.h"
 #include "overrides.h"
 #include "vanilla_fixes.h"
 #include "grid_room_native.h"
@@ -276,6 +277,7 @@ static void install_features(const sig_result *results, size_t db)
         void *sort_body = sig_pointer(results, db, "StridsSortBody");
         if (sh_process_heap_bind(&strids_heap, results, db, g_doom_base))
             sh_strids_set_process_heap(&strids_heap);
+        sh_asset_gameplay_labels(sh_strids_cached_label);
         need(sh_strids_install(sort_body,
                                sig_pointer(results, db, "StridsTableLea"),
                                sig_pointer(results, db, "StridsInsert"),

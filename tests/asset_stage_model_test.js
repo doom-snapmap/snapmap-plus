@@ -89,6 +89,33 @@ vm.runInContext(STAGE_SRC, sandbox);
 const wbApi = sandbox.assetsWorkbench;
 const spec = wbApi.getStage('model');
 assert(spec, 'the model stage registers');
+// A two-bone chain reaches a control without stretching. Its toe follows the
+// foot, unreachable goals are clamped, and the source transforms stay intact.
+{
+  const tr = (x, y, z) => [1,0,0,x,0,1,0,y,0,0,1,z];
+  const original = [tr(0,0,0),tr(0,0,2),tr(0,0,1),tr(0,0,0),tr(1,0,0),tr(1,0,1),tr(0,0,0)].flat();
+  const rig = {nj:7, parents:[-1,0,1,2,3,0,0], bind:original.slice(),
+    index:{leftupleg:1, leftleg:2, leftfoot:3, rig_leg_left_target:5, rig_leg_left_pole:6}};
+  const pose = original.slice();
+  spec.internals.solveLegs(rig, pose);
+  const pos = j => [3,7,11].map(k => pose[j * 12 + k]);
+  const distance = (a,b) => Math.hypot(...pos(a).map((v,i) => v - pos(b)[i]));
+  assert(distance(3,5) < 1e-5 && Math.abs(distance(1,2)-1) < 1e-5 && Math.abs(distance(2,3)-1) < 1e-5);
+  assert(Math.abs(distance(3,4)-1) < 1e-5);
+  pose[5*12+3] = 10;
+  spec.internals.solveLegs(rig, pose);
+  assert(Math.abs(distance(1,3)-2) < 1e-5);
+  assert.deepEqual(original,rig.bind);
+  const mesh = {skinned:true, vertexCount:1, basePos:[0,0,8], jnt:[1,0,0,0], wgt:[255,0,0,0]};
+  const body = {mesh, driver:1, anim:{frames:2}, inPlace:true,
+    rig:{nj:2, bind:tr(0,0,0).concat(tr(0,0,10)), inv:tr(0,0,0).concat(tr(0,0,-10))}};
+  const chunk = {count:2, world:[tr(0,0,0),tr(0,0,10),tr(0,0,0),tr(0,0,-10)].flat()};
+  assert.equal(spec.internals.rigidDriver(mesh,body.rig),1);
+  assert.equal(spec.internals.rigidFloor(body,chunk),8);
+  body.inPlace=false;
+  assert.equal(spec.internals.rigidFloor(body,chunk),-12);
+}
+
 assert.equal(spec.priority, 10);
 assert.deepEqual(jsonOf([...spec.types].sort()), ['animation', 'bmodel', 'clipmodel', 'model', 'module', 'skeleton', 'skin']);
 for (const t of spec.types) assert.equal(wbApi.pickStage(t, 'x', {}), 'model', t + ' opens the model stage');
@@ -165,7 +192,7 @@ El.prototype.glFactory = function () { return glFactoryOn && this.tagName === 'C
 wb.show({type: 'model', path: 'zion/test/rig.md6', kind: 2, assetKind: 0x102, source: 'snapmap', label: 'rig.md6'});
 assert(ctx && ctx.stageId === 'model');
 wb.renderInspector(insp, null);
-assert(/Reading the model/.test(insp.textContent));
+assert(!/Reading the model/.test(insp.textContent));
 for (const k of ['tex', 'wire', 'coll', 'bones', 'tags', 'tpose', 'reset']) assert(tb(k), 'toolbar has ' + k);
 for (const k of ['tex', 'wire', 'coll', 'bones', 'tags', 'tpose']) {
   assert.equal(tb(k).getAttribute('aria-pressed') !== null, true, k + ' is a toggle');
@@ -198,7 +225,7 @@ const anims = out.filter(m => m.action === 'anims');
 const tex = out.filter(m => m.action === 'material_tex');
 assert.equal(anims.length, 1);
 assert.equal(tex.length, 1);
-assert.deepEqual(jsonOf(JSON.parse(tex[0].args)), {material: 'models/test/skinmat', size: 256});
+assert.deepEqual(jsonOf(JSON.parse(tex[0].args)), {material: 'models/test/skinmat', size: 512});
 
 /* A virtual-textured material falls back to the page's material preview. */
 answer(tex[0], null, 'This material\'s pixels live in the virtual texture, which this view reads through the material preview.');
@@ -210,7 +237,7 @@ runTimers();
 assert.equal(drain().filter(m => m.cmd === 'getPreview').length, 0, 'other names are ignored');
 wb.dispatch({kind: 'previewRequested', ok: true, name: 'models/test/skinmat'});
 runTimers();
-assert(drain().some(m => m.cmd === 'getPreview' && m.name === 'models/test/skinmat'));
+assert(!drain().some(m => m.cmd === 'getPreview' && m.name === 'models/test/skinmat'));
 wb.dispatch({kind: 'previewImage', ok: true, name: 'models/test/skinmat', uri: 'data:image/png;base64,AAAA'});
 assert.equal(ctx.mdl.textures['models/test/skinmat'].state, 'ok');
 
@@ -231,23 +258,23 @@ assert.equal(clipSel.value, '1', 'idle is chosen first');
 let pose = requests('pose');
 assert.equal(pose.length, 1);
 assert.deepEqual(jsonOf(JSON.parse(pose[0].args)), {skeleton: 'md6/test/rig.md6skl', anim: 'md6/test/motion/idle.md6anim', start: 0, count: 120});
-assert(/Reading the clip/.test(tr('readout').textContent));
+assert(!/Reading the clip/.test(tr('readout').textContent));
 answer(pose[0], poseReply('md6/test/motion/idle.md6anim', 0, 3));
 const S = ctx.mdl;
 assert.equal(S.playing, true);
-assert.equal(tr('play').getAttribute('aria-pressed'), 'true');
-assert(tr('play').innerHTML.includes('data-icon="square"'), 'playing shows solid stop icon');
+assert.equal(tr('play').getAttribute('aria-label'), 'Pause the clip');
+assert(tr('play').innerHTML.includes('data-icon="pause"'), 'playing shows pause icon');
 assert(tr('loop').innerHTML.includes('data-icon="repeat"'), 'loop is an icon button');
-assert(/Frame 1 \/ 3/.test(tr('readout').textContent));
+assert(/1 \/ 3/.test(tr('readout').textContent));
 assert.equal(tr('scrub').max, '2');
 
 /* Scrub to the last frame: playback pauses, the head moves up and root motion is held in place. */
 tr('scrub').value = '2';
 tr('scrub').fire('input');
 assert.equal(S.playing, false);
-assert.equal(tr('play').getAttribute('aria-pressed'), 'false');
+assert.equal(tr('play').getAttribute('aria-label'), 'Play the clip');
 assert(tr('play').innerHTML.includes('data-icon="play"'), 'paused shows solid play icon');
-assert(/Frame 3 \/ 3/.test(tr('readout').textContent));
+assert(/3 \/ 3/.test(tr('readout').textContent));
 assert.equal(S.pose[12 + 11], 30, 'head at z 30');
 assert.equal(S.pose[3], 0, 'origin held in place');
 assert.equal(S.mesh.pos[8], 30, 'the vertex bound to the head follows it');
@@ -482,7 +509,7 @@ assert(/Clip model details/.test(insp.textContent) && /Edges/.test(insp.textCont
 wb.show({type: 'bmodel', path: 'maps/test/_combo/sky.bmodel', kind: 10, assetKind: 0x10a, source: 'snapmap'});
 answer(requests('mesh')[0], null, 'This model holds no drawable surface: it is an occlusion or sky shell the game never shows.');
 assert(/cannot be shown/.test(canvasHost.textContent) && /occlusion or sky shell/.test(canvasHost.textContent));
-assert(/occlusion or sky shell/.test(insp.textContent));
+assert(!/occlusion or sky shell/.test(insp.textContent));
 
 /* ---- no WebGL2: rig profile excludes Collision and puts Skeleton & Attach Tags first ---- */
 glFactoryOn = false;
@@ -550,7 +577,7 @@ ctx.openMaterialPicker = (o) => { modalOpts = o; };
 answer(requests('mesh')[0], Object.assign(meshReply(), {format: 'bmodel', skinned: false, rig: undefined, tags: [], variants: [],
   joints: undefined, weights: undefined}));
 const tryBtn = ins('try');
-assert(tryBtn && tryBtn.textContent === 'Try Material / VT...');
+assert(tryBtn && tryBtn.textContent === 'Try material...');
 tryBtn.click();
 assert(modalOpts && modalOpts.targetLabel === 'room.bmodel' && typeof modalOpts.onPick === 'function');
 modalOpts.onPick('textures/shop/floor');

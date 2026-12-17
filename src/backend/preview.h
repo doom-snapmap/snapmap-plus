@@ -5,14 +5,16 @@
 
 #include <stddef.h>
 
-/* Consumer side (the UI thread). */
+/* Borrowed process-lifetime auto-reset event. Signals publication or failure
+ * of the selected generation. Replacing/cancelling it clears stale signals. */
+void *sh_preview_event(void);
 
 /* Consume the latest published preview as a `data:image/png;base64,...` URI, owned (interface
  * text: sh_iface_text_free), or NULL if nothing has been published yet (including immediately after
  * a request). Safe from any thread. Backs iface ext 13 (+0x2D0). */
 char *sh_preview_take(void);
 
-/* Stage a name and invalidate the current preview; production is asynchronous, so poll sh_preview_take.
+/* Stage a name and invalidate the current preview; production is asynchronous, wait on sh_preview_event before taking.
  * Backs iface ext 14 (+0x2d8). */
 void sh_preview_request(const char *name);
 

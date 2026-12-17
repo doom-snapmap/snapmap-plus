@@ -2020,45 +2020,67 @@ static int bink_ensure_loaded_locked(void)
     return 1;
 }
 
-static int bink_decode_seh(const char *path_a, unsigned frame_idx, unsigned char **out_rgba,
-                           unsigned *out_w, unsigned *out_h, unsigned *out_frames)
+/* One muted stream for the active viewer, protected by g_bink_lock.
+ * Seeking within a long GOP for every sample can cost more than a frame. */
+static void *g_video_stream;
+static char g_video_path[1024];
+static unsigned g_video_frame;
+
+static void video_close_locked(void)
 {
-    void *bnk = NULL;
+    void *old = g_video_stream;
+    g_video_stream = NULL;
+    g_video_path[0] = 0;
+    if (old) {
+        __try { g_bink_close(old); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { }
+    }
+}
+
+static int bink_decode_seh(const char *path_a, unsigned frame_idx, unsigned char **out_rgba,
+                           unsigned *out_w, unsigned *out_h, unsigned *out_frames, int stream)
+{
     unsigned char *rgba = NULL;
     int ok = 0;
     __try {
-        __try {
+        if (g_video_stream && (!stream || strcmp(path_a, g_video_path))) video_close_locked();
+        int fresh = g_video_stream == NULL;
+        if (fresh) {
             g_bink_set_sound_track(0, NULL);
-            bnk = g_bink_open(path_a, BINK_SNDTRACK);
-            if (bnk) {
-                const bink_hdr_t *bh = (const bink_hdr_t *)bnk;
-                unsigned w = bh->Width, h = bh->Height, frames = bh->Frames;
-                if (w > 0 && h > 0 && w <= 8192u && h <= 8192u && frames > 0) {
-                    unsigned target = frame_idx < frames ? frame_idx : frames - 1u;
-                    if (target > 0) g_bink_goto(bnk, target + 1u, 0);
-                    g_bink_do_frame(bnk);
-                    size_t bytes = (size_t)w * (size_t)h * 4u;
-                    rgba = (unsigned char *)malloc(bytes);
-                    if (rgba) {
-                        g_bink_copy_to_buffer(bnk, rgba, (int)(w * 4u), h, 0, 0, BINK_SURFACE32RA | BINK_COPYALL);
-                        *out_rgba = rgba;
-                        *out_w = w;
-                        *out_h = h;
-                        *out_frames = frames;
-                        rgba = NULL;
-                        ok = 1;
+            g_video_stream = g_bink_open(path_a, BINK_SNDTRACK);
+            strcpy_s(g_video_path, sizeof g_video_path, path_a);
+        }
+        void *bnk = g_video_stream;
+        if (bnk) {
+            const bink_hdr_t *bh = (const bink_hdr_t *)bnk;
+            unsigned w = bh->Width, h = bh->Height, frames = bh->Frames;
+            if (w && h && w <= 8192u && h <= 8192u && frames) {
+                unsigned target = frame_idx < frames ? frame_idx : frames - 1u;
+                if (!fresh && target > g_video_frame && target - g_video_frame <= 12u) {
+                    while (g_video_frame < target) {
+                        g_bink_next_frame(bnk);
+                        g_bink_do_frame(bnk);
+                        ++g_video_frame;
                     }
+                } else if (fresh || target != g_video_frame) {
+                    if (target || !fresh) g_bink_goto(bnk, target + 1u, 0);
+                    g_bink_do_frame(bnk);
+                    g_video_frame = target;
+                }
+                rgba = (unsigned char *)malloc((size_t)w * h * 4u);
+                if (rgba) {
+                    g_bink_copy_to_buffer(bnk, rgba, (int)(w * 4u), h, 0, 0, BINK_SURFACE32RA | BINK_COPYALL);
+                    *out_rgba = rgba;
+                    *out_w = w;
+                    *out_h = h;
+                    *out_frames = frames;
+                    rgba = NULL;
+                    ok = 1;
                 }
             }
-        } __finally {
-            if (bnk) {
-                g_bink_close(bnk);
-                bnk = NULL;
-            }
         }
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        ok = 0;
-    }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; }
+    if (!stream || !ok) video_close_locked();
     free(rgba);
     return ok;
 }
@@ -2109,7 +2131,7 @@ static unsigned char *rgba_scale_max(const unsigned char *src, unsigned sw, unsi
 /* Decodes frame `frame_idx` (0-based) of `path` to RGBA8 scaled to <= max_side. Sets *decoder_avail. */
 static int bink_decode_frame(const wchar_t *path, unsigned frame_idx, unsigned max_side,
                              unsigned char **out_px, unsigned *out_w, unsigned *out_h,
-                             unsigned *out_frames, int *decoder_avail)
+                             unsigned *out_frames, int *decoder_avail, int stream)
 {
     *out_px = NULL; *out_w = 0; *out_h = 0;
     if (out_frames) *out_frames = 0;
@@ -2132,7 +2154,7 @@ static int bink_decode_frame(const wchar_t *path, unsigned frame_idx, unsigned m
     AcquireSRWLockExclusive(&g_bink_lock);
     if (bink_ensure_loaded_locked()) {
         if (decoder_avail) *decoder_avail = 1;
-        ok = bink_decode_seh(path_a, frame_idx, &raw, &rw, &rh, &frames);
+        ok = bink_decode_seh(path_a, frame_idx, &raw, &rw, &rh, &frames, stream);
     }
     ReleaseSRWLockExclusive(&g_bink_lock);
     if (!ok || !raw) { free(raw); return 0; }
@@ -2191,7 +2213,7 @@ static int media_video(const sh_asset_request *req, sh_text_buf *out, char *why,
     unsigned pw = 0, ph = 0;
     int can_decode = 0;
     if (frames > 0 && w > 0 && hh > 0)
-        bink_decode_frame(path, 0, VIDEO_FRAME_DEF_MAX, &poster, &pw, &ph, NULL, &can_decode);
+        bink_decode_frame(path, 0, VIDEO_FRAME_DEF_MAX, &poster, &pw, &ph, NULL, &can_decode, 0);
 
     AcquireSRWLockExclusive(&g_vref_lock);
     vref_refresh();
@@ -2238,6 +2260,16 @@ static int media_video(const sh_asset_request *req, sh_text_buf *out, char *why,
 /* args: {"frame": 0..frames-1 (default 0), "max": 64..2048 (default 640)} */
 static int media_video_frame(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
 {
+    long long stream = 0, close_stream = 0;
+    sh_asset_arg_int(req, "close", 0, 1, &close_stream);
+    if (close_stream) {
+        AcquireSRWLockExclusive(&g_bink_lock);
+        video_close_locked();
+        ReleaseSRWLockExclusive(&g_bink_lock);
+        sh_text_append_str(out, "{}");
+        return 1;
+    }
+    sh_asset_arg_int(req, "stream", 0, 1, &stream);
     wchar_t path[1024];
     unsigned char hd[44];
     long long fbytes = 0;
@@ -2252,7 +2284,7 @@ static int media_video_frame(const sh_asset_request *req, sh_text_buf *out, char
     unsigned char *px = NULL;
     unsigned fw = 0, fh = 0, bframes = 0;
     int avail = 0;
-    if (!bink_decode_frame(path, (unsigned)want_frame, (unsigned)max_edge, &px, &fw, &fh, &bframes, &avail)) {
+    if (!bink_decode_frame(path, (unsigned)want_frame, (unsigned)max_edge, &px, &fw, &fh, &bframes, &avail, (int)stream)) {
         if (!avail) return sh_asset_fail(why, why_cap, "The game's Bink decoder is not available.");
         return sh_asset_fail(why, why_cap, "This video frame could not be decoded.");
     }

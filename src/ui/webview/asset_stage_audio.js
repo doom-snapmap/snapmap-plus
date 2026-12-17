@@ -338,13 +338,12 @@
       }
     }
     if (a.mode !== 'native') note(ctx, '');
-    if (ui.badge) ui.badge.textContent = badgeText(a);
-    if (ui.badge) ui.badge.hidden = !e.data.decoded;
+    if (ui.canvas) ui.canvas.setAttribute('aria-description', recordingSummary(a));
     if (ui.select && ui.select.value !== String(a.pick === 'auto' ? 'auto' : a.current)) ui.select.value = a.pick === 'auto' ? 'auto' : String(a.current);
     sync(ctx);
     ctx.refreshInspector();
   }
-  function badgeText(a) {
+  function recordingSummary(a) {
     var e = decoded(a), parts = [];
     if (!e) return '';
     var d = e.data, banks = a.info && a.info.banks && a.info.banks.length ? a.info.banks.join(', ') : d.container;
@@ -389,16 +388,18 @@
   function sync(ctx) {
     var a = st(ctx), ui = a.ui, d = duration(a), p = position(ctx), web = a.mode === 'web';
     var canPlay = variants(a).length > 0;
+    if (ui.transport) ui.transport.hidden = !canPlay;
+    if (ui.scrub && !(ui.scrub.matches && ui.scrub.matches(':active'))) ui.scrub.value = String(Math.round(d ? p * 1000 / d : 0));
     function setPlay(b, label) {
       if (!b) return;
       var on = web;
       b.disabled = !canPlay;
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
-      b.title = on ? 'Stop the preview' : 'Play the preview';
+      b.title = on ? 'Pause' : 'Play';
       var key = (on ? 'stop:' : 'play:') + (label ? '1' : '0');
       if (b._shIconKey !== key) {
         b._shIconKey = key;
-        b.innerHTML = ctx.iconSvg(on ? 'square' : 'play') + (label ? '<span>' + (on ? 'Stop' : 'Play') + '</span>' : '');
+        b.innerHTML = ctx.iconSvg(on ? 'pause' : 'play') + (label ? '<span>' + (on ? 'Pause' : 'Play') + '</span>' : '');
       }
       if (!label) b.setAttribute('aria-label', b.title);
     }
@@ -672,6 +673,7 @@
     sel.setOptions(items);
     sel.value = 'auto';
     sel.disabled = list.length < 2;
+    sel.hidden = list.length < 2;
     sel.setTitle(list.length < 2 ? 'This sound has one recording' : 'Which recording to preview; the first choice follows the game');
   }
 
@@ -729,21 +731,20 @@
   function renderInspector(el, ctx) {
     var a = st(ctx), info = a.info, ui = a.ui;
     var sandbox = node('section', 'ab-card ab-audio-sandbox');
-    sandbox.appendChild(node('h3', '', 'Audition sandbox'));
-    if (!ctx.localFile) sandbox.appendChild(node('p', 'ab-description', 'Volume and pitch affect the preview only. Place and Apply use the original sound.'));
+    sandbox.appendChild(node('h3', '', 'Preview'));
     sandbox.appendChild(field('Preview volume ', Math.round(a.volume * 100), '', 0, 150, 5, function (v) {
       a.volume = v;
       savePref(ctx, 'audio.volume', v);
       if (a.gain) a.gain.gain.value = v;
       if (a.mode === 'native') ctx.post({cmd: 'soundPreviewParams', volume: a.volume, speed: a.speed});
     }));
-    sandbox.appendChild(field('Pitch / speed ', Math.round(a.speed * 100), ctx.localFile ? '' : 'At a different speed, Copy Lua snippet adds a mod WAV example.', 50, 150, 5, function (v) {
+    sandbox.appendChild(field('Pitch / speed ', Math.round(a.speed * 100), '', 50, 150, 5, function (v) {
       rebase(ctx);
       a.speed = v;
       savePref(ctx, 'audio.speed', v);
       if (a.src) a.src.playbackRate.value = v;
       if (ui.length) ui.length.textContent = lengthText(a);
-      if (ui.badge) ui.badge.textContent = badgeText(a);
+      if (ui.canvas) ui.canvas.setAttribute('aria-description', recordingSummary(a));
       sync(ctx);
       if (a.mode === 'native') ctx.post({cmd: 'soundPreviewParams', volume: a.volume, speed: a.speed});
     }));
@@ -805,7 +806,7 @@
       row(dl, 'Plugin data', e.data.pluginData.headerSummary);
     }
     meta.appendChild(dl);
-    if (info.decl && info.decl.text) {
+    if (!ctx.embedded && info.decl && info.decl.text) {
       var det = node('details', 'ab-audio-decl'), sum = node('summary', '', 'Declaration');
       var box = node('div', 'ab-decl'), pre = node('pre', 'ab-decl-text');
       det.open = !!a.declOpen;
@@ -815,8 +816,7 @@
       box.appendChild(pre);
       det.appendChild(sum); det.appendChild(box);
       meta.appendChild(det);
-    } else if (!info.isDecl) {
-      meta.appendChild(node('p', 'ab-audio-foot-note', 'This row is a Wwise event, so it has no sound declaration.'));
+
     }
     el.appendChild(meta);
   }
@@ -857,7 +857,7 @@
         var pseq = ++a.playSeq;
         load(ctx, idx, was ? function (e) { if (a.playSeq === pseq && e.data.decoded) startWeb(ctx, 0); } : null);
       });
-      ui.play.addEventListener('click', function () { toggle(ctx, false); });
+      ui.play.addEventListener('click', function () { toggle(ctx, true); });
       ui.loop.addEventListener('click', function () {
         rebase(ctx);
         a.loop = !a.loop;
@@ -866,15 +866,19 @@
         sync(ctx);
       });
       ui.time.addEventListener('click', function () { seek(ctx, 0); });
-      el.appendChild(ui.play);
-      el.appendChild(ui.loop);
-      el.appendChild(ui.time);
-      el.appendChild(node('span', 'tl-tool-sep'));
       el.appendChild(ui.select);
       fillVariants(ctx);
     },
     mountStage: function (canvasHost, transportHost, ctx) {
       var a = st(ctx), ui = a.ui;
+      if (transportHost) {
+        ui.transport = transportHost;
+        ui.scrub = node('input', 'ab-audio-scrub');
+        ui.scrub.type = 'range'; ui.scrub.min = '0'; ui.scrub.max = '1000'; ui.scrub.value = '0';
+        ui.scrub.setAttribute('aria-label', 'Playback position');
+        ui.scrub.addEventListener('input', function () { seek(ctx, duration(a) * Number(ui.scrub.value) / 1000); });
+        [ui.play, ui.loop, ui.scrub, ui.time].forEach(function (n) { transportHost.appendChild(n); });
+      }
       var stage = node('div', 'ab-audio-stage'), wave = node('div', 'ab-audio-wave');
       ui.canvas = node('canvas', 'ab-audio-canvas');
       ui.canvas.tabIndex = 0;
@@ -882,14 +886,12 @@
       ui.canvas.setAttribute('aria-label', 'Audio waveform');
       ui.canvas.setAttribute('aria-valuemin', '0');
       ui.canvas.title = 'Click or drag to move the playhead; Space plays or pauses';
-      ui.badge = node('div', 'ab-audio-badge');
-      ui.badge.hidden = true;
       ui.msg = node('div', 'ab-stage-empty ab-audio-msg');
       ui.msgTitle = node('strong');
       ui.msgText = node('p', '', 'Reading the sound banks...');
       ui.msgTitle.hidden = true;
       ui.msg.appendChild(ui.msgTitle); ui.msg.appendChild(ui.msgText);
-      wave.appendChild(ui.canvas); wave.appendChild(ui.badge); wave.appendChild(ui.msg);
+      wave.appendChild(ui.canvas); wave.appendChild(ui.msg);
       stage.appendChild(wave);
       canvasHost.appendChild(stage);
       wireCanvas(ctx, ui.canvas);

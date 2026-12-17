@@ -449,9 +449,9 @@ receive(14,'','perks/fast');
 source(modal,'campaign');
 assert(modal.rows.some(r => r.type === 'perk' && r.path === 'perks/fast'));
 const editorReply = {data:{tile:'volume/blocking',sheets:[{id:'native/displayName',properties:['blockPlayers','blockDemons']}]}};
-tab.type = 'snapDef'; tab.sel = 'volume/blocking'; sandbox.abIdsPending = {mount:tab,tile:tab.sel};
+tab.type = 'snapDef'; tab.sel = 'volume/blocking'; let activeSheets; sandbox.abIdsPending = {mount:tab,tile:tab.sel,done:result=>{ activeSheets = result.pages; }};
 sandbox.abEditorIdsResult(editorReply);
-assert(tab.el('insp').innerHTML.includes('data-copy="blockPlayers"'));
+assert.equal(activeSheets[0].properties[0], 'blockPlayers');
 tab.sel = 'another/tile'; sandbox.abIdsPending = {mount:tab,tile:'volume/blocking'};
 sandbox.abEditorIdsResult(editorReply);
 assert(!sandbox.abEditorBindings(tab,tab.sel).includes('blockDemons'));
@@ -507,7 +507,7 @@ function loadEntity(eid, classname, displayname) {
   sandbox.primaryEid = eid;
   sandbox.onMessage({kind:'state',ok:true,eid,classname,displayname,inherit:'base',decl:'edit = {}'});
 }
-function inspector(m) { return m.el('insp').innerHTML + (m.wb ? m.el('foot').innerHTML : ''); }
+function inspector(m) { return m.el('insp').innerHTML + (m.wb ? m.el('wbTitle').innerHTML + m.el('headActions').innerHTML + m.el('foot').innerHTML : ''); }
 function inspect(m, type, asset) { sandbox.abSelect(m, asset, type); return inspector(m); }
 function press(m, selector) {
   m.el('insp').events.click({target:{matches:() => false, closest:s => s === selector ? element() : null}});
@@ -568,13 +568,13 @@ matches(tab,false);
 loadEntity(9,'idLight','Porch light');
 assert.deepEqual(categories(modal),['pinned','light','entityDef']);
 assert(!inspector(tab).includes('Hall speaker'));
-assert.match(inspector(tab),/Selected: <strong>Porch light/);
+assert.doesNotMatch(inspector(tab),/Selected: <strong>Porch light/);
 assert.match(sandbox.abApplyReason(tab),/A sound goes on a Speaker/);
 assert.match(inspector(tab),/btn primary ab-split-main" data-ab-new/);
 sandbox.primaryEid = 10; // The next state has not arrived. The old snapshot cannot be used.
 sandbox.abRefreshSelection();
 assert(tab.el('matches').disabled && modal.el('matches').disabled);
-assert.match(inspector(tab),/No entity selected/);
+assert.doesNotMatch(inspector(tab),/No entity selected/);
 sandbox.primaryEid = -1;
 sandbox.showPlaceholder('Select an entity');
 for (const m of [tab,modal]) {
@@ -590,11 +590,11 @@ assert.equal(doc.getElementById('amFor').textContent,'No entity selected');
 for (const type of ['animation','decal','image','perk','projectile','snapDef','swf','weapon']) {
   details = inspect(tab,type,'example/path');
   assert(!/data-ab-apply|data-ab-new|ab-card ab-(apply|place)/.test(details),type);
-  assert(details.includes('Reference only: copy its name into your mod.'));
-  assert(details.includes(type === 'snapDef' ? 'Show property IDs' : 'title="Copy path"'));
+  assert(!details.includes('Reference only: copy its name into your mod.'));
+  assert(details.includes('title="Copy path"') && !details.includes('Show property IDs'));
   assert(!details.includes('native()'));
 }
-assert.match(inspect(tab,'module','geometry/room.bmodel'),/Geometry only\. This piece/);
+assert.doesNotMatch(inspect(tab,'module','geometry/room.bmodel'),/Geometry only\. This piece/);
 assert(!/Includes the room geometry and its collision shape/.test(inspect(tab,'module','maps/modules/palettes/mega_blessed/hell/room.bmodel')));
 assert(!inspect(tab,'clipmodel','clip/door').includes('data-ab-new'));
 
@@ -725,14 +725,14 @@ assert.equal(src.includes('abForgetPreview(abTabMount)'), false, 'switching away
 loadEntity(20, 'idProp_Physics', 'Crate A');
 details = inspect(tab, 'model', 'models/crate.lwo');
 let foot = tab.el('foot').innerHTML;
-assert.match(foot, /class="ab-foot-target-text">Selected: <strong>Crate A<\/strong>/);
+assert.doesNotMatch(foot, /class="ab-foot-target-text">Selected: <strong>Crate A<\/strong>/);
 assert(!foot.includes('ab-foot-dot'), 'no dot beside the target status');
-assert.match(foot, /data-copy="models\/crate\.lwo" title="Copy path"/);
+assert.match(tab.el('headActions').innerHTML, /data-copy="models\/crate\.lwo" title="Copy path"/);
 assert.match(foot, /class="ab-split-btn">.*data-ab-apply="1"[^>]*><span>Apply to Crate A<\/span><\/button>.*data-ab-map-menu="1"/);
 assert(!tab.el('insp').innerHTML.includes('ab-card ab-apply') && !tab.el('insp').innerHTML.includes('ab-card ab-reference'),
   'single-carrier models omit redundant Apply and Copy & reference cards');
 details = inspect(tab, 'ammo', 'ammo/shells');
-assert.match(tab.el('foot').innerHTML, /Reference only/);
+assert.equal(tab.el('foot').innerHTML, '');
 assert(!/data-ab-apply|data-ab-new/.test(tab.el('foot').innerHTML));
 assert.equal(tab.el('wbEmpty').hidden, true, 'selecting an asset hides the empty state');
 assert.equal(tab.el('wbBody').hidden, false, 'selecting an asset shows the workbench toolbar and stage');
@@ -778,11 +778,11 @@ assert(calls.includes('inspector') && calls.includes('footer') && !calls.include
 assert.equal(tab.wb.info().title, 'Ammo stage');
 assert.equal(tab.wb.info().badge, 'Test');
 assert(!tab.host.innerHTML.includes('data-ab="wbBadge"'), 'header has no source/stage pill badge');
-assert(tab.host.innerHTML.includes('data-ab="wbTitle">Asset Workbench</span>'), 'header title stays static Asset Workbench');
+assert(tab.el('wbTitle').innerHTML.includes('ammo/shells'), 'header follows the selection');
 assert.equal(tab.el('transport').hidden, false);
 assert(tab.el('canvas').innerHTML.includes('ammo-stage'));
 assert(tab.el('stageInsp').innerHTML.includes('Ammo params'));
-assert(tab.el('foot').innerHTML.startsWith('<span>custom</span><div class="ab-foot-target">'));
+assert(tab.el('foot').innerHTML.startsWith('<span>custom</span>'));
 assert(tab.el('insp').innerHTML.includes('data-ab-jump="weapon" data-ab-path="weapons/shotgun"'));
 assert.equal(JSON.stringify(tab.applyState), '{"count":3}');
 const req = drain().find(m => m.cmd === 'assetRequest');
@@ -881,10 +881,10 @@ assert(kinds.includes(47) && kinds.includes(48));
 receive(47, 'lights/atlas_only'); receive(48, 'models/particles/spark.lwo');
 loadEntity(21, 'idLight', 'Lamp');
 details = inspect(tab, 'light', 'lights/atlas_only');
-assert(!/data-ab-apply|data-ab-new/.test(details) && details.includes('baked light atlas'));
+assert(!/data-ab-apply|data-ab-new/.test(details) && !details.includes('baked light atlas'));
 assert(/data-ab-apply/.test(inspect(tab, 'light', 'lights/round')));
 details = inspect(tab, 'model', 'models/particles/spark.lwo');
-assert(!/data-ab-apply|data-ab-new/.test(details) && details.includes('particles draw'));
+assert(!/data-ab-apply|data-ab-new/.test(details) && !details.includes('particles draw'));
 assert(/data-ab-new/.test(inspect(tab, 'model', 'models/crate.lwo')));
 
 /* ---- Modules: Use in map card (Solid object / Geometry only / Module in Blueprint) + edMode gating ---- */

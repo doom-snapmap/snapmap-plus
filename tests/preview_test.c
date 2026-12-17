@@ -178,18 +178,24 @@ int main(void)
     {
         char why[256];
         unsigned long failed = 0, next = 0;
+        HANDLE ready = (HANDLE)sh_preview_event();
+        CHECK(ready != NULL);
         sh_preview_request("materials/no_image");
         CHECK(take_request(name, sizeof name, &failed, &kind) == 1);
         CHECK(failure(why, sizeof why) == 0);
         CHECK(sh_preview_fail(failed - 1, "stale") == SH_PREVIEW_STALE);
         CHECK(failure(why, sizeof why) == 0);
+        CHECK(WaitForSingleObject(ready, 0) == WAIT_TIMEOUT);
         CHECK(sh_preview_fail(failed, "This material has no image to preview.") == SH_PREVIEW_FAILED);
         CHECK(take_request(name, sizeof name, &next, &kind) == 0);
         CHECK(failure(why, sizeof why) == 1);
         CHECK(strcmp(why, "This material has no image to preview.") == 0);
+        CHECK(WaitForSingleObject(ready, 0) == WAIT_OBJECT_0);
+        CHECK(WaitForSingleObject(ready, 0) == WAIT_TIMEOUT);
         CHECK(sh_preview_take() == NULL);
         CHECK(sh_preview_publish(failed, old_pixel, 1, 1) == SH_PREVIEW_PUBLISHED);
         CHECK(failure(why, sizeof why) == 0);   /* a picture after all replaces the reason */
+        CHECK(WaitForSingleObject(ready, 0) == WAIT_OBJECT_0);
         sh_preview_request("materials/next");
         CHECK(failure(why, sizeof why) == 0);
         CHECK(take_request(name, sizeof name, &next, &kind) == 1);

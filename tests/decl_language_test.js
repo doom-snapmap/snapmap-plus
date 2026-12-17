@@ -110,6 +110,67 @@ const shPropEnumComp = editor.complete(editor.tokenize('edit = { sh_props = { so
 assert(shPropEnumComp.items.some(it => it.label === '"2d"'));
 assert(shPropEnumComp.items.some(it => it.label === '"node"'));
 
+// Door properties also serialize an interaction path on caps. The graph and
+// enum use different spellings and types. Keep both nested schemas precise.
+const cap = 'idSnapMapCapEntity';
+const door = 'idInteractable_Obstacle_SnapDoor';
+const fields = 'edit = { interaction = { initalState = "graph/state"; } props = { capDecl = "demo/cap"; doorDecl = "demo/door"; initialState = "DOOR_STATE_OPEN"; } }';
+assert.deepEqual(inspect(cap, fields), []);
+assert.deepEqual(inspect(door, fields), []);
+assert(inspect(cap, fields.replace('initalState', 'initialState')).some(d => d.cat === 'unknown-field' && d.msg.includes("Did you mean 'initalState'")));
+assert(inspect(cap, fields.replace('"graph/state"', '123')).some(d => d.cat === 'type'));
+assert(inspect(cap, fields.replace('DOOR_STATE_OPEN', 'DOOR_STATE_OPNE')).some(d => d.cat === 'enum-value' && d.msg.includes('DOOR_STATE_OPEN')));
+assert(inspect('idEntity', fields).some(d => d.tok.text === 'interaction'));
+assert(inspect(cap, 'edit = { interaction = { localAnimWeb = {} } }').some(d => d.cat === 'unknown-field'));
+assert.deepEqual(inspect(door, 'edit = { interaction = { localAnimWeb = {} } }'), []);
+assert(inspect(cap, 'edit = { interaction = { bogus = true; } }').some(d => d.cat === 'unknown-field'));
+function suggest(marked, cls = cap, schema, catalog) {
+  const pos = marked.indexOf('|'), input = marked.replace('|', '');
+  const r = editor.complete(editor.tokenize(input), pos, cls, true, schema, schema && schema.boundTo, catalog);
+  return {labels:r.items.map(it => it.label), pending:r.pending, apply(i = 0) {
+    return input.slice(0, r.from) + (r.items[i].insert || r.items[i].label) + input.slice(r.to);
+  }};
+}
+assert.deepEqual(suggest('edit = { intera|').labels, ['interaction']);
+assert.deepEqual(suggest('edit = { interaction = { in|').labels, ['initalState']);
+assert.deepEqual(suggest('entityDef example { class = "idSnapMapCapEntity"; edit { props { ini| } } }', '').labels, ['initialState']);
+assert.deepEqual(suggest('edit = { spawnOrientation = { mat = { mat[0] = { x|').labels, ['x']);
+assert.deepEqual(suggest('edit = { spawnOrientation = { mat[0] = { x|').labels, ['x']);
+assert.deepEqual(suggest('edit = { /* ign|ore */ }').labels, []);
+assert.deepEqual(suggest('edit = { // test|').labels, []);
+assert.deepEqual(suggest('edit = { props = { capDecl = "unknown|path"; } }').labels, []);
+assert.equal(suggest('edit = { props = { capD|ecl = "demo"; } }').apply(), 'edit = { props = { capDecl = "demo"; } }');
+assert.equal(suggest('edit = { props = { initialState = "DOOR_STATE_OP|EN"; } }').apply(), 'edit = { props = { initialState = "DOOR_STATE_OPEN"; } }');
+assert.equal(suggest('edit = { props = { initialState = "DOOR_STATE_OP|').apply(), 'edit = { props = { initialState = "DOOR_STATE_OPEN"');
+const flagText = 'edit = { mode = "ONE T"; }';
+const flagResult = language.complete(language.tokenize(flagText), flagText.indexOf('T') + 1, 'Actor', true);
+assert.deepEqual(flagResult.items.map(it => it.label), ['TWO']);
+assert.equal(flagText.slice(0, flagResult.from) + flagResult.items[0].label + flagText.slice(flagResult.to), 'edit = { mode = "ONE TWO"; }');
+assert.equal(check(flagText, 'Actor').parsed.diags[0].tok.text, 'T');
+assert.equal(check('edit = { health = -. ; }', 'Actor').parsed.diags[0].sev, 'err');
+assert.equal(check('edit = { health = }', 'Actor').parsed.diags.length, 1);
+assert.equal(check('edit = { health = enabled = true; }', 'Actor').parsed.rootEntries[0].entries[0].key.text, 'enabled');
+assert(check('edit = { constructor = 1; }', 'Actor').parsed.diags.some(d => d.cat === 'unknown-field'));
+assert.deepEqual(suggest('edit = { constructor = { x|').labels, []);
+// Catalog lookup is optional, lazy, and cannot reject a local or mod-only value.
+const paths = ['demo/other', 'models/demo/door', 'door/custom'];
+const model = 'edit = { renderModelInfo = { model = "door|"; } }';
+assert.equal(suggest('edit = { props = { initialState = "DOOR_STATE_OPNE|"; } }').apply(), 'edit = { props = { initialState = "DOOR_STATE_OPEN"; } }');
+assert.equal(suggest('edit = { interactoin| = {} }').apply(), 'edit = { interaction = {} }');
+const flagsChecked = check(flagText, 'Actor');
+assert(language.highlight(flagText, flagsChecked.tokens, flagsChecked.parsed.diags).includes('ONE <span class="sq-warn">T</span>'));
+const found = suggest(model, cap, null, kind => { assert.equal(kind, 'model'); return paths; });
+assert.deepEqual(found.labels, ['door/custom', 'models/demo/door']);
+assert.equal(found.apply(1), model.replace('door|', 'models/demo/door'));
+assert.equal(suggest(model, cap, null, () => undefined).pending, 'model');
+const bound = {boundTo:'mods/example', properties:[{key:'pos', type:'vec3'}, {key:'speed', type:'int', min:0, max:20}, {key:'mode', type:'enum', options:['A', 'B']}]};
+const typed = editor.parse(editor.tokenize('edit = { sh_props = { speed = 22; mode = "C"; bogus = 0; } }'));
+editor.checkSchema(typed.rootEntries, 'idEntity', typed.diags, bound.boundTo, bound);
+assert.deepEqual(typed.diags.map(d => d.cat), ['type', 'enum-value', 'unknown-field']);
+assert.deepEqual(suggest('edit = { sh_props = { pos = { |', 'idEntity', bound).labels, ['x', 'y', 'z']);
+assert.deepEqual(suggest('edit = { sh_props = { mo|', 'idEntity', bound).labels, ['mode']);
+assert.equal(suggest('edit = { sh_props = { mode = "B|"', 'idEntity', bound).apply(), 'edit = { sh_props = { mode = "B"');
+
 // Comment extraction & re-injection survives engine round-trip stripping.
 const withComments = [
   '// Top header note',

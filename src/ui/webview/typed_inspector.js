@@ -1241,7 +1241,7 @@ var SnapmapTypedInspector = (function () {
         txt.value = String(value);
         txt.disabled = !!field.readOnly;
         txt.placeholder = t === 'decl'
-          ? (field.assetKind ? ('Asset path (' + field.assetKind + ')...') : 'Asset path...')
+          ? 'Asset path...'
           : 'Enter text...';
         txt.setAttribute('aria-label', field.label);
         txt.addEventListener('input', function () { commitEdit(key, txt.value); });

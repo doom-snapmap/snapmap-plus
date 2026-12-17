@@ -230,7 +230,7 @@ const insp = hosts.inspector.innerHTML;
 ['Fog', 'Color Grading', 'Bloom &amp; Exposure', 'Lens Effects', 'Declaration', 'All settings'].forEach(t =>
   assert(insp.includes(t), 'inspector card ' + t));
 assert(/ab-env-swatch" style="background:rgb\(191,191,191\)/.test(insp), 'fog colour swatch');
-assert(insp.includes('Default: 0.04, 0.04, 0.06'), 'baseline value beside a differing value');
+assert(!insp.includes('Default: 0.04, 0.04, 0.06'), 'baseline hidden outside Compare');
 assert(insp.includes('Shadows color'), 'a non-neutral band shows');
 assert(insp.includes('<b>env snapmap/hazy_02 { }</b>'), 'highlighted declaration');
 assert(/class="ab-decl"/.test(insp));
@@ -335,7 +335,7 @@ assert.equal(lt.floor.attrs['aria-pressed'], 'true');
 reply(ldecl, true, {text: 'lights/biground1_flicker {}', binary: false});
 bench.renderInspector(hosts.inspector, null);
 let li = hosts.inspector.innerHTML;
-['Sandbox', 'Color tint', 'Intensity', 'Beam size', 'Flicker', 'Tables it reads', 'flaretable_01_light', '1664, 0 in 4096 x 2048',
+['Preview', 'Color tint', 'Intensity', 'Beam size', 'Flicker', 'Tables it reads', 'flaretable_01_light', '1664, 0 in 4096 x 2048',
   'Declaration'].forEach(t => assert(li.includes(t), 'light inspector shows ' + t));
 assert(/<option value="light" selected>/.test(li), 'the light\'s own flicker is the default');
 const ic = hosts.inspector.children;
@@ -414,7 +414,7 @@ assert(hosts.canvas.children.wave.hidden, 'no waveform without a flicker');
 assert.equal(hosts.toolbar.children.animate.disabled, true);
 assert(hosts.canvas.children.view.getContext('2d').calls.some(c => c[0] === 'fillText' && /not in the game's files/.test(c[1])));
 bench.renderInspector(hosts.inspector, null);
-assert(hosts.inspector.innerHTML.includes('uses values the sandbox cannot play'));
+assert(!hosts.inspector.innerHTML.includes('uses values the sandbox cannot play'));
 assert(!/<option value="light"/.test(hosts.inspector.innerHTML));
 
 /* Extra env blocks beyond renderParms render cleanly in the inspector. */

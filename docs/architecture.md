@@ -383,8 +383,8 @@ distinct size/type variants, avoiding eviction while maps or undo records may
 still reference them. Save files contain the dimension-bearing module identity;
 players need Snapmap+ to reconstruct its resources. Vanilla loading is unsupported.
 
-The shared object uses a compacted 64-slot vtable (`+0x000..+0x1F8`, total size
-`0x200` bytes); both DLLs always build and ship together from the same header.
+The shared object uses a 65-slot vtable (`+0x000..+0x200`, total size
+`0x208` bytes); both DLLs always build and ship together from the same header.
 Key capability slots include the File menu's rawmap surface (`rawmap_status`,
 `rawmap_configure`, `rawmap_load_now`), `navmesh_view`, `run_on_main`,
 `delete_entities`, `prefab_grab_status`, `module_prefab` (the Blueprint
@@ -403,8 +403,9 @@ itself), `settings` (the Settings modal's editor and map setting descriptors and
 commits, backed by `editor_settings.c` and `typed_inspector.js`), `assets` (the
 Asset Workbench dispatcher in `asset_inspect.c` across all stage backends
 `asset_stage_{core,material,model,audio,fx,env,media,gameplay}.c` plus
-single-asset and folder-batch export in `asset_export.c`), and `sound_params`
-(live volume and pitch parameters for in-game audio audition). The backend
+single-asset and folder-batch export in `asset_export.c`), `sound_params`
+(live volume and pitch parameters for in-game audio audition) and `preview_event`
+(the borrowed completion event for an image request). The backend
 writes `SH_IFACE_VTBL_MARK` (`"SHV3"`) and the exact table size (`sizeof(sh_iface_vtbl)`)
 into the object's first reserved cell (`+0x08`). `SH_IFACE_HAS_SLOT` requires an
 exact size match under that marker, so a mismatched DLL pair refuses every call.

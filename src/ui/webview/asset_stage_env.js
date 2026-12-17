@@ -591,18 +591,18 @@
   /* ---- env stage ---- */
 
   function envToolbar(el, ctx, st) {
-    el.innerHTML = toolButton('split', 'Split Compare (vs Default)', 'Compare with the SnapMap editor\'s default environment', st.split)
+    el.innerHTML = toolButton('split', 'Compare', 'Compare with the SnapMap editor\'s default environment', st.split)
       + '<span class="tl-tool-sep"></span>'
       + toolButton('corridor', 'Corridor', 'Show a corridor', st.mode === 'corridor')
       + toolButton('arena', 'Arena', 'Show an open arena with distant fog', st.mode === 'arena')
-      + toolButton('swatch', 'Swatch Card', 'Show the fog, color and bloom swatches', st.mode === 'swatch')
+      + toolButton('swatch', 'Swatches', 'Show the fog, color and bloom swatches', st.mode === 'swatch')
       + '<span class="tl-tool-sep"></span>'
       + '<button type="button" class="btn icon tl-tool icon-button" data-env="reset" title="Reset the view" aria-label="Reset the view">'
       + ctx.iconSvg('refresh-cw') + '</button>'
       + '<span class="ab-tool-note" data-env="note"></span>';
     var ui = st.ui;
     ['split', 'corridor', 'arena', 'swatch', 'reset', 'note'].forEach(function (k) { ui[k] = el.querySelector('[data-env="' + k + '"]'); });
-    on(ui.split, 'click', function () { st.split = !st.split; savePref(ctx, 'env.split', st.split); envSync(ctx, st); });
+    on(ui.split, 'click', function () { st.split = !st.split; savePref(ctx, 'env.split', st.split); envSync(ctx, st); ctx.refreshInspector(); });
     ['corridor', 'arena', 'swatch'].forEach(function (k) {
       on(ui[k], 'click', function () { st.mode = k; savePref(ctx, 'env.mode', k); st.images = null; envSync(ctx, st); });
     });
@@ -839,7 +839,7 @@
   /* Film grain moves; nothing else needs frames. */
   function envAnimate(ctx, st) {
     var needs = st.images && (st.images.model.lens.grain > 0 || (st.split && st.images.baseModel && st.images.baseModel.lens.grain > 0));
-    if (!needs || st.raf) return;
+    if (st.hidden || !needs || st.raf) return;
     var last = 0;
     function tick(ts) {
       st.raf = 0;
@@ -858,14 +858,13 @@
       el.innerHTML = st.error ? '<section class="ab-card"><h3>Environment</h3><p class="ab-description">' + esc(st.error) + '</p></section>' : '';
       return;
     }
-    var showBase = !!info.baseline && info.name !== (info.baseline && info.baseline.name);
-    h += '<section class="ab-card ab-env-card"><h3>Environment FX</h3>'
-      + '<p class="ab-description">A post-process and atmosphere preset. Rooms, environment volumes and timeline events '
-      + 'switch to it in game. The sandbox approximates the game\'s fog and color chain from these values.</p>';
+    var showBase = st.split && !!info.baseline && info.name !== (info.baseline && info.baseline.name);
+    var showInfo = (info.chain && info.chain.length > 1) || info.allowOverride === false || info.missingParent;
+    if (showInfo) h += '<section class="ab-card ab-env-card"><h3>Environment</h3>';
     if (info.chain && info.chain.length > 1) h += rowHtml({key: 'inherit', label: 'Inherits', value: info.chain.slice(1).join(' > '), own: true}, false);
     if (info.allowOverride === false) h += rowHtml({key: 'allowOverride', label: 'Override', value: 'Not allowed', own: true}, false);
     if (info.missingParent) h += '<p class="ab-description">A preset it inherits is not in the game\'s files; its values are left out.</p>';
-    h += '</section>';
+    if (showInfo) h += '</section>';
     ENV_GROUPS.forEach(function (gr) {
       var rows = envRows(info, gr);
       if (!rows.length) return;
@@ -897,9 +896,9 @@
   /* ---- light stage ---- */
 
   function lightToolbar(el, ctx, st) {
-    el.innerHTML = toolButton('wall', 'Wall Projection', 'Project the light on a wall', st.lmode === 'wall')
-      + toolButton('floor', 'Floor Spot', 'Shine the light down on a floor', st.lmode === 'floor')
-      + toolButton('raw', 'Raw Cookie', 'Show the light\'s projection image', st.lmode === 'raw')
+    el.innerHTML = toolButton('wall', 'Wall', 'Project the light on a wall', st.lmode === 'wall')
+      + toolButton('floor', 'Floor', 'Shine the light down on a floor', st.lmode === 'floor')
+      + toolButton('raw', 'Cookie', 'Show the light\'s projection image', st.lmode === 'raw')
       + '<span class="tl-tool-sep"></span>'
       + toolButton('animate', 'Animate Flicker', 'Play the light\'s flicker', st.animate)
       + '<span class="tl-tool-sep"></span>'
@@ -1132,6 +1131,7 @@
     if (wave.setAttribute) wave.setAttribute('aria-label', 'Flicker multiplier ' + f.m.toFixed(2));
   }
   function lightAnimate(ctx, st) {
+    if (st.hidden) return;
     if (!st.animate || !flickerSeries(st) || st.raf) return;
     function tick(ts) {
       st.raf = 0;
@@ -1171,8 +1171,7 @@
       return;
     }
     var fl = st.flicker, hasOwn = !!st.info.flicker;
-    var h = '<section class="ab-card ab-env-card"><h3>Sandbox</h3>'
-      + '<p class="ab-description">Try the light here; nothing changes in your map.</p>'
+    var h = '<section class="ab-card ab-env-card"><h3>Preview</h3>'
       + '<label class="ab-field"><span>Color tint</span><input type="color" data-env="tint" value="' + esc(st.tint) + '" title="Color tint"></label>'
       + '<label class="ab-field"><span>Intensity <b data-env="intensityVal">' + fmt(st.intensity) + '</b></span>'
       + '<input type="range" data-env="intensity" min="0" max="4" step="0.05" value="' + st.intensity + '" title="Intensity"></label>'
@@ -1182,8 +1181,6 @@
       + (hasOwn ? '<option value="light"' + (fl.source === 'light' ? ' selected' : '') + '>This light\'s own</option>' : '')
       + '<option value="none"' + (fl.source === 'none' ? ' selected' : '') + '>Steady</option>'
       + '<option value="table"' + (fl.source === 'table' ? ' selected' : '') + '>A table...</option></select>'
-      + (!hasOwn ? '<span class="why">' + esc(st.info.colorExpression === 'unreadable'
-        ? 'This light\'s color uses values the sandbox cannot play.' : 'This light does not flicker by itself.') + '</span>' : '')
       + '</label>';
     if (fl.source === 'table') {
       h += '<label class="ab-field"><span>Table</span><input type="text" data-env="table" list="abEnvTables" spellcheck="false" '
@@ -1305,6 +1302,15 @@
     mountStage: function (canvas, transport, ctx) {
       var st = state(ctx);
       if (st.kind === 'env') envMount(canvas, ctx, st); else lightMount(canvas, ctx, st);
+    },
+    onBackendMessage: function (msg, ctx) {
+      var st = ctx.env;
+      if (!st) return;
+      if (msg.kind === 'abTabHidden') { st.hidden = true; cancelRaf(st.raf); st.raf = 0; }
+      if (msg.kind === 'abTabShown' && st.hidden) {
+        st.hidden = false;
+        if (st.info) { if (st.kind === 'env') envAnimate(ctx, st); else lightAnimate(ctx, st); }
+      }
     },
     unmount: function (ctx) {
       var st = ctx.env;

@@ -155,7 +155,7 @@ function pick(label) {
   assert(b, 'menu item ' + label + ' in ' + JSON.stringify(labels()));
   menu().fire('click', {target: b});
 }
-function footClick(t, detail) { tab.el('foot').fire('click', {target: t, detail: detail === undefined ? 1 : detail}); }
+function headClick(t, detail) { tab.el('headActions').fire('click', {target: t, detail: detail === undefined ? 1 : detail}); }
 function treeClick(m, row, t, detail) {
   const target = {matches: () => false, closest: s => s === '[data-row]' ? {dataset: {row: row.index}} : s === '[data-ab-export-folder]' ? t : null};
   m.el('tree').fire('click', {target, detail: detail === undefined ? 1 : detail});
@@ -194,13 +194,13 @@ const allItems = sandbox.AB_TYPES.flatMap(t => plain(sandbox.abExportItems(t.id,
 for (const [format, label] of allItems)
   assert.equal(/\.\.\.$/.test(label), ['obj', 'channels', 'wav_all'].includes(format), 'folder formats end in "...": ' + label);
 
-/* ---- 2. The footer's Export control: tab mode only, next to Copy path, never a second primary ---- */
+/* ---- 2. The header's Export control: tab mode only, next to Copy path, never a second primary ---- */
 receive('model', {names: 'models/crate.lwo\nmodels/shared.lwo', campaignNames: 'models/boss.lwo'});
 sandbox.abSelect(tab, 'models/crate.lwo', 'model');
-let foot = tab.el('foot').innerHTML;
-const exportBtn = '<button type="button" class="btn icon icon-button ab-export-btn" data-ab-export="1" title="Export..."'
-  + ' aria-label="Export" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon"><use href="#icon-upload"></use></svg></button>';
-assert(foot.includes(exportBtn), 'the footer carries the Export control: ' + foot);
+let foot = tab.el('headActions').innerHTML + tab.el('foot').innerHTML;
+const exportBtn = '<button type="button" class="btn st-btn ab-export-btn" data-ab-export="1" title="Export..."'
+  + ' aria-label="Export" aria-haspopup="menu" aria-expanded="false"><svg class="ui-icon"><use href="#icon-upload"></use></svg><span>Export</span></button>';
+assert(foot.includes(exportBtn), 'the header carries the Export control: ' + foot);
 assert(foot.indexOf('title="Copy path"') < foot.indexOf('data-ab-export') && foot.indexOf('data-ab-export') < foot.indexOf('ab-split-btn'),
   'Export sits after Copy path and before the split map action');
 assert.equal((foot.match(/class="ab-split-btn"/g) || []).length, 1, 'one split primary map action group');
@@ -215,7 +215,7 @@ sandbox.abActive = tab;
 /* ---- 3. Opening the menu and posting exportAsset ---- */
 drain();
 let fb = trigger('data-ab-export', {left: 100, top: 500, right: 128, bottom: 528});
-footClick(fb);
+headClick(fb);
 assert.equal(menu().hidden, false, 'Export opens the menu');
 assert.equal(menu().parentNode, doc.body, 'the menu sits on the page body, outside the sticky footer');
 assert(menu().classList.contains('menu-popup') && menu().classList.contains('ab-export-menu'));
@@ -224,29 +224,29 @@ assert.equal(menu().getAttribute('aria-label'), 'Export');
 assert.deepEqual(labels(), expected.model.map(x => x[1]));
 assert(items().every(b => b.tagName === 'BUTTON' && b.type === 'button' && b.title), 'items are titled buttons');
 assert.equal(fb.getAttribute('aria-expanded'), 'true');
-assert.equal(menu().style.top, (500 - 60 - 4) + 'px', 'it opens upward from the footer');
-assert.equal(menu().style.left, '100px');
+assert.equal(menu().style.top, (528 + 2) + 'px', 'it opens downward from the header');
+assert.equal(menu().style.left, '4px');
 assert(closeMenusCalls > 0, 'opening closes the page\'s other menus');
 pick('Export GLB (Blender, exact names)');
 assert.deepEqual(drain(), [{cmd: 'exportAsset', type: 'model', name: 'models/crate.lwo', assetKind: 2 | F, format: 'glb'}]);
 assert.equal(menu().hidden, true, 'picking closes the menu');
 assert.equal(fb.getAttribute('aria-expanded'), 'false');
 assert.equal(focused, fb, 'focus returns to Export');
-footClick(fb); pick('Export OBJ + MTL...');
-footClick(fb); pick('Export Raw archive file');
+headClick(fb); pick('Export OBJ + MTL...');
+headClick(fb); pick('Export Raw archive file');
 assert.deepEqual(drain().map(x => x.format), ['obj', 'raw']);
 
 /* A Campaign row carries the Campaign flag, as the Workbench reads it. */
 sandbox.abSelect(tab, 'models/boss.lwo', 'model');
 assert.equal(sandbox.abStageSelection(tab).assetKind, 2 | C);
 drain();
-footClick(fb); pick('Export GLB (Blender, exact names)');
+headClick(fb); pick('Export GLB (Blender, exact names)');
 assert.deepEqual(drain(), [{cmd: 'exportAsset', type: 'model', name: 'models/boss.lwo', assetKind: 2 | C, format: 'glb'}]);
 
 /* Toggle, Escape, outside press, keyboard opening and arrow keys. */
-footClick(fb); assert.equal(menu().hidden, false);
-footClick(fb); assert.equal(menu().hidden, true, 'Export again closes it');
-footClick(fb, 0);
+headClick(fb); assert.equal(menu().hidden, false);
+headClick(fb); assert.equal(menu().hidden, true, 'Export again closes it');
+headClick(fb, 0);
 assert.equal(focused, items()[0], 'Enter or Space opens with the first item focused');
 let ev = menu().fire('keydown', {key: 'ArrowDown', target: focused});
 assert(ev.prevented && focused === items()[1], 'ArrowDown moves to the next item');
@@ -254,27 +254,27 @@ menu().fire('keydown', {key: 'End', target: focused}); assert.equal(focused, ite
 menu().fire('keydown', {key: 'ArrowDown', target: focused}); assert.equal(focused, items()[0], 'arrows wrap');
 ev = menu().fire('keydown', {key: 'Escape', target: focused});
 assert(ev.prevented && menu().hidden && focused === fb, 'Escape closes and returns focus');
-tab.el('foot').fire('keydown', {key: 'ArrowDown', target: fb});
+tab.el('headActions').fire('keydown', {key: 'ArrowDown', target: fb});
 assert(!menu().hidden && focused === items()[0], 'ArrowDown on Export opens the menu');
 fireDoc('pointerdown', {target: items()[1]});
 assert.equal(menu().hidden, false, 'a press inside the menu keeps it open');
 fireDoc('pointerdown', {target: new El('div')});
 assert.equal(menu().hidden, true, 'a press outside closes it');
-footClick(fb);
+headClick(fb);
 menu().hidden = true;                                       /* the page's closeMenus() hides every .menu-popup */
-footClick(fb);
+headClick(fb);
 assert.equal(menu().hidden, false, 'a menu hidden by another menu reopens on the next click');
-footClick(fb);
-footClick(fb);
+headClick(fb);
+headClick(fb);
 const gone = fb;
 gone.isConnected = false;                                  /* the drawer re-rendered under the open menu */
 const fresh = trigger('data-ab-export');
-tab.el('foot').querySelector = sel => sel === '[data-ab-export]' ? fresh : null;
+tab.el('headActions').querySelector = sel => sel === '[data-ab-export]' ? fresh : null;
 pick('Export Raw archive file');
 assert.equal(focused, fresh, 'focus goes to the re-rendered Export button');
 gone.isConnected = undefined;
 drain();
-footClick(fb);
+headClick(fb);
 sandbox.abSelect(tab, 'models/shared.lwo', 'model');
 assert.equal(menu().hidden, true, 'a new selection closes a menu that named the old asset');
 drain();
@@ -285,25 +285,25 @@ sandbox.assetsWorkbench.registerStage('snd-export-test', {types: ['sound'], prio
   mountStage(canvas, transport, ctx) { ctx.setApplyState(stageState); }});
 receive('sound', {names: 'Play_One\nPlay_Two', campaignNames: 'Play_Camp'});
 sandbox.abSelect(tab, 'Play_One', 'sound');
-footClick(fb);
+headClick(fb);
 assert.deepEqual(labels(), ['Export WAV', 'Export All Variants (WAV)...', 'Export Raw (.wem)']);
 pick('Export WAV');
-footClick(fb); pick('Export All Variants (WAV)...');
-footClick(fb); pick('Export Raw (.wem)');
+headClick(fb); pick('Export All Variants (WAV)...');
+headClick(fb); pick('Export Raw (.wem)');
 assert.deepEqual(drain().filter(x => x.cmd === 'exportAsset'), [
   {cmd: 'exportAsset', type: 'sound', name: 'Play_One', assetKind: 3 | F, format: 'wav', variant: 2},
   {cmd: 'exportAsset', type: 'sound', name: 'Play_One', assetKind: 3 | F, format: 'wav_all', variant: 2},
   {cmd: 'exportAsset', type: 'sound', name: 'Play_One', assetKind: 3 | F, format: 'raw', variant: 2}]);
 stageState = {variants: 1, variant: 0};
 sandbox.abSelect(tab, 'Play_Camp', 'sound');
-footClick(fb);
+headClick(fb);
 assert.deepEqual(labels(), ['Export WAV', 'Export Raw (.wem)'], 'one recording: no All Variants');
 pick('Export WAV');
 assert.deepEqual(drain().filter(x => x.cmd === 'exportAsset'),
   [{cmd: 'exportAsset', type: 'sound', name: 'Play_Camp', assetKind: 3 | C, format: 'wav', variant: 0}]);
 stageState = {};
 sandbox.abSelect(tab, 'Play_Two', 'sound');
-footClick(fb); pick('Export WAV');
+headClick(fb); pick('Export WAV');
 assert.deepEqual(drain().filter(x => x.cmd === 'exportAsset'),
   [{cmd: 'exportAsset', type: 'sound', name: 'Play_Two', assetKind: 3 | F, format: 'wav', variant: 0}],
   'no stage variant: variant 0');
@@ -311,13 +311,13 @@ assert(sandbox.assetsWorkbench.unregisterStage('snd-export-test'));
 
 /* A declaration and a material. */
 sandbox.abSelect(tab, 'weapons/shotgun', 'weapon');
-footClick(fb);
+headClick(fb);
 assert.deepEqual(labels(), ['Export Decl (.decl)', 'Export Raw archive file']);
 pick('Export Decl (.decl)');
 assert.deepEqual(drain().filter(x => x.cmd === 'exportAsset'),
   [{cmd: 'exportAsset', type: 'weapon', name: 'weapons/shotgun', assetKind: 18 | F, format: 'decl'}]);
 sandbox.abSelect(tab, 'textures/shop/floor', 'material');
-footClick(fb); pick('Export All Channels + Decl...');
+headClick(fb); pick('Export All Channels + Decl...');
 assert.deepEqual(drain().filter(x => x.cmd === 'exportAsset'),
   [{cmd: 'exportAsset', type: 'material', name: 'textures/shop/floor', assetKind: 0 | F, format: 'channels'}]);
 
@@ -399,7 +399,7 @@ for (let i = 0; i < 5; i++) {
   treeClick(tab, rowOf(tab, 'category', 'material'), qb);
   fireDoc('scroll', {target: tab.el('tree')});
   assert.equal(menu().hidden, true, 'scrolling closes the folder menu');
-  footClick(fb); footClick(fb);
+  headClick(fb); headClick(fb);
 }
 assert.deepEqual(counts(), before, 'no listeners accumulate');
 assert.deepEqual(before.slice(0, 2), [1, 1]);
@@ -517,7 +517,9 @@ assert(/\.menu-popup\.ab-export-menu \{[^}]*position: fixed/.test(block), 'the m
 
 /* ---- 9. The audio stage publishes the recording count and the recording on screen ---- */
 {
-  class AEl extends El {}
+  class AEl extends El {
+    matches(selector) { return selector === ':active' ? false : super.matches(selector); }
+  }
   class ACanvas extends AEl {
     constructor() { super('canvas'); this.clientWidth = 600; this.clientHeight = 200; this.width = 0; this.height = 0; }
     getContext() {
@@ -569,13 +571,13 @@ assert(/\.menu-popup\.ab-export-menu \{[^}]*position: fixed/.test(block), 'the m
   drain();
   sandbox.onModelPlacementInfo({name:'models/crate.lwo', ok:true, data:{hasBounds:true, bounds:[-4,-4,0,4,4,8]}});
   const mb = trigger('data-ab-map-menu', {left: 260, top: 500, right: 286, bottom: 528});
-  footClick(mb);
+  headClick(mb);
   assert.equal(menu().hidden, false, 'map caret opens the split menu');
   assert.equal(menu().getAttribute('aria-label'), 'Map actions');
   assert.deepEqual(labels(), ['Place in map', 'Apply to entity 1']);
   assert.equal(items()[0].disabled, false);
   assert.equal(items()[1].disabled, true, 'Apply item is disabled when entity is not ready/dirty');
-  footClick(mb);
+  headClick(mb);
   assert.equal(menu().hidden, true, 'clicking caret again closes it');
 }
 

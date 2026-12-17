@@ -1528,7 +1528,7 @@ test('Files shows local paths with semantic icons and read-only text', () => {
   assert.equal(pane.all('mf-meta').length, 0);
   const folder = host.all('pf-folder-head')[0];
   assert.equal(folder.children.at(-1).className, 'pf-fcount');
-  assert.match(css, /\.mf-list \.pf-fcount \{ margin-left: auto; font-variant-numeric: tabular-nums;/);
+  assert.match(css, /\.pf-fcount \{ margin-left: auto; font-variant-numeric: tabular-nums;/);
   h.ui.selectFile(IMP);
   assert.equal(host.all('pf-folder-head')[0], folder, 'switching to another visible file preserves the tree');
   assert.deepEqual(host.all('mf-item').filter(r => r.getAttribute('aria-selected') === 'true').map(r => r.getAttribute('data-path')), [IMP]);

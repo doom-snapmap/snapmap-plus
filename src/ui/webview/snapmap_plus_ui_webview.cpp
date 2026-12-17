@@ -1312,8 +1312,16 @@ static void ui_pump_until(ULONGLONG deadline)
         if (now >= deadline) break;
         DWORD wait_ms = (DWORD)(deadline - now);
         if (wait_ms > 33) wait_ms = 33;
-        DWORD wr = MsgWaitForMultipleObjects(0, nullptr, FALSE, wait_ms, QS_ALLINPUT);
-        if (wr == WAIT_TIMEOUT) break;
+        HANDLE events[2];
+        DWORD count = 0;
+        if (g_asset_completion) events[count++] = g_asset_completion;
+        if (g_preview_completion) events[count++] = g_preview_completion;
+        DWORD wr = MsgWaitForMultipleObjects(count, events, FALSE, wait_ms, QS_ALLINPUT);
+        if (wr == WAIT_TIMEOUT || wr == WAIT_FAILED) break;
+        if (wr - WAIT_OBJECT_0 < count) {
+            if (events[wr - WAIT_OBJECT_0] == g_asset_completion) ui_deliver_assets();
+            else ui_deliver_preview();
+        }
     }
 }
 
@@ -1445,7 +1453,6 @@ static void ui_think_loop()
         /* Background workers and asynchronous placement/folder polls. */
         ui_poll_pick();
         ui_mods_poll();
-        ui_poll_asset_requests();
         ui_poll_export();
         ui_watch_tick();
         ui_poll_module_place();
