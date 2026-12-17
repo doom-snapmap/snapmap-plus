@@ -5029,6 +5029,12 @@ the listing serves (`sh_modserve_plan_editor`), and the save-time closure and
 the map listing map a placed name to the build the open map serves
 (`modserve_bundles_for_names_visit`), so a save keeps each row's pin.
 
+For a mod-only Toybox row with editor layout edits, `ml_select_row` keeps
+the last visible provider and projected text while the row is hidden. In
+Play the lookup still misses. Returning to that same definition leaves the
+existing parsed row intact. Changed text or a different provider, a stock
+shadow, or an outstanding inherited refresh still follows the regular path.
+
 When the listing or the mode changes, every shadow decl, model and image whose serving
 bytes changed (withdrawn, admitted, or moved to a provider with other bytes;
 moving between identical copies marks nothing) is marked pending at generation

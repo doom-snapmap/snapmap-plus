@@ -7593,14 +7593,26 @@ static void test_owned_editor_layout(void)
     CHECK(open_text(rows[0].path, text, sizeof text) && strstr(text, "#str_snapentity_category_props") &&
           !strstr(text, "#str_sh_category_1") && strstr(text, "sortPriority = 0;"));
     CHECK(open_text(rows[1].path, text, sizeof text) && strstr(text, "#str_smp_tab_") && strstr(text, "sortPriority = 17;"));
+    /* Hiding a mod-only tile during local Play does not change the
+     * editor definition the engine already has. */
+    rf_seen seen = {0};
+    sh_modserve_scope_set(NULL, 0, 1);
+    (void)sh_modserve_each_refresh(rf_visit, &seen);
+    sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(!open_text(rows[0].path, text, sizeof text));
+    sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    CHECK(open_text(rows[0].path, text, sizeof text) && strstr(text, "#str_snapentity_category_props"));
+    CHECK(sh_modserve_each_refresh(rf_visit, &seen) == 0);
     char hash[65];
     const char *active[] = {hash64('1', hash)};
     sh_modserve_scope_set(active, 1, 1);
     sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
     CHECK(open_text(rows[0].path, text, sizeof text) && strstr(text, "snapmaps/unknown") &&
           !strstr(text, "categoryNameTag") && !strstr(text, "sortPriority"));
+    CHECK(sh_modserve_each_refresh(rf_visit, &seen) == 2);
     sh_modserve_scope_set(NULL, 0, 0);
     sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    CHECK(sh_modserve_each_refresh(rf_visit, &seen) == 2);
     layout_doc(root, "patch", "{}");
     CHECK(sh_modserve_index_build(root) == 2);
     CHECK(open_text(rows[0].path, text, sizeof text) && strstr(text, "#str_sh_category_1"));

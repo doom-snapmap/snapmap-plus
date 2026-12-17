@@ -504,6 +504,8 @@ static int ml_select_row(ms_index *x, ms_layout_row *r, int scoped, int play, in
     }
     int was = f->scope_alt;
     ms_body *was_body = was >= 0 ? x->files[was].scope_body : NULL;
+    int last = f->scope_last;
+    const ms_body *last_body = f->scope_last_body;
     if (best >= 0)
         InterlockedExchangePointer((PVOID volatile *)&x->files[best].scope_body, body);
     InterlockedExchange(&f->scope_alt, best);
@@ -514,6 +516,12 @@ static int ml_select_row(ms_index *x, ms_layout_row *r, int scoped, int play, in
         f->scope_last_body = body;
     }
     if (mark && !ms_pick_same(x, was, was_body, best, body)) {
+        /* A mod-only tile has no native definition to restore while hidden.
+         * Play withdraws the provider, but the editor still holds the last
+         * projection. Keep any real refresh or inherited change pending. */
+        if (f->is_sedef && !f->is_shadow && r->provider >= 0 &&
+            (best < 0 || (was < 0 && last == best && ms_pick_same(x, last, last_body, best, body))))
+            return 0;
         InterlockedExchange(&f->refresh_gen, 0);
         InterlockedExchange(&f->refresh, 1);
         return 1;
