@@ -3,6 +3,26 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.19 -- 2026-12-17 (beta)
+
+**Try effects and preview mod files in Studio**
+
+Studio now shows the missing textures on models such as the large airlock. You can switch between effect variants, play video previews and check mod files before publishing.
+
+### New
+- Preview an effect in Assets, isolate a layer or draw a path for a ribbon. A single sound cue opens in the audio player.
+
+### Improved
+- Open Files in Mod Details to preview textures, models, animations and sound banks from the mod's own folder.
+- Update a Workshop listing's name, description, tags and screenshots even when the mod files haven't changed.
+- Placing a mod's objects now includes its shared changes automatically. They stay while the map uses those objects or assets.
+
+### Fixed
+- Campaign bosses have to spot you again after you respawn.
+- Published mods show Publish update as soon as the Mods tab loads. Older Workshop mods with bundled editor definitions can load again.
+
+_Plus 2 smaller fixes and internal changes._
+
 ## v1.0.0-beta.18 -- 2026-12-16 (beta)
 
 **Campaign boss encounters and custom enemy improvements**
