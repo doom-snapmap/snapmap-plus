@@ -2010,7 +2010,8 @@ static void me_reparse_early(const char *phase, int in_heap)
         offered = sh_overrides_repair_enemy_route(me_reparse_default, &r, &r.through_provider);
         if (!strcmp(phase, "editor"))
             offered += sh_overrides_repair_defaults(me_reparse_default, &r, &r.through_provider);
-        r.observe = !strcmp(phase, "editor placement");
+        r.observe = sh_modserve_placement_active() && (!strcmp(phase, "editor placement") ||
+                    !strcmp(phase, "place in map") || !strcmp(phase, "prefab placement"));
         offered += !strcmp(phase, "map") ? sh_modserve_each_map_shadow(me_reparse_one, &r)
                                         : sh_modserve_each_unopened_shadow(me_reparse_one, &r);
         if (r.observe) me_log("%s: preview: exact=%d other=%d unknown=%d changed=%d denied=%d failed=%d both=%d multiple=%d misses=%d temporary=%d parse=%.1f elapsed=%.1f", phase,
@@ -3917,7 +3918,8 @@ static int me_activate_bundles(const char *const *bundle_hashes, int n, const ch
     me_ensure_probe();
     t0 = me_now_ms();
     if (sh_modserve_plan_bundles(bundle_hashes, n, &plan, &unknown) < 0) { me_log("activation refused: out of memory"); return -1; }
-    if (!map_load && !strcmp(phase, "editor placement")) {
+    if (!map_load && (!strcmp(phase, "editor placement") ||
+        (sh_modserve_placement_active() && (!strcmp(phase, "place in map") || !strcmp(phase, "prefab placement"))))) {
         int skipped = sh_modserve_placement_prune(&plan);
         if (plan.count && me_placement_held(&plan)) {
             skipped += plan.count;

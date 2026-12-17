@@ -1401,8 +1401,19 @@ static int ae_prepare_paste_content(const char *prefab_text, int prepared)
         (void)sh_modserve_scope_prefab_keep();
         changed = sh_modserve_scope_set(listing, nh, 1);
         sh_modserve_prefab_files((const char (*)[65])hashes, nh);
-        if (changed < 0 || ((changed || sh_modserve_scope_activation_owed()) &&
-                            sh_modserve_scope_activate("place in map") < 0)) goto done;
+        if (changed < 0) goto done;
+        /* Validate the live map and the exact incoming rows together. The
+         * worker may have seen a different edit. Preserve paste validation
+         * and palette synchronization even when the preview was reusable. */
+        int work = sh_modserve_paste_begin((const char *const *)mnames, mcount,
+                                          (const char *const *)pnames, pcount);
+        __try {
+            if ((changed || work || sh_modserve_scope_activation_owed()) &&
+                sh_modserve_scope_activate("place in map") < 0) failed = 1;
+        } __finally {
+            sh_modserve_placement_end();
+        }
+        if (failed) goto done;
     } else if (nh && sh_modmanifest_activate(&rows) < 0) goto done;
     if (!sh_modserve_paste_ready(&rows, (const char *const *)pnames, pcount)) goto done;
     sh_modserve_prepare_prefab_actors(prefab_text, plen, &rows);

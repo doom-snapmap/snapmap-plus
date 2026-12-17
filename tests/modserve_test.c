@@ -9523,6 +9523,35 @@ static void test_placement_scope(void)
     }
     (void)sh_modserve_scope_set(list, 1, 1);
     (void)sh_modserve_requirements_apply(&g_gates, "editor placement", &gates);
+    /* Picking up A from an empty map can omit B. A second distinct
+     * prefab from that same pack must retain A as well as B. */
+    CHECK(sh_modserve_paste_begin(NULL, 0, names, 1));
+    CHECK(sh_modserve_placement_active());
+    CHECK(!sh_modserve_paste_begin(NULL, 0, names + 1, 1));
+    CHECK(!sh_modserve_placement_active());
+    sh_modserve_placement_end();
+    CHECK(sh_modserve_placement_active());
+    /* A nested paste can finish without a usable live listing. */
+    CHECK(!sh_modserve_placement_begin(names, 0));
+    CHECK(!sh_modserve_placement_active());
+    sh_modserve_placement_end();
+    CHECK(sh_modserve_placement_active());
+    CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
+    CHECK(sh_modserve_placement_prune(&plan) == 1 && plan.count == 2);
+    sh_modserve_plan_free(&plan);
+    sh_modserve_placement_end();
+    CHECK(sh_modserve_paste_begin(names, 1, names + 1, 1));
+    CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
+    CHECK(sh_modserve_placement_prune(&plan) == 0 && plan.count == 3);
+    sh_modserve_plan_free(&plan);
+    sh_modserve_placement_end();
+    const char *mixed[] = { names[0], "mods/placer00/unknown", "stock/door" };
+    CHECK(!sh_modserve_paste_begin(names, 1, mixed, 2) && !sh_modserve_placement_active());
+    sh_modserve_placement_end();
+    CHECK(!sh_modserve_paste_begin(names, 1, mixed + 2, 1) && !sh_modserve_placement_active());
+    sh_modserve_placement_end();
+    CHECK(!sh_modserve_paste_begin(names, 1, NULL, 0) && !sh_modserve_placement_active());
+    sh_modserve_placement_end();
     CHECK(sh_modserve_placement_begin(names, 1));
     CHECK(sh_modserve_placement_active());
     CHECK(sh_modserve_preview_matches(files[0].path, objects, NULL) == 1);

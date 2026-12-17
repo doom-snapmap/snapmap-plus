@@ -55,8 +55,13 @@ void sh_modserve_preview_denied(void);
 void sh_modserve_preview_miss(void);
 
 /* Synchronous editor placement only. The existing placed-name and version
- * resolver remains authoritative. Other passes see the entire bundle. */
+ * resolver remains authoritative. Other passes see the entire bundle.
+ * Pair each begin with one end, including a no-work or fallback result. */
 int sh_modserve_placement_begin(const char *const *names, size_t count);
+/* A paste can need two different rows of the same build. Resolve the
+ * live map and the incoming roots together, after the listing changes. */
+int sh_modserve_paste_begin(const char *const *live, size_t live_count,
+                           const char *const *incoming, size_t incoming_count);
 void sh_modserve_prepare_mesh(const char *const *names, size_t count);
 void sh_modserve_cancel_mesh(void);
 void sh_modserve_placement_end(void);

@@ -498,11 +498,12 @@ typedef struct ms_placement {
     unsigned char *files, *bundles, *dirty;
 } ms_placement;
 static __declspec(thread) ms_placement t_placement;
+static __declspec(thread) unsigned t_placement_nested;
 
 int sh_modserve_placement_active(void)
 {
     const ms_index *x = t_placement.index;
-    return x && x == g_index && x->scope_revision == t_placement.revision;
+    return !t_placement_nested && x && x == g_index && x->scope_revision == t_placement.revision;
 }
 
 static int ms_outside_placement(const ms_index *x, const ms_file *f)
@@ -708,18 +709,30 @@ void sh_modserve_prepare_mesh(const char *const *names, size_t count)
 
 void sh_modserve_placement_end(void)
 {
+    if (t_placement_nested) {
+        --t_placement_nested;
+        return;
+    }
     if (!t_placement.index) return;
     free(t_placement.files);
     memset(&t_placement, 0, sizeof t_placement);
     sh_modserve_read_end();
 }
 
-int sh_modserve_placement_begin(const char *const *names, size_t count)
+static int ms_placement_begin(const char *const *names, size_t count,
+                              const char *const *incoming, size_t incoming_count)
 {
     ms_placement p = {0};
     const ms_index *x;
     int *queue = NULL, n = 0, work = 0;
-    if (!names || !count || t_placement.index) return 0;
+    /* Native preparation can re-enter editor work. A nested pass uses
+     * the full plan and cannot release the outer pass's read reference. */
+    if (t_placement.index) {
+        ++t_placement_nested;
+        return 0;
+    }
+    if ((count && !names) || (incoming_count && !incoming) || count > SIZE_MAX - incoming_count ||
+        !(count + incoming_count)) return 0;
     sh_modserve_read_begin();
     x = g_index;
     if (!x || !x->nfiles) goto fallback;
@@ -730,9 +743,13 @@ int sh_modserve_placement_begin(const char *const *names, size_t count)
     if (!p.files || !queue) goto fallback;
     p.dirty = p.files + x->nfiles;
     p.bundles = p.dirty + x->nfiles;
-    for (size_t i = 0; i < count; ++i) {
-        if (!names[i] || _strnicmp(names[i], "mods/", 5)) continue;
-        char *lower = _strdup(names[i]);
+    for (size_t i = 0; i < count + incoming_count; ++i) {
+        const char *name = i < count ? names[i] : incoming[i - count];
+        if (!name || _strnicmp(name, "mods/", 5)) {
+            if (i >= count) goto fallback;
+            continue;
+        }
+        char *lower = _strdup(name);
         if (!lower) goto fallback;
         ms_lower(lower);
         int row = ms_provider(x, "snapeditorentitydef", lower);
@@ -745,7 +762,10 @@ int sh_modserve_placement_begin(const char *const *names, size_t count)
         const ms_bundle *bundle = &x->bundles[b];
         if (!bundle->root_build || bundle->place || bundle->rank < 0 || !bundle->has_rows ||
             bundle->edits || bundle->has_weapon_decls ||
-            !ms_preview_gates(bundle)) continue;
+            !ms_preview_gates(bundle)) {
+            if (i >= count) goto fallback;
+            continue;
+        }
         if (row < 0) goto fallback;
         p.bundles[b] = 1;
         ms_enqueue(p.files, queue, &n, root);
@@ -806,6 +826,19 @@ fallback:
     free(queue);
     sh_modserve_read_end();
     return 0;
+}
+
+int sh_modserve_placement_begin(const char *const *names, size_t count)
+{
+    return ms_placement_begin(names, count, NULL, 0);
+}
+
+int sh_modserve_paste_begin(const char *const *live, size_t live_count,
+                           const char *const *incoming, size_t incoming_count)
+{
+    if (!incoming_count || sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR)
+        return ms_placement_begin(NULL, 0, NULL, 0);
+    return ms_placement_begin(live, live_count, incoming, incoming_count);
 }
 
 /* A direct local map switch can revisit a pack after partial placement.

@@ -506,6 +506,16 @@ read-only projection for this check and for the Mods tab uses
 `sh_modmanifest_preview_rows`. It cannot request a stock rescan. A changed
 target or cancelled request cannot paste a delayed object into another map.
 
+On the game thread a prefab can reuse the editor's placement plan once
+the temporary listing is installed. The plan starts from the live map
+and the incoming rows together. Every incoming root must resolve to an
+eligible local editor definition. A stock object, pin, unknown root or
+unsupported requirement keeps the full activation path. The plan only
+limits activation work. Paste validation, actor preparation and native
+palette synchronization still run. After commit or cancellation the
+editor restores the prior listing and resolves the actual live names
+again. Play completes deferred work before conversion.
+
 Navigation and staging maintenance run after a successful native engine
 frame on DOOM's verified main thread. Recovery suppresses that pass. The frontend
 queue drain does not schedule native maintenance or display engine dialogs.

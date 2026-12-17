@@ -714,15 +714,24 @@ static int ms_live_names(sh_modscope_name_fn placed, sh_modscope_name_fn history
     return r;
 }
 
-static int ms_listing_live(void)
+static int ms_listing_live_for_edit(int placement)
 {
     sh_modscope_names placed = {0};
     size_t own = 0;
-    int changed = 0;
+    int changed = -1;
     if (ms_live_names(sh_modscope_names_add, sh_modscope_names_add, &placed, &placed, &own) >= 0 && !placed.oom)
         changed = ms_listing_placed(&placed, own);
+    /* A failed listing still needs a balanced scope. Use the full plan
+     * without inheriting or ending a surrounding placement. */
+    if (placement)
+        (void)sh_modserve_placement_begin((const char *const *)placed.items, changed < 0 ? 0 : own);
     sh_modscope_names_free(&placed);
     return changed > 0 ? changed : 0;
+}
+
+static int ms_listing_live(void)
+{
+    return ms_listing_live_for_edit(0);
 }
 
 int sh_modscope_apply(const char *phase)
@@ -757,9 +766,14 @@ int sh_modscope_now_declared(const char *phase)
 {
     int changed;
     if (!sh_modserve_scope_enabled()) return 0;
-    changed = ms_listing_live();
+    /* The previous listing was restored before this call. Resolve the
+     * actual edit again on both commit and cancel, never the hand's names. */
+    int placement = phase && !strcmp(phase, "prefab placement") &&
+                    sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR;
+    changed = ms_listing_live_for_edit(placement);
     /* A composition can become ready while the map still lists the same bundle. */
-    ms_scope_activate(phase);
+    __try { ms_scope_activate(phase); }
+    __finally { if (placement) sh_modserve_placement_end(); }
     return changed;
 }
 
