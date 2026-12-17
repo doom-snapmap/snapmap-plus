@@ -863,6 +863,21 @@ static SRWLOCK g_catalog_lock = SRWLOCK_INIT;
 static mu_catalog *g_catalog;
 static unsigned g_catalog_epoch;
 
+#ifdef SH_MODUI_TESTING
+int sh_modui_test_wait_for_change(unsigned timeout_ms)
+{
+    mu_catalog *m;
+    int changed;
+    AcquireSRWLockShared(&g_catalog_lock);
+    m = g_catalog;
+    if (m) InterlockedIncrement(&m->refs);
+    ReleaseSRWLockShared(&g_catalog_lock);
+    changed = m && m->change != INVALID_HANDLE_VALUE && WaitForSingleObject(m->change, timeout_ms) == WAIT_OBJECT_0;
+    mu_catalog_release(m);
+    return changed;
+}
+#endif
+
 /* A build can change its diagnosis in memory alone. A reader already building the previous
  * snapshot may finish using it but must never publish it over the refreshed one. */
 static void mu_catalog_invalidate(void)

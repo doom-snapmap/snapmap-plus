@@ -104,6 +104,8 @@ int  sh_modui_slot(struct sh_iface *self, struct sh_mods_call *call);
 
 #ifdef SH_MODUI_TESTING
 #define sh_modui_test_launch_state    sh_modscope_test_launch_state
+/* Wait for the current catalog's tree notification without refreshing the catalog. */
+int sh_modui_test_wait_for_change(unsigned timeout_ms);
 /* The Mods tab's sentence for a build or store cause (malloc'd; NULL for none). */
 char *sh_modui_test_plain_cause(const char *cause);
 struct sh_modserve_diff;

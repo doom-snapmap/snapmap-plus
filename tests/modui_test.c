@@ -1384,6 +1384,7 @@ int main(int argc, char **argv)
         free(list_doc());
         CHECK(sh_ms_test_enumerations() == scans);
         mt_write(other, "nested\\single\\mod.json", "{\"name\":\"Two\"}");
+        CHECK(sh_modui_test_wait_for_change(5000));
         prepare_map(SH_MODS_ACT_MAP_UPDATE, "nested\\single");
         CHECK(sh_ms_test_enumerations() > scans);
         scans = sh_ms_test_enumerations();
@@ -2626,6 +2627,9 @@ int main(int argc, char **argv)
          * invalidated catalog cannot trigger a scan inside RUN. */
         prepare_map(SH_MODS_ACT_CHOOSE, arg);
         mt_write(b, "notes.txt", "changed between PREPARE_MAP and RUN");
+        /* The write can return before Windows signals the watcher. Require a
+         * stale catalog at RUN and let the next worker consume that change. */
+        CHECK(sh_modui_test_wait_for_change(5000));
         doc = run_doc(SH_MODS_ACT_CHOOSE, arg);
         CHECK(sh_ms_test_enumerations() == map_scans);
         CHECK(has(doc, "\"ok\":true,\"message\":\"This map now sets com_showFPS as Clash B asks; save the map to keep it.\""));
@@ -2634,6 +2638,7 @@ int main(int argc, char **argv)
         free(doc);
         _snprintf_s(arg, sizeof arg, _TRUNCATE, "hook/camera\t%s", sb);
         prepare_map(SH_MODS_ACT_CHOOSE, arg);
+        CHECK(sh_ms_test_enumerations() > map_scans);
         map_scans = sh_ms_test_enumerations();
         doc = run_doc(SH_MODS_ACT_CHOOSE, arg);
         CHECK(has(doc, "\"ok\":true,\"message\":\"Clash B now answers on.camera first in this map; save the map to keep it.\""));
