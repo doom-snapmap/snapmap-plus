@@ -9555,6 +9555,69 @@ static void test_placement_scope(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
+int sh_modserve_test_mesh_ready(void);
+
+static void test_placement_mesh(void)
+{
+    const char *names[] = { "mods/meshprep/a" };
+    fx_file files[] = {
+        { "generated/decls/snapeditorentitydef/mods/meshprep/a.decl",
+          "{ edit = { entityDef = \"mods/meshprep/a\"; } }", -1, "snapEditorEntityDef", "mods/meshprep/a",
+          "[{\"type\":\"baseModel\",\"name\":\"md6/mods/meshprep/a.md6mesh\"}]", '2' },
+        { "generated/basemodel/md6/mods/meshprep/a.bmd6model", NULL, -1,
+          "baseModel", "md6/mods/meshprep/a.md6mesh", NULL, '3' }
+    };
+    int mode = sh_modserve_scope_mode_get(), on = sh_modserve_scope_enabled();
+    char top[MAX_PATH], root[MAX_PATH], hash[65], sha[65], *slash;
+    const char *list[] = { hash };
+    size_t size = SH_MODSERVE_CACHE_FILE + 7, len = 0;
+    unsigned char *bytes = NULL;
+    char *mesh = malloc(size + 1);
+    if (!mesh) { CHECK(0); return; }
+    memset(mesh, 'M', size);
+    mesh[size] = 0;
+    files[1].body = mesh;
+    strcpy_s(top, sizeof top, g_root);
+    slash = strrchr(top, '\\');
+    if (slash) *slash = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\prefetch\\mods", top);
+    mkdirs(root);
+    g_bundle_extra = "\"requirements\": {\"cvars\": {\"g_useResourceBlackList\": \"0\"}},\n  ";
+    sh_mb_sha256_hex(mesh, size, sha);
+    g_fx_sha = sha;
+    make_bundle(root, "meshprep", "meshprep", 'c', NULL, files, 2, NULL);
+    g_bundle_extra = g_fx_sha = NULL;
+    hash64('c', hash);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    (void)sh_modserve_scope_set(NULL, 0, 1);
+    CHECK(sh_modserve_open(files[1].path, &bytes, &len) == 1 && len == size);
+    if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+    sh_modserve_prepare_mesh(names, 1);
+    sh_modserve_cancel_mesh();
+    CHECK(!sh_modserve_test_mesh_ready());
+    sh_modserve_prepare_mesh(names, 1);
+    CHECK(sh_modserve_test_mesh_ready());
+    (void)sh_modserve_scope_set(list, 1, 1);
+    (void)sh_modserve_placement_begin(names, 1);
+    CHECK(sh_modserve_placement_active());
+    sh_modserve_stats before, after;
+    sh_modserve_get_stats(&before);
+    CHECK(sh_modserve_open(files[1].path, &bytes, &len) == 1 && bytes && len == size && !memcmp(bytes, mesh, len));
+    sh_modserve_get_stats(&after);
+    CHECK(after.cache_hits == before.cache_hits + 1 && !sh_modserve_test_mesh_ready());
+    if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+    sh_modserve_placement_end();
+    sh_modserve_prepare_mesh(names, 1);
+    CHECK(sh_modserve_test_mesh_ready());
+    (void)sh_modserve_scope_mode(mode);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(on);
+    CHECK(sh_modserve_index_build(g_root) >= 6 && !sh_modserve_test_mesh_ready());
+    free(mesh);
+}
+
 int main(void)
 {
     char top[MAX_PATH];
@@ -9657,6 +9720,7 @@ int main(void)
     test_play_cache_toybox();
     test_live_workshop_toybox_refresh();
     test_placement_scope();
+    test_placement_mesh();
     test_prepared_cost();
     test_component_reuse();
     strcpy_s(top, sizeof top, g_root);

@@ -566,6 +566,146 @@ static void ms_enqueue(unsigned char *seen, int *queue, int *count, int i)
     if (i >= 0 && !seen[i]) { seen[i] = 1; queue[(*count)++] = i; }
 }
 
+/* The revision signal can precede the authoritative listing poll by
+ * part of a second. Prepare at most one local mesh that the small-file
+ * cache excludes. A worker owns its inputs. No native pointers, waits
+ * on the worker, speculative registrations or changes to map ownership. */
+typedef struct ms_mesh_read {
+    LONG ticket;
+    uint64_t source;
+    size_t length;
+    char *path, hash[SH_MB_HASH_HEX + 1];
+    unsigned char *bytes;
+} ms_mesh_read;
+
+static volatile LONG g_mesh_ticket, g_mesh_busy;
+static SRWLOCK g_mesh_lock = SRWLOCK_INIT;
+static ms_mesh_read *g_mesh_ready;
+
+static void ms_mesh_free(ms_mesh_read *job)
+{
+    if (!job) return;
+    if (job->bytes) HeapFree(GetProcessHeap(), 0, job->bytes);
+    free(job->path);
+    free(job);
+}
+
+void sh_modserve_cancel_mesh(void)
+{
+    InterlockedIncrement(&g_mesh_ticket);
+    AcquireSRWLockExclusive(&g_mesh_lock);
+    ms_mesh_read *old = g_mesh_ready;
+    g_mesh_ready = NULL;
+    ReleaseSRWLockExclusive(&g_mesh_lock);
+    ms_mesh_free(old);
+}
+
+static DWORD WINAPI ms_mesh_worker(void *arg)
+{
+    ms_mesh_read *job = arg;
+    size_t length;
+    if (job->ticket == g_mesh_ticket) {
+        job->bytes = ms_read_whole(job->path, job->length, &length);
+        if (job->bytes && job->length == length && job->ticket == g_mesh_ticket) {
+            char hash[SH_MB_HASH_HEX + 1];
+            sh_mb_sha256_hex(job->bytes, length, hash);
+            if (!_stricmp(hash, job->hash)) {
+                AcquireSRWLockExclusive(&g_mesh_lock);
+                if (job->ticket == g_mesh_ticket && !g_mesh_ready) {
+                    g_mesh_ready = job;
+                    job = NULL;
+                }
+                ReleaseSRWLockExclusive(&g_mesh_lock);
+            }
+        }
+    }
+    ms_mesh_free(job);
+    InterlockedExchange(&g_mesh_busy, 0);
+    return 0;
+}
+
+#ifdef SH_MODSERVE_TESTING
+int sh_modserve_test_mesh_ready(void)
+{
+    ULONGLONG until = GetTickCount64() + 5000;
+    while (g_mesh_busy && GetTickCount64() < until) Sleep(1);
+    AcquireSRWLockShared(&g_mesh_lock);
+    int ready = g_mesh_ready != NULL;
+    ReleaseSRWLockShared(&g_mesh_lock);
+    return ready;
+}
+#endif
+
+static unsigned char *ms_mesh_take(const ms_index *x, const ms_file *f, size_t *length)
+{
+    if (f->size < SH_MODSERVE_CACHE_FILE || !sh_modserve_placement_active() ||
+        x != t_placement.index || !t_placement.files[f - x->files]) return NULL;
+    uint64_t source = ((uint64_t)x->publication << 32) | (unsigned)(f - x->files);
+    if (!TryAcquireSRWLockExclusive(&g_mesh_lock)) return NULL;
+    ms_mesh_read *job = g_mesh_ready;
+    if (!job || job->source != source || job->ticket != g_mesh_ticket) {
+        ReleaseSRWLockExclusive(&g_mesh_lock);
+        return NULL;
+    }
+    g_mesh_ready = NULL;
+    ReleaseSRWLockExclusive(&g_mesh_lock);
+    unsigned char *bytes = job->bytes;
+    job->bytes = NULL;
+    *length = job->length;
+    ms_mesh_free(job);
+    ms_log("editor placement: used %zu prepared mesh bytes", *length);
+    return bytes;
+}
+
+void sh_modserve_prepare_mesh(const char *const *names, size_t count)
+{
+    sh_modserve_cancel_mesh();
+    if (!count || !names || !g_cache_enabled || InterlockedCompareExchange(&g_mesh_busy, 1, 0)) return;
+    ms_mesh_read *job = NULL;
+    sh_modserve_read_begin();
+    const ms_index *x = g_index;
+    if (x && x->publication) {
+        unsigned char *seen = calloc((size_t)x->nfiles + 1, 1);
+        int *queue = malloc(((size_t)x->nfiles + 1) * sizeof *queue);
+        int n = 0, pick = -1;
+        if (seen && queue) {
+            for (size_t j = 0; j < count; ++j) {
+                if (!names[j] || _strnicmp(names[j], "mods/", 5)) continue;
+                int w = ms_provider(x, "snapeditorentitydef", names[j]);
+                if (w >= 0) ms_enqueue(seen, queue, &n, ms_scoped(x, w));
+            }
+            for (int i = 0; i < n; ++i) {
+                const ms_file *f = &x->files[queue[i]];
+                if (f->opened_ungated && !f->reparse_tried && !f->withdrawn && !f->refresh &&
+                    !f->stock && !f->view_file && !f->product && f->disk && f->blob &&
+                    f->size >= SH_MODSERVE_CACHE_FILE && f->size <= SH_MODSERVE_CACHE_TOTAL &&
+                    f->ptype && !_stricmp(f->ptype, "baseModel") && ms_preview_gates(&x->bundles[f->bundle]) &&
+                    (pick < 0 || f->size > x->files[pick].size)) pick = queue[i];
+                for (int j = 0; j < f->need_count; ++j) {
+                    int w = x->needs[f->need_first + j].file;
+                    if (w >= 0) ms_enqueue(seen, queue, &n, ms_scoped(x, w));
+                }
+            }
+            if (pick >= 0) {
+                const ms_file *f = &x->files[pick];
+                if (strlen(f->blob) == SH_MB_HASH_HEX && (job = calloc(1, sizeof *job)) != NULL) {
+                    job->ticket = g_mesh_ticket;
+                    job->source = ((uint64_t)x->publication << 32) | (unsigned)pick;
+                    job->length = (size_t)f->size;
+                    job->path = _strdup(f->disk);
+                    memcpy(job->hash, f->blob, sizeof job->hash);
+                }
+            }
+        }
+        free(seen);
+        free(queue);
+    }
+    sh_modserve_read_end();
+    if (job && job->path && QueueUserWorkItem(ms_mesh_worker, job, WT_EXECUTEDEFAULT)) return;
+    ms_mesh_free(job);
+    InterlockedExchange(&g_mesh_busy, 0);
+}
+
 void sh_modserve_placement_end(void)
 {
     if (!t_placement.index) return;
@@ -753,7 +893,10 @@ int ms_open(const char *request, unsigned char **bytes, size_t *length)
         buf = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, len ? len : 1u);
         if (!buf) return -1;
         memcpy(buf, body, len);
-    } else if (InterlockedCompareExchange(&g_cache_enabled, 0, 0)) buf = ms_cache_copy(f, &len);
+    } else if (InterlockedCompareExchange(&g_cache_enabled, 0, 0)) {
+        buf = ms_mesh_take(x, f, &len);
+        if (!buf) buf = ms_cache_copy(f, &len);
+    }
     if (buf && !body) InterlockedIncrement(&g_cache_hits);
     else if (!buf) {
         buf = ms_file_raw(f, &len);

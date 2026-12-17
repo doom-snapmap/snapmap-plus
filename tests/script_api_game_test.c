@@ -152,6 +152,7 @@ static char *g_cvar_get(const char *name)
 static int g_archived;
 static int g_cvar_archived(const char *name)
 {
+    if (g_archived < 0) return -1;
     return g_archived && (!strcmp(name, "g_gravity") || !strcmp(name, "ai_name"));
 }
 static int g_cvar_journal(const char *json)
@@ -445,12 +446,29 @@ static void test_cvars(void)
     CHECK(g_journal[0] == 0);                            /* nothing owed once the map ended */
     cvar_put("g_gravity", "1066");
 
+    /* Transient mod requirements restore on exit without a disk write.
+     * An unknown setting must stay in the journal, but cannot be applied
+     * during recovery without confirmation that the game saves it. */
+    int writes = g_journaled;
+    require_value("g_gravity", "500");
+    CHECK(!strcmp(g_cvars_fake[0].value, "500") && g_journaled == writes && !g_journal[0]);
+    sh_map_cvars_end(SH_CVAR_REQUIREMENT, g_cvar_get, req_set, NULL);
+    CHECK(!strcmp(g_cvars_fake[0].value, "1066") && g_journaled == writes);
+    g_archived = -1;
+    require_value("g_gravity", "500");
+    CHECK(strstr(g_journal, "g_gravity") && sh_script_game_cvar_recover(g_journal) == 0);
+    sh_map_cvars_end(SH_CVAR_REQUIREMENT, g_cvar_get, req_set, NULL);
+    CHECK(!strcmp(g_cvars_fake[0].value, "1066") && !g_journal[0]);
+
     /* Saved settings are never held by scripts. Requirement journal recovery
      * still owns archived cvars and preserves later player changes. */
     g_archived = 1;
     refused("api = 1\nconsole.set('g_gravity', 1)\n", "the game saves this setting");
     require_value("g_gravity", "500");
     CHECK(strstr(g_journal, "\"was\":\"1066\",\"set\":\"500\""));
+    writes = g_journaled;
+    require_value("g_scale", "2");
+    CHECK(g_journaled == writes && !strstr(g_journal, "g_scale") && strstr(g_journal, "g_gravity"));
     cvar_put("g_gravity", "800");
     CHECK(sh_script_game_cvar_recover(g_journal) == 0);
     sh_map_cvars_end(SH_CVAR_REQUIREMENT, g_cvar_get, req_set, NULL);

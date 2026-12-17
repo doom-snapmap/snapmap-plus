@@ -20,7 +20,7 @@ typedef struct sh_script_game_ops {
     /* The class that describes decls of that type, NULL when the game describes none. */
     const char *(*decl_class)(const char *type);
     /* The game persists this cvar in either of its configuration files. */
-    int (*cvar_archived)(const char *name);
+    int (*cvar_archived)(const char *name); /* 1 saved, 0 session only, -1 unknown */
     /* Keep the outstanding cvar restores where the next start finds them,
      * or forget them (NULL: none outstanding). */
     int (*cvar_journal)(const char *json);

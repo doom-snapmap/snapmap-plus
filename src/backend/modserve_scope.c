@@ -3774,6 +3774,7 @@ static int ms_publish_locked(sh_modserve_prepared *p)
     static volatile LONG published;
     x->publication = (unsigned)InterlockedIncrement(&published);
     InterlockedExchangePointer((void *volatile *)&g_index, x);
+    sh_modserve_cancel_mesh();
     p->index = NULL;
     InterlockedIncrement(&g_skeleton_revision);
     if (!old || x->diff.added_rows || x->diff.changed_rows || x->diff.gone_rows)

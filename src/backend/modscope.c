@@ -844,6 +844,7 @@ static void ms_scope_hook(const sh_modmanifest_list *rows, const char *const *na
     int changed;
     /* A map is opened: an open Mods tab gets a fresh document (the window's pushed refresh). */
     if (when == SH_MODSERVE_AT_LOAD) {
+        sh_modserve_cancel_mesh();
         InterlockedExchange(&g_scope_rescan_owed, 0);
         (void)sh_modserve_prefab_files(NULL, 0);
         (void)sh_modserve_scope_prefab_restore(0);      /* another map: the listing a paste replaced was the last one's */
@@ -890,6 +891,7 @@ static int ms_scope_source(int when)
         return ms_listing_live();
     }
     if (when == SH_MODSERVE_AT_PLAY) ms_launch_play_begin();
+    if (when == SH_MODSERVE_AT_PLAY) sh_modserve_cancel_mesh();
     if (!InterlockedCompareExchange(&g_scope_editor, 0, 0)) return 0;
     /* The editor's map was edited after this Play was asked for (sh_modscope_refresh): what is declared is what
      * the map held then, which is the map being played. */
@@ -1206,11 +1208,33 @@ int sh_modscope_poll_main(void *context)
         static ULONGLONG next;
         static const void *last_snapshot;
         static unsigned long last_revision;
+        static const void *warm_snapshot;
+        static unsigned long warm_revision;
         static unsigned long long last, last_references;
         static int known;
         ULONGLONG now = GetTickCount64();
-        if (InterlockedExchange(&g_placed_reset, 0)) { known = 0; next = 0; }
+        if (InterlockedExchange(&g_placed_reset, 0)) {
+            known = 0;
+            next = 0;
+            warm_snapshot = NULL;
+            sh_modserve_cancel_mesh();
+        }
         InterlockedExchange(&g_edit_waits, 0);      /* the editor's map is read now: no edit waits */
+        /* A revision hint can warm bytes, but never advance the listing.
+         * Read live names again at the normal deadline, even on a hit. */
+        if (known && now < next && e->placement_revision && e->placed_names && sh_modserve_active()) {
+            unsigned long revision = 0;
+            const void *snapshot = e->placement_revision(&revision);
+            if (snapshot && (snapshot != last_snapshot || revision != last_revision) &&
+                (snapshot != warm_snapshot || revision != warm_revision)) {
+                sh_modscope_names warm = {0};
+                warm_snapshot = snapshot;
+                warm_revision = revision;
+                if (e->placed_names(sh_modscope_names_add, &warm) >= 0 && !warm.oom)
+                    sh_modserve_prepare_mesh((const char *const *)warm.items, warm.count);
+                sh_modscope_names_free(&warm);
+            }
+        }
         /* With no mod installed nothing serves yet, and a placed DOOM name the campaign holds is still content
          * to list (its stock unit), so the poll runs whenever that step is bound. */
         if (e->placed_names && (sh_modserve_active() || sh_modmanifest_stock_bound()) && now >= next) {
@@ -1233,13 +1257,18 @@ int sh_modscope_poll_main(void *context)
                     __try {
                         if (changed > 0 || work || (changed == 0 && e->activation_owed && e->activation_owed()))
                             ms_scope_activate("editor placement");
-                    } __finally { sh_modserve_placement_end(); }
+                    } __finally {
+                        sh_modserve_placement_end();
+                        sh_modserve_cancel_mesh();
+                    }
                 }
                 if (placed.references != (known ? last_references : 0) || placed.unique != (known ? last : 0))
                     InterlockedIncrement(&g_gen);
                 last_references = placed.references;
                 last_snapshot = snapshot;
                 last_revision = revision;
+                warm_snapshot = snapshot;
+                warm_revision = revision;
                 last = placed.unique;
                 known = 1;
             }

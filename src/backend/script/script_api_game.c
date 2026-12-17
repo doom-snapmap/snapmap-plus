@@ -23,6 +23,7 @@ void sh_script_api_game_set(const sh_script_game_ops *ops)
     if (ops) { g_ops = *ops; g_have_ops = 1; }
     else { memset(&g_ops, 0, sizeof g_ops); g_have_ops = 0; }
     sh_map_cvars_writer(g_ops.cvar_journal);
+    sh_map_cvars_journal_filter(g_ops.cvar_archived);
 }
 
 static const char *value_words(lua_State *L, int arg)
@@ -849,7 +850,7 @@ static int recover_row(void *context, const sh_json_field_span *fields, size_t c
     char *name = journal_value(fields, count, "name"), *was = journal_value(fields, count, "was"),
          *set = journal_value(fields, count, "set");
     char *now = name && was && set ? g_ops.cvar_get(name) : NULL;
-    if (now && !strcmp(now, set) && OP(cvar_archived) && g_ops.cvar_archived(name) && g_ops.cvar_set(name, was) == 1)
+    if (now && !strcmp(now, set) && OP(cvar_archived) && g_ops.cvar_archived(name) > 0 && g_ops.cvar_set(name, was) == 1)
         ++*(int *)context;
     free(name); free(was); free(set); free(now);
     return 1;
@@ -884,7 +885,7 @@ static int console_cvar(lua_State *L, int setting)
     char *was;
     if (lua_gettop(L) != 1 + setting) return sh_script_refuse(L, "%s takes %s", call, setting ? "a name and a value" : "one name");
     if (mod_variable(L, name, setting)) return 1;
-    if (setting && (access != SH_API_ACCESS_WRITE_RESTORE || (OP(cvar_archived) && g_ops.cvar_archived(name))))
+    if (setting && (access != SH_API_ACCESS_WRITE_RESTORE || (OP(cvar_archived) && g_ops.cvar_archived(name) > 0)))
         return sh_script_refuse(L, "console.set cannot change %s: %s", name, why ? why : "the game saves this setting");
     if (setting && policy && policy->realm == SH_API_REALM_SERVER && sh_script_realm() == SH_API_REALM_CLIENT)
         return sh_script_refuse(L, "console.set cannot change %s on a client", name);
@@ -1463,9 +1464,9 @@ static char *g_cvar_get(const char *name) { return cvar_text_at(name, IDCVAR_VAL
 static int g_cvar_archived(const char *name)
 {
     const uint8_t *c = cvar_find(name);
-    if (!c) return 0;
+    if (!c) return -1;
     __try { return (*(const unsigned *)(c + SH_IDCVAR_FLAGS) & CVAR_CONFIG_FLAGS) != 0; }
-    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
 static int g_cvar_set_text(const char *name, const char *value)

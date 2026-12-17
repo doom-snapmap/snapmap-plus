@@ -11,6 +11,7 @@ static cvar_entry *entries;
 static int dirty;
 static char *last_journal;
 static int (*write_journal)(const char *);
+static int (*journal_archived)(const char *);
 
 int sh_map_cvar_same(const char *a, const char *b)
 {
@@ -142,6 +143,12 @@ static void append_string(sh_text_buf *b, const char *s)
 void sh_map_cvars_writer(int (*write)(const char *json))
 {
     write_journal = write;
+    journal_archived = NULL;
+}
+
+void sh_map_cvars_journal_filter(int (*archived)(const char *name))
+{
+    journal_archived = archived;
 }
 
 void sh_map_cvars_flush(void)
@@ -151,6 +158,11 @@ void sh_map_cvars_flush(void)
     if (!dirty || !write_journal) return;
     for (e = entries; e; e = e->next) {
         if (sh_map_cvar_same(e->base, e->value[e->top])) continue;
+        /* Startup recovery only restores archived settings. Never omit
+         * a script layer, or a requirement with unknown persistence.
+         * The live entries still restore both layers on map exit. */
+        if (e->top == SH_CVAR_REQUIREMENT && !e->value[SH_CVAR_SCRIPT] &&
+            journal_archived && journal_archived(e->name) == 0) continue;
         sh_text_append_str(&b, b.n ? ",{\"name\":" : "{\"format\":1,\"cvars\":[{\"name\":");
         append_string(&b, e->name);
         sh_text_append_str(&b, ",\"was\":"); append_string(&b, e->base);

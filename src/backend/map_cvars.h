@@ -12,6 +12,9 @@ const char *sh_map_cvar_restore_to(enum sh_cvar_owner owner, const char *name, c
 void sh_map_cvar_release(enum sh_cvar_owner owner, const char *name);
 void sh_map_cvars_end(enum sh_cvar_owner owner, char *(*read)(const char *), sh_cvar_setter set, void *context);
 void sh_map_cvars_writer(int (*write)(const char *json));
+/* Requirement-only changes whose values cannot survive the process need
+ * live restoration but no startup journal. Unknown persistence is kept. */
+void sh_map_cvars_journal_filter(int (*archived)(const char *name));
 void sh_map_cvars_flush(void);
 
 #endif

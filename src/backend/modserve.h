@@ -57,6 +57,8 @@ void sh_modserve_preview_miss(void);
 /* Synchronous editor placement only. The existing placed-name and version
  * resolver remains authoritative. Other passes see the entire bundle. */
 int sh_modserve_placement_begin(const char *const *names, size_t count);
+void sh_modserve_prepare_mesh(const char *const *names, size_t count);
+void sh_modserve_cancel_mesh(void);
 void sh_modserve_placement_end(void);
 int sh_modserve_placement_active(void);
 void sh_modserve_map_preview_roots(const char *const *names, size_t count);
