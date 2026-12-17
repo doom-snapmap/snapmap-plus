@@ -5,21 +5,21 @@ latest stable version is what `snapmap-plus update` installs.
 
 ## v1.0.0-beta.19 -- 2026-12-17 (beta)
 
-**Studio previews, Workshop publishing, and mod fixes**
+**Try effects and preview mod files in Studio**
 
-Studio now previews textured models, layered effects, playable media, and local mod files directly. This release also refreshes Workshop publishing, makes placeable mods include their shared changes automatically, and fixes boss targeting and Workshop mod reloads.
+Studio now shows the missing textures on models such as the large airlock. You can switch between effect variants, play video previews and check mod files before publishing.
 
 ### New
-- Inspect textured models, layered effects, playable media, and local mod textures, meshes, animations, and sound banks directly in Studio.
+- Preview an effect in Assets, isolate a layer or draw a path for a ribbon. A single sound cue opens in the audio player.
 
 ### Improved
-- Edit a mod's name, description, up to 12 tags, and up to eight screenshots when publishing or updating on the Workshop, even with unchanged files.
-- Placing a mod's objects brings in its shared changes automatically and removes them when the last placement is deleted, retiring separate map rule switches.
+- Open Files in Mod Details to preview textures, models, animations and sound banks from the mod's own folder.
+- Update a Workshop listing's name, description, tags and screenshots even when the mod files haven't changed.
+- Placing a mod's objects now includes its shared changes automatically. They stay while the map uses those objects or assets.
 
 ### Fixed
-- Campaign bosses and custom enemies clear stale targets when players respawn, become incapacitated, or spectate, requiring fresh sight on a new life.
-- Published mods in the Mods tab immediately show On Workshop and Publish update when the tab opens or refreshes, without opening Workshop first.
-- Downloaded Workshop mods with older text formats or bundled editor definitions reload cleanly instead of being rejected when applied.
+- Campaign bosses have to spot you again after you respawn.
+- Published mods show Publish update as soon as the Mods tab loads. Older Workshop mods with bundled editor definitions can load again.
 
 _Plus 2 smaller fixes and internal changes._
 
