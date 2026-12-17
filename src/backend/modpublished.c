@@ -26,6 +26,8 @@
 #ifndef SH_MODPUBLISHED_PURE
 #include "modnet.h"
 #include "editor_toast.h"
+#include "editor_frame.h"
+#include "modpublish.h"
 #endif
 
 #define PUB_GDM_ID          0x29u   /* GDM_CONFIRM_VIDEO_CHANGES: a Yes/No body of our own text */
@@ -539,6 +541,41 @@ void sh_modpublished_notice(const char *text)
     pub_notice(text);
 }
 
+/* Stand-ins let the player keep editing. Keep their notice separate from shell errors and
+ * bind it to this open, even when the editor reuses the map allocation on the next load. */
+static int g_missing_context;
+static char g_missing_text[PUB_TEXT_CAP];
+
+static void pub_editor_missing(const char *text)
+{
+    int context;
+    if (!text || !text[0]) return;
+    context = g_ops.editor_context ? g_ops.editor_context() : 0;
+    if (!context || !g_ops.editor_notice) {
+        pub_notice(text);
+        return;
+    }
+    if (strlen(text) >= sizeof g_missing_text) pub_print(text);
+    sh_dialog_notice_text(g_missing_text, text);
+    g_missing_context = context;
+    pub_logf("MODS: notice: %s", text);
+}
+
+void sh_modpublished_editor_tick(void *editor, int map_context)
+{
+    int shown;
+    if (!g_missing_context) return;
+    if (map_context != g_missing_context) {
+        g_missing_context = 0;
+        return;
+    }
+    if (g_notice || g_notice_ticket || (g_ops.can_ask && !g_ops.can_ask(g_ops.context))) return;
+    shown = g_ops.editor_notice(editor, g_missing_text);
+    if (!shown) return;   /* another editor action owns the widget */
+    g_missing_context = 0;
+    if (shown < 0) pub_notice(g_missing_text);   /* preserve the warning if the editor binding failed */
+}
+
 static const char *pub_hook_name(int hook)
 {
     switch (hook) {
@@ -698,6 +735,7 @@ void sh_modpublished_parse_seen(int kind, const char *text, void *out_map, int p
     if (!pub_on_main()) { g_record.valid = 0; return; }
     pub_record_clear(&g_record);
     sh_modpublished_editor_upgrade(NULL);
+    g_missing_context = 0;
     g_open_owed = 0;   /* another load: a read waiting for the editor is over (this load's notices replace it) */
     g_notes_held = sh_modmanifest_load_notes_pending() > 0 || (g_ops.content_pending && g_ops.content_pending(g_ops.context));
     g_notes_frame = g_frame;
@@ -1415,9 +1453,9 @@ static void pub_editor_fetched(size_t rows)
                         : shown == 0 ? "already served it" : "could not be refreshed");
     pub_hold_free();
     said = pub_content_said();
-    if (!said && (shown == 2 || shown < 0))
-        said = sh_text("This map's mod content is here now. It shows when you open the map again.");
-    if (said) pub_notice(said);
+    if (said) pub_editor_missing(said);
+    else if (shown == 2 || shown < 0)
+        pub_notice("This map's mod content is here now. It shows when you open the map again.");
     free(said);
 }
 
@@ -2033,7 +2071,7 @@ static void pub_open_owed_poll(void)
         } else if (g_ops.content_notice) {
             /* An editor open composed stand-ins (modcache.h) and nothing could be asked: its one notice. */
             char *said = g_ops.content_notice(g_ops.context);
-            if (said) pub_notice(said);
+            if (said) pub_editor_missing(said);
             free(said);
         }
         g_reopen_asked = 0;
@@ -2184,6 +2222,7 @@ void sh_modpub_test_reset(void)
     memset(&g_cold, 0, sizeof g_cold);
     InterlockedExchange(&g_migrated_due, 0);
     pub_notice_clear(); g_notice_ticket = 0; g_notice_waited = 0;
+    g_missing_context = 0;
     sh_modpublished_editor_upgrade(NULL);
     free(g_pass_notice); g_pass_notice = NULL;
     InterlockedExchange(&g_resuming, 0);
@@ -2869,6 +2908,7 @@ void sh_modpublished_lobby_line(const char *text)
 static const sh_modpub_ops ENG_OPS = {
     .on_main = eng_on_main, .row_state = eng_row_state, .rescan = eng_rescan, .activate = eng_activate,
     .can_ask = eng_can_ask, .ask = eng_ask, .poll = eng_poll, .release = eng_release, .screen = eng_screen, .editor_open = eng_editor_open,
+    .editor_context = sh_editor_frame_map_context, .editor_notice = sh_modpublish_editor_notice,
     .busy = eng_busy, .worker_run = eng_worker_run,
     .fetch_many = eng_fetch_many, .fetch_for = eng_fetch_for, .metadata_copy = eng_metadata_copy, .metadata_free = eng_metadata_free,
     .metadata_ids = eng_metadata_ids, .hold_token = eng_hold_token, .owner_current = eng_owner_current,

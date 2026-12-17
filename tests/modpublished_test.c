@@ -65,6 +65,8 @@ typedef struct fake {
     int can_ask_after;               /* ticks before the surface is idle */
     long long screen;                /* ops.screen: the shell's screen token, -1 between screens, 0 unknown */
     int editor_open;                 /* ops.editor_open: 1 (the default after reset) while the editor shows a map */
+    int map_context, editor_notices, editor_result;
+    char editor_text[256];
     int busy;                        /* ops.busy: 1 while a map loads or Play runs */
     int worker_busy_ticks;           /* worker_run returns 0 this many times before succeeding */
     int ticks;
@@ -257,6 +259,16 @@ static int f_poll(void *c, int ticket)
 static void f_release(void *c, int ticket) { (void)c; (void)ticket; F.releases++; }
 static long long f_screen(void *c) { (void)c; return F.screen; }
 static int f_editor_open(void *c) { (void)c; return F.editor_open; }
+static int f_editor_context(void) { return F.editor_open == 1 ? F.map_context : 0; }
+static int f_editor_notice(void *editor, const char *text)
+{
+    CHECK(editor == &F);
+    if (F.editor_result == 1) {
+        F.editor_notices++;
+        strcpy_s(F.editor_text, sizeof F.editor_text, text);
+    }
+    return F.editor_result;
+}
 static int f_busy(void *c) { (void)c; return F.busy; }
 
 typedef struct job_thread { void (*job)(void *); void *ctx; } job_thread;
@@ -442,6 +454,16 @@ static void use_content(void)
     sh_modpub_test_set_ops(&g_ops_content);
 }
 
+static void use_editor_notice(void)
+{
+    use_content();
+    F.map_context = 1;
+    F.editor_result = 1;
+    g_ops_content.editor_context = f_editor_context;
+    g_ops_content.editor_notice = f_editor_notice;
+    sh_modpub_test_set_ops(&g_ops_content);
+}
+
 static void reset(void)
 {
     memset(&g_content, 0, sizeof g_content);
@@ -472,6 +494,7 @@ static void tick(int n)
 {
     for (int i = 0; i < n; i++) {
         F.ticks++;
+        sh_modpublished_editor_tick(&F, f_editor_context());
         sh_modpublished_poll();
     }
 }
@@ -1689,7 +1712,7 @@ static void a_held_load_says_its_notice_once(void)
 
     printf("-- a rawmap whose hold could not get its content does not ask the store again when it reopens\n");
     reset();
-    use_content();
+    use_editor_notice();
     g_content.armed = 1;
     g_content.served = 1;
     g_content.absent_after_fetch = 1;
@@ -1703,7 +1726,7 @@ static void a_held_load_says_its_notice_once(void)
     tick(2);
     tick_until_idle();
     CHECK(F.fetch_calls == 1 && g_content.said == 1);   /* it fetches once and says its notice once */
-    CHECK(said_notice("This map is playing without the Tyrant", 38));
+    CHECK(F.asks == 0 && F.editor_notices == 1 && !strncmp(F.editor_text, "This map is playing without the Tyrant", 38));
 }
 
 static void coop_lobby_joiner_downloads_in_the_lobby(void)
@@ -1963,7 +1986,7 @@ static void editor_open_fetches_its_content(void)
 
     printf("-- what the store could not supply is the open's one notice\n");
     reset();
-    use_content();
+    use_editor_notice();
     g_content.armed = 1;
     g_content.served = 1;
     g_content.pending = 1;
@@ -1973,8 +1996,9 @@ static void editor_open_fetches_its_content(void)
     tick(1);
     tick_until_idle();
     tick(2);
-    CHECK(F.fetch_calls == 1 && g_content.said == 1 && F.asks == 1 && F.ask_buttons == 0);   /* the notice alone */
-    CHECK(said_notice("This map is playing without the Tyrant", 38));
+    CHECK(F.fetch_calls == 1 && g_content.said == 1 && F.asks == 0 && F.editor_notices == 1);
+    CHECK(!strcmp(F.editor_text, "This map is playing without the Tyrant from Eternal Demons: the mod store could not be reached. "
+                                 "Open the map again later to get it."));
 
     printf("-- a map read outside the editor (the hub after a published play) asks nothing and says nothing (R-LB1)\n");
     reset();
@@ -2045,7 +2069,7 @@ static void editor_open_fetches_its_content(void)
 
     printf("-- the editor shows what arrived at the next open: it says so\n");
     reset();
-    use_content();
+    use_editor_notice();
     g_content.armed = 1;
     g_content.served = 1;
     g_content.pending = 1;
@@ -2055,6 +2079,7 @@ static void editor_open_fetches_its_content(void)
     tick_until_idle();
     tick(2);
     CHECK(said_notice("This map's mod content is here now. It shows when you open the map again.", 80));
+    CHECK(F.editor_notices == 0);
 
     printf("-- the editor left the map before the content arrived: nothing is said\n");
     reset();
@@ -2192,6 +2217,34 @@ static void gate_editor_substitutes(void)
     reset();
 }
 
+static void missing_notice_waits_for_its_editor(void)
+{
+    printf("-- missing objects wait for the same editor with its controls free\n");
+    for (int scenario = 0; scenario < 4; ++scenario) {
+        reset();
+        use_editor_notice();
+        g_content.armed = g_content.served = g_content.pending = 1;
+        g_content.causes = 1u << SH_CACHE_ABSENT_LOCAL;
+        g_content.complete = 1;   /* no store request on this open */
+        F.can_ask_after = 5;
+        parse(SH_MODPUB_PARSE_OTHER, PINNED_MAP, MAP);
+        tick(4);
+        CHECK(g_content.said == 1 && F.asks == 0 && F.editor_notices == 0);
+        F.editor_result = 0;   /* the shell cleared but an editor action is still up */
+        tick(3);
+        CHECK(F.asks == 0 && F.editor_notices == 0);
+        if (scenario == 1) ++F.map_context;
+        if (scenario == 2) parse(SH_MODPUB_PARSE_OTHER, VANILLA, MAP);
+        F.editor_result = scenario == 3 ? -1 : 1;
+        tick(4);
+        CHECK(F.editor_notices == (scenario == 0) && F.asks == (scenario == 3));
+        if (scenario == 0 || scenario == 3)
+            CHECK(!strcmp(scenario == 0 ? F.editor_text : F.last_ask,
+                          "This map is playing without the Tyrant from Eternal Demons: the mod store could not be reached. "
+                          "Open the map again later to get it."));
+    }
+}
+
 /* The editor opens a My Maps map whose mod is gone: with an entity of the mod placed, the engine refuses the map
  * with its damaged-save dialog, so the parse no gate takes raises one plain notice; a map that only declares the
  * mod opens without it and raises none. */
@@ -2203,6 +2256,7 @@ static void editor_open_missing_placed_mod(void)
         MEMBER(ROW(SALT_A, "alex.pink-imp")) "}";
     printf("-- the editor cannot open a map whose placed mod has no stand-ins here: one plain notice, not \"damaged\"\n");
     reset();
+    use_editor_notice();
     g_map_notes = 0;
     g_refused_loads = 0;
     sh_modmanifest_set_editor_load(1);
@@ -2212,7 +2266,7 @@ static void editor_open_missing_placed_mod(void)
     tick(1);
     CHECK(g_map_notes == 1);
     /* The engine's "damaged" notice for the same failed load is dismissed. */
-    CHECK(g_refused_loads == 1);
+    CHECK(g_refused_loads == 1 && F.editor_notices == 0);
     tick(2);
     CHECK(F.asks == 1 && F.ask_buttons == 0 && !strcmp(F.last_ask, "This map was not opened: Snapmap+ could not write the "
                                              "stand-ins for alex.pink-imp, which is not on this computer. Free some disk "
@@ -2733,6 +2787,7 @@ int main(void)
     own_content_follows_the_installed_builds();
     gate_notes_after_the_decision();
     editor_open_missing_placed_mod();
+    missing_notice_waits_for_its_editor();
     a_held_load_says_its_notice_once();
     a_passing_map_says_its_stand_ins();
     editor_open_fetches_its_content();

@@ -6616,7 +6616,12 @@ in for on the network worker, with no question (`SH_MODPUB_EDITOR_OPEN`: the
 map is open, so nothing waits); what arrives is served in the open map through
 the refresh after a rescan, and the open's one notice is what the store could
 not supply, or, when the editor shows the new objects only at the next open,
-that they are here.
+that they are here. When a map opens with stand-ins for missing objects,
+`modpublished.c` queues the existing message for that map's editor frame.
+The editor's native one-button NOTICE waits for free controls in Blueprint or
+Object Mode and expires if the map changes before it appears. A failed open
+or a play notice still uses the shell dialog. The shell also carries the
+warning if the editor dialog is unavailable.
 
 Settings previews Clear cache through the same mark and file walk as a real sweep.
 Each cached payload file counts once, including files shared between played and

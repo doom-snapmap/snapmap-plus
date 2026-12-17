@@ -288,6 +288,10 @@ const char *sh_modpublish_check_finish(const sh_modpublish_finish_sites *sites, 
  * the engine dialog. Returns 1 when the hooks are armed. */
 int sh_modpublish_install(const sig_result *results, size_t count, const uint8_t *module_base);
 
+/* Use the verified editor message box for an informational notice in a free editor frame.
+ * Returns 1 after showing it, 0 while occupied, -1 if the native control is unavailable. */
+int sh_modpublish_editor_notice(void *editor, const char *text);
+
 /* The search tag in an open edit's own tags (edit+0x998, which the cloud save copies). remove 0 asks (1 present, 0
  * absent, -1 unreadable); remove 1 takes it out (1 removed, 0 absent, -1 failed). The Mods tab removes "mods" when a
  * map's last mod is removed. Main thread. */

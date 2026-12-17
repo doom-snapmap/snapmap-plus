@@ -64,13 +64,16 @@ int sh_modpub_browser_refusal(void *browser, int status);
  * thread; only the fetch job runs on the modnet worker. */
 void sh_modpublished_poll(void);
 
+/* After the game's EditorFrame, deliver a missing-content notice only to the map that opened with stand-ins. */
+void sh_modpublished_editor_tick(void *editor, int map_context);
+
 /* 1 while a map is held (asking, fetching or resuming). */
 int sh_modpublished_holding(void);
 
 /* A published item serves the builds it was published with, on every player's machine, its author's included, until
  * its author publishes again; the author's edits serve in the editor and in a My Maps play of their own map. */
 
-/* The mod system's one notice queue: `text` (under 256 bytes) is raised with a single Accept button once the dialog
+/* The mod system's shell notice queue: `text` (under 256 bytes) is raised with a single Accept button once the dialog
  * surface is idle and no question is up; a second notice joins one not raised yet when both fit, else replaces it.
  * Main thread. */
 void sh_modpublished_notice(const char *text);
@@ -151,6 +154,8 @@ typedef struct sh_modpub_ops {
      * shows its map, so its notice waits for that; a read the editor never shows says nothing once the game has been
      * idle for a while. NULL counts as -1. */
     int  (*editor_open)(void *c);
+    int  (*editor_context)(void);   /* map identity including reloads, 0 without a live edit */
+    int  (*editor_notice)(void *editor, const char *text);   /* 1 shown, 0 busy, -1 unavailable */
     /* 1 while a map loads or Play runs (modui.h busy), 0 not. The wait above counts only idle time. NULL: never busy. */
     int  (*busy)(void *c);
     int  (*worker_run)(void *c, void (*job)(void *), void *job_context);   /* 1 started */

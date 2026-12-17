@@ -26,6 +26,8 @@ void sh_budget_table_tick(void *editor) { (void)editor; }
 void sh_editor_zoom_tick(void) {}
 static int publish_ticks;
 void sh_modpublish_editor_tick(void *editor) { (void)editor; ++publish_ticks; }
+void sh_modpublished_editor_tick(void *editor, int map_context)
+{ CHECK(editor != NULL && map_context == sh_editor_frame_map_context()); }
 uintptr_t glb_resolve(const uint8_t *base, const char *name, glb_status *status)
 { (void)base; (void)name; (void)status; return 0; }
 void *hook_prepare(void *target, void *detour, size_t stolen)

@@ -2784,6 +2784,9 @@ void sh_modpublish_test_set_saved_root(const char *root)
 #define ENG_EDITOR_IN_SESSION 0x8       /* byte: nonzero inside an editor session */
 #define ENG_EDITOR_EDIT       0x204C8   /* idSnapMapEdit*: null outside a session */
 #define ENG_EDITOR_SCREEN     0x21088   /* the editor's menu screen (the toast surface) */
+#define ENG_EDITOR_NEW_MAP    0x21208   /* pending map transition */
+#define ENG_EDITOR_MENU       0x23294   /* pending menu action */
+#define ENG_EDITOR_STATE      0x23618   /* 1 module mode, 2 object mode */
 #define ENG_SCREEN_RECORD     0x300     /* MapInfo screen: its history record index */
 #define ENG_IDSTR_SIZE        0x40      /* idStr is 0x30; native frames reserve 0x30 */
 #define ENG_FAIL_TITLE        "#str_snapmaps_publish_fail_title"
@@ -2815,6 +2818,7 @@ typedef void (*eng_gdm_show_fn)(void *, const void *);
 #define ENG_SCREEN_SCREENS    0xA18     /* [editor+0x21088]+0xA18: the publish screens */
 #define ENG_SCREEN_FLAGS      0xA20     /* bit 0x400: the pacifier is up (EditorBusyShow) */
 #define ENG_SCREEN_MODAL      0xA2C     /* bit 0: the dialog is up; EditorFrame clears it at the answer */
+#define ENG_DIALOG_ACTIVE     0x1B0     /* byte: message box widget is visible */
 #define ENG_DIALOG_ANSWERED   0x1D8     /* byte: the show clears it, the input sets it */
 #define ENG_DIALOG_ANSWER     0x1DC     /* 0 the first button, 1 the second or Back */
 #define ENG_SCREENS_RESULT    0x8E0     /* the screens' pending result, which the MapProperties frame takes */
@@ -3401,15 +3405,14 @@ static int eng_finish_can_ask(void *c, void *editor)
 /* The descriptor the game's own publish errors build (FUN_1411913F0 / FUN_141191470): four idStrs and the kind; the
  * show reads it and the frame's locals destroy it after. 1 when the dialog shows (the show clears the answered flag
  * only once its widget resolves) and +0xA2C bit 0 is set, as each of those errors sets it. */
-static int eng_finish_ask(void *c, void *editor, const char *title, const char *text, int yes_no)
+static int eng_editor_ask(void *editor, const char *title, const char *text, int yes_no)
 {
     __declspec(align(16)) uint8_t desc[ENG_DESC_SIZE];
     sh_process_heap_scope scope;
     int built = 0, shown = 0;
-    (void)c;
     if (!editor || !text || !g_eng.gdm_show) return 0;
     if (!sh_process_heap_enter(&g_eng.heap, &scope)) {
-        backend_log("MODS: publish: process heap scope unavailable; editor dialog skipped");
+        backend_log("MODS: process heap scope unavailable; editor dialog skipped");
         return 0;
     }
     memset(desc, 0, sizeof desc);
@@ -3417,7 +3420,7 @@ static int eng_finish_ask(void *c, void *editor, const char *title, const char *
         __try {
             uint8_t *screen = eng_screen(editor), *dialog;
             if (screen && (dialog = *(uint8_t **)(screen + ENG_SCREEN_DIALOG)) != NULL) {
-                g_eng.idstr_ctor(desc, title ? title : ENG_FAIL_TITLE);
+                g_eng.idstr_ctor(desc, title);
                 built = 1;
                 g_eng.idstr_ctor(desc + 0x30, text);
                 built = 2;
@@ -3433,19 +3436,40 @@ static int eng_finish_ask(void *c, void *editor, const char *title, const char *
                     shown = 1;
                 }
             }
-        } __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: publish: the editor's dialog faulted"); shown = 0; }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { backend_log("MODS: the editor's dialog faulted"); shown = 0; }
         if (built >= 4) { __try { g_eng.idstr_dtor(desc + 0x90); } __except (EXCEPTION_EXECUTE_HANDLER) { } }
         if (built >= 3) { __try { g_eng.idstr_dtor(desc + 0x60); } __except (EXCEPTION_EXECUTE_HANDLER) { } }
         if (built >= 2) { __try { g_eng.idstr_dtor(desc + 0x30); } __except (EXCEPTION_EXECUTE_HANDLER) { } }
         if (built >= 1) { __try { g_eng.idstr_dtor(desc); }        __except (EXCEPTION_EXECUTE_HANDLER) { } }
     } __finally {
         if (!sh_process_heap_leave(&scope)) {
-            backend_log("MODS: publish: process heap scope could not be restored after editor dialog");
+            backend_log("MODS: process heap scope could not be restored after editor dialog");
             shown = 0;
         }
     }
-    if (!shown) backend_log("MODS: publish: the editor's dialog did not show");
+    if (!shown) backend_log("MODS: the editor's dialog did not show");
     return shown;
+}
+
+static int eng_finish_ask(void *c, void *editor, const char *title, const char *text, int yes_no)
+{
+    (void)c;
+    return eng_editor_ask(editor, title ? title : ENG_FAIL_TITLE, text, yes_no);
+}
+
+int sh_modpublish_editor_notice(void *editor, const char *text)
+{
+    const uint8_t *ed = (const uint8_t *)editor;
+    if (!InterlockedCompareExchange(&g_eng.ready, 0, 0) || !g_eng.gdm_show) return -1;
+    if (!eng_finish_can_ask(NULL, editor)) return 0;
+    __try {
+        int state = *(const int *)(ed + ENG_EDITOR_STATE);
+        const uint8_t *dialog = *(uint8_t **)(eng_screen(editor) + ENG_SCREEN_DIALOG);
+        if ((state != 1 && state != 2) || *(const int *)(ed + ENG_EDITOR_NEW_MAP) ||
+            *(const int *)(ed + ENG_EDITOR_MENU) || dialog[ENG_DIALOG_ACTIVE]) return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+    /* Like the game's terms notice, there is no follow-up action. EditorFrame handles Accept. */
+    return eng_editor_ask(editor, "#swf_guis_notice", text, 0) ? 1 : -1;
 }
 
 /* 0 while the dialog is up; then 1 for its first button (Yes), 2 for the second or Back, or when it went unanswered. */
