@@ -333,7 +333,7 @@ var modsTab = (function () {
             editorRows: num(b.editorRows), modules: num(b.modules), folder: str(b.folder),
             /* the organizing folder it sits in under mods\ ("" at the top, and for a map's mods) */
             group: str(b.group),
-            description: str(b.description), cvars: normCvars(b.requirements), commands: normCommands(b.requirements),
+            description: str(b.description), tags: normNames(b.tags), cvars: normCvars(b.requirements), commands: normCommands(b.requirements),
             editorRowNames: normNames(b.editorRowNames),
             publishedMaps: b.publishedMaps === undefined || b.publishedMaps === null ? -1 : num(b.publishedMaps),
             facts: normFacts(b.facts), borrows: normBorrows(b.borrows), sameFilesAs: normSame(b.sameFilesAs),
@@ -1028,7 +1028,7 @@ var modsTab = (function () {
         item.appendChild(icon('triangle-alert'));
         item.appendChild(el('span', 'st-banner-text',
           'This map is missing ' + (rawName ? rawName : 'a mod') + '.'));
-        var btn = textButton('btn primary st-btn small mods-missing-get', missingGetLabel(r),
+        var btn = textButton('btn st-btn small mods-missing-get', missingGetLabel(r),
           'Subscribe to ' + (rawName || 'this mod') + '; it downloads in the background and the map uses it at its next load');
         btn.disabled = !!busy || wsBusy;
         btn.addEventListener('click', function () {
@@ -1090,7 +1090,7 @@ var modsTab = (function () {
       }
       acts = el('div', 'st-section-actions mods-inmap-actions');
       if (s.action === 'use') {
-        btn = el('button', 'btn primary st-btn small', USE_TEXT);
+        btn = el('button', 'btn st-btn small' + (env.workshop && b.state === 'ready' ? '' : ' primary'), USE_TEXT);
         btn.type = 'button';
         btn.title = USE_TITLE;
         btn.disabled = !!busy;
@@ -1262,7 +1262,7 @@ var modsTab = (function () {
          the cause is the hover. */
       row.title = info.cause + (used ? (/\.$/.test(info.cause) ? ' ' : '. ') + ms.head + '.' : '');
       row.appendChild(statusIcon(info.tone === 'ok' && used ? IN_MAP_GLYPH : info));
-      var text = el('div', 'mods-row-text');
+      var text = el('div', 'mods-row-text' + (info.tone === 'warn' ? ' mods-row-dim' : ''));
       text.appendChild(el('div', 'mods-row-name', title(b)));
       text.appendChild(el('div', 'mods-row-sub', subText(b)));
       row.appendChild(text);
@@ -1309,9 +1309,9 @@ var modsTab = (function () {
 
     /* ---- the selected mod */
     function section(box, name, label) {
-      var s = el('section', 'mods-section');
+      var s = el('section', 'st-section mods-section');
       s.setAttribute('data-section', name);
-      s.appendChild(el('div', 'mods-section-head', label));
+      s.appendChild(el('h3', 'st-section-title mods-section-head', label));
       box.appendChild(s);
       return s;
     }
@@ -1583,7 +1583,10 @@ var modsTab = (function () {
                   : 'Publish this mod to the Workshop so anyone can subscribe to it');
         pub.id = 'modsPublishBtn';
         pub.disabled = !!busy;
-        pub.addEventListener('click', function () { env.workshop.publish({key: b.key, salt: b.salt, name: title(b)}, pub); });
+        pub.addEventListener('click', function () {
+          env.workshop.publish({key: b.key, salt: b.salt, name: title(b), rawName: b.name, description: b.description,
+                                tags: b.tags, files: b.files, size: b.size, editorRows: b.editorRows, modules: b.modules}, pub);
+        });
         bar.appendChild(pub);
       }
       var fb = textButton('btn st-btn', 'Browse files', "Browse this mod's files");
@@ -1708,7 +1711,7 @@ var modsTab = (function () {
        focus modal (overlay shown with display flex, aria-hidden, backdrop and Escape close it) and
        renders only from the last document and the last dry run, never from its own bookkeeping. */
     function modalButton(text, cls, fn, label) {
-      var b = el('button', 'btn' + (cls ? ' ' + cls : ''), text);
+      var b = el('button', 'btn st-btn' + (cls ? ' ' + cls : ''), text);
       b.type = 'button';
       if (label) { b.title = label; b.setAttribute('aria-label', label); }
       b.disabled = !!busy;
@@ -1728,7 +1731,10 @@ var modsTab = (function () {
       if (opener !== undefined) modal.opener = opener;
       showOverlay(true);
       renderModal();
-      if (modal.closeBtn && modal.closeBtn.focus) modal.closeBtn.focus();
+      focusMapPage();
+    }
+    function focusMapPage() {
+      focusIn(modal.page === 'confirm' ? modalButtons[0] : modal.closeBtn);
     }
     function closeMap() {
       if (!modal.open) return;
@@ -1754,11 +1760,12 @@ var modsTab = (function () {
       ov.setAttribute('aria-hidden', on ? 'false' : 'true');
     }
     function modalHead(host, text) {
-      var head = el('div', 'mods-map-head');
-      var t = el('div', 'modal-title', text);
+      var head = el('div', 'st-modal-head mods-map-head');
+      var t = el('div', 'st-modal-title modal-title', text);
+      t.title = text;
       t.id = 'modsMapTitle';
       head.appendChild(t);
-      var x = el('button', 'btn icon icon-button mods-map-close');
+      var x = el('button', 'btn icon icon-button ghost mods-map-close');
       x.type = 'button';
       x.title = 'Close (Esc)';
       x.setAttribute('aria-label', 'Close');
@@ -1775,8 +1782,8 @@ var modsTab = (function () {
       modalButtons = [];
       if (modal.page === 'confirm' && modal.preview) { renderConfirm(host, modal.preview); return; }
       var m = model.map;
-      modalHead(host, m && m.open && m.name ? m.name : 'This map');
-      var body = el('div', 'mods-map-body');
+      modalHead(host, 'Installed Mods');
+      var body = el('div', 'st-modal-body mods-map-body');
       host.appendChild(body);
       if (!m || !m.open) {
         body.appendChild(el('div', 'mods-note', 'Open a map in the editor to see the mods it uses.'));
@@ -1801,10 +1808,11 @@ var modsTab = (function () {
       if (m.saved) field(det, 'Last saved', formatDate(m.saved));
       if (m.clashes.length) {
         var cs = section(body, 'clashes', 'Choices between mods');
-        cs.appendChild(el('div', 'mods-note', 'Several mods of this map want the same thing in different ways: a field of a game file, a game file, a console setting, or a script that only one mod can answer. Pick whose this map uses; it applies now and is saved with the map\'s next save.'));
+        cs.appendChild(el('div', 'mods-note', 'Choose which mod to use for each conflict. Your choices take effect now and save with the map.'));
         m.clashes.forEach(function (c) {
           var sel = el('select', 'mods-clash');
           sel.setAttribute('data-slot', c.slot);
+          sel.setAttribute('aria-label', clashText(c));
           sel.setAttribute('data-kind', c.kind);
           /* No choice: the first mod the map lists decides, and this option clears a choice. */
           var first = el('option', '', 'The first mod the map lists (' + clashOption(c, c.providers[0]) + ')');
@@ -1818,6 +1826,7 @@ var modsTab = (function () {
             sel.appendChild(o);
           });
           sel.value = c.chosen;
+          sel.title = sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].textContent : first.textContent;
           sel.disabled = !!busy;
           sel.addEventListener('change', function () { act('chooseRegistry', c.slot + '\t' + str(sel.value)); });
           modalButtons.push(sel);
@@ -1857,9 +1866,11 @@ var modsTab = (function () {
       row.appendChild(statusIcon(installed ? IN_MAP_GLYPH : info));
       var text = el('div', 'mods-row-text');
       text.appendChild(el('div', 'mods-row-name', modName(r.key, r.name)));
-      text.appendChild(el('div', 'mods-row-sub', formatSize(r.size)));
-      text.appendChild(el('div', 'mods-map-uses' + (r.usesMap ? ' mods-map-level' : ''),
+      var meta = el('div', 'st-dot-meta mods-map-meta');
+      meta.appendChild(el('span', 'mods-row-sub', formatSize(r.size)));
+      meta.appendChild(el('span', 'mods-map-uses' + (r.usesMap ? ' mods-map-level' : ''),
                           capital(usesText(r)) + (installed ? '' : '; ' + info.cause)));
+      text.appendChild(meta);
       if (r.usesMap) row.setAttribute('data-uses-map', 'true');
       if (r.references.length) text.appendChild(el('div', 'mods-map-uses', 'Also used by ' + r.references.map(refText).join(', ')));
       if (r.pinned) text.appendChild(el('div', 'mods-map-uses', MAP_LINES.published));
@@ -1869,17 +1880,21 @@ var modsTab = (function () {
       var rawName = str(r.name).trim();
       /* A mod the map uses that is on no folder here: the row offers the Workshop (the id is the mod's own). */
       if (r.state === 'missing' && env.workshop && /^[a-z][a-z0-9]{7}$/.test(r.salt) && !env.workshop.subscribed(r.salt)) {
-        var getBtn = modalButton(missingGetLabel(r), 'primary', function () {
+        var getBtn = modalButton(missingGetLabel(r), '', function () {
           env.workshop.subscribe(r.salt, rawName);
         }, 'Subscribe to ' + (rawName || 'this mod') + '; it downloads in the background and the map uses it at its next load');
         getBtn.setAttribute('data-ws-action', '1');
         if (workshopBusy()) getBtn.disabled = true;
         row.appendChild(getBtn);
       }
-      if (r.usesMap || placedObjects(r)) row.appendChild(modalButton(REMOVE_TEXT, 'danger', function () {
-        modal.from = 'map';
-        act('mapRemoveModPreview', r.key || r.salt);
-      }, 'Remove ' + name + ' and everything that uses it from this map'));
+      if (r.usesMap || placedObjects(r)) {
+        var remove = modalButton(REMOVE_TEXT, 'danger', function () {
+          modal.from = 'map';
+          act('mapRemoveModPreview', r.key || r.salt);
+        }, 'Remove ' + name + ' and everything that uses it from this map');
+        remove.setAttribute('data-remove-key', r.key || r.salt);
+        row.appendChild(remove);
+      }
       return row;
     }
     function renderConfirm(host, pv) {
@@ -1889,7 +1904,7 @@ var modsTab = (function () {
       var verb = folderOnly ? REMOVE_FOLDER.button : 'Uninstall';
       modalHead(host, uninstall ? (folderOnly ? REMOVE_FOLDER.head(name) : verb + ' ' + name + '?')
                                 : 'Remove ' + name + ' from ' + (pv.map && pv.map.name ? pv.map.name : 'this map') + '?');
-      var body = el('div', 'mods-map-body');
+      var body = el('div', 'st-modal-body mods-map-body');
       host.appendChild(body);
       body.appendChild(el('div', 'mods-note mods-scope', confirmScope(pv, folderOnly)));
       body.appendChild(el('div', 'mods-note', uninstall
@@ -1916,15 +1931,22 @@ var modsTab = (function () {
       });
       body.appendChild(ul);
       /* The footer stays at the dialog's bottom edge; the consequence list scrolls above it. */
-      var acts = el('div', 'modal-actions mods-map-foot');
+      var foot = el('div', 'st-modal-foot mods-map-foot');
+      var acts = el('div', 'st-modal-foot-actions');
       acts.appendChild(modalButton('Cancel', '', function () {
         if (modal.from === 'uninstall' || modal.from === 'details') closeMap();
-        else { modal.page = 'list'; modal.preview = null; renderModal(); }
+        else {
+          modal.page = 'list';
+          modal.preview = null;
+          renderModal();
+          focusIn(modalButtons.find(function (btn) { return btn.getAttribute('data-remove-key') === pv.key; }) || modal.closeBtn);
+        }
       }));
       acts.appendChild(modalButton(uninstall ? verb : 'Remove from map', 'danger-solid', function () {
         act(uninstall ? 'uninstall' : 'mapRemoveMod', pv.key);
       }));
-      host.appendChild(acts);
+      foot.appendChild(acts);
+      host.appendChild(foot);
     }
     /* Escape closes; Tab stays inside the dialog. */
     function onModalKey(e) {
@@ -1932,7 +1954,7 @@ var modsTab = (function () {
       if (e.key === 'Escape') { if (e.preventDefault) e.preventDefault(); closeMap(); return; }
       if (e.key !== 'Tab') return;
       var host = byId('modsMapHost');
-      var f = host && host.querySelectorAll ? Array.prototype.filter.call(host.querySelectorAll('button, summary, [tabindex="0"]'),
+      var f = host && host.querySelectorAll ? Array.prototype.filter.call(host.querySelectorAll('button, select, summary, [tabindex="0"]'),
         function (n) { return !n.disabled && n.offsetParent !== null; }) : [];
       if (!f.length) return;
       var first = f[0], last = f[f.length - 1], at = doc.activeElement;
@@ -2345,8 +2367,19 @@ var modsTab = (function () {
       renderHead();
       renderList();
       renderDetail();
+      /* A document can arrive directly after a preview. Keep the active control in the dialog. */
+      var active = doc.activeElement, restore = modal.open && inside(byId('modsMapHost'), active);
       renderModal();
       renderButtons();
+      if (restore) {
+        var target = modalButtons.find(function (btn) {
+          return !btn.disabled && btn.getAttribute('aria-label') === active.getAttribute('aria-label') &&
+                 btn.getAttribute('data-slot') === active.getAttribute('data-slot') &&
+                 btn.getAttribute('data-remove-key') === active.getAttribute('data-remove-key') &&
+                 btn.textContent === active.textContent;
+        });
+        focusIn(target || modal.closeBtn);
+      }
     }
     function setAttnOnly(on) {
       attnOnly = !!on && attentionCount() > 0;
@@ -2446,7 +2479,7 @@ var modsTab = (function () {
         else pv.action = 'mapRemoveMod';
         modal.preview = pv;
         modal.page = 'confirm';
-        if (!modal.open) openMap(undefined, true); else { renderModal(); if (modal.closeBtn && modal.closeBtn.focus) modal.closeBtn.focus(); }
+        if (!modal.open) openMap(undefined, true); else { renderModal(); focusMapPage(); }
         return;
       }
       setStatus(message, ok ? 'ok' : 'err');
@@ -2457,7 +2490,7 @@ var modsTab = (function () {
          uninstall started from the details pane. A refusal goes back the same way. */
       if (action === 'mapRemoveMod' || action === 'uninstall') {
         if (modal.from === 'uninstall' || modal.from === 'details') closeMap();
-        else if (modal.open) { modal.page = 'list'; modal.preview = null; renderModal(); }
+        else if (modal.open) { modal.page = 'list'; modal.preview = null; renderModal(); focusMapPage(); }
       }
     }
 

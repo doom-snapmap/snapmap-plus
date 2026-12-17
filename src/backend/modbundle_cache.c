@@ -1165,6 +1165,96 @@ static int mb_member_is(const char *t, const mb_member *m, const char *key)
     return m->key_end - m->key_at == k + 2 && memcmp(t + m->key_at + 1, key, k) == 0;
 }
 
+/* Replace only the listing fields. Preserve all unrelated author text, including
+ * editor references, escaped strings, formatting and the builder's identity. */
+int sh_mb_save_listing(const char *folder, const char *name, const char *description, const char *csv, char **why)
+{
+    const char *keys[] = { "name", "description", "tags" };
+    mpj *values[3] = { NULL }, *root = NULL;
+    char *path = sh_textf("%s\\mod.json", folder);
+    wchar_t *full = path ? sh_mb_wpath(path) : NULL;
+    size_t len = 0, count = 0, open = 0, at = 0, i;
+    char *text = NULL;
+    mb_member *members = NULL;
+    mb_buf out = {0};
+    int result = -1, j, changed = 0;
+    const char *problem = "Could not read mod.json. Press Refresh and try again.";
+    const char *p = csv;
+    if (!name[0] || !name[strspn(name, " \t\r\n")] ||
+        MultiByteToWideChar(CP_UTF8, 0, name, -1, NULL, 0) > 101 ||
+        MultiByteToWideChar(CP_UTF8, 0, description, -1, NULL, 0) > 501) {
+        problem = "Enter a name up to 100 characters and a description up to 500 characters.";
+        goto done;
+    }
+    text = full ? (char *)mb_read_wfile(full, MB_ANY_SIZE, &len) : NULL;
+    root = text ? mb_json_parse(text, len, NULL) : NULL;
+    members = root ? mb_members(text, len, &count, &open) : NULL;
+    if (!members || !count || count != (size_t)root->n || !mpj_get(root, "name")) goto done;
+    problem = "Could not save the Workshop listing in mod.json. Check that the folder is writable.";
+    values[0] = mpj_new_str(name);
+    values[1] = mpj_new_str(description);
+    values[2] = mpj_new(MPJ_ARR);
+    if (!values[0] || !values[1] || !values[2]) goto done;
+    while (*p) {
+        const char *end = strchr(p, ',');
+        char *tag = sh_textn(p, end ? (size_t)(end - p) : strlen(p));
+        int ok = tag && mpj_push(values[2], mpj_new_str(tag));
+        free(tag);
+        if (!ok) goto done;
+        if (!end) break;
+        p = end + 1;
+    }
+    if (!sh_mb_normalize_tags(values[2])) {
+        problem = "Use up to 12 tags of 1 to 32 letters, numbers or hyphens. Start each with a letter or number.";
+        goto done;
+    }
+    for (i = 0; i < count; i++) {
+        const mpj *old = root->items[i];
+        for (j = 0; j < 3; j++) if (strlen(keys[j]) == root->klens[i] && !strcmp(keys[j], root->keys[i])) break;
+        if (j == 3) continue;
+        if (j == 2 && !values[j]->n) {
+            size_t from = i ? members[i - 1].value_end : members[i].key_at;
+            mb_put(&out, text + at, from - at);
+            at = i ? members[i].value_end : members[i + 1].key_at;
+        } else {
+            char *before = mpj_dump_canonical(old, NULL, NULL, 0);
+            char *after = mpj_dump_canonical(values[j], NULL, NULL, 0);
+            if (!before || !after) { free(before); free(after); goto done; }
+            int same = !strcmp(before, after);
+            free(before);
+            if (same) { free(after); continue; }
+            mb_put(&out, text + at, members[i].value_at - at);
+            mb_puts(&out, after);
+            free(after);
+            at = members[i].value_end;
+        }
+        changed = 1;
+    }
+    mb_put(&out, text + at, members[count - 1].value_end - at);
+    for (j = 1; j < 3; j++) {
+        if (mpj_get(root, keys[j]) || (j == 1 ? !values[j]->len : !values[j]->n)) continue;
+        mb_puts(&out, strchr(text, '\n') ? ",\n  " : ",");
+        mb_put_jcstr(&out, keys[j]);
+        mb_puts(&out, ": ");
+        if (!mb_json_canon(values[j], &out, NULL)) goto done;
+        changed = 1;
+    }
+    if (!changed) { result = 0; goto done; }
+    at = members[count - 1].value_end;
+    mb_put(&out, text + at, len - at);
+    if (!out.oom && mb_write_wfile(full, out.p, out.n)) result = 1;
+done:
+    if (result < 0 && why) *why = sh_text(problem);
+    for (j = 0; j < 3; j++) mpj_free(values[j]);
+    free(out.p);
+    free(members);
+    mpj_free(root);
+    free(text);
+    free(full);
+    free(path);
+    return result;
+}
+
 /* Edit only one requirements.cvars entry. Other tokens, including commands, keep their original bytes. */
 static char *mb_edit_campaign_cvar(const char *text, size_t len, const char *name, const char *value, size_t *written)
 {

@@ -182,7 +182,7 @@ static const char *g_product_min = "";
 static int g_heads_requests, g_blob_gets, g_range_gets, g_archive_gets;
 static char g_account[1024] = "{\"subscriptions\":[]}";
 static char g_account_post[1024];
-static int g_collide, g_release_posts, g_unlinked, g_quota_scope;
+static int g_existing, g_collide, g_release_posts, g_unlinked, g_quota_scope;
 static char g_release_salt[16];
 
 static void send_bytes(SOCKET s, int status, const unsigned char *p, size_t n, const char *extra)
@@ -447,7 +447,7 @@ static int srv_route(SOCKET s, const char *method, const char *path, const char 
             stub_json(s, 403, "{\"error\":\"quota\",\"scope\":\"release\",\"limit\":4294967296,\"caps\":{\"release\":4294967296}}");
             return 1;
         }
-        stub_send_ex(s, 201, "application/json", "{\"seq\":1,\"bytes\":10}", 20, 0);
+        stub_send_ex(s, g_existing ? 200 : 201, "application/json", "{\"seq\":1,\"bytes\":10}", 20, 0);
         return 1;
     }
     return 0;
@@ -1331,6 +1331,37 @@ static void test_media_and_detail(void)
     CHECK(msg && strstr(msg, "1 of 2 screenshots uploaded"));
     free(msg); msg = NULL;
     free(members); members = NULL;
+
+    /* Listing edits are local before slicing. Paths after the metadata keep their backslashes. */
+    {
+        char folder[MAX_PATH * 2];
+        sh_mb_bundle built = {0};
+        _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\Mine", g_mods);
+        _snprintf_s(arg, sizeof arg, _TRUNCATE, "publish\tMine\t\t\t@listing\tMy props\tOne\\nTwo\\\\end\tProps,Sound__FX,props\t%s", png);
+        CHECK(ui(SH_WS_UI_CHANGE, arg, &msg, &members, &changed) == 1 && changed);
+        CHECK(g_media_posts == 2 && strstr(g_release_body, "\"name\":\"My props\"") &&
+              strstr(g_release_body, "\"summary\":\"One\\u000aTwo\\\\end\"") && strstr(g_release_body, "\"tags\":[\"props\",\"sound-fx\"]"));
+        CHECK(sh_mb_load_folder(folder, &built) && !strcmp(built.name, "My props") && built.extra &&
+              strstr(built.extra, "\"tags\":[\"props\",\"sound-fx\"]"));
+        sh_mb_free(&built);
+        free(msg); free(members); msg = members = NULL;
+        g_existing = 1;
+        CHECK(ui(SH_WS_UI_CHANGE, "publish\tMine\t\t\t@listing\tMy props\tOne\\nTwo\\\\end\tprops,sound-fx", &msg, &members, &changed)
+              == 1 && !changed && msg && !strcmp(msg, "Updated Workshop listing."));
+        free(msg); free(members); msg = members = NULL;
+        sh_ms_note_build_failure(folder, "Previous build failed.");
+        CHECK(ui(SH_WS_UI_CHANGE, "publish\tMine\t\t\t@listing\tMy props\tOne\\nTwo\\\\end\tprops,sound-fx", &msg, &members, &changed)
+              == 1 && changed && !sh_ms_build_cause(folder));
+        g_existing = 0;
+        free(msg); free(members); msg = members = NULL;
+        CHECK(ui(SH_WS_UI_CHANGE, "publish\tMine\t\t\t@listing\tMine\t\t-bad", &msg, &members, &changed) == 0 && !changed);
+        free(msg); free(members); msg = members = NULL;
+        CHECK(ui(SH_WS_UI_CHANGE, "publish\tMine\t\t\t@listing\tMine\t\t", &msg, &members, &changed) == 1 && changed);
+        CHECK(strstr(g_release_body, "\"summary\":\"\"") && strstr(g_release_body, "\"tags\":[]"));
+        CHECK(sh_mb_load_folder(folder, &built) && !strcmp(built.name, "Mine") && (!built.extra || !strstr(built.extra, "\"tags\"")));
+        sh_mb_free(&built);
+        free(msg); free(members); msg = members = NULL;
+    }
 
     /* server upload refusal still keeps the published release ok */
     g_media_posts = 0;

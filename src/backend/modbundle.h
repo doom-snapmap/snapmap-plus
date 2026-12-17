@@ -351,6 +351,13 @@ int  sh_mb_load(const char *mod_json_path, sh_mb_bundle *out);
 int  sh_mb_load_text(const char *text, size_t len, sh_mb_bundle *out);
 /* `<folder>\mod.json`. */
 int  sh_mb_load_folder(const char *folder, sh_mb_bundle *out);
+
+/* Normalize a decoded array in place, retaining the first occurrence of each tag. */
+struct mpj;
+int sh_mb_normalize_tags(struct mpj *tags);
+/* Under the library lock. Returns 1 if saved, 0 if identical, -1 on error. */
+int sh_mb_save_listing(const char *folder, const char *name, const char *description, const char *tags, char **why);
+
 /* Match the Mods tab's placeable test for Toybox rows, new modules and encounters. */
 int sh_mb_placeable(const sh_mb_bundle *bundle);
 

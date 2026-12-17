@@ -422,6 +422,37 @@ test('normalize: hostile and missing values', () => {
   assert.deepEqual(m.mods[0].borrows, {count: 0, paths: []});
   assert.equal(modsTab.normalize({storeReadable: false}).error, 'The mods folder cannot be read.');
 });
+test('only the failed mod text borrows hidden entity styling, including when selected', () => {
+  const h = live();
+  const failed = 'Broken Barrels';
+  for (const key of ['alex.r2-imp', failed]) {
+    h.ui.select(key);
+    const row = rowOf(h, failed);
+    const dim = row.all('mods-row-dim');
+    assert.equal(dim.length, 1);
+    assert.equal(dim[0], row.all('mods-row-text')[0]);
+    assert.equal(dim[0].all('mods-row-name').length, 1);
+    assert.equal(dim[0].all('mods-row-sub').length, 1);
+    assert.equal(row.all('mods-status-icon')[0].parentNode, row, 'the icon is outside the dim text');
+    assert.equal(iconOf(row), 'warn');
+    assert.equal(rowOf(h, 'alex.r2-imp').all('mods-row-dim').length, 0);
+  }
+  assert.match(css, /\.entity-item\.hidden-ent \{ color: var\(--muted\); font-style: italic;/);
+  assert.match(css, /\.mods-row-dim \{ font-style: italic; \}/);
+  assert.match(css, /\.mods-row-dim \.mods-row-name \{ color: var\(--muted\);/);
+  assert.match(css, /\.mods-row\.selected \.mods-row-name \{ color: var\(--selText\);/);
+  assert.match(css, /\.mods-row\.selected \.mods-row-dim \.mods-row-sub \{ opacity: 1; \}/);
+  assert.match(css, /\.mods-status-icon\.warn \{ color: var\(--sqWarn\); \}/);
+  assert.doesNotMatch(css, /\.mods-row(?:\.selected)? \{[^}]*opacity:/);
+});
+test('the folder path has a flat surface, current-color glyph and keyboard outline', () => {
+  const style = css.match(/\.mods-root \{([^}]+)\}/)[1];
+  assert.match(style, /color: var\(--muted\)/);
+  assert.doesNotMatch(style, /background|border|shadow/);
+  assert.match(css, /\.mods-root::before \{[^}]*background: currentColor;/);
+  assert.match(css, /\.mods-root:hover \{ color: var\(--link\); \}/);
+  assert.match(css, /\.mods-root:focus-visible \{ outline: 1px solid var\(--accent\); outline-offset: 1px; \}/);
+});
 test('two states: ready or needs attention, the cause one sentence from the backend', () => {
   const m = modsTab.normalize(v4);
   const broken = m.mods.find(b => b.key === 'Broken Barrels');
@@ -1204,7 +1235,13 @@ test('the map modal: the open map\'s details and mods, in plain words', () => {
   const ov = h.nodes.modsMapModal;
   h.nodes.modsMapBtn.click();
   assert.equal(ov.style.display, 'flex');
-  assert.equal(h.nodes.modsMapHost.all('modal-title')[0].textContent, 'Hell Guard Arena');
+  assert.equal(h.nodes.modsMapHost.all('modal-title')[0].textContent, 'Installed Mods');
+  const host = h.nodes.modsMapHost;
+  assert.ok(html.includes('class="modal st-modal mods-map-modal"'));
+  assert.deepEqual(host.children.map(c => c.className.split(' ')[0]), ['st-modal-head', 'st-modal-body']);
+  assert.deepEqual(host.all('st-section').map(s => s.getAttribute('data-section')), ['map', 'clashes', 'mapMods']);
+  assert.ok(host.all('danger').every(b => b.className.includes('st-btn')));
+  assert.equal(host.all('danger-solid').length, 0);
   const t = modalText(h);
   for (const s of ['Name Hell Guard Arena', 'Published Yes, 2026-', 'Mods 4 mods, 5.4 MB'])
     assert.ok(t.indexOf(s) >= 0, s);
@@ -1243,7 +1280,7 @@ test('the map modal: the open map\'s details and mods, in plain words', () => {
   closed.map = {entities: -1, names: 0, rows: [], placed: []};
   const c = live(closed);
   c.nodes.modsMapBtn.click();
-  assert.match(modalText(c), /This map Open a map in the editor to see the mods it uses\./);
+  assert.match(modalText(c), /Installed Mods Open a map in the editor to see the mods it uses\./);
   assert.equal(inMap((c.ui.select('alex.r2-imp'), c)).state, 'noMap');
 });
 test('the map modal: what a map uses of a mod, the published copy, and the Mods and Its mods fields', () => {
@@ -1299,6 +1336,11 @@ test('Remove from map: the dry run drives the confirmation; the document drives 
   assert.match(items[0], /^Deletes 3 placed entities from Hell Guard Arena\. Imp \(R2\) 1/);
   assert.match(items[1], /^Severs 2 wire or timeline references to those entities\./);
   assert.deepEqual(modalButtons(h).map(b => b.textContent), ['Cancel', 'Remove from map']);
+  assert.equal(h.nodes.modsMapHost.all('st-modal-foot')[0].all('danger-solid')[0], modalButtons(h)[1]);
+  assert.equal(activeElement, modalButtons(h)[0]);
+  modalButtons(h)[0].click();
+  assert.equal(activeElement, removeBtn(), 'Cancel restores the exact map row');
+  removeBtn().click();
   modalButtons(h)[1].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'mapRemoveMod', arg: 'alex.r2-imp'});
   assert.equal(h.nodes.modsMapHost.all('mods-map-row').length, 3);
@@ -1507,7 +1549,8 @@ test('the header fits at the minimum pane width', () => {
   const min = Number(panel.match(/data-min-before="(\d+)"[^>]*data-split-label="Mods"/)[1]);
   const buttons = (head.match(/<button /g) || []).length;
   assert.equal(buttons, 4, 'attention, Workshop, Refresh, Install; map mods live in the Map menu');
-  assert.ok(2 * inset + headGap + buttons * button + (buttons - 1) * gap <= min, 'four buttons fit in a ' + min + ' px pane');
+  const workshop = px(rule('.btn.mods-ws-btn'), /width: (\d+)px/);
+  assert.ok(2 * inset + headGap + workshop + (buttons - 1) * (button + gap) <= min, 'four buttons fit in a ' + min + ' px pane');
 });
 /* ---- mod scripts ------------------------------------------------------------------------------ */
 const DOORS = 'campaign-interactables\\doors';
@@ -1781,13 +1824,14 @@ test('page contract', () => {
   const panel = html.slice(html.indexOf('<div class="content" id="panel-mods"'), html.indexOf('<div class="statusbar">'));
   const head = panel.slice(panel.indexOf('<div class="panel-head">'), panel.indexOf('<div class="panel-toolbar">'));
   const actions = head.slice(head.indexOf('<div class="panel-actions">'));
-  for (const id of ['modsAttnBtn', 'modsWorkshopBtn', 'modsRefreshBtn'])
-    assert.match(actions, new RegExp('<button type="button" class="btn icon icon-button( mods-attn| mods-ws-btn)?" id="' + id + '"'), id + ' is a panel icon button');
-  assert.match(actions, /<button type="button" class="btn icon icon-button mods-ws-btn" id="modsWorkshopBtn" aria-haspopup="dialog" title="Workshop" aria-label="Workshop">/, 'Workshop is an icon button with Workshop title/aria-label');
-  assert.match(actions, /<button type="button" class="btn primary icon icon-button" id="modsInstallBtn"/, 'Install is a primary blue icon button');
+  for (const id of ['modsAttnBtn', 'modsRefreshBtn'])
+    assert.match(actions, new RegExp('<button type="button" class="btn icon icon-button( mods-attn)?" id="' + id + '"'), id + ' is a panel icon button');
+  assert.match(actions, /class="btn st-btn mods-ws-btn" id="modsWorkshopBtn" aria-haspopup="dialog" aria-controls="modsWorkshopModal">Workshop<span [^>]*id="modsWorkshopDot"/,
+               'Workshop has a visible text label, a dialog target and an update indicator');
+  assert.match(actions, /<button type="button" class="btn icon icon-button" id="modsInstallBtn"/, 'Install is a neutral toolbar action');
   assert.deepEqual((actions.match(/id="(mods\w+Btn)"/g) || []).map(s => s.slice(4, -1)), ['modsAttnBtn', 'modsWorkshopBtn', 'modsRefreshBtn', 'modsInstallBtn'],
                    'the header\'s buttons, in order: Install last, map mods moved to Map menu');
-  for (const [id, ic] of [['modsWorkshopBtn', 'package'], ['modsInstallBtn', 'download'], ['modsRefreshBtn', 'refresh-cw']])
+  for (const [id, ic] of [['modsInstallBtn', 'download'], ['modsRefreshBtn', 'refresh-cw']])
     assert.match(panel, new RegExp('id="' + id + '"[^>]*>(<svg class="ui-icon"[^>]*><use href="#icon-' + ic + '">)'), id + ' is the ' + ic + ' icon');
   assert.match(html, /id="modsMapBtn"[^>]*><span>Installed Mods<\/span><span class="menu-count" id="modsMapCount">\(0\)<\/span><\/button>/, 'Installed Mods row lives in the Map dropdown');
   assert.ok(!/id="modsInstallBtn"[^>]*aria-haspopup="menu"/.test(actions), 'Install opens no menu');
@@ -2048,23 +2092,29 @@ test('the Workshop: Publish in the details pane, Get <name> from the Workshop on
   const workshop = {
     onResult: d => d.action === 'workshop' ? (calls.push(['result']), true) : false,
     ownedRelease: salt => salt === 'gatesk2m' ? 4 : 0,
-    publish: (mod) => calls.push(['publish', mod.key, mod.salt]),
+    publish: (mod) => calls.push(['publish', mod]),
     subscribe: (id, name) => { calls.push(['subscribe', id, name]); return true; },
     subscribed: () => false,
     publishedLines: () => [],
     republishText: 'x'
   };
   const h = harness({workshop});
-  shown(h);
+  const doc = JSON.parse(JSON.stringify(v4));
+  const imp = doc.mods.find(m => m.key === 'alex.r2-imp');
+  imp.tags = ['demons', 'campaign'];
+  shown(h, doc);
   h.ui.select('alex.r2-imp');
   const pub = h.nodes.modsPublishBtn;
   assert.ok(pub, 'a ready mod of yours has Publish in its hero');
   assert.match(pub.className, /\bprimary\b/, 'Publish button is primary blue');
-  assert.match(h.nodes.modsUninstallBtn.className, /\bmods-uninstall\b/, 'Uninstall carries danger-at-rest class');
+  assert.match(h.nodes.modsUninstallBtn.className, /\bmods-uninstall\b/, 'Uninstall uses the shared muted destructive action style');
   assert.equal(pub.textContent, 'Publish to the Workshop');
   assert.equal(h.nodes.modsDetail.all('mods-hero-actions')[0].tags('button')[0], pub, 'Publish leads the hero\'s buttons');
   pub.click();
-  assert.deepEqual(calls.pop(), ['publish', 'alex.r2-imp', 'alexrimp']);
+  assert.deepEqual(calls.pop(), ['publish', {
+    key: imp.key, salt: imp.salt, name: imp.name, rawName: imp.name, description: imp.description, tags: imp.tags,
+    files: imp.files, size: imp.size, editorRows: imp.editorRows, modules: imp.modules
+  }]);
   h.ui.select('Arena Gates');
   assert.ok(h.nodes.modsDetail.all('mods-hero-meta')[0].textContent.indexOf('On Workshop') >= 0);
   assert.equal(h.nodes.modsPublishBtn.textContent, 'Publish update');
@@ -2073,6 +2123,7 @@ test('the Workshop: Publish in the details pane, Get <name> from the Workshop on
   h.ui.openMap();
   const get = modalButtons(h).find(b => b.textContent === 'Get Spiked Walls from the Workshop');
   assert.ok(get, 'the missing mod offers the Workshop');
+  assert.ok(get.className.includes('st-btn') && !get.className.includes('primary'));
   get.click();
   assert.deepEqual(calls.pop(), ['subscribe', 'joguards', 'Spiked Walls']);
   assert.ok(!modalButtons(h).some(b => /from the Workshop/.test(b.textContent) && b !== get), 'only the missing mod offers it');
@@ -2101,7 +2152,7 @@ test('inline missing-mod recovery banner, off-tab repaint (#100 #4), and unnamed
   assert.equal(h.nodes.modsMissingBanner.hidden, false);
   const inlineBtn = h.nodes.modsMissingBanner.tags('button')[0];
   assert.equal(inlineBtn.textContent, 'Get Spiked Walls from the Workshop');
-  assert.match(inlineBtn.className, /\bprimary\b/);
+  assert.doesNotMatch(inlineBtn.className, /\bprimary\b/);
   inlineBtn.click();
   assert.deepEqual(calls, [['subscribe', 'joguards', 'Spiked Walls'], ['open', 'subscribed']]);
   /* after subscribing, repaint hides the banner */

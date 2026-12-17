@@ -2566,7 +2566,7 @@ static sh_unit_game_fn g_unit_game = ws_game_where;
 void sh_ws_test_set_game(sh_unit_game_fn fn) { g_unit_game = fn ? fn : ws_game_where; }
 
 /* The release unit of the built folder, stored in the cache. 1, 0 with *why. */
-static int ws_release_of(const char *folder, sh_unit *u, char *salt, char **why)
+static int ws_release_of(const char *folder, sh_unit *u, char *salt, sh_text_buf *listing, char **why)
 {
     sh_mb_bundle b;
     sh_unit_env env;
@@ -2582,6 +2582,23 @@ static int ws_release_of(const char *folder, sh_unit *u, char *salt, char **why)
     env.game = g_unit_game;
     sh_mb_load_file_times(&b, folder);
     ok = sh_unit_release(&b, folder, &env, u, why);
+    if (ok) {
+        /* Build the listing from the same descriptor used to slice the release. */
+        mpj *extra = b.extra ? mpj_parse_decoded(b.extra, strlen(b.extra), 0) : NULL;
+        const mpj *tags = mpj_get(extra, "tags");
+        if (b.extra && !extra) listing->oom = 1;
+        ws_put(listing, "{\"name\":");
+        ws_put_str(listing, b.name);
+        ws_put(listing, ",\"summary\":");
+        ws_put_str(listing, ws_str(extra, "description"));
+        ws_put(listing, ",\"tags\":[");
+        for (int i = 0; tags && i < tags->n; i++) {
+            if (i) ws_put(listing, ",");
+            ws_put_str(listing, tags->items[i]->text);
+        }
+        ws_put(listing, "],");
+        mpj_free(extra);
+    }
     sh_mb_free(&b);
     if (ok && !sh_cache_put_manifest(u->hash, u->manifest, u->manifest_len)) {
         sh_unit_free(u);
@@ -2642,7 +2659,7 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
         int code;
         memset(&u, 0, sizeof u);
         ws_pub_prog_stage("packaging", label && label[0] ? label : NULL);
-        if (!ws_release_of(folder, &u, salt, why)) goto done;
+        if (!ws_release_of(folder, &u, salt, &b, why)) { free(b.p); goto done; }
         ws_pub_prog_stage("checking", NULL);
         ws_pub_prog_set_unit(u.files, u.bytes);
         ws_pub_prog_stage("uploading", NULL);
@@ -2652,6 +2669,7 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
         if (code != MODNET_OK) {
             if (why) *why = sh_textf("The release could not be uploaded: %s", up ? up : modnet_code_text(code));
             free(up);
+            free(b.p);
             sh_unit_free(&u);
             goto done;
         }
@@ -2664,7 +2682,6 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
         g_pub_prog.done_files = g_pub_prog.total_files;
         ReleaseSRWLockExclusive(&g_pub_prog_lock);
         ws_pub_prog_stage("finalizing", NULL);
-        ws_put(&b, "{");
         if (label && label[0]) { ws_put(&b, "\"label\":"); ws_put_str(&b, label); ws_put(&b, ","); }
         if (notes && notes[0]) { ws_put(&b, "\"notes\":"); ws_put_str(&b, notes); ws_put(&b, ","); }
         ws_putf(&b, "\"unit\":\"%s\"}", u.hash);
@@ -2893,7 +2910,9 @@ char *sh_ws_state_sentence(const sh_ws_sub *s, const char **state)
 }
 
 /* The fields of a request, split at tabs (publish carries up to SH_WS_MEDIA_MAX_COUNT screenshot paths). */
-#define WSU_FIELDS_MAX (4 + SH_WS_MEDIA_MAX_COUNT)
+/* Keep the four original fields. An explicit marker distinguishes listing edits
+ * from an older client's first screenshot path. */
+#define WSU_FIELDS_MAX (8 + SH_WS_MEDIA_MAX_COUNT)
 static size_t wsu_fields(const char *arg, char **f, size_t cap)
 {
     size_t n = 0;
@@ -3015,7 +3034,7 @@ static char *wsu_folder(const char *key)
     return mods ? sh_textf("%s\\%s", mods, key) : NULL;
 }
 
-/* Unescape \\n, \\t, \\\\ in the tab-delimited publish release notes field (backwards-compatible with plain text). */
+/* Unescape \\n, \\t, \\\\ in the tab-delimited release notes and listing description. */
 static char *wsu_unescape_notes(const char *in)
 {
     size_t n = in ? strlen(in) : 0, i, w = 0;
@@ -3046,6 +3065,42 @@ static unsigned long long wsu_file_size(const char *path)
     }
     free(w);
     return sz;
+}
+
+static int wsu_apply_listing(const char *folder, const char *name, const char *description,
+                             const char *tags, int *changed, char **why)
+{
+    sh_mb_bundle build = {0};
+    sh_mb_resolver resolver = ws_resolver();
+    char salt[SH_SALT_LEN + 1];
+    int ok = 0;
+    modlibrary_lock();
+    __try {
+        if (!ws_read_mod_salt(folder, salt)) {
+            *why = sh_text("Press Refresh in the Mods tab before publishing.");
+        } else {
+            int saved = sh_mb_save_listing(folder, name, description, tags, why);
+            /* A previous save may have succeeded before its build failed. Never publish the older build. */
+            char *retry = saved == 0 ? sh_ms_build_cause(folder) : NULL;
+            if (saved == 0 && !retry) ok = 1;
+            if (saved > 0 || retry) {
+                free(retry);
+                *changed = 1;
+                ok = sh_mb_build(folder, salt, g_resolver_set ? &resolver : NULL, &build) &&
+                     !build.errors && sh_mb_write(&build, folder, why);
+                if (ok) (void)sh_ms_note_build(folder, &build);
+                else {
+                    if (!*why) *why = sh_text("The mod did not build. Press Refresh and check the mod before publishing.");
+                    sh_ms_note_build_failure(folder, *why);
+                }
+            }
+        }
+    } __finally {
+        modlibrary_unlock();
+    }
+    sh_mb_free(&build);
+    if (*changed) sh_cache_local_changed();
+    return ok;
 }
 
 int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *changed)
@@ -3245,17 +3300,22 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
     } else if (kind == SH_WS_UI_CHANGE && !strcmp(verb, "publish")) {
         char *folder = wsu_folder(id);
         char *notes = nf > 3 ? wsu_unescape_notes(f[3]) : sh_text("");
+        int editing = nf > 4 && !strcmp(f[4], "@listing");
+        char *description = editing && nf >= 8 ? wsu_unescape_notes(f[6]) : NULL;
+        size_t first_image = editing ? 8 : 4;
         sh_ws_publish_result res;
         size_t mi, planned_imgs = 0;
         unsigned long long media_total_bytes = 0;
-        for (mi = 4; mi < nf; mi++) {
+        for (mi = first_image; mi < nf; mi++) {
             if (!f[mi] || !f[mi][0]) continue;
             planned_imgs++;
             media_total_bytes += wsu_file_size(f[mi]);
         }
-        ws_pub_prog_begin(nf > 2 ? f[2] : "", planned_imgs);
+        ws_pub_prog_begin(editing && nf >= 8 ? f[5] : nf > 2 ? f[2] : "", planned_imgs);
         if (!folder) wsu_say(message, "Choose one of your mods to publish.");
-        else if (!notes) wsu_say(message, "Out of memory.");
+        else if (!notes || (editing && !description)) wsu_say(message, "Could not read the listing. Try publishing again.");
+        else if (editing && !wsu_apply_listing(folder, f[5], description, f[7], changed, &why))
+            wsu_say(message, why ? why : "Could not save the Workshop listing in mod.json.");
         else if (!sh_ws_publish(folder, nf > 2 ? f[2] : "", notes, NULL, &res, &why))
             wsu_say(message, why ? why : "The mod could not be published. Try again.");
         else {
@@ -3277,7 +3337,7 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
                 g_pub_prog.media_total = planned_imgs;
                 ReleaseSRWLockExclusive(&g_pub_prog_lock);
             }
-            for (mi = 4; mi < nf; mi++) {
+            for (mi = first_image; mi < nf; mi++) {
                 char *mwhy = NULL;
                 if (!f[mi] || !f[mi][0]) continue;
                 total_imgs++;
@@ -3295,19 +3355,19 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
                 line = res.created
                     ? sh_textf("Published to the Workshop.%s",
                                res.resalted ? " Another author already used this mod's identity, so it took a new one." : "")
-                    : sh_text("The Workshop already has these files.");
+                    : sh_text("Updated Workshop listing.");
             } else if (failed == 0) {
                 line = res.created
                     ? sh_textf("Published to the Workshop (%zu screenshot%s uploaded).%s",
                                uploaded, uploaded == 1 ? "" : "s",
                                res.resalted ? " Another author already used this mod's identity, so it took a new one." : "")
-                    : sh_textf("The Workshop already has these files; uploaded %zu screenshot%s.",
+                    : sh_textf("Updated Workshop listing. Uploaded %zu screenshot%s.",
                                uploaded, uploaded == 1 ? "" : "s");
             } else {
                 line = res.created
                     ? sh_textf("Published to the Workshop (%zu of %zu screenshots uploaded: %s).",
                                uploaded, total_imgs, first_err ? first_err : "upload failed")
-                    : sh_textf("The Workshop already has these files (%zu of %zu screenshots uploaded: %s).",
+                    : sh_textf("Updated Workshop listing (%zu of %zu screenshots uploaded: %s).",
                                uploaded, total_imgs, first_err ? first_err : "upload failed");
             }
             free(first_err);
@@ -3315,10 +3375,11 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
             free(line);
             ws_putf(&b, ",\"release\":%lld,\"id\":\"%s\"", res.seq, res.id);
             if (total_imgs > 0) ws_putf(&b, ",\"imagesUploaded\":%zu", uploaded);
-            *changed = res.resalted;
+            *changed |= res.resalted;
             ok = 1;
         }
         ws_pub_prog_clear();
+        free(description);
         free(notes);
         free(folder);
     } else wsu_say(message, "Unknown Workshop request.");

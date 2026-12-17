@@ -1491,7 +1491,7 @@ static void test_release(const char *top)
     add_object(folder, "crate", 200, NULL);
     add_object(folder, "barrel", 3000, NULL);
     mt_write(folder, "mod.json",
-             "{\n  \"name\": \"Crates and barrels\",\n  \"description\": \"Props.\",\n  \"author\": \"tester\",\n"
+             "{\n  \"name\": \"Crates and barrels\",\n  \"description\": \"Props.\",\n  \"tags\": [\"Props\", \"Sound FX\", \"props\"],\n  \"author\": \"tester\",\n"
              "  \"renamed\": { \"entities/old_crate\": \"entities/crate\" },\n"
              "  \"snapmap-plus\": { \"format\": 2, \"salt\": \"" SALT "\" }\n}\n");
     mt_write(folder, "editor\\tiles.json", "{\"tiles\":{\"named_crate\":{\"entity\":\"entities/crate\","
@@ -1504,6 +1504,7 @@ static void test_release(const char *top)
     CHECK(u.kind == SH_UNIT_RELEASE && !strcmp(u.root, SALT));
     CHECK(strstr(u.manifest, "\"root\":{\"kind\":\"release\",\"name\":\"" SALT "\"}") != NULL);
     /* the whole mod.json but the block: presentation keys and the author's renames travel */
+    CHECK(strstr(u.manifest, "\"tags\":[\"props\",\"sound-fx\"]"));
     CHECK(strstr(u.manifest, "\"name\":\"Crates and barrels\"") && strstr(u.manifest, "\"description\":\"Props.\"") &&
           strstr(u.manifest, "\"renamed\":{\"entities/old_crate\":\"entities/crate\"}") && strstr(u.manifest, "\"author\":\"tester\""));
     CHECK(!strstr(u.manifest, "\"snapmap-plus\"") && !strstr(u.manifest, "\"salt\""));

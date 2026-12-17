@@ -2141,7 +2141,7 @@ static void uw_support_strings(uw *w, const mpj *root, uw_list *out)
  * (uw_support_strings), settings and all console requirements travel in the same shared unit. */
 static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
 {
-    static const char *const presentation[] = { "name", "description", "author", "homepage", SH_MB_BLOCK_KEY, NULL };
+    static const char *const presentation[] = { "name", "description", "tags", "author", "homepage", SH_MB_BLOCK_KEY, NULL };
     char *text;
     size_t len = 0;
     mpj *parsed = NULL, *share;
@@ -2166,6 +2166,12 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
     for (i = 0; share && kind == SH_UNIT_RELEASE && i < root->n; i++)
         if (root->items[i] && strcmp(root->keys[i], SH_MB_BLOCK_KEY) && !mpj_set(share, root->keys[i], mpj_clone(root->items[i])))
             w->oom = 1;
+    /* The release uses the same normalized tags as the local library. Ordinary map units omit them. */
+    if (share && kind == SH_UNIT_RELEASE && mpj_get(share, "tags")) {
+        mpj *extra = w->b->extra ? mpj_parse(w->b->extra, strlen(w->b->extra)) : NULL;
+        if (!extra || !mpj_set(share, "tags", mpj_clone(mpj_get(extra, "tags")))) w->oom = 1;
+        mpj_free(extra);
+    }
     for (i = 0; share && kind != SH_UNIT_RELEASE && i < root->n; i++) {
         const char *key = root->keys[i];
         mpj *v = root->items[i], *kept = NULL;

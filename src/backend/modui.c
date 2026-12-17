@@ -543,21 +543,6 @@ char *sh_modui_test_plain_cause(const char *cause) { return mu_plain_cause(NULL,
 
 /* ------------------------------------------------------------------ what a mod carries */
 
-/* A decoded top-level string of the author block's preserved keys (extra),
- * malloc'd, or NULL. */
-static char *mu_extra_string(const sh_mb_bundle *b, const char *key)
-{
-    mpj *x;
-    const mpj *v;
-    char *out = NULL;
-    if (!b->extra) return NULL;
-    x = mpj_parse(b->extra, strlen(b->extra));
-    v = x ? mpj_get(x, key) : NULL;
-    if (v && v->type == MPJ_STR) out = sh_mm_decode(v->text);
-    mpj_free(x);
-    return out;
-}
-
 /* The display name of a folder: its build's name, else (a folder whose build
  * serves nothing, as a refused first build) the "name" its mod.json gives when
  * that file parses, else "" so the tab names the folder. malloc'd or NULL. */
@@ -1036,9 +1021,17 @@ static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, const
         free(group);
     }
     {
-        char *desc = e->loaded ? mu_extra_string(bd, "description") : NULL;
-        mu_kstr(b, "description", desc ? desc : "", 0);
-        free(desc);
+        mpj *extra = e->loaded && bd->extra ? mpj_parse_decoded(bd->extra, strlen(bd->extra), 0) : NULL;
+        const mpj *desc = mpj_get(extra, "description"), *tags = mpj_get(extra, "tags");
+        mu_kstr(b, "description", desc && desc->type == MPJ_STR ? desc->text : "", 0);
+        mu_key(b, "tags", 0);
+        mu_puts(b, "[");
+        for (int t = 0; tags && t < tags->n; t++) {
+            if (t) mu_puts(b, ",");
+            mu_str(b, tags->items[t]->text);
+        }
+        mu_puts(b, "]");
+        mpj_free(extra);
     }
     mu_puts(b, ",\"requirements\":");
     /* The builder's canonical {"commands":{...},"cvars":{...}}; "cvars" is always there. */

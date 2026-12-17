@@ -15,7 +15,7 @@ in the snaphak-re findings system.
 | Backend | Bootstrap, hooks, editor operations, built-in vanilla repairs and installed-resource access. | `src/backend/dllmain.c` |
 | Shared interface | Matched DLL contract (64 live slots, `0x200`-byte compacted vtable), callback bindings and shared queues. | `src/common/snapmap_plus_iface.h` |
 | Frontend | Companion window, messages, editor views, 7-stage Asset Workbench and Settings modal. | [WebView UI](webview-ui.md) |
-| Scripting & SDK | Sandboxed Lua 5.4 runtime (382-call / 21-module Engine API, 14 embedded Lua Domain Kits) and Archetype Compilers. | [Engine API](engine-api.md) |
+| Scripting & SDK | Sandboxed Lua 5.4 runtime (761-call / 13-module Engine API, 15 embedded Lua Domain Kits) and Archetype Compilers. | [Engine API](engine-api.md) |
 | Fault shield | Selected engine-fault recovery and local crash evidence. | `src/fault_shield/fault_shield.c` |
 | Installer | Verified deployment, migration, update and uninstall. | [Installer README](../installer/README.md) |
 | Feedback relay | Files in-app reports as GitHub issues. | [Services](services.md), [feedback](feedback.md) |

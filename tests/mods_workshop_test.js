@@ -169,7 +169,7 @@ test('Subscribed: calm hairline rows with inline updates and per-row More (...) 
   assert.doesNotMatch(updBtn.className, /\bprimary\b|\bicon\b/);
   assert.match(updBtn.title, /Update Crates \(4\.0 MB\)/);
   assert.equal(rows[1].button('Update'), null);
-  /* Check for updates icon button sits in tab row and sends workshopRead sync */
+  /* Check for updates is a header action. */
   const syncBtn = t.host.buttons().find(b => /\bmods-ws-sync-btn\b/.test(b.className));
   assert.ok(syncBtn && syncBtn.title === 'Check for updates');
   /* secondary actions live inside the per-row More menu */
@@ -184,10 +184,10 @@ test('Subscribed: calm hairline rows with inline updates and per-row More (...) 
   assert.ok(t.host.textContent.indexOf('Workshop update did not finish') >= 0, 'the notices show');
   assert.ok(t.host.textContent.indexOf('Hell Arena was published before the latest update to Eternal Demons.') >= 0);
   assert.doesNotMatch(t.host.textContent, /Release \d/);
-  const repBtn = t.host.buttons().find(b => /\bmods-ws-republish-btn\b/.test(b.className));
-  assert.ok(repBtn && /\bicon\b.*\bicon-button\b/.test(repBtn.className), 'Republish is an icon button');
-  repBtn.click();
-  assert.equal(t.ui.state().status, ws.REPUBLISH_TEXT);
+  const maps = t.host.querySelector('.mods-ws-published');
+  assert.ok(maps.textContent.includes(ws.REPUBLISH_TEXT));
+  assert.equal(maps.buttons().length, 0, 'the editor instructions are visible without a button');
+  assert.equal(t.host.querySelector('.st-card'), null);
   /* Open More and edit the author's mod. */
   const moreBtn1 = rows[1].all(c => (' ' + c.className + ' ').indexOf(' mods-ws-more-btn ') >= 0)[0];
   moreBtn1.click();
@@ -254,7 +254,7 @@ test('browse and subscribe; one request at a time', () => {
   answer(t, true, '', LIST);
   t.host.buttons().find(b => b.getAttribute('data-page') === 'browse').click();
   assert.equal(t.posts[t.posts.length - 1].arg, 'browse\t');
-  answer(t, true, '', {browse: {mods: [{id: 'wkshop01', name: 'Crates', summary: 'Boxes.', head_seq: 3, subscribers: 2, cover: '/media/wkshop01/cover.jpg'},
+  answer(t, true, '', {browse: {mods: [{id: 'wkshop01', name: 'Crates', author: {display: 'Jo'}, summary: 'Boxes.', head_seq: 3, subscribers: 2, cover: '/media/wkshop01/cover.jpg'},
                                        {id: 'newmod01', name: 'Doors', summary: '', head_seq: 1, subscribers: 1},
                                        {id: 'BAD', name: 'x'}], cursor: 'abc'}});
   const rows = t.host.all(c => (' ' + c.className + ' ').indexOf(' mods-ws-mod ') >= 0);
@@ -265,10 +265,11 @@ test('browse and subscribe; one request at a time', () => {
   assert.equal(rows[1].all(c => c.tagName === 'img').length, 0);
   assert.equal(rows[1].all(c => (' ' + c.className + ' ').indexOf(' mods-ws-thumb-empty ') >= 0).length, 1);
   assert.ok(rows[0].textContent.indexOf('Subscribed') >= 0 && !rows[0].button('Subscribe'));
-  const subbedBtn = rows[0].button('Subscribed');
-  assert.ok(subbedBtn && subbedBtn.disabled && !/\bprimary\b/.test(subbedBtn.className), 'Subscribed is calm secondary disabled button with check icon');
-  /* Browse Subscribe uses primary blue + Subscribe button */
-  assert.match(rows[1].button('Subscribe').className, /\bprimary\b/, 'Browse Subscribe is primary blue');
+  assert.equal(rows[0].button('Subscribed'), null);
+  assert.equal(rows[0].querySelector('.mods-ws-subbed').tagName, 'span');
+  assert.match(rows[0].textContent, /by Jo/);
+  assert.equal(t.host.querySelectorAll('.primary').length, 0);
+  assert.equal(rows[1].button('Subscribe').querySelector('svg'), null);
   rows[1].button('Subscribe').click();
   assert.equal(t.posts[t.posts.length - 1].arg, 'subscribe\tnewmod01\tDoors');
   assert.equal(t.ui.state().busy, 'subscribe');
@@ -277,7 +278,7 @@ test('browse and subscribe; one request at a time', () => {
   qBusy.value = 'ignored';
   qBusy.dispatch('keydown', {key: 'Enter'});
   assert.equal(t.ui.state().browse.mods.length, 2, 'busy Enter preserves existing browse list');
-  /* a second change while one runs is turned away (footer status while open, toast while closed) */
+  /* a second change while one runs is turned away (inline status while open, toast while closed) */
   t.ui.subscribe('other001', 'Other');
   assert.equal(t.ui.state().status, 'Another Workshop request is still running.');
   answer(t, true, 'Subscribed to Doors. It downloads in the background.');
@@ -320,6 +321,100 @@ test('Link this PC: the code shows and the window asks until the browser finishe
   assert.ok(t.host.textContent.indexOf('This PC is linked') >= 0);
 });
 
+function field(t, id, value) {
+  const node = t.host.all(c => c.id === 'modsWorkshop' + id)[0];
+  if (value !== undefined) { node.value = value; node.dispatch('input'); }
+  return node;
+}
+function selectedTags(t) { return cls(t, 'mods-ws-untag').map(b => b.parentNode.textContent); }
+function listing(mod) {
+  const t = make(), linked = {...LIST, linked: true};
+  answer(t, true, '', linked);
+  t.ui.publish(mod);
+  answer(t, true, '', linked);
+  return t;
+}
+
+test('listing edits use the raw name, validate limits, normalize tags and preserve description escapes', () => {
+  const t = listing({key: 'Props', salt: 'props001', name: 'Fallback', rawName: 'Crates', files: 3612,
+                     size: 2048, tags: ['Props', 'props', 'Sound__FX'], description: 'A crate.'});
+  const publish = t.host.button('Publish to the Workshop');
+  assert.match(cls(t, 'mods-ws-intro')[0].textContent, /Props 3,612 files 2 KB/);
+  assert.equal(field(t, 'Name').value, 'Crates');
+  assert.equal(field(t, 'Name').maxLength, 100);
+  assert.equal(field(t, 'Description').value, 'A crate.');
+  assert.equal(field(t, 'Description').maxLength, 500);
+  field(t, 'Name', '   ');
+  assert.equal(publish.disabled, true);
+  field(t, 'Name', '  Stage props  ');
+  field(t, 'Description', 'x'.repeat(501));
+  assert.equal(publish.disabled, true);
+  const desc = 'One\nTwo\tThree\\four';
+  field(t, 'Description', desc);
+  assert.equal(publish.disabled, false);
+  assert.equal(cls(t, 'mods-ws-count').some(n => n.textContent === desc.length + ' / 500'), true);
+  assert.deepEqual(selectedTags(t), ['props', 'sound-fx']);
+  assert.equal(t.host.button('props').getAttribute('aria-pressed'), 'true');
+  t.host.button('props').click();
+  t.host.button('gameplay').click();
+  cls(t, 'mods-ws-untag')[0].click();
+  field(t, 'Tags', '  Sky__  Box ').dispatch('keydown', {key: ','});
+  field(t, 'Tags', 'sky-box').dispatch('keydown', {key: 'Enter'});
+  assert.deepEqual(selectedTags(t), ['gameplay', 'sky-box']);
+  field(t, 'Tags').dispatch('keydown', {key: 'Backspace'});
+  field(t, 'Tags', '-bad');
+  publish.click();
+  assert.ok(cls(t, 'mods-ws-tag-error')[0].textContent);
+  assert.equal(t.ui.isBusy(), false);
+  field(t, 'Tags', 'Custom Tag');
+  publish.click();
+  assert.equal(t.posts.at(-1).arg, 'publish\tProps\t\t\t@listing\tStage props\tOne\\nTwo\\tThree\\\\four\tgameplay,custom-tag');
+});
+test('tag limit leaves removal and existing quick picks available', () => {
+  const t = listing({key: 'Props', tags: ['audio', ...Array.from({length: 11}, (_, i) => 'a' + i)]});
+  assert.equal(field(t, 'Tags').readOnly, true);
+  assert.equal(t.host.button('props').disabled, true);
+  t.host.button('audio').click();
+  assert.equal(field(t, 'Tags').readOnly, false);
+  t.host.button('props').click();
+  assert.equal(selectedTags(t).length, 12);
+  assert.equal(t.host.button('props').getAttribute('aria-pressed'), 'true');
+});
+test('update backfills only missing untouched fields and ignores replies for a closed draft', () => {
+  const mod = {key: 'Demons', name: 'Local', salt: 'demons07'};
+  const detail = {id: mod.salt, name: 'Server', summary: 'Published', tags: ['FX', 'editor']};
+  const t = listing(mod);
+  assert.equal(t.posts.at(-1).arg, 'detail\tdemons07');
+  assert.equal(t.ui.isBusy(), false);
+  assert.equal(t.host.button('Publish update').disabled, true, 'the quiet read must not race an empty update');
+  answer(t, true, '', {detail});
+  assert.equal(t.host.button('Publish update').disabled, false);
+  assert.equal(field(t, 'Name').value, 'Local');
+  assert.equal(field(t, 'Description').value, 'Published');
+  assert.deepEqual(selectedTags(t), ['fx', 'editor']);
+  const offline = listing(mod);
+  answer(offline, false, 'Unavailable.');
+  assert.equal(offline.host.button('Publish update').disabled, false, 'a failed read leaves the local draft available');
+  const edited = listing(mod);
+  field(edited, 'Description', 'temp');
+  field(edited, 'Description', '');
+  edited.host.button('props').click();
+  edited.host.button('props').click();
+  answer(edited, true, '', {detail});
+  assert.equal(field(edited, 'Description').value, '');
+  assert.deepEqual(selectedTags(edited), []);
+  const local = listing({...mod, tags: ['props'], description: 'Local text'});
+  answer(local, true, '', {detail});
+  assert.equal(field(local, 'Description').value, 'Local text');
+  assert.deepEqual(selectedTags(local), ['props']);
+  const late = listing(mod);
+  late.ui.close();
+  late.ui.publish(mod);
+  answer(late, true, '', {detail});
+  assert.equal(field(late, 'Description').value, '');
+  assert.deepEqual(selectedTags(late), []);
+});
+
 test('Publish to the Workshop and Publish update from the Mods tab', () => {
   const LINKED = Object.assign({}, LIST, {linked: true});
   const t = make();
@@ -331,7 +426,7 @@ test('Publish to the Workshop and Publish update from the Mods tab', () => {
   assert.ok(t.host.button('Publish to the Workshop'));
   assert.equal(t.host.button('Publish to the Workshop').disabled, false);
   t.host.button('Publish to the Workshop').click();
-  assert.equal(t.posts[t.posts.length - 1].arg, 'publish\tCrates\t\t');
+  assert.equal(t.posts[t.posts.length - 1].arg, 'publish\tCrates\t\t\t@listing\tCrates\t\t');
   answer(t, true, 'Published to the Workshop.', {release: 1, id: 'crates01'});
   t.ui.publish({key: 'Demons', salt: 'demons07', name: 'Eternal Demons'});
   assert.ok(t.host.button('Publish update'));
@@ -368,17 +463,15 @@ test('a failed startup refresh before open does not leave a stale error banner',
   assert.equal(t.ui.state().tone, '');
 });
 
-/* ---- the window's frame: head, tabs, the pinned foot */
+/* The tabbed frame keeps its status in the header. */
 function cls(t, name) { return t.host.all(c => (' ' + c.className + ' ').indexOf(' ' + name + ' ') >= 0); }
-test('the window: calm header with no persistent link pill, three tabs, and a pinned foot', () => {
+test('the window: one stable header with sync and close, three tabs and no footer', () => {
   const t = make();
   t.ui.open('subscribed');
-  /* no persistent Not linked pill in header */
   assert.equal(t.host.all(c => c.id === 'modsWorkshopTitle')[0].textContent, 'Workshop');
-  assert.equal(cls(t, 'st-modal-titlerow')[0].all(c => /\bst-pill\b/.test(c.className)).length, 0);
   answer(t, true, '', LIST);
-  assert.equal(cls(t, 'st-modal-titlerow')[0].all(c => /\bst-pill\b/.test(c.className)).length, 0, 'no Not linked pill in title');
-  assert.equal(cls(t, 'st-modal-sub')[0].textContent, 'New subscriptions download automatically. Choose Update when a mod has changes.');
+  assert.equal(cls(t, 'st-modal-sub').length, 0);
+  assert.equal(cls(t, 'st-modal-head')[0].querySelector('.st-pill'), null);
   const close = cls(t, 'mods-ws-close')[0];
   assert.equal(close.getAttribute('aria-label'), 'Close Workshop');
   assert.equal(close.title, 'Close (Esc)');
@@ -402,10 +495,12 @@ test('the window: calm header with no persistent link pill, three tabs, and a pi
   assert.equal(t.ui.state().page, 'account');
   t.p.nodes.modsWorkshopModal.dispatch('keydown', {key: 'ArrowRight', target: cls(t, 'st-modal-tabs')[0].buttons()[2]});
   assert.equal(t.ui.state().page, 'subscribed', 'the last tab wraps to the first');
-  /* the foot and its status line on every page; a request in flight says so */
+  /* The sync and close controls stay together on every tab. */
   ['subscribed', 'browse', 'account'].forEach(p => {
     t.ui.open(p);
-    assert.equal(cls(t, 'st-modal-foot').length, 1, p);
+    assert.equal(cls(t, 'st-modal-foot').length, 0, p);
+    assert.deepEqual(cls(t, 'st-modal-head')[0].buttons().map(b => b.getAttribute('aria-label')), ['Check for updates', 'Close Workshop']);
+    assert.equal(cls(t, 'mods-ws-tabrow')[0].buttons().length, 3);
     assert.equal(t.host.all(c => c.id === 'modsWorkshopStatus')[0].getAttribute('role'), 'status');
   });
   t.ui.open('subscribed');
@@ -437,12 +532,11 @@ test('Subscribed: one update action, shadowed copy, progress and centered empty 
   t.ui.open('subscribed');
   answer(t, true, '', list);
   const rows = t.host.all(c => (' ' + c.className + ' ').indexOf(' mods-ws-row ') >= 0);
-  const pillsOf = r => r.all(c => /\bst-pill\b/.test(c.className)).map(p => [p.label(), (p.className.match(/\b(ok|warn|danger|accent)\b/) || [''])[0]]);
-  assert.deepEqual(rows.map(pillsOf), [
-    [], [], [['Needs a newer Snapmap+', 'warn']], [['Not on the Workshop', 'warn']],
-    [['Removed', 'warn']], [], [['Waiting', '']], []]);
+  assert.equal(cls(t, 'st-pill').length, 0);
+  ['Update available', 'Downloading', 'Needs a newer Snapmap+', 'No longer on the Workshop', 'Removed', 'Local copy in mods',
+    'Waiting', 'Yours'].forEach((text, i) => assert.ok(rows[i].querySelector('.st-dot-meta').textContent.includes(text), text));
   assert.ok(rows[0].button('Update'));
-  assert.match(rows[5].textContent, /Your copy in mods is used/);
+  assert.equal(rows[0].button('Update').querySelector('svg'), null);
   assert.deepEqual(rows[5].buttons().map(b => b.label()).filter(Boolean), ['Unsubscribe...']);
   rows[5].button('Unsubscribe...').click();
   answer(t, true, '', {id: 'mod00005', name: 'Mod 5', shadowed: true, maps: []});
@@ -480,7 +574,7 @@ test('This PC: flat flow, centered code box, quiet Manage key footer row, linked
   assert.deepEqual(t.ui.linkState(), {known: true, linked: false, linking: true});
   const panel = cls(t, 'mods-ws-code-panel')[0];
   assert.equal(panel.all(c => c.id === 'modsWorkshopCode')[0].textContent, 'K7QD-M2XP');
-  assert.ok(panel.textContent.indexOf('Confirm this code on the Workshop page your browser opened') >= 0);
+  assert.ok(panel.textContent.indexOf('Confirm this code in your browser') >= 0);
   assert.ok(panel.textContent.indexOf('https://www.snapmapplus.com/link') >= 0, 'the link page, to open by hand');
   assert.ok(panel.textContent.indexOf('The code works for 10 minutes.') >= 0);
   t.host.button('Copy code').click();
@@ -492,7 +586,7 @@ test('This PC: flat flow, centered code box, quiet Manage key footer row, linked
   answer(t, true, '', LIST);
   t.host.button('Get a new code').click();
   answer(t, true, '', {code: 'AAAA-BBBB', url: 'https://www.snapmapplus.com/link', opened: false, interval: 5});
-  assert.ok(cls(t, 'mods-ws-code-panel')[0].textContent.indexOf('Enter this code at https://www.snapmapplus.com/link') >= 0);
+  assert.ok(cls(t, 'mods-ws-code-panel')[0].textContent.indexOf('Open the link below and enter this code') >= 0);
   /* the key: single hairline footer row with Manage key... */
   const key = cls(t, 'mods-ws-key-foot')[0];
   assert.ok(key.textContent.indexOf('Back it up before reinstalling Windows or moving to another PC') >= 0);
@@ -507,19 +601,20 @@ test('This PC: flat flow, centered code box, quiet Manage key footer row, linked
   answer(bare, true, '', {code: 'CCCC-DDDD', url: 'https://www.snapmapplus.com/link', opened: true, interval: 5});
   assert.ok(!bare.host.button('Copy code') && !bare.host.button('Copy link'));
   assert.ok(bare.host.textContent.indexOf('CCCC-DDDD') >= 0);
-  /* linked: banner, no Link button, subtle dot on This PC tab, no header pill */
+  /* Linked is a quiet status. */
   const linked = make();
   answer(linked, true, '', Object.assign({}, LIST, {linked: true}));
   linked.ui.open('account');
   assert.ok(!linked.host.button('Link this PC'));
-  assert.equal(cls(linked, 'st-modal-titlerow')[0].all(c => /\bst-pill\b/.test(c.className)).length, 0);
+  assert.equal(cls(linked, 'st-banner').length, 0);
+  assert.match(linked.host.textContent, /Subscriptions sync automatically/);
   assert.equal(cls(linked, 'mods-ws-tab-dot').length, 1, 'subtle linked dot on This PC tab');
   assert.deepEqual(linked.ui.linkState(), {known: true, linked: true, linking: false});
   /* closing the window ends the link: the code is not shown, or reported, again */
   bare.ui.close();
   assert.equal(bare.ui.linkState().linking, false);
 });
-test('Publish: no release-number fields, unlinked disables Publish, screenshots strip, and update subheading', () => {
+test('Publish: no release-number fields, unlinked disables Publish, screenshots strip, and update title', () => {
   const t = make();
   answer(t, true, '', LIST);
   t.ui.publish({key: 'Crates', salt: 'crates01', name: 'Crates'});
@@ -546,11 +641,11 @@ test('Publish: no release-number fields, unlinked disables Publish, screenshots 
   assert.equal(cls(ln, 'st-modal-foot-actions')[0].button('Publish to the Workshop').disabled, false);
   /* an empty foot takes no room */
   ln.ui.open('subscribed');
-  assert.match(cls(ln, 'st-modal-foot')[0].className, /\bquiet\b/);
+  assert.equal(cls(ln, 'st-modal-foot').length, 0);
   /* an update says the mod is published without version numbers */
   t.ui.publish({key: 'Demons', salt: 'demons07', name: 'Eternal Demons'});
   assert.equal(t.host.all(c => c.id === 'modsWorkshopTitle')[0].textContent, 'Publish update');
-  assert.equal(cls(t, 'st-modal-sub')[0].textContent, 'Eternal Demons is published on the Workshop.');
+  assert.equal(t.host.all(c => c.id === 'modsWorkshopName')[0].value, 'Eternal Demons');
 });
 test('Unsubscribe: the maps first, Cancel and the destructive choice in the foot', () => {
   const t = make();
@@ -571,7 +666,8 @@ test('Unsubscribe: the maps first, Cancel and the destructive choice in the foot
   /* Back from a sub-page's head */
   cls(t, 'mods-ws-row')[0].button('Unsubscribe...').click();
   answer(t, true, '', {id: 'wkshop01', name: 'Crates', maps: []});
-  cls(t, 'st-subhead')[0].button('Back').click();
+  assert.equal(cls(t, 'st-modal-body')[0].button('Back'), null);
+  cls(t, 'st-modal-head')[0].button('Back').click();
   assert.equal(t.ui.state().page, 'subscribed');
 });
 
@@ -580,17 +676,20 @@ test('Workshop Mod Detail: clicking browse row opens screenshot gallery with fil
   answer(t, true, '', LIST);
   t.ui.open('browse');
   answer(t, true, '', LIST);
-  answer(t, true, '', {browse: {mods: [{id: 'newmod01', name: 'Doors Pack', summary: 'Custom doors.', head_seq: 4, subscribers: 42,
+  const tags = ['Double Doors', 'gameplay', 'props', 'FX', 'double_doors', '#bad'];
+  answer(t, true, '', {browse: {mods: [{id: 'newmod01', name: 'Doors Pack', tags, summary: 'Custom doors.', head_seq: 4, subscribers: 42,
                                         cover: '/media/newmod01/1.png'}], cursor: ''}});
   const row = t.host.all(c => (' ' + c.className + ' ').indexOf(' mods-ws-mod ') >= 0)[0];
+  assert.deepEqual(cls(t, 'mods-ws-tag').map(c => c.textContent), ['double-doors', 'gameplay', 'props']);
   row.all(c => (' ' + c.className + ' ').indexOf(' mods-ws-thumb-btn ') >= 0)[0].click();
   assert.equal(t.ui.state().page, 'detail');
   assert.equal(t.posts[t.posts.length - 1].arg, 'detail\tnewmod01');
-  answer(t, true, '', {store: 'http://127.0.0.1:8787', detail: {id: 'newmod01', name: 'Doors Pack', author: {handle: 'jo_handle', display: 'Jo', avatar: ''}, summary: 'Three blast doors.', head_seq: 4, subscribers: 42,
+  answer(t, true, '', {store: 'http://127.0.0.1:8787', detail: {id: 'newmod01', name: 'Doors Pack', author: {handle: 'jo_handle', display: 'Jo', avatar: ''}, summary: 'Three blast doors.', tags, head_seq: 4, subscribers: 42,
                                 cover: '/media/newmod01/1.png',
                                 media: [{key: 'a', url: '/media/newmod01/1.png', position: 0},
                                         {key: 'b', url: '/media/newmod01/2.png', position: 1},
                                         {key: 'c', url: '/media/newmod01/3.png', position: 2}]}});
+  assert.deepEqual(cls(t, 'mods-ws-tag').map(c => c.textContent), ['double-doors', 'gameplay', 'props', 'fx']);
   assert.ok(t.host.textContent.indexOf('by Jo') >= 0, 'author object formats as display name, not [object Object]');
   assert.equal(t.host.textContent.indexOf('[object Object]'), -1);
   assert.equal(cls(t, 'mods-ws-stage-count')[0].textContent, '1 / 3');
@@ -613,7 +712,10 @@ test('Workshop Mod Detail: clicking browse row opens screenshot gallery with fil
   /* Subscribe button is primary in footer; Back returns to Browse */
   const foot = cls(t, 'st-modal-foot-actions')[0];
   assert.match(foot.button('Subscribe').className, /\bprimary\b/);
-  cls(t, 'st-subhead')[0].button('Back').click();
+  assert.equal(foot.button('Subscribe').querySelector('svg'), null);
+  assert.equal(cls(t, 'mods-ws-sync-btn').length, 0);
+  assert.equal(cls(t, 'st-modal-body')[0].button('Back'), null);
+  cls(t, 'st-modal-head')[0].button('Back').click();
   assert.equal(t.ui.state().page, 'browse');
 });
 
@@ -637,7 +739,7 @@ test('Publish screenshots strip: pick, promote to cover, remove, max 8 limit, an
   assert.deepEqual(t.ui.state().pubImages.map(x => x.name), ['b.png', 'a.png']);
   /* Publish sends trailing image paths in Cover-first order */
   t.host.button('Publish to the Workshop').click();
-  assert.equal(t.posts[t.posts.length - 1].arg, 'publish\tCrates\t\t\tC:\\shots\\b.png\tC:\\shots\\a.png');
+  assert.equal(t.posts[t.posts.length - 1].arg, 'publish\tCrates\t\t\t@listing\tCrates\t\t\tC:\\shots\\b.png\tC:\\shots\\a.png');
   answer(t, true, 'Published release 1.', {release: 1, id: 'crates01', imagesUploaded: 2});
   assert.equal(t.ui.state().pubImages.length, 0, 'images cleared on publish success');
   /* max 8 hides + Add; removing brings it back */
@@ -756,6 +858,7 @@ test('Check for updates button sends sync and refreshes list', () => {
   assert.deepEqual(t.posts[t.posts.length - 1], {cmd: 'modsAction', action: 'workshopRead', arg: 'sync'});
   answer(t, true, 'Checking the Workshop for updates.', {syncing: true});
   assert.ok(!t.host.textContent.includes('Checking the Workshop for updates.'));
+  assert.equal(cls(t, 'st-modal-foot').length, 0);
   assert.equal(t.posts[t.posts.length - 1].arg, 'list', 'sync triggers follow-up list refresh');
 });
 

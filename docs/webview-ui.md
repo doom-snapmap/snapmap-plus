@@ -587,17 +587,14 @@ written where it is raised; the window adds the next step only for the causes it
 Files view's paths show; an author never needs it.
 `tests/mods_tab_test.js` and `tests/modui_test.c` check every text a player reads against that list.
 
-**List pane.** The panel head matches the Prefabs tab's: the title, the mod count badge, and up to three icon
-buttons, left to right: the attention filter (`modsAttnBtn`, a yellow triangle shown only while a mod needs
-attention; its hover carries the count, "1 mod needs attention: show only these"), Refresh
-(`modsRefreshBtn`, `refresh-cw`), and Install (`modsInstallBtn`, `download`, primary). The map modal
-trigger (`modsMapBtn`) lives in the menu bar under **Map > Installed Mods**. The toolbar holds the filter
-alone; it matches name, folder and organizing folder. Install is
-one step: the host's Open dialog takes mod ZIPs and a mod folder's `mod.json` (which stands for its
-folder), several at once, joined with newlines in the action's argument; a ZIP (a prefab or map export,
-or any ZIP of mod folders) is unpacked and each mod folder in it installed. The result says how many
-were installed and how many were not. The list has no right-click menu. The foot holds the status line and the mods folder's path, which opens the folder
-in Explorer on a click, Enter or Space; each mod's own folder opens from its details' Open folder.
+**List pane.** The header shows a count, the attention filter when needed, the labeled **Workshop**
+button with its update dot, Refresh and Install. The **Map > Installed Mods** menu item
+(`modsMapBtn`) opens the map dialog. The filter matches name, folder and organizing folder.
+Install accepts multiple ZIPs or mod folders' `mod.json` files in a single Open dialog. The
+action carries newline-separated paths. The host unpacks ZIPs and reports the result for each mod.
+The footer's folder path opens Explorer on click, Enter or Space.
+The folder icon and path share the muted text color, turn link blue together on hover and get a
+keyboard focus outline. Each mod has its own Open folder action in the details pane.
 
 The list has **Your mods** (the root of `mods\`), a Prefabs folder row (caret, title, count) that closes for
 the session, holding the organizing folders of `mods\` first (their own caret rows, `group`) and then the mods
@@ -607,7 +604,9 @@ selecting a mod inside open it. Each row is one status glyph, the mod's name and
 version). A folder refused before anything was built (`state` `attention` with `files` and `size` both 0:
 an earlier format, an unreadable `mod.json`, a first build that failed) carries no built file, so its row
 and its details say "Not built" (`mods_tab.js` `unbuilt`), never "0 B" or "0 files (0 B)", which would
-call a folder with files in it empty. The glyph is a yellow triangle when the mod needs attention (`state` `attention`; its hover is
+call a folder with files in it empty. Only the name and size of a failed mod take the hidden entity style
+(muted italic text, selection text color while selected). The separate status glyph retains its
+full color. The glyph is a yellow triangle when the mod needs attention (`state` `attention`; its hover is
 the cause), else the map glyph when the open map uses it (its state is In this map, below; the hover
 adds the state's words), else a green check (`ready`; hover "Ready to use."). Arrows, Home and End move
 the selection over the rows shown.
@@ -650,28 +649,21 @@ The block follows the rows a save would write. A placeable mod joins through an 
 reference. Removing the last reference removes the row and undo restores it. Only a gameplay mod
 with nothing to place offers **Use in this map**. Editor tweaks stay local.
 
-A pinned row adds "The map holds its own published copy of this mod."; a row whose installed version is
-another adds the backend's "This map uses another version of X than the one you have." with **Update**
-(`mapUpdate`, in an info banner, offered first). The card's head is "This map" with the state as a pill, and it sits
-in the same place for every mod: right under the hero card. Use in this map is the primary button; Remove from map
-is a danger button. The button never moves to the hero and never comes and goes there.
+A pinned row adds "The map holds its own published copy of this mod." The **This map** section
+follows the identity and warning sections. Use in this map is neutral when the pane already offers
+Publish. Remove from map takes the danger color on hover or keyboard focus.
 
 **Why included** identifies the object or asset and the path to the file. `support` follows any
 placement or asset reference. `map` follows **Use in this map**. **Choices between mods** lists
 conflicts between current rows for declaration fields, binary replacements, CVars and exclusive
 script hooks. Removing a row takes its entries out of this list.
 
-**Details pane.** The panel head is the title alone. A selection starts at the top. The hero card
-(`data-section="identity"`) holds the mod's glyph, name and pills (its state: Ready, Needs attention or
-Script stopped; In this map when the open map uses it), one sentence: "Ready to use." or the backend's one
-plain sentence saying what is wrong and what to do (`cause`, for example "This mod could not be built:
-...; fix that in its folder and press Refresh."), a restart banner per sound bank, and the same-files
-banner: a mod that carries at least half of its files at the same bytes as another of the player's mods
-shows "Carries N files that <name> also carries. They stay two separate mods." (`sameFilesAs`); nothing is
-merged and it is never attention. Then a meta line (Author, Toybox rows, Runs scripts, Workshop release N),
-the description, and the folder (`data-section="files"`: "In its folder N files, SIZE" and the folder path
-in Consolas). The hero's foot holds the mod's actions: Publish to the Workshop or Publish update
-(`modsPublishBtn`, a ready mod), Browse files (`modsFilesBtn`, `folder-tree`), Open folder (`openFolder`
+**Details pane.** A selection starts at the top of the pane. The identity section shows the name,
+then a warning and cause when the mod needs attention or a script stopped. A metadata line shows the
+author, Toybox row count, scripts, Workshop presence, file count and size as applicable. It precedes the
+description, folder path and any shared-file hint. The hint is informational. The two mods stay separate.
+A ready mod offers **Publish to the Workshop** or **Publish update** (`modsPublishBtn`). The other actions
+are Browse files (`modsFilesBtn`), Open folder (`openFolder`
 with the row's `key`) and, apart on the right, Uninstall (`modsUninstallBtn`, a quiet danger button). A mod
 that needs attention keeps Browse files and Open folder, and its third action reads **Remove from computer**
 (the same button and the same dry run, muted with no danger hue, `mods-remove-folder`); its confirmation is
@@ -708,15 +700,19 @@ and Update are the This map card's. Refresh is the one action that builds: there
 sends `mapAddMod` (no dry run: it deletes nothing). With nothing selected the pane explains how mods
 work.
 
-**Map modal.** **Map > Installed Mods** opens the map mods modal (`#modsMapModal`; the backdrop and
-Escape close it, Tab stays inside, focus returns to the opener) with the open map's details (name,
-published, how many mods and their size, "for a player to download" when every row is the map's
-published copy, last save; for a published map whose content the store has not taken yet, "Snapmap+
-sends its mod content to the mod store the next time DOOM starts."; the search tag is kept in step by
-the product and not shown) and one row per mod the map uses, in the words of the This map card: the
+**Map modal.** **Map > Installed Mods** uses the same `.st-modal` shell as Workshop. The close button
+stays in the header. Hairlines separate Map details, Choices between mods, Who can play it and Mods
+in this map within a scrolling body. Get from Workshop is neutral. Remove from map takes the danger
+color on hover or keyboard focus. Removal and uninstall previews pin Cancel and the final destructive
+action below the scrolling consequences. Cancel has initial focus and returns to the originating
+row or pane. Tab stays inside `#modsMapModal`. Escape and the backdrop close the dialog and restore
+focus to its opener. Map details lists the name, publication state, mod count, total size and last save.
+The size is labeled "for a player to download" when every row is the map's published copy. If the store
+has yet to receive a published map's content, a note explains when Snapmap+ will send it.
+There is one row per mod the map uses, with the
 map glyph, its name, its size, what the map uses of it ("1 object placed (Imp (R2))", "The whole map uses it",
 "Listed, with nothing of it placed"), the wires and Timelines pointing at its entities, the published
-copy's line, the update line with Update, and Remove from map where the block offers it. A mod the map
+copy's line and Remove from map where the block offers it. A mod the map
 needs that is not installed shows the triangle and reads "...; not installed on this computer" (a map
 never published, and the editor's own Play, download nothing). When several of the map's mods want one
 thing in different ways (`registryClashes`), **Choices between mods** shows one row per conflict: a
@@ -820,6 +816,7 @@ Per entry of `mods`:
 | `"salt"` | string | The mod's identity (its `snapmap-plus.salt`); "" before its first build. The Files view shows paths in the mod folder and does not need it. |
 | `"name"`, `"author"`, `"description"` | string | The author's part of `mod.json` (a folder that is not built is named by its `mod.json` when that parses). |
 | `"size"`, `"files"` | number | The carried bytes and files (game files read from the install not counted). Both 0 for a folder that is not built; with `state` `attention` the page says "Not built". |
+| `"tags"` | array of strings | Up to 12 normalized Workshop tags in author order. An unavailable or untagged mod has an empty array. |
 | `"state"` | string | `ready` or `attention`. |
 | `"cause"` | string | For `attention`: one plain sentence saying what is wrong and what to do. |
 | `"editorRows"`, `"editorRowNames"` | number, string[] | The Toybox rows it adds and their display names (strings resolved, else the decl name without the mod's namespace). |
@@ -892,29 +889,37 @@ offer answered.
 | `publishingKey` | Settings modal's Workshop & Publishing section (`publishing_key.js`, never the Mods tab): `status`, `later` (the backup offer's Not now), `backup\t<path>\t<passphrase>` or `restore\t<path>\t<passphrase>`; the answer carries `{ok, message, key}`, and the passphrase is never logged. |
 | `palette` | The editor palette rebuild (`sh_mods palette rebuild`); routed by the host, not sent by the tab. |
 | `newMod` | `arg` is a display name: routed by `mods_message.h` (`SH_MODS_ACT_NEW_MOD`), not sent by the Mods tab UI (`sh_mods new "<name>"` provides this from the console). |
-| `workshop` | The Workshop window's changes (`mods_workshop.js`, `modworkshop.c` `sh_ws_ui`), `arg` `"<verb>	<fields>"`: `subscribe	<id>	<name>`, `unsubscribe	<id>`, `update	<id>`, `rollback	<id>`, `ask	<id>	<1|0>`, `copy	<id>` (Make my own copy), `edit	<id>` (Edit this mod here, the author's own), `publish	<key>	<label>	<notes>` (Publish to the Workshop / Publish update). Off the game's thread; one that changes what serves finishes with Refresh's game part (`apply`). |
-| `workshopRead` | The window's reads, answered with no fresh document: `list` (`{linked, notices, subs, published, owned}`: each subscription's release, state word and one sentence; the published maps that use an older release than the one available; the mods this computer published), `browse	<words>	<cursor>` (`{browse}`, the store's page), `linkStart` (`{code, interval}`; the device code stays in the backend), `linkPoll` (`{pending}` or `{linked}`), `impact	<id>` and `unsubscribePreview	<id>` (`{id, name, maps: [{map, removed, objects}]}`). |
-| `workshopMap` | `keep	<id>`, on the game's thread: the open map's row of the mod is pinned to the release it uses now (Keep the open map on release N, the breaking-release choice). |
+| `workshop` | Sends `subscribe`, `unsubscribe`, `update`, `copy`, `edit` or `publish` through `sh_ws_ui`. File work runs off the game thread. Changes to what serves finish with the game-side apply step. |
+| `workshopRead` | Sends `sync`, `list`, `browse`, `detail`, `linkStart`, `linkPoll` or `unsubscribePreview`. Replies carry the requested data without a fresh Mods document. |
 
-The Workshop window (the head's Workshop button; `.st-modal`) keeps one request outstanding at a time. Its head
-has the title, a link pill (This PC is linked, or Not linked) and Close; three tabs (`role="tab"`, arrows, Home and
-End move between them; Tab stays inside; Escape closes; focus comes back to the control it was on after a redraw)
-and a pinned foot with the status line (busy, ok or error) and the page's buttons; a foot with neither takes no
-room. **Subscribed** (with the count): one card per subscription with its state pill (Up to date, Update ready,
-Breaking update, Paused and the others, and Yours for the author's own), its sentence, Update now, and a foot with the Ask before
-updating switch, Roll back, Edit this mod here, Make my own copy and Unsubscribe; a breaking release's See the
-list opens its impact (the maps and objects it changes, with Update, Keep the open map on release N and Roll back
-in the foot; Back is the page head's); Unsubscribe lists the maps that place the mod first, with Cancel and
-Unsubscribe; the published maps that use an older release follow, with Republish. **Browse**: search, one card
-per mod with its release and subscribers, Subscribe or Subscribed, and Load more. **This PC**: what linking does
-and Link this PC; once the store answers, the code (large, Consolas) with Copy code and Copy link and the link
-page's address ("If no browser opened, open the link page in any browser, sign in, and enter the code. The code
-works for 10 minutes."), polled at the store's interval until the browser finished; closing the window ends the
-link. Below it the publishing key card, whose Publishing key settings opens **Settings > Workshop & Publishing**.
-The publish page (Publish to the Workshop or Publish update) has Release name and What changed (both optional,
-kept while the window is open) and says first when this PC is not linked, with Link this PC. The details pane
-of a ready mod has Publish to the Workshop, or Publish update once this computer published it; a missing mod of
-the open map offers Get <name> from the Workshop.
+**Workshop.** The labeled button opens `#modsWorkshopModal`. Subscribed, Browse and This PC share
+a single-line header. Check for updates stays beside Close and spins during sync. A fixed tab strip
+and a scrollable body remain in place while requests run. Status appears in the header on tabs.
+Only detail, publish and unsubscribe have action footers. The window serializes requests.
+
+- **Subscribed** shows size and relevant ownership, local copy, update or warning information in
+  hairline-separated rows. Update is a neutral button. More offers the applicable local actions
+  and Unsubscribe. Arrows, Home and End move through the menu. Escape returns to More and Tab
+  continues to the next control. A separate section names published maps that predate an update.
+- **Browse** supports Enter, Search and inline Clear. Each result has a 112x63 cover or placeholder,
+  a title, summary, author, subscriber count and up to three tags. Subscribe and the quiet Subscribed
+  indicator occupy the same column. The cover and title open detail with all tags, a 16:9 stage and,
+  for multiple images, arrow keys, a counter and a 56x32 filmstrip. Back restores the originating row.
+  Unsubscribe previews affected maps and objects before confirmation.
+- **This PC** offers account linking, including code and link copy actions and a new code on expiry.
+  A linked PC shows a quiet sync note. Manage key opens Settings > Workshop & Publishing.
+- **Publish** opens with the folder, file count and size, Name (required, 100 characters),
+  Description (500 characters), removable tags and category shortcuts. Enter or comma adds a
+  custom tag. Backspace in an empty input removes the last tag. On updates a quiet detail read
+  can fill an empty, untouched description or tag list for the same draft. The first of up to
+  eight 88x50 thumbnails is the cover. Selecting another promotes it. The footer shows upload progress.
+
+The tab-delimited publish argument starts with `publish`, folder key, label and notes. New clients
+append `@listing`, name, description and comma-separated tags, then screenshot paths in cover order.
+Notes and description escape backslashes, tabs and newlines. Legacy requests omit the listing group.
+Listing edits are saved in the local `mod.json` before upload. A changed descriptor triggers a locked
+rebuild and a refreshed Mods document. The release request includes `name`, `summary` and `tags`
+alongside `unit`, including when the server already has the files.
 
 An action the host does not know is answered "Unknown mods action."; an action number the
 backend does not know is answered "Unknown action.". `modsScripts {salt}` is not an action: it never

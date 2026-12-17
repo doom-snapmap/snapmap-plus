@@ -847,6 +847,20 @@ static void test_identity(const char *fixture, const char *tmp)
     _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\states", tmp);
     CHECK(mt_copy_tree(fixture, folder));
     CHECK(sh_mb_descriptor_state(folder) == SH_MB_DESC_BUILT);
+    mt_write(folder, "mod.json", "{\"name\":\"x\",\"tags\":[\" Props \",\"Sound__ FX\",\"PROPS\",\"3d\"]}");
+    CHECK(sh_mb_build(folder, SALT, &RESOLVER, &b) && b.extra && strstr(b.extra, "\"tags\":[\"props\",\"sound-fx\",\"3d\"]"));
+    sh_mb_free(&b);
+    {
+        const char *invalid[] = { "true", "[1]", "[\"-tag\"]", "[\"bad!\"]", "[\"   \"]",
+            "[\"012345678901234567890123456789012\"]", "[\"a\",\"b\",\"c\",\"d\",\"e\",\"f\",\"g\",\"h\",\"i\",\"j\",\"k\",\"l\",\"m\"]" };
+        for (i = 0; i < sizeof invalid / sizeof *invalid; i++) {
+            char desc[200];
+            _snprintf_s(desc, sizeof desc, _TRUNCATE, "{\"name\":\"x\",\"tags\":%s}", invalid[i]);
+            mt_write(folder, "mod.json", desc);
+            CHECK(!sh_mb_build(folder, SALT, &RESOLVER, &b) && strstr(sh_mb_first_cause(&b), "tags"));
+            sh_mb_free(&b);
+        }
+    }
     mt_write(folder, "mod.json", "{\"name\":\"x\"}");
     CHECK(sh_mb_descriptor_state(folder) == SH_MB_DESC_FRESH);
     mt_write(folder, "mod.json", "{\"name\":\"x\",\"snapmap-plus\":{\"format\":1,\"key\":\"alex.r2-imp\",\"build\":3}}");

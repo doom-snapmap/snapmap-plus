@@ -823,7 +823,7 @@ static void put_fresh_mod(const char *folder, const char *name, const char *leaf
     char desc[512];
     (void)leaf;
     _snprintf_s(desc, sizeof desc, _TRUNCATE, "{\"name\":\"%s\",\"version\":\"1.0.0\",\"author\":\"tester\","
-                "\"description\":\"A test mod.\"}", name);
+                "\"description\":\"A test mod.\",\"tags\":[\" Prop SET \",\"props\",\"prop_set\"]}", name);
     CreateDirectoryA(folder, NULL);
     mt_write(folder, "mod.json", desc);
     mt_write(folder, "entities\\twin.decl", body);
@@ -1314,10 +1314,12 @@ int main(int argc, char **argv)
         doc = list_doc();   /* before the scan: not built yet, said plainly */
         CHECK(bundle_has(doc, "twin_a", "\"state\":\"attention\",\"cause\":\"This mod has not been built yet; press Refresh to build it.\""));
         CHECK(bundle_has(doc, "twin_a", "\"name\":\"Twin A\""));
+        CHECK(bundle_has(doc, "twin_a", "\"tags\":[]"));
         free(doc);
         doc = run_doc(SH_MODS_ACT_RESCAN, NULL);
         free(doc);
         doc = list_doc();
+        CHECK(bundle_has(doc, "twin_a", "\"tags\":[\"prop-set\",\"props\"]"));
         row_salt(doc, "twin_a", salt_a, sizeof salt_a);
         row_salt(doc, "twin_b", salt_b, sizeof salt_b);
         note_salt(salt_a);

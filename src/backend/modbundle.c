@@ -852,6 +852,45 @@ char *mb_path_dup(const char *s, size_t n)
     return d;
 }
 
+static int mb_tag_space(char c)
+{
+    return c == ' ' || (c >= '\t' && c <= '\r');
+}
+
+int sh_mb_normalize_tags(mpj *tags)
+{
+    int i, j, kept = 0;
+    if (!tags || tags->type != MPJ_ARR) return 0;
+    for (i = 0; i < tags->n; i++) {
+        mpj *v = tags->items[i];
+        size_t a = 0, end, n = 0;
+        if (!v || v->type != MPJ_STR) return 0;
+        end = v->len;
+        while (a < end && mb_tag_space(v->text[a])) a++;
+        while (end > a && mb_tag_space(v->text[end - 1])) end--;
+        while (a < end) {
+            char c = v->text[a++];
+            if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+            if (mb_tag_space(c) || c == '_') {
+                while (a < end && (mb_tag_space(v->text[a]) || v->text[a] == '_')) a++;
+                c = '-';
+            }
+            if (n == 32 || !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && n))) return 0;
+            v->text[n++] = c;
+        }
+        if (!n) return 0;
+        v->text[n] = 0;
+        v->len = n;
+        for (j = 0; j < kept; j++) if (!strcmp(tags->items[j]->text, v->text)) break;
+        if (j == kept && kept >= 12) return 0;
+        tags->items[i] = NULL;
+        if (j < kept) mpj_free(v);
+        else tags->items[kept++] = v;
+    }
+    tags->n = kept;
+    return 1;
+}
+
 /* The author's fields of mod.json: name, author, homepage, requirements. */
 static int mb_common_fields(sh_mb_bundle *b, const mpj *root)
 {
@@ -916,6 +955,10 @@ int mb_descriptor_root(sh_mb_bundle *b, const mpj *root, const mpj *block, int b
     }
     if (block && block->type != MPJ_OBJ) { mb_error(b, "mod.json \"" SH_MB_BLOCK_KEY "\" must be an object"); return 0; }
     if (!mb_common_fields(b, root)) return 0;
+    if (mpj_get(root, "tags") && !sh_mb_normalize_tags(mpj_get(root, "tags"))) {
+        mb_error(b, "Use up to 12 tags in mod.json, each 1 to 32 letters, numbers or hyphens starting with a letter or number.");
+        return 0;
+    }
     {
         mpj tmp;
         memset(&tmp, 0, sizeof tmp);
