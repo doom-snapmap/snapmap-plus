@@ -659,13 +659,32 @@ int sh_modserve_placement_begin(const char *const *names, size_t count)
     if (x != g_index || x->scope_revision != p.revision) goto fallback;
     free(queue);
     t_placement = p;
-    ms_log("editor placement: %d files in dependency closure, %d with unsettled inputs", selected, n);
+    ms_log("preview: %d files in dependency closure, %d with unsettled inputs", selected, n);
     return work;
 fallback:
     free(p.files);
     free(queue);
     sh_modserve_read_end();
     return 0;
+}
+
+/* A direct local map switch can revisit a pack after partial placement.
+ * Keep deferred private previews dormant only when the incoming map
+ * positively identifies its own roots in the same generation. This
+ * never narrows registration, the raw load pass or the Play view. */
+void sh_modserve_map_preview_roots(const char *const *names, size_t count)
+{
+    if (!names || !count || t_placement.index) return;
+    (void)sh_modserve_placement_begin(names, count);
+    if (sh_modserve_placement_active()) {
+        const ms_index *x = t_placement.index;
+        for (int i = 0; i < x->nfiles; ++i) {
+            ms_file *f = &x->files[i];
+            if (f->deferred_preview && t_placement.bundles[f->bundle])
+                f->defer_revision = t_placement.files[i] ? 0 : t_placement.revision;
+        }
+    }
+    sh_modserve_placement_end();
 }
 
 /* Prune only after resolving the complete plan so missing or blocked
@@ -2334,7 +2353,7 @@ int ms_stale(const ms_index *x, const ms_file *f)
 /* Early decls: a shadow the engine parsed before the provider was published holds the game's bytes. Offered:
  * winners of admitted bundles that shadow a stock decl, never opened through the provider, never tried, not
  * withdrawn; restored stock decls are not offered. */
-int sh_modserve_each_unopened_shadow(sh_modserve_unopened_fn fn, void *context)
+static int ms_early_shadows(sh_modserve_unopened_fn fn, void *context, int map_load)
 {
     const ms_index *x;
     int rank, i, visited = 0;
@@ -2350,19 +2369,36 @@ int sh_modserve_each_unopened_shadow(sh_modserve_unopened_fn fn, void *context)
                 !f->ptype || !f->pname || (eff = ms_scoped(x, i)) < 0)
                 continue;
             ef = (ms_file *)&x->files[eff];   /* the provider that serves the path for the open map */
-            if (ms_outside_placement(x, ef)) continue;
             /* A mod's own decl (not a shadow) is offered only when it was read before its requirements were live and
              * they are live now: an undeclared mod's Toybox row, read without them, once a placement declares it. */
             if (!f->is_shadow && !(InterlockedCompareExchange((volatile LONG *)&ef->opens, 0, 0) &&
                                    InterlockedCompareExchange(&ef->opened_ungated, 0, 0)))
                 continue;
             if (InterlockedCompareExchange(&ef->reparse_tried, 0, 0) || !ms_stale(x, ef)) continue;
+            int private_preview = f == ef && !f->is_shadow && !f->alt_count && !f->registry &&
+                                  !f->refresh && (f->is_sedef || f->editor_dependency);
+            if (ms_outside_placement(x, ef)) {
+                if (private_preview) ef->deferred_preview = 1;
+                continue;
+            }
+            if (map_load && private_preview && ef->deferred_preview && ef->defer_revision &&
+                ef->defer_revision == x->scope_revision && ms_preview_gates(ms_gate_of(x, ef))) continue;
             visited++;
             if (fn(context, f->ptype, f->pname, f->request, x->bundles[ef->bundle].id) == 1)
                 InterlockedExchange(&ef->reparse_tried, 1);
         }
     sh_modserve_read_end();
     return visited;
+}
+
+int sh_modserve_each_unopened_shadow(sh_modserve_unopened_fn fn, void *context)
+{
+    return ms_early_shadows(fn, context, 0);
+}
+
+int sh_modserve_each_map_shadow(sh_modserve_unopened_fn fn, void *context)
+{
+    return ms_early_shadows(fn, context, 1);
 }
 
 static int ms_preview_one_ok(const ms_index *x, const ms_file *f, const char *cvar)
@@ -2987,7 +3023,7 @@ long sh_modserve_open_count(const char *request)
     return n;
 }
 
-int sh_modserve_is_mod_sedef(const char *name)
+static int ms_mod_sedef(const char *name, int in_palette)
 {
     const ms_index *x;
     int r;
@@ -2996,10 +3032,16 @@ int sh_modserve_is_mod_sedef(const char *name)
     sh_modserve_read_begin();
     x = g_index;
     /* ms_provider folds the key itself. */
-    r = x && ms_provider(x, "snapeditorentitydef", name) >= 0;
+    int i = x ? ms_provider(x, "snapeditorentitydef", name) : -1;
+    r = i >= 0;
+    if (in_palette && r && x->files[i].is_sedef && x->files[i].pname && !_stricmp(x->files[i].pname, name))
+        x->files[i].palette_checked = g_palette_pass;
     sh_modserve_read_end();
     return r;
 }
+
+int sh_modserve_is_mod_sedef(const char *name) { return ms_mod_sedef(name, 0); }
+int sh_modserve_note_palette_row(const char *name) { return ms_mod_sedef(name, 1); }
 
 /* A mod the open map uses, named as a player names it (sh_modserve_listed_mod). */
 int sh_modserve_listed_mod(const char *name, char *salt, size_t salt_cap, char **label)

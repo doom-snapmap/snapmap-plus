@@ -95,6 +95,8 @@ typedef struct ms_file {
     const void *preview_text;             /* exact composed source or NULL for the indexed payload */
     unsigned preview_issues;
     int preview_misses;
+    unsigned defer_revision;              /* map scope that confirmed this preview is still unused */
+    int deferred_preview;                 /* private row data left untouched by a placement */
     volatile LONG refresh;                /* 1: changed at a rescan; the engine may hold the old bytes */
     volatile LONG refresh_gen;            /* 0 changed; N: inherits (N levels up) from a changed or gone decl */
     volatile LONG refresh_new;            /* a new gameplay decl of a registered mod: register it now */

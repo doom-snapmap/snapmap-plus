@@ -854,6 +854,12 @@ static void ms_scope_hook(const sh_modmanifest_list *rows, const char *const *na
     if (!sh_modserve_scope_enabled()) return;
     if (when == SH_MODSERVE_AT_LOAD) InterlockedExchange(&g_scope_editor, 0);
     changed = ms_listing_set(rows, names, name_count, 1);
+    if (when == SH_MODSERVE_AT_LOAD && changed >= 0 && sh_modscope_on_main()) {
+        int local = 1;
+        for (size_t i = 0; rows && i < rows->count; ++i)
+            if (rows->rows[i].pinned || rows->rows[i].uses_map) { local = 0; break; }
+        if (local) sh_modserve_map_preview_roots(names, name_count);
+    }
     if (when == SH_MODSERVE_AT_SAVE && changed >= 0 && sh_modscope_engine_get()->history_names) {
         /* A save's rows are what the map places. What its undo history holds stays declared in the editor
          * (ms_live_names): listed again here before anything is applied, or by the next poll off the main

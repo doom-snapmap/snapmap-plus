@@ -59,6 +59,7 @@ void sh_modserve_preview_miss(void);
 int sh_modserve_placement_begin(const char *const *names, size_t count);
 void sh_modserve_placement_end(void);
 int sh_modserve_placement_active(void);
+void sh_modserve_map_preview_roots(const char *const *names, size_t count);
 int sh_modserve_preview_matches(const char *request, const void *object, int *misses);
 void sh_modserve_index_discard(sh_modserve_prepared *prepared);
 
@@ -960,6 +961,7 @@ int sh_modserve_script_files(const char *salt, sh_modserve_script_fn fn, void *c
 typedef int (*sh_modserve_unopened_fn)(void *context, const char *type, const char *name, const char *request,
                                        const char *bundle_id);
 int sh_modserve_each_unopened_shadow(sh_modserve_unopened_fn fn, void *context);
+int sh_modserve_each_map_shadow(sh_modserve_unopened_fn fn, void *context);
 
 /* A bundle's cvar requirements (such as the cut-content blacklists) apply at the first registration pass, after
  * DOOM loaded its boot resources, so a model or image served before then was resolved with the old values. Visit
@@ -1182,6 +1184,7 @@ void sh_modserve_index_link_add(sh_modserve_index_link *link, sh_modserve_index_
 /* Whether `name` is a snapEditorEntityDef that an admitted bundle provides
  * (palette reporting). */
 int sh_modserve_is_mod_sedef(const char *name);
+int sh_modserve_note_palette_row(const char *name);
 
 /* Declared for every build: the pure tests link their own definitions (modserve_engine.c, modserve.c).
  * modserve_activate_bundles registers the gameplay decls of exactly these bundles (64-hex hashes) at the engine's own

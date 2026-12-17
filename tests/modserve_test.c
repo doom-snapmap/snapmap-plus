@@ -9535,6 +9535,11 @@ static void test_placement_scope(void)
     CHECK(sh_modserve_each_unopened_shadow(live_ws_unopened_settle, &u) == 3);
     sh_modserve_placement_end();
     CHECK(!sh_modserve_placement_active());
+    /* Reopening the first map must not repay the second tile's work.
+     * A new listing or a map that actually uses it must still offer it. */
+    sh_modserve_map_preview_roots(names, 1);
+    CHECK(sh_modserve_each_map_shadow(live_ws_unopened_settle, &u) == 0);
+    sh_modserve_map_preview_roots(names, 2);
     CHECK(sh_modserve_placement_begin(names, 2));
     CHECK(sh_modserve_preview_matches(files[2].path, objects+2, NULL) < 0);
     CHECK(sh_modserve_preview_matches(files[3].path, objects+3, NULL) == 0);

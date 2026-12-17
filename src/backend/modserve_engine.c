@@ -2011,7 +2011,8 @@ static void me_reparse_early(const char *phase, int in_heap)
         if (!strcmp(phase, "editor"))
             offered += sh_overrides_repair_defaults(me_reparse_default, &r, &r.through_provider);
         r.observe = !strcmp(phase, "editor placement");
-        offered += sh_modserve_each_unopened_shadow(me_reparse_one, &r);
+        offered += !strcmp(phase, "map") ? sh_modserve_each_map_shadow(me_reparse_one, &r)
+                                        : sh_modserve_each_unopened_shadow(me_reparse_one, &r);
         if (r.observe) me_log("%s: preview: exact=%d other=%d unknown=%d changed=%d denied=%d failed=%d both=%d multiple=%d misses=%d temporary=%d parse=%.1f elapsed=%.1f", phase,
             r.reasons[0],r.reasons[1],r.reasons[2],r.reasons[3],r.reasons[4],r.reasons[5],r.reasons[6],
             r.reasons[7]+r.reasons[8]+r.reasons[9]+r.reasons[10],r.misses,r.temporary,r.parse_ms,me_now_ms()-t0);
@@ -3287,7 +3288,7 @@ static int me_count_mod_rows(void *palette, int *rows)
         int is_mod = 0;
         if (!sh_read_ptr(entry, &sedef) || !sedef || !sh_read_ptr((unsigned char *)sedef + SEDEF_NAME_OFF, &name) || !name)
             continue;
-        __try { is_mod = sh_modserve_is_mod_sedef((const char *)name); }
+        __try { is_mod = sh_modserve_note_palette_row((const char *)name); }
         __except (EXCEPTION_EXECUTE_HANDLER) { is_mod = 0; }
         mods += is_mod;
     }
