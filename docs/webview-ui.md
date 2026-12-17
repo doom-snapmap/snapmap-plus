@@ -105,7 +105,7 @@ The header defines the complete ABI. These are the main entry points:
 | Load / Place | `apply_edit`, kind 2: stage the prefab and request the native paste action. The game thread decides on its next frame whether the paste was queued or the prefab only staged, and why (`prefab_watch`'s `place_seq`, `place_result`, `place_reason`); the host waits up to 2.5 s for that and posts `loadPrefabResult` with `placed`. |
 | Prefabs tab watch | `prefab_watch`: the modules selected in Blueprint, whether a Load / Place is held in the 3D view (`SH_PREFAB_HELD_OBJECTS` while EntityMode `+0x1AC` reads 4 after a queued paste, `SH_PREFAB_HELD_MODULES` from a module placement's install to Space or Esc) and the last paste decision. Guarded reads from the host's thread, nothing waits for the game. |
 | Timeline Save | `apply_sync`, kind 0, with the target entity ID. |
-| Mods tab | `mods`: LIST_VIEW builds the current document on the worker, with one game-thread callback to capture the open map. RUN applies a requested action. File reads, install and builds run on the worker. The game applies engine changes on its main thread. FETCH returns the last action result, ROOT returns the store folder and STORE reports a store write. Install's picker is the host's: one Open dialog for mod ZIPs and a mod folder's `mod.json`, which stands for its folder (`rawmap_picker.h` `kModInstall`, `install_target`). See [Mods tab](#mods-tab). |
+| Mods tab | The `mods` slot builds LIST_VIEW on the worker, with one game-thread callback to capture the open map. PREPARE_MAP reads installed metadata before a map decision. RUN handles the action, using the same callback for native edits and publishing a prepared index. FETCH returns the result, ROOT returns the store folder and STORE reports a store write. The host's Open dialog accepts mod ZIPs and a mod folder's `mod.json`, which stands for its folder (`rawmap_picker.h` `kModInstall`, `install_target`). See [Mods tab](#mods-tab). |
 | Prefab limits | `budget`: TABLE copies the budget table the backend built after the last palette build, USAGE the map's limits, usage and reached byte from the last editor frame. |
 | Persistent settings | `config_get_json` and `config_set_json`. |
 | Prefab geometry | `request_prefab_mesh`, `get_prefab_mesh`, and `resolve_prefab_defaults`. `resolve_prefab_defaults` also reports a palette-row model (`SH_PREFAB_DEFAULT_EDITOR`) and, given six floats, that row's `renderInfo.size` (`SH_PREFAB_DEFAULT_SIZE`); see [Prefabs 3D preview](#prefabs-3d-preview). |
@@ -549,13 +549,16 @@ The page renders only from the last document and the last dry run, never from it
 bookkeeping. Every folder's state, conflicts, replaced game files and verification stay in
 `sh_mods doctor [verify]`.
 
-**Builds run off the game's thread.** Install, Refresh and Workshop changes do their file
-work (copies, salts, builds) on the window's worker, never on DOOM's main thread, and nothing calls
-a build failed for taking long. The status line says what is running ("Installing and
-building...", "Reading your mods and building what changed...") and, when the host posts
-`modsProgress {action, phase: "game"}`, "Bringing the change into the game..." while the serving
-index and the refresh run on the main thread (`SH_MODS_ACT_APPLY`). If the game does not start that
-part, the result is posted with `applyPending` and the page adds "The game has not taken the change
+**File work and publication.** Install, New mod, Refresh, Uninstall and Workshop file actions
+prepare the serving index on the window's worker. The main thread publishes the result and applies
+the changes to the game. An unchanged index keeps any pending refresh work. If another index
+was published in the meantime, the worker repeats preparation without repeating the original
+action. Workshop downloads use a background worker and publish at a safe point in the editor
+or menus.
+
+The status line reports file work and switches to "Bringing the change into the game..." when
+the host posts `modsProgress {action, phase: "game"}`. If the files landed but the game did
+not start its part, the result is posted with `applyPending` and the page adds "The game has not taken the change
 yet; press Refresh to bring it in." A Refresh says nothing when nothing is left to do, and always
 shows the one sentence a change still needs: "Some of the changes take effect only after you
 restart DOOM.", "... when you next open the map." or "... when you are back in the editor." When
@@ -781,6 +784,11 @@ rawmap paths and prefab paths in separate groups. Saved titles come from
 and deduplicated. Up to five names appear inline. Larger groups open with
 **Show all N**. The console dry run prints the same names. An incomplete scan
 shows a warning alongside the names that could be read.
+
+On confirmation, the game thread checks the open map again and dispatches any native delete.
+The editor tick drops the manifest row and clears undo history after that delete commits.
+The worker checks that the selected directory still has the same file ID before moving it to
+the Recycle Bin. A folder failure is reported separately from any edit already made to the map.
 
 The page sends `modsWatch {active: 1}` when the Mods tab, its map window, a modded entity's script details, or a prefab with mod information needs updates. While the window is visible and subscribed, the host compares generations every 500 ms and posts `{"kind":"mods","pushed":true,"data":...}` after a change. It catches up after a hidden interval. Each document carries the generation at the start of its read, so changes during capture trigger another update. A pushed document preserves the status line.
 

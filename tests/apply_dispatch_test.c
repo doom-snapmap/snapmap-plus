@@ -987,6 +987,16 @@ int main(void)
         assert(slot_schedule_apply(NULL, &place, 1, "load-prefab") == 1);
         ae_clone_bss_apply_cmd();
         assert(executions == 5);
+        /* Asset preparation must never paste into a different map. */
+        place.kind = SH_APPLY_PREPARED_ASSET;
+        assert(slot_schedule_apply(NULL, &place, 1, "new-entity") == 1);
+        map_context++;
+        ae_clone_bss_apply_cmd();
+        assert(executions == 5 && g_place_decided == SH_PREFAB_PLACE_MAP_CHANGED);
+        place.id = map_context;
+        assert(slot_schedule_apply(NULL, &place, 1, "new-entity") == 1);
+        ae_clone_bss_apply_cmd();
+        assert(executions == 6);
     }
     /* renderModelInfo field extraction for live model/customMaterial refresh and bounds. */
     {

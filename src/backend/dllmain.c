@@ -409,7 +409,7 @@ static void install_features(const sig_result *results, size_t db)
         sh_ws_set_resolver(&ws_r);
         sh_ws_set_safe_point(boot_ws_safe_point);
         sh_ws_set_signer(boot_ws_signer);
-        sh_ws_set_rescan(sh_modui_refresh_now);
+        sh_ws_set_rescan(sh_modui_workshop_poll);
         sh_modui_set_workshop(sh_ws_ui);
         sh_modpublish_set_published_listener(sh_ws_note_published);
         sh_modserve_set_workshop_source(boot_ws_source);
@@ -433,6 +433,7 @@ static void install_features(const sig_result *results, size_t db)
         sh_modmanifest_set_restore_pin(sh_modpin_restore_installed);
         sh_modmanifest_set_stock_field(sh_mb_stock_field);
         sh_modmanifest_set_stock(sh_cache_stock_unit, sh_cache_stock_ready);
+        sh_modmanifest_set_stock_lookup(sh_cache_stock_lookup);
         sh_modmanifest_set_whole(boot_composition_whole);
         {
             /* Sweep unused cache entries before starting the background Workshop sync. */

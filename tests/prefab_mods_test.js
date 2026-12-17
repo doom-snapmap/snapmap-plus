@@ -139,8 +139,12 @@ send(mode, msg => { clicked = msg; });
 mode.context++;
 check(clicked.context === 27 && clicked.cmd === 'loadPrefab', 'the queued click keeps the original map');
 check(host.includes('call.editor_context == g_editor_context_last') && host.includes('g_mods_wait_context = context;') &&
-      host.includes('cmd.context = g_mods_wait_context;') && host.includes('it.id = context;'),
+      host.includes('ui_exec_load_prefab(g_mods_wait_name, g_mods_wait_folder, g_mods_wait_context, call.seq)') &&
+      host.includes('it.id = context;'),
       'a same-mode map change is published and worker readiness resumes the original click');
+check(host.includes('ui_new_entity_pending() || g_mods_wait_seq || g_module_place_seq || g_place_wait') &&
+      host.includes('watch.held != SH_PREFAB_HELD_NONE') && host.split('= ui_placement_blocked(watch)').length === 4,
+      'asset, module and prefab placement share one guard for preparation, native decisions and items in hand');
 
 /* The host's side. */
 check(hostFixture.hasRoute(host, 'exportPrefab') && host.indexOf('ui_begin_pick(2)') !== -1, 'host: exportPrefab opens the Save dialog');

@@ -71,7 +71,8 @@ static int test_signer(modnet_signer *out, char **why) { (void)why; out->sign = 
 
 static int g_where = SH_WS_SAFE_MENU, g_rescans;
 static int safe_point(void) { return g_where; }
-static int rescan(void) { g_rescans++; return 0; }
+static int g_defer_rescan;
+static int rescan(void) { g_rescans++; return g_defer_rescan ? SH_WS_RESCAN_PENDING : 0; }
 static char g_opened[256];
 static void browser(const char *url) { strncpy_s(g_opened, sizeof g_opened, url, _TRUNCATE); }
 static long long g_now = 1767225600000LL;
@@ -1680,7 +1681,20 @@ static void test_toybox_live_sync_and_materialize(void)
     CHECK(sh_ws_subscribe(SALT, "Crates") == 1);
     CHECK(sync_now(&st) == MODNET_OK && st.downloaded_units == 1);
     CHECK(load() && !g_sub.active.seq && g_sub.head_seq == 1);
+    g_defer_rescan = 1;
+    modlibrary_lock();
+    CHECK(sh_ws_poll() == 0 && g_rescans == 0);
+    modlibrary_unlock();
     CHECK(sh_ws_poll() == 1 && g_rescans == 1);
+    /* The swap scheduled a worker. A return to Play between preparation
+     * and commit cannot publish its index until the next safe frame. */
+    g_where = SH_WS_SAFE_NEVER;
+    CHECK(sh_ws_poll() == 0 && g_rescans == 1);
+    g_where = SH_WS_SAFE_EDITOR;
+    CHECK(sh_ws_poll() == 0 && g_rescans == 2);
+    g_defer_rescan = 0;
+    CHECK(sh_ws_poll() == 0 && g_rescans == 3);
+    CHECK(sh_ws_poll() == 0 && g_rescans == 3);
     CHECK(load() && g_sub.active.seq == 1);
     found_dir[0] = 0;
     CHECK(sh_ws_each_active(collect_active_folder, found_dir) == 1);
@@ -1725,7 +1739,12 @@ static void test_toybox_live_sync_and_materialize(void)
     CHECK(!sh_ws_sync_running() && g_heads_requests == before_heads);
     /* Past 60 s cadence: background sync fetches account subscription, downloads release 1, and promotes in Editor */
     g_now += 30000;
-    (void)sh_ws_poll();
+    /* An asynchronous sweep can still own the store on the first frame.
+     * Keep polling at the same simulated time until the work is queued. */
+    for (int frame = 0; frame < 120 && g_heads_requests == before_heads && !sh_ws_sync_running(); frame++) {
+        (void)sh_ws_poll();
+        if (!sh_ws_sync_running()) Sleep(10);
+    }
     CHECK(modnet_bg_wait(20000) && g_heads_requests == before_heads + 1);
     CHECK(sh_ws_poll() == 1 && g_rescans == 1);
     CHECK(load() && g_sub.subscribed && g_sub.active.seq == 1);

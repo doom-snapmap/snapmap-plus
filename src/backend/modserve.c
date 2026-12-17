@@ -207,6 +207,7 @@ unsigned char *ms_file_raw(const ms_file *f, size_t *len)
 }
 
 static sh_modserve_material_fn volatile g_material_filter;
+volatile LONG g_filter_epoch = 1;
 static int (*volatile g_product_owner)(const char *request);
 
 void sh_modserve_set_product_owner(int (*owns)(const char *request))
@@ -249,6 +250,7 @@ static int ms_open_derived(const char *request, unsigned char **bytes, size_t *l
 void sh_modserve_set_material_filter(sh_modserve_material_fn fn)
 {
     InterlockedExchangePointer((PVOID volatile *)&g_material_filter, (PVOID)fn);
+    InterlockedIncrement(&g_filter_epoch);
 }
 
 /* The text a mod's material decl is served as instead of its file when the filter changes it (modlook.h), or
@@ -275,12 +277,14 @@ static const unsigned char *ms_look_of(const ms_file *f, size_t *len)
         *len = m->look_len;
         return (const unsigned char *)InterlockedCompareExchangePointer((PVOID volatile *)&m->look, NULL, NULL);
     }
+    LONG epoch = InterlockedCompareExchange(&g_filter_epoch, 0, 0);
     fn = (sh_modserve_material_fn)InterlockedCompareExchangePointer((PVOID volatile *)&g_material_filter, NULL, NULL);
     if (!fn || !(raw = ms_file_raw(f, &n))) return NULL;
     why[0] = 0;
     r = fn(f->request, (const char *)raw, n, &out, &out_n, why, sizeof why);
     switch (r) {
     case 0:
+        InterlockedExchange(&m->plain_epoch, epoch);
         InterlockedExchange(&m->look_state, 1);
         break;
     case 1:
@@ -445,7 +449,7 @@ static const ms_file *ms_view_miss(const ms_index **out_index, const char *reque
     const ms_file *hit = NULL;
     const ms_bundle *b;
     int f, k;
-    if (!InterlockedCompareExchange(&g_views_live, 0, 0) || !x || !x->nkeys || !request) return NULL;
+    if (!x || !InterlockedCompareExchange((volatile LONG *)&x->views_live, 0, 0) || !x->nkeys || !request) return NULL;
     __try { f = ms_find(x->slots, x->mask, request); }
     __except (EXCEPTION_EXECUTE_HANDLER) { f = -1; }
     if (f < 0) return NULL;

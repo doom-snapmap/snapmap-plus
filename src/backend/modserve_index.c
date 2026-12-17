@@ -24,7 +24,6 @@ void sh_modserve_set_entity_rows_provider(sh_modserve_entity_rows_fn fn)
     InterlockedExchangePointer((PVOID volatile *)&g_entity_rows_provider, (PVOID)fn);
 }
 SRWLOCK g_build_lock = SRWLOCK_INIT;
-char *g_last_root;   /* the mods folder of the last build (malloc'd) */
 volatile LONG g_opens_served, g_open_failures, g_probe_claims, g_cache_hits;
 volatile LONG g_renderprog_logged;   /* render-program serve lines written */
 volatile LONG g_modserve_editor_ok, g_modserve_editor_failed;   /* written by modserve_engine.c */
@@ -303,7 +302,7 @@ unsigned char *ms_read_whole(const char *path, size_t max, size_t *len)
 }
 
 /* File size, or -1 when the path is not a regular file. */
-static long long ms_file_size(const char *path)
+static long long ms_file_size(const char *path, uint64_t *write_time)
 {
     WIN32_FILE_ATTRIBUTE_DATA a;
     wchar_t *wide = sh_mb_wpath(path);
@@ -311,6 +310,7 @@ static long long ms_file_size(const char *path)
     free(wide);
     if (!got) return -1;
     if (a.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return -1;
+    if (write_time) *write_time = ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
     return ((long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
 }
 
@@ -556,7 +556,14 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, mpj_cursor *c, char **shado
                 f->external = _stricmp(disk, cache) != 0;
                 free(cache);
             } else disk = cache;   /* keep the usual missing-file diagnostic */
-        } else disk = sh_mb_payload_path(b->dir, path);
+        } else {
+            disk = sh_mb_payload_path(b->dir, path);
+            /* A subscription can advance while the old table is still
+             * visible. Its canonical path is replaceable, just like a
+             * local source for a pinned view. Verify the expected hash
+             * and allow the same digest fallback to the content cache. */
+            if (b->workshop && !stock) f->view_file = f->external = 1;
+        }
         for (p = disk; p && *p; ++p) if (*p == '/') *p = '\\';
         f->disk = disk ? ms_strdup(x, disk) : NULL;
         free(disk);
@@ -723,9 +730,9 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         char *pkg = sh_textf("%s\\package.json", b->dir);
         char *cause = !b->place && g_build_cause ? g_build_cause(b->dir) : NULL;
         if (cause) ms_fail(b, "%s", cause);
-        else if (ms_file_size(path) >= 0)
+        else if (ms_file_size(path, NULL) >= 0)
             ms_fail(b, "The mod's author files could not be read. Check mod.json and editor/, then press Refresh.");
-        else if (pkg && ms_file_size(pkg) >= 0) ms_fail(b, SH_MB_EARLIER);
+        else if (pkg && ms_file_size(pkg, NULL) >= 0) ms_fail(b, SH_MB_EARLIER);
         else ms_fail(b, "This folder has no mod.json. Add one (New mod writes an example) and press Refresh.");
         free(cause);
         free(pkg);
@@ -946,7 +953,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         ms_file *f = &x->files[i];
         long long got;
         if (f->stock) continue;   /* resolved against the installed game at install, read when served */
-        got = ms_file_size(f->disk);
+        got = ms_file_size(f->disk, &f->source_time);
         if (got == (long long)f->size) continue;
         b->stale_files = 1;
         if (got < 0 && b->place)
@@ -1420,11 +1427,11 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
     if (at->top && !_stricmp(leaf, SH_MODSERVE_RETIRED_PLACES)) return;
     if (at->workshop) goto bundle;   /* a release folder: built where it was made, read as it is */
     probe = sh_textf("%s\\mod.json", at->dir);
-    is_mod = probe && ms_file_size(probe) >= 0;
+    is_mod = probe && ms_file_size(probe, NULL) >= 0;
     free(probe);
     if (!is_mod) {
         probe = sh_textf("%s\\package.json", at->dir);
-        is_mod = probe && ms_file_size(probe) >= 0;
+        is_mod = probe && ms_file_size(probe, NULL) >= 0;
         free(probe);
     }
     if (!is_mod) {

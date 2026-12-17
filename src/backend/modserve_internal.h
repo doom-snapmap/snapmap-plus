@@ -61,6 +61,7 @@ typedef struct ms_file {
     int view_file, external;              /* a pinned file, and whether its indexed path is outside the blob store */
     const char *path;                     /* its path in the mod folder, as the author names it (modauthor.h) */
     uint64_t size;
+    uint64_t source_time;                 /* original payload write time at the size check */
     const char *ptype, *pname, *reg;
     char *volatile disk_parent;           /* NULL until read, an empty string for no parent */
     int is_decl, is_shadow, is_sedef, rank;
@@ -119,6 +120,7 @@ typedef struct ms_file {
     char *volatile look;
     size_t look_len;
     volatile LONG look_state;
+    volatile LONG plain_epoch;            /* filter confirmed the original bytes, without a refusal */
     /* A Play closure miss (1) can still serve on request. An inactive
      * override or script (2) stays withdrawn in the editor and Play. */
     volatile LONG view_off;
@@ -150,6 +152,7 @@ typedef struct ms_req_cvar { const char *name, *value; } ms_req_cvar;   /* canon
 /* One mod folder, identified by its salt (`id`, the builder block's "salt"). It sits at the store root (place
  * NULL, one build per salt) or in the content cache's compositions (place SH_MODSERVE_CONTENT, one per pinned map row). */
 typedef struct ms_bundle {
+    struct ms_prepared_bundle *prepared;  /* local transform inputs and outputs, owned by this index */
     const char *dir, *folder, *id, *hash, *name;
     const char *extra;                    /* the author block's other keys as JSON, or NULL */
     const char *place;                    /* SH_MODSERVE_CONTENT for a composition; NULL at the root */
@@ -261,8 +264,10 @@ typedef struct ms_index {
     ms_conflict *conflict_list; int nconflict_list, cconflict_list;   /* sorted by request */
     int *alts; int nalts, calts;          /* shadow paths' other providers (ms_file.alt_first) */
     int admitted, served_files, conflicts, composed, shadows;
+    int inventory_incomplete;             /* a derived input must be checked again on refresh */
     unsigned refusals, refusal_revision;
     unsigned scope_revision;
+    volatile LONG views_live;             /* a file is outside its row's active Play view */
     int has_actor_standins;
     uint64_t refused_entities;
     double build_ms;
@@ -328,7 +333,7 @@ extern volatile LONG g_readers, g_plans_alive;
 extern volatile LONG g_refusal_version;
 extern volatile LONG g_scope_on;
 extern SRWLOCK g_build_lock;
-extern char *g_last_root;
+extern volatile LONG g_filter_epoch;
 extern volatile LONG g_opens_served, g_open_failures, g_probe_claims, g_cache_hits;
 extern volatile LONG g_renderprog_logged;
 extern sh_modserve_index_link *volatile g_index_links;
@@ -336,7 +341,6 @@ extern SRWLOCK g_index_link_lock;
 extern char ms_no_parent[];
 extern SRWLOCK g_scope_lock;
 extern const char *const g_why_text[];
-extern volatile LONG g_views_live;
 extern ms_miss *g_misses;
 extern int g_nmisses, g_cmisses;
 extern SRWLOCK g_miss_lock;
@@ -395,7 +399,6 @@ int ms_is_type(const char *t, const char *want);
 int ms_refusal_provider(const ms_index *x, const ms_file *consumer, int winner);
 int ms_update_refusals(ms_index *x);
 int ms_kind(const ms_file *f);
-void ms_carry_forward(ms_index *x, const ms_index *old);
 const ms_bundle *ms_gate_of(const ms_index *x, const ms_file *f);
 int ms_live(const ms_index *x, const ms_file *f);
 char *ms_reg_text(const ms_file *f, size_t *len);

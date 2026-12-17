@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "../src/backend/modmanifest.h"
+#include "../src/backend/modunit.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/modsalt.h"
 #include "../src/backend/mp_json.h"
@@ -791,8 +792,8 @@ static void product_entry(void)
  * back as the stock row; a load of a local map makes the row from its names; the editor's rows carry it. */
 #define STOCK_A "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 #define STOCK_B "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-static int g_stock_ready_calls, g_stock_fail;
-static int fake_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
+static int g_stock_ready_calls, g_stock_fail, g_stock_writes;
+static int fake_stock_lookup(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
 {
     if (g_stock_fail) return -1;
     if (!strcmp(name, "campaign/thing")) { strcpy_s(unit, SH_MODMANIFEST_HASH_CAP, STOCK_A); return 1; }
@@ -802,6 +803,11 @@ static int fake_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
 static void fake_stock_ready(const sh_modmanifest_list *rows)
 {
     if (rows && rows->count == 1 && sh_modmanifest_row_is_stock(&rows->rows[0])) g_stock_ready_calls++;
+}
+static int fake_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
+{
+    g_stock_writes++;
+    return fake_stock_lookup(name, unit);
 }
 static sh_modmanifest_list g_stock_content;
 static void stock_content_step(const sh_modmanifest_list *rows, char *const *placed, size_t count)
@@ -829,6 +835,7 @@ static void stock_entry(void)
     g_installed_count = 0;
     sh_modmanifest_reset();
     sh_modmanifest_set_stock(fake_stock_unit, fake_stock_ready);
+    sh_modmanifest_set_stock_lookup(fake_stock_lookup);
 
     /* The row: one unit per distinct stock name, by name, lower case; a mod's names and SnapMap's own are none. */
     CHECK(sh_modmanifest_stock_row(names, 5, &stock) == 1);
@@ -917,12 +924,27 @@ static void stock_entry(void)
             if (sh_modmanifest_row_is_stock(&ed.rows[i])) found = !strcmp(ed.rows[i].build, stock.build);
         CHECK(found && g_stock_ready_calls == 0);
         sh_modmanifest_list_free(&ed);
+        sh_modmanifest_list preview = {0};
+        g_stock_writes = 0;
+        CHECK(sh_modmanifest_preview_rows(names, 5, &preview) == 1 &&
+              preview.rows[0].pinned && !strcmp(preview.rows[0].build, stock.build));
+        sh_modmanifest_list_free(&preview);
+        CHECK(sh_modmanifest_preview_rows(one, 1, &preview) == 1 && g_stock_ready_calls == 0);
+        CHECK(g_stock_writes == 0);
+        CHECK(sh_modmanifest_prepare_rows(one, 1, &ed) == 1 && g_stock_ready_calls == 0);
+        CHECK(g_stock_writes == 1 && !strcmp(ed.rows[0].build, preview.rows[0].build));
+        sh_modmanifest_list_free(&ed);
+        g_stock_writes = 0;
         CHECK(sh_modmanifest_rows_for(one, 1, &ed) >= 0);
+        CHECK(g_stock_writes == 1);
         for (i = 0, found = 0; i < ed.count; i++)
             if (sh_modmanifest_row_is_stock(&ed.rows[i])) found = ed.rows[i].unit_count == 1;
         CHECK(found && g_stock_ready_calls == 1);
+        CHECK(preview.count == 1 && ed.count == 1 && !strcmp(preview.rows[0].build, ed.rows[0].build));
+        sh_modmanifest_list_free(&preview);
         sh_modmanifest_list_free(&ed);
         g_stock_fail = 1;
+        CHECK(sh_modmanifest_preview_rows(one, 1, &preview) < 0 && preview.count == 0 && g_stock_ready_calls == 1);
         CHECK(sh_modmanifest_rows_for(one, 1, &ed) < 0 && ed.count == 0);
         g_stock_fail = 0;
     }
@@ -1108,6 +1130,11 @@ static int fake_resolve(const char *build, const char *salt, sh_modmanifest_row 
     return 0;
 }
 
+static int fake_placeable(const char *salt, const char *name)
+{
+    return strcmp(salt, "alexhand") || strcmp(name, SH_UNIT_ROOT_MAP);
+}
+
 static void map_level(void)
 {
     sh_modmanifest_row row, back;
@@ -1209,8 +1236,25 @@ static void map_level(void)
      * build that serves; the closure's row is written as before. */
     {
         const char *placed[] = {"mods/alexpink/imp"};
+        /* The worker may finish after an edit or cancellation. A resolved version and a
+         * newly placeable mod change only the proposed rows until the real save. */
+        CHECK(sh_modmanifest_preview_rows(placed, 1, &rows) == 2 &&
+              !strcmp(rows.rows[1].build, HASH_D));
+        sh_modmanifest_list_free(&rows);
+        CHECK(sh_modmanifest_current_map_rows(&current) == 1 && !strcmp(current.rows[0].build, HASH_C));
+        sh_modmanifest_list_free(&current);
         CHECK(sh_modmanifest_rows_for(placed, 1, &rows) == 2 && !strcmp(rows.rows[0].salt, "alexpink"));
         sh_modmanifest_list_free(&rows);
+        CHECK(sh_modmanifest_current_map_rows(&current) == 1 && !strcmp(current.rows[0].build, HASH_C));
+        sh_modmanifest_list_free(&current);
+        sh_modmanifest_set_carries(fake_placeable);
+        CHECK(sh_modmanifest_preview_rows(placed, 1, &rows) == 1 && !strcmp(rows.rows[0].salt, "alexpink"));
+        sh_modmanifest_list_free(&rows);
+        CHECK(sh_modmanifest_rows_for(placed, 1, &rows) == 1 && !strcmp(rows.rows[0].salt, "alexpink"));
+        sh_modmanifest_list_free(&rows);
+        CHECK(sh_modmanifest_current_map_rows(&current) == 1 && !strcmp(current.rows[0].build, HASH_C));
+        sh_modmanifest_list_free(&current);
+        sh_modmanifest_set_carries(NULL);
     }
     saved = engine ? sh_modmanifest_on_save(engine, elen, &slen) : NULL;
     CHECK(saved && strstr(saved, "alexpink") && strstr(saved, "alexhand") && strstr(saved, "\"build\":") &&

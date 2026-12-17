@@ -873,17 +873,63 @@ static void ui_exec_save_timeline(int eid, const std::string &json_utf8)
     ui_post_json(m.c_str());
 }
 
-static void ui_exec_new_entity(const std::string &json_utf8, const std::string &label)
+/* A single outstanding asset job owns its input. The UI thread keeps
+ * pumping while its worker composes the stock unit and indexes it. Only
+ * the UI poll submits a paste, after rechecking the target and selection. */
+struct UiAssetPlacement {
+    std::string json, label;
+    int context = 0;
+    HANDLE thread = nullptr;
+    volatile LONG cancelled = 0;
+    ULONGLONG progress_at = 0;
+};
+static UiAssetPlacement g_asset_placement;
+
+bool ui_new_entity_pending() { return g_asset_placement.thread || g_new_entity_wait; }
+
+void ui_cancel_asset_placement()
+{
+    auto &job = g_asset_placement;
+    if (job.thread) InterlockedExchange(&job.cancelled, 1);
+}
+
+static DWORD WINAPI ui_prepare_asset(void *arg)
+{
+    auto &job = *static_cast<UiAssetPlacement *>(arg);
+    sh_module_prefab_call call = {};
+    call.op = SH_MODULE_PREFAB_PREPARE_ASSET;
+    call.cancel_flag = &job.cancelled;
+    call.editor_context = job.context;
+    call.text = job.json.c_str();
+    call.text_len = job.json.size();
+    return ui_module_prefab_call(&call) == 1 ? 1 : 0;
+}
+
+static void ui_new_entity_reply(const std::string &label, int result, const char *reason = nullptr)
+{
+    std::wstring m = L"{\"kind\":\"newEntityResult\",\"result\":"; m += std::to_wstring(result);
+    if (reason) { m += L",\"reason\":\""; m += sh_webview_json::escape_wide(reason); m += L"\""; }
+    m += L",\"label\":\""; m += sh_webview_json::escape_wide(label.c_str()); m += L"\"}";
+    ui_post_json(m.c_str());
+}
+
+static void ui_exec_new_entity(const std::string &json_utf8, const std::string &label,
+                               bool asset, int context, bool prepared = false)
 {
     int result = -1;
-    g_new_entity_wait = false;
+    sh_prefab_watch watch = {};
+    if (const char *blocked = ui_placement_blocked(watch)) {
+        /* A rejected second request must not clear the active job's progress. */
+        ui_new_entity_reply(label, prepared ? -8 : -5, blocked);
+        return;
+    }
     if (!json_utf8.empty()) {
         if (!g_iface || !g_iface->vtbl || !g_iface->vtbl->apply_edit) {
             ui_log("new-entity: ABORT (iface/slot missing)");
         } else if (g_iface->vtbl->is_entity_mode && !ui_is_entity_mode_seh()) {
             ui_log("new-entity: REFUSED (editor is not in Object mode)");
             result = -4;
-        } else if (g_iface->vtbl->hovered_id && g_iface->vtbl->hovered_id(g_iface) >= 0) {
+        } else if (g_iface->vtbl->hovered_id && ui_hovered_id_seh() >= 0) {
             ui_log("new-entity: REFUSED (hovering an entity -- the engine will not paste there)");
             result = -2;
         } else {
@@ -891,45 +937,81 @@ static void ui_exec_new_entity(const std::string &json_utf8, const std::string &
             if (ui_get_selection(ne_selids) > 0) {
                 ui_log("new-entity: REFUSED (editor selection is not empty)");
                 result = -3;
+            } else if (asset && !prepared) {
+                sh_module_prefab_call st = {};
+                st.op = SH_MODULE_PREFAB_STATE;
+                if (ui_module_prefab_call(&st) != 1 || !st.map_open || !context || st.editor_context != context) result = -7;
+                else {
+                    auto &job = g_asset_placement;
+                    job.json = json_utf8;
+                    job.label = label;
+                    job.context = st.editor_context;
+                    InterlockedExchange(&job.cancelled, 0);
+                    job.progress_at = GetTickCount64() + 250;
+                    job.thread = CreateThread(nullptr, 0, ui_prepare_asset, &job, 0, nullptr);
+                    if (job.thread) return;
+                    job = {};
+                }
             } else {
-                sh_prefab_watch watch;
-                bool watched = ui_prefab_watch(&watch) >= 0;
-                sh_apply_item it; it.kind = 2; it.id = 0; it.text = json_utf8.c_str();
+                sh_apply_item it;
+                it.kind = asset ? SH_APPLY_PREPARED_ASSET : 2;
+                it.id = asset ? context : 0;
+                it.text = json_utf8.c_str();
                 result = ui_apply_edit_seh(&it, 1, "new-entity");
-                ui_logp("new-entity: '%s' queued=%d (kind=2: stage + auto pick-up), %zu bytes",
+                ui_logp("new-entity: '%s' queued=%d (stage + auto pick-up), %zu bytes",
                         label.c_str(), result, json_utf8.size());
-                if (result == 1 && watched) {
+                if (result == 1) {
                     g_new_entity_wait = true;
                     g_new_entity_wait_seq = watch.place_seq;
-                    /* Allow cold first-time Campaign stock unit (zzstock0) composition on the main thread
-                     * before DOOM instantiates a large Campaign _world.bmodel or material entity. */
+                    /* The timeout starts only after native placement was requested. */
                     g_new_entity_wait_deadline = GetTickCount64() + 10000;
                     g_new_entity_wait_label = label;
                 }
             }
         }
     }
-    if (!g_new_entity_wait) {
-        std::wstring m = L"{\"kind\":\"newEntityResult\",\"result\":"; m += std::to_wstring(result);
-        m += L",\"label\":\""; m += sh_webview_json::escape_wide(label.c_str()); m += L"\"}";
-        ui_post_json(m.c_str());
-    }
+    if (!g_new_entity_wait) ui_new_entity_reply(label, result);
 }
 
 static void ui_poll_new_entity_outcome()
 {
+    auto &job = g_asset_placement;
+    if (job.thread) {
+        DWORD pid = 0, result = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+        if (pid == GetCurrentProcessId() && (GetAsyncKeyState(VK_ESCAPE) & 0x8000)) ui_cancel_asset_placement();
+        if (WaitForSingleObject(job.thread, 0) != WAIT_OBJECT_0) {
+            if (!job.cancelled && job.progress_at && GetTickCount64() >= job.progress_at) {
+                job.progress_at = 0;
+                ui_new_entity_reply(job.label, 3);
+            }
+            return;
+        }
+        GetExitCodeThread(job.thread, &result);
+        CloseHandle(job.thread);
+        job.thread = nullptr;
+        sh_module_prefab_call st = {};
+        st.op = SH_MODULE_PREFAB_STATE;
+        if (job.cancelled) ui_new_entity_reply(job.label, -6);
+        else if (ui_module_prefab_call(&st) != 1 || !st.map_open || st.editor_context != job.context)
+            ui_new_entity_reply(job.label, -7);
+        else if (result != 1) ui_new_entity_reply(job.label, -1);
+        else ui_exec_new_entity(job.json, job.label, true, job.context, true);
+        job = {};
+    }
     if (!g_new_entity_wait) return;
     sh_prefab_watch watch;
     std::string reason;
-    ui_prefab_watch(&watch, &reason);
-    bool decided = watch.place_seq != g_new_entity_wait_seq;
+    bool decided = ui_prefab_watch(&watch, &reason) >= 0 && watch.place_seq != g_new_entity_wait_seq;
     if (!decided && GetTickCount64() < g_new_entity_wait_deadline) return;
     g_new_entity_wait = false;
     const char *placed = !decided ? "unknown"
                        : watch.place_result == SH_PREFAB_PLACE_QUEUED ? "queued"
                        : watch.place_result == SH_PREFAB_PLACE_STAGED ? "staged" : "failed";
-    int res = (!decided || watch.place_result == SH_PREFAB_PLACE_QUEUED) ? 1
-            : (watch.place_result == SH_PREFAB_PLACE_STAGED ? 2 : -1);
+    int res = !decided ? 0
+            : watch.place_result == SH_PREFAB_PLACE_MAP_CHANGED ? -7
+            : watch.place_result == SH_PREFAB_PLACE_QUEUED ? 1
+            : watch.place_result == SH_PREFAB_PLACE_STAGED ? 2 : -1;
     std::wstring m = L"{\"kind\":\"newEntityResult\",\"result\":"; m += std::to_wstring(res);
     m += L",\"label\":\""; m += sh_webview_json::escape_wide(g_new_entity_wait_label.c_str());
     m += L"\",\"placed\":\""; m += sh_webview_json::escape_wide(placed);
@@ -1428,14 +1510,14 @@ static void ui_think_loop()
             case UiCmdKind::DeletePrefab:        ui_exec_delete_prefab(cmd.name, cmd.folder); break;
             case UiCmdKind::DeletePrefabs:       ui_exec_delete_prefabs(cmd.names, cmd.folders); break;
             case UiCmdKind::RenamePrefab:        ui_exec_rename_prefab(cmd.old_name, cmd.new_name, cmd.folder); break;
-            case UiCmdKind::LoadPrefab:          ui_exec_load_prefab(cmd.name, cmd.folder, cmd.context, cmd.resume_seq); break;
+            case UiCmdKind::LoadPrefab:          ui_exec_load_prefab(cmd.name, cmd.folder, cmd.context, 0); break;
             case UiCmdKind::CreateFolder:        ui_exec_create_folder(cmd.name); break;
             case UiCmdKind::RenameFolder:        ui_exec_rename_folder(cmd.old_name, cmd.new_name); break;
             case UiCmdKind::DeleteFolder:        ui_exec_delete_folder(cmd.name); break;
             case UiCmdKind::MovePrefab:          ui_exec_move_prefab(cmd.name, cmd.folder, cmd.target_folder); break;
             case UiCmdKind::MovePrefabs:         ui_exec_move_prefabs(cmd.names, cmd.folders, cmd.target_folder); break;
-            case UiCmdKind::NewEntity:           ui_exec_new_entity(cmd.json, cmd.label); break;
-            case UiCmdKind::PlaceModuleAsset:    ui_exec_place_module_asset(cmd.name, cmd.label); break;
+            case UiCmdKind::NewEntity:           ui_exec_new_entity(cmd.json, cmd.label, !cmd.name.empty(), cmd.context); break;
+            case UiCmdKind::PlaceModuleAsset:    ui_exec_place_module_asset(cmd.name, cmd.label, cmd.context); break;
             case UiCmdKind::SoundSession:        ui_exec_sound_session(cmd.context); break;
             case UiCmdKind::SoundPreviewParams:  ui_exec_sound_params(cmd.has_volume, cmd.volume, cmd.has_speed, cmd.speed); break;
             case UiCmdKind::SoundPreview:        ui_exec_sound_preview(cmd.name, cmd.context, cmd.has_volume, cmd.volume, cmd.has_speed, cmd.speed); break;

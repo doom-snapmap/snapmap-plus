@@ -33,6 +33,8 @@ static int g_resolver_set;
 static sh_ws_signer_fn g_signer;
 static int (*g_safe)(void);
 static int (*g_rescan)(void);
+static int g_rescan_pending;   /* main thread: one safe swap awaiting publication */
+static int g_sweep_after_rescan;
 static void (*g_browser)(const char *url);
 static long long (*g_clock_ms)(void);
 static char *g_notices;                        /* newline-separated sentences for the Mods tab */
@@ -193,6 +195,8 @@ void sh_ws_reset(void)
     ReleaseSRWLockExclusive(&g_known_lock);
     InterlockedExchange(&g_sync_done, 0);
     InterlockedExchange(&g_sync_rescan, 0);
+    g_rescan_pending = 0;
+    g_sweep_after_rescan = 0;
     InterlockedExchange(&g_sync_again, 0);
     ws_pub_prog_clear();
 }
@@ -1325,7 +1329,10 @@ static int ws_apply(int boot)
     }
     sh_ws_list_free(&l);
     if (changed || boot) sh_cache_local_changed();
-    if (changed) sh_cache_sweep_async();
+    /* Until publication, the previous generation may still need a blob
+     * whose canonical Workshop path already holds a newer release. */
+    if (changed && boot) sh_cache_sweep_async();
+    else if (changed) g_sweep_after_rescan = 1;
     return failed && !changed ? -1 : changed;
 }
 
@@ -2149,7 +2156,19 @@ int sh_ws_sync_running(void) { return InterlockedCompareExchange(&g_sync_running
 
 /* ------------------------------------------------------------------ safe swaps */
 
-int sh_ws_poll(void)
+static void ws_rescan(void)
+{
+    int r = g_rescan ? g_rescan() : 0;
+    g_rescan_pending = r == SH_WS_RESCAN_PENDING;
+    if (!g_rescan_pending && r >= 0 && g_sweep_after_rescan) {
+        g_sweep_after_rescan = 0;
+        sh_cache_sweep_async();
+    }
+    if (r < 0 && !g_rescan_pending)
+        ws_notice("Press Refresh in the Mods tab to load your Workshop changes.");
+}
+
+static int ws_poll_locked(int *publish)
 {
     int r, rescan;
     long long now = ws_now_ms();
@@ -2229,9 +2248,42 @@ int sh_ws_poll(void)
     rescan = InterlockedExchange(&g_sync_rescan, 0);
     r = ws_apply(0);
     ReleaseSRWLockExclusive(&g_materialize_lock);
-    if ((r > 0 || rescan) && g_rescan && g_rescan() < 0)
-        ws_notice("Press Refresh in the Mods tab to load your Workshop changes.");
+    *publish = r > 0 || rescan;
     return r < 0 ? 0 : r;
+}
+
+int sh_ws_poll(void)
+{
+    /* A prepared table can outlive its first safe point. No record lock
+     * is held during publication or while the worker is preparing it. */
+    if (g_rescan_pending) {
+        if (g_safe && g_safe() != SH_WS_SAFE_NEVER) ws_rescan();
+        return 0;
+    }
+    if (!InterlockedCompareExchange(&g_sync_done, 0, 0)) {
+        if (InterlockedCompareExchange(&g_sync_running, 0, 0)) return 0;
+        long long now = ws_now_ms();
+        AcquireSRWLockShared(&g_known_lock);
+        int due = now - g_known_checked >= WS_KNOWN_CHECK_MS ||
+                  (g_retry_needed && now >= g_retry_at_ms) ||
+                  (!g_retry_needed && g_last_sync_ms > 0 && now - g_last_sync_ms >= WS_ACCOUNT_POLL_MS &&
+                   now - g_account_checked >= WS_ACCOUNT_POLL_MS);
+        ReleaseSRWLockShared(&g_known_lock);
+        if (!due) return 0;
+    }
+    /* The record and the library use the same recursive, process-shared
+     * mutex. A background build must never stall a frame here, including
+     * when it starts between a busy check and a subscription read. */
+    if (modlibrary_lock_busy(NULL)) return 0;
+    HANDLE store = sh_mb_store_mutex(sh_ms_root());
+    if (!store) return 0;
+    DWORD got = WaitForSingleObject(store, 0);
+    if (got != WAIT_OBJECT_0 && got != WAIT_ABANDONED) return 0;
+    int result = 0, publish = 0;
+    __try { result = ws_poll_locked(&publish); }
+    __finally { ReleaseMutex(store); }
+    if (publish) ws_rescan();
+    return result;
 }
 
 /* ------------------------------------------------------------------ editable copies */
@@ -2458,10 +2510,9 @@ int sh_ws_make_copy(const char *id, char **name_out, char **why)
             modlibrary_unlock();
         }
         free(dest);
-        if (ok) {
-            if (name_out) { *name_out = leaf; leaf = NULL; }
-            if (g_rescan) (void)g_rescan();
-        }
+        /* The Mods worker owns this file action's rescan. Only a folder
+         * swap from sh_ws_poll calls the safe-point callback. */
+        if (ok && name_out) { *name_out = leaf; leaf = NULL; }
     }
     free(leaf);
     free(text);

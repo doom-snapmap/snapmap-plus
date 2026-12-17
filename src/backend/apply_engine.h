@@ -16,8 +16,12 @@ int sh_apply_engine_install(const sig_result *results, size_t n, const uint8_t *
 
 /* The Prefabs tab's view of Load / Place (sh_prefab_watch): seq counts decided pastes, result is the last
  * one's SH_PREFAB_PLACE_* and reason says why it is only staged. Returns 1 while a queued paste is held in
- * the 3D view (EntityMode grab), 0 otherwise. Any thread; guarded reads. */
+ * the 3D view (EntityMode grab), 2 while still queued, 0 otherwise. Any thread; guarded reads. */
 int sh_apply_engine_place_watch(int *seq, int *result, const char **reason);
+
+/* Worker only. Capture the current map's names on main and prepare any
+ * additional stock composition before requesting the native paste. */
+int sh_apply_prepare_asset(int context, const char *text, volatile long *cancel_flag);
 
 /* Maintenance after a successful native Frame, outside recovery. Unknown or
  * off-main callers do nothing. On leaving RUNNING, preserve verified persistent

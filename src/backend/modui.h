@@ -44,6 +44,9 @@ void sh_modui_set_workshop(sh_modui_workshop_fn fn);
 /* Refresh's game part now (the rescan, then the refresh), for a Workshop swap at a safe point. Main thread: the
  * mods in use, -1 off it or when the folder cannot be read. */
 int  sh_modui_refresh_now(void);
+/* Safe-point callback for sh_ws_poll. Builds the index on a background
+ * lane and commits it on a later safe frame. */
+int  sh_modui_workshop_poll(void);
 
 /* Build the document into the shared buffer. Returns its length, or -1 when
  * refused (off the main thread) or out of memory. */
@@ -51,8 +54,9 @@ int  sh_modui_list(void);
 
 /* Run one action (SH_MODS_ACT_*), keeping its result document {"action","ok","message",...} in the shared buffer.
  * `arg` is a folder for INSTALL (absolute; several separated by newlines) or a row's key (its folder name under
- * mods\) for UNINSTALL and the map actions. INSTALL, NEW_MOD and RESCAN may run off the main thread; their result
- * carries "apply": true until SH_MODS_ACT_APPLY finishes it. Returns the result length, or -1 when refused first. */
+ * mods\) for UNINSTALL and the map actions. File actions may run off the main thread; their result carries
+ * "apply": true until SH_MODS_ACT_APPLY finishes it. The WebView uses the slot's capture callback for these
+ * steps and for Uninstall's initial native edit. Returns the result length, or -1 when refused first. */
 int  sh_modui_run(int action, const char *arg);
 
 /* The console verbs sharing the tab's dry runs and actions (argv[0] is the verb; lines start "MODS: "):

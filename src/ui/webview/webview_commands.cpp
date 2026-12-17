@@ -111,11 +111,19 @@ static void cmd_set_display_names(const std::wstring &json)
 
 static void cmd_new_entity(const std::wstring &json)
 {
-    std::wstring js, lab;
+    int cancel = 0;
+    if (sh_webview_json::get_int(json, L"cancel", &cancel) && cancel) {
+        ui_cancel_asset_placement();
+        return;
+    }
+    std::wstring js, lab, asset;
+    sh_webview_json::get_string(json, L"asset", asset);
     sh_webview_json::get_string(json, L"json", js);
     sh_webview_json::get_string(json, L"label", lab);
     UiPendingCommand cmd;
     cmd.kind = UiCmdKind::NewEntity;
+    sh_webview_json::get_int(json, L"context", &cmd.context);
+    cmd.name = sh_webview_json::to_utf8(asset);
     cmd.json = sh_webview_json::to_utf8(js);
     cmd.label = sh_webview_json::to_utf8(lab);
     g_cmd_queue.push(std::move(cmd));
@@ -415,7 +423,6 @@ static void cmd_load_prefab(const std::wstring &json)
     std::wstring nm, fo;
     sh_webview_json::get_string(json, L"name", nm);
     sh_webview_json::get_string(json, L"folder", fo);
-    ui_prefab_clear_mods_wait_if_idle();
     UiPendingCommand cmd;
     cmd.kind = UiCmdKind::LoadPrefab;
     cmd.context = 0;
@@ -553,6 +560,7 @@ static void cmd_place_module_asset(const std::wstring &json)
     sh_webview_json::get_string(json, L"label", lab);
     UiPendingCommand cmd;
     cmd.kind = UiCmdKind::PlaceModuleAsset;
+    sh_webview_json::get_int(json, L"context", &cmd.context);
     cmd.name = sh_webview_json::to_utf8(mn);
     cmd.label = sh_webview_json::to_utf8(lab);
     g_cmd_queue.push(std::move(cmd));

@@ -46,8 +46,12 @@ static void log_clear(void) { g_logat = 0; g_logbuf[0] = 0; }
 /* Link stubs for the map-content cache (modcache.c is not in this test's sources). */
 #include "modcache.h"
 static char *g_raw_fixture;
+static DWORD g_raw_thread;
+static int g_raw_reads;
 size_t sh_cache_each_rawmap(sh_cache_rawmap_fn visit, void *ctx)
 {
+    g_raw_thread = GetCurrentThreadId();
+    g_raw_reads++;
     if (g_raw_fixture) {
         visit(ctx, "rawmaps\\Zoo.json", g_raw_fixture, strlen(g_raw_fixture));
         visit(ctx, "rawmaps\\Arena.json", g_raw_fixture, strlen(g_raw_fixture));
@@ -200,6 +204,7 @@ static int fake_placed(sh_modui_name_fn emit, void *context)
 static int g_refresh_mode, g_refreshes;
 static int fake_refresh(sh_modserve_refresh *out)
 {
+    CHECK(g_main);
     g_refreshes++;
     memset(out, 0, sizeof *out);
     if (g_refresh_mode == 1) {
@@ -264,6 +269,7 @@ static char *map_text(size_t *len)
 static int fake_map_json(char **out, size_t *len)
 {
     char *t, *copy;
+    if (!g_map_on && g_placed_count < 0) return 0;   /* confirmed no editor map */
     if (!g_map_on || g_map_unreadable) return -1;   /* the tab falls back to the placed names */
     t = map_text(len);
     copy = (char *)HeapAlloc(GetProcessHeap(), 0, *len + 1);
@@ -293,6 +299,7 @@ static int g_delete_status = SH_EDITOR_DELETE_DISPATCHED, g_delete_calls, g_dele
 static int fake_delete(const int *ids, int count)
 {
     int i, k;
+    CHECK(g_main);
     g_delete_calls++;
     if (g_delete_status != SH_EDITOR_DELETE_DISPATCHED) return g_delete_status;
     for (i = 0; i < count; i++) {
@@ -345,6 +352,7 @@ static void fake_print(const char *line) { strncpy_s(g_print, sizeof g_print, li
 static int g_undo_clears, g_undo_available = 1, g_undo_pending;
 static int fake_clear_undo(int probe)
 {
+    CHECK(g_main);
     if (!g_map_on) return 0;
     if (!g_undo_available) return -1;
     if (!probe) g_undo_clears++;
@@ -594,10 +602,96 @@ static HANDLE ui_hold_record(const char *path, DWORD ms)
     return t;
 }
 
+/* The WebView slot dispatches a native edit and/or apply while the worker
+ * still owns its request. Interrupt a specific step or insert a store
+ * operation in the handoff to prove the failure paths. */
+static int g_step, g_timeout_step, g_store_change_step;
+static int g_publish_races, g_worker_builds;
+static const char *g_replace_folder;
+static void count_worker_build(void) { CHECK(!g_main); ++g_worker_builds; }
+static int capture_step(sh_main_call_fn fn, void *context)
+{
+    CHECK(!g_main);
+    if (++g_step == g_timeout_step) return 0;
+    if (g_publish_races > 0) {
+        --g_publish_races;
+        CHECK(sh_modserve_index_build(g_root) >= 0);
+    }
+    int ran = capture_map(fn, context);
+    if (g_step == 1 && g_replace_folder) {
+        char previous[MAX_PATH * 2];
+        _snprintf_s(previous, sizeof previous, _TRUNCATE, "%s.replaced", g_replace_folder);
+        CHECK(MoveFileA(g_replace_folder, previous));
+        CHECK(CreateDirectoryA(g_replace_folder, NULL));
+        mt_remove_tree(previous);
+    }
+    if (g_step == g_store_change_step) {
+        modlibrary_lock();
+        modlibrary_unlock();
+    }
+    return ran;
+}
+
+static char *worker_doc(int action, const char *arg, int timeout, int store_change, int expected_steps)
+{
+    sh_mods_call call = {0};
+    call.op = SH_MODS_RUN;
+    call.action = action;
+    call.arg = arg;
+    call.capture = capture_step;
+    g_step = 0;
+    g_timeout_step = timeout;
+    g_store_change_step = store_change;
+    g_main = 0;
+    int rc = sh_modui_slot(NULL, &call);
+    if (g_step != expected_steps)
+        fprintf(stderr, "worker action %d (%s): %d callbacks, expected %d, rc %d, busy %d\n",
+                action, arg ? arg : "", g_step, expected_steps, rc, call.busy);
+    CHECK(g_step == expected_steps && !g_main);
+    g_main = 1;
+    if (action == SH_MODS_ACT_UNINSTALL && timeout == 1) {
+        CHECK(rc == -1 && !call.busy);
+        return NULL;
+    }
+    CHECK(rc == 1 && call.busy == (timeout != 0));
+    return fetch();
+}
+
 static char *run_doc(int action, const char *arg)
 {
-    if (sh_modui_run(action, arg) < 0) return NULL;
+    sh_mods_call call = {0};
+    call.op = SH_MODS_RUN;
+    call.action = action;
+    call.arg = arg;
+    if (sh_modui_slot(NULL, &call) != 1) return NULL;
     return fetch();
+}
+
+/* The WebView uses short-lived worker threads. Preparation may have completed on a thread
+ * that no longer exists when the game sees RUN or the next list request. */
+static DWORD WINAPI prepare_thread(LPVOID data)
+{
+    sh_mods_call *call = data;
+    return sh_modui_slot(NULL, call);
+}
+
+static void prepare_map(int action, const char *arg)
+{
+    sh_mods_call call = {0};
+    DWORD result = 0;
+    HANDLE thread;
+    call.op = SH_MODS_PREPARE_MAP;
+    call.action = action;
+    call.arg = arg;
+    g_main = 0;
+    thread = CreateThread(NULL, 0, prepare_thread, &call, 0, NULL);
+    CHECK(thread != NULL);
+    if (thread) {
+        CHECK(WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0);
+        CHECK(GetExitCodeThread(thread, &result) && result == 1 && !call.out);
+        CloseHandle(thread);
+    }
+    g_main = 1;
 }
 
 static int has(const char *doc, const char *needle) { return doc && strstr(doc, needle) != NULL; }
@@ -1101,6 +1195,95 @@ int main(int argc, char **argv)
     g_refresh_mode = 0;
     {
         sh_modui_engine e;
+        printf("-- captured Refresh: unchanged index, timeout and recovery without replaying another job\n");
+        memset(&e, 0, sizeof e);
+        e.on_main_thread = fake_on_main;
+        e.rescan = sh_modserve_index_rescan;
+        e.refresh = fake_refresh;
+        sh_modui_bind(&e);
+        g_refreshes = 0;
+        sh_modserve_set_blob_source(NULL, count_worker_build);
+        g_worker_builds = 0;
+        doc = worker_doc(SH_MODS_ACT_RESCAN, NULL, 0, 0, 1);
+        CHECK(g_worker_builds == 1);
+        CHECK(!has(doc, "\"apply\"") && has(doc, "\"refresh\":{") && has(doc, "\"ok\":true") && !g_refreshes);
+        free(doc);
+        g_publish_races = 1;
+        doc = worker_doc(SH_MODS_ACT_RESCAN, NULL, 0, 0, 2);
+        CHECK(has(doc, "\"ok\":true") && !g_refreshes && g_worker_builds == 4);
+        free(doc);
+        g_publish_races = 3;
+        doc = worker_doc(SH_MODS_ACT_RESCAN, NULL, 0, 0, 3);
+        CHECK(has(doc, "\"ok\":false") && has(doc, "Press Refresh") && !g_refreshes);
+        free(doc);
+        doc = worker_doc(SH_MODS_ACT_RESCAN, NULL, 1, 0, 1);
+        CHECK(has(doc, "\"ok\":false") && !has(doc, "\"refresh\""));
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_APPLY, NULL);
+        CHECK(has(doc, "\"action\":\"apply\"") && !g_refreshes);
+        free(doc);
+        printf("-- installed and removed on the worker, one native delete with undo deferred to its tick\n");
+        bind_fakes();
+        e = *sh_modscope_engine_get();
+        e.rescan = sh_modserve_index_rescan;
+        sh_modui_bind(&e);
+        g_worker_builds = 0;
+        doc = worker_doc(SH_MODS_ACT_INSTALL, src, 0, 0, 1);
+        CHECK(has(doc, "\"ok\":true") && has(doc, "\"key\":\"alex.r2-imp\"") && g_refreshes == 1 && g_worker_builds == 1);
+        free(doc);
+        row_build("alex.r2-imp", hash1, sizeof hash1);
+        open_test_map();
+        load_map_naming("alexrimp", hash1, "R2 Imp copy", NULL);
+        sh_mods_call prep = {0};
+        prep.op = SH_MODS_PREPARE_MAP;
+        prep.action = SH_MODS_ACT_UNINSTALL;
+        prep.arg = "alex.r2-imp";
+        g_main = 0;
+        CHECK(sh_modui_slot(NULL, &prep) == 1);
+        g_main = 1;
+        g_undo_pending = 1;
+        doc = worker_doc(SH_MODS_ACT_UNINSTALL, "alex.r2-imp", 0, 0, 2);
+        CHECK(has(doc, "\"ok\":true") && has(doc, "removed it from the open map"));
+        CHECK(g_worker_builds == 2 && g_refreshes == 2 && g_sweeps_async == 1);
+        CHECK(g_delete_calls == 1 && !ent_alive(1) && !ent_alive(2));
+        CHECK(current_has("alexrimp") && g_tagged && !g_undo_clears);
+        free(doc);
+        g_undo_pending = 0;
+        (void)sh_modui_poll_main(NULL);
+        CHECK(!current_has("alexrimp") && !g_tagged && g_undo_clears == 1);
+        sh_modserve_set_blob_source(NULL, NULL);
+        g_map_on = 0;
+        g_tagged = 1;
+        sh_modmanifest_reset();
+        _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\late", g_root);
+        CHECK(CreateDirectoryA(path, NULL));
+        doc = worker_doc(SH_MODS_ACT_UNINSTALL, "late", 2, 0, 2);
+        if (!has(doc, "\"ok\":true")) fprintf(stderr, "late uninstall: %s\n", doc ? doc : "(no response)");
+        CHECK(has(doc, "\"ok\":true") && !mt_exists(path) && !has(doc, "\"refresh\"") && g_sweeps_async == 2);
+        free(doc);
+        /* A different map can open without an intervening tick in the
+         * menus. Neither the row drop nor the undo clear belongs to it. */
+        doc = worker_doc(SH_MODS_ACT_INSTALL, src, 0, 0, 1);
+        CHECK(has(doc, "\"ok\":true"));
+        free(doc);
+        row_build("alex.r2-imp", hash1, sizeof hash1);
+        open_test_map();
+        load_map_naming("alexrimp", hash1, "R2 Imp copy", NULL);
+        unsigned session = sh_modscope_map_session();
+        int clears = g_undo_clears;
+        g_undo_pending = 1;
+        prepare_map(SH_MODS_ACT_UNINSTALL, "alex.r2-imp");
+        doc = worker_doc(SH_MODS_ACT_UNINSTALL, "alex.r2-imp", 0, 0, 2);
+        CHECK(has(doc, "\"ok\":true") && sh_modui_poll_due());
+        free(doc);
+        open_test_map();
+        load_map_naming("alexrimp", hash1, "Next map", NULL);
+        CHECK(sh_modscope_map_session() != session);
+        g_undo_pending = 0;
+        (void)sh_modui_poll_main(NULL);
+        CHECK(g_undo_clears == clears && g_tagged && current_has("alexrimp"));
+        g_map_on = 0;
+        sh_modmanifest_reset();
         memset(&e, 0, sizeof e);
         e.on_main_thread = fake_on_main;
         sh_modui_bind(&e);   /* no rescan bound in a SH_MODUI_PURE build */
@@ -1182,6 +1365,41 @@ int main(int argc, char **argv)
     free(doc);
     row_build("alex.r2-imp", hash1, sizeof hash1);
     CHECK(strlen(hash1) == 64);
+    printf("-- installed catalog: warm reads, same-size external edits, and replacement roots\n");
+    {
+        int scans;
+        char other[MAX_PATH * 2];
+        _snprintf_s(other, sizeof other, _TRUNCATE, "%s\\store\\other", tmp);
+        CHECK(CreateDirectoryA(other, NULL));
+        CHECK(sh_ms_set_root(other));
+        mt_write(other, "nested\\single\\mod.json", "{\"name\":\"One\"}");
+        scans = sh_ms_test_enumerations();
+        prepare_map(SH_MODS_ACT_MAP_ADD, "nested\\single");
+        CHECK(sh_ms_test_enumerations() > scans);
+        scans = sh_ms_test_enumerations();
+        doc = list_doc();
+        CHECK(has(doc, "\"name\":\"One\"") && !has(doc, "\"key\":\"alex.r2-imp\""));
+        free(doc);
+        sh_modui_note_changed();
+        free(list_doc());
+        CHECK(sh_ms_test_enumerations() == scans);
+        mt_write(other, "nested\\single\\mod.json", "{\"name\":\"Two\"}");
+        prepare_map(SH_MODS_ACT_MAP_UPDATE, "nested\\single");
+        CHECK(sh_ms_test_enumerations() > scans);
+        scans = sh_ms_test_enumerations();
+        doc = list_doc();
+        CHECK(has(doc, "\"name\":\"Two\"") && !has(doc, "\"name\":\"One\""));
+        free(doc);
+        CHECK(sh_ms_test_enumerations() == scans);
+        CHECK(sh_ms_set_root(g_root));
+        prepare_map(SH_MODS_ACT_MAP_ADD, "alex.r2-imp");
+        CHECK(sh_ms_test_enumerations() > scans);
+        scans = sh_ms_test_enumerations();
+        doc = list_doc();
+        CHECK(row_has(doc, "alex.r2-imp", "\"state\":\"ready\"") && !has(doc, "\"name\":\"Two\""));
+        free(doc);
+        CHECK(sh_ms_test_enumerations() == scans);
+    }
     /* Installing it again: already installed. */
     doc = run_doc(SH_MODS_ACT_INSTALL, src);
     CHECK(has(doc, "\"ok\":true") && (has(doc, "R2 Imp copy is already installed.") || has(doc, "Installed R2 Imp copy")));
@@ -1365,15 +1583,48 @@ int main(int argc, char **argv)
             pv = run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "leftover");
             CHECK(has(pv, "\"ok\":true") && has(pv, "\"folder\":\"leftover\",\"disposition\":\"recycle\"") && doc_prose_ok(pv));
             free(pv);
-            pv = run_doc(SH_MODS_ACT_UNINSTALL, "leftover");
+            int swept = g_sweeps_async;
+            CHECK(!worker_doc(SH_MODS_ACT_UNINSTALL, "leftover", 1, 0, 1));
+            pv = worker_doc(SH_MODS_ACT_UNINSTALL, "leftover", 0, 1, 1);
+            CHECK(has(pv, "\"ok\":false") && has(pv, "the mods folder changed") && mt_exists(empty));
+            CHECK(g_sweeps_async == swept);
+            free(pv);
+            g_replace_folder = empty;
+            pv = worker_doc(SH_MODS_ACT_UNINSTALL, "leftover", 0, 0, 1);
+            g_replace_folder = NULL;
+            CHECK(has(pv, "\"ok\":false") && has(pv, "the mods folder changed") && mt_exists(empty));
+            CHECK(g_sweeps_async == swept);
+            free(pv);
+            pv = worker_doc(SH_MODS_ACT_UNINSTALL, "leftover", 0, 0, 2);
+            CHECK(g_sweeps_async == swept + 1);
             CHECK(has(pv, "\"ok\":true") && GetFileAttributesA(empty) == INVALID_FILE_ATTRIBUTES && doc_prose_ok(pv));
             /* a folder that served nothing is removed, never "uninstalled" */
             CHECK(has(pv, "\"message\":\"Removed leftover from this computer. Its folder was moved to the Recycle Bin") &&
                   !has(pv, "ninstalled"));
             free(pv);
+            prepare_map(SH_MODS_ACT_UNINSTALL_PREVIEW, "packaged");
             pv = run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "packaged");
             CHECK(has(pv, "\"ok\":true") && has(pv, "\"folder\":\"packaged\",\"disposition\":\"recycle\""));
             free(pv);
+            /* A write between preflight and RUN refuses without rescanning on the game thread. */
+            prepare_map(SH_MODS_ACT_UNINSTALL, "packaged");
+            int scans = sh_ms_test_enumerations();
+            mt_write(pkg, "notes.txt", "new author file");
+            pv = run_doc(SH_MODS_ACT_UNINSTALL, "packaged");
+            CHECK(has(pv, "\"ok\":false") && mt_exists(pkg) && sh_ms_test_enumerations() == scans);
+            free(pv);
+            prepare_map(SH_MODS_ACT_UNINSTALL_PREVIEW, "packaged");
+            free(run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "packaged"));
+            /* Replace the entire folder under the same name before confirming. */
+            mt_remove_tree(pkg);
+            mt_write(pkg, "package.json", "{\"id\":\"new.pkg\",\"version\":\"1.0.0\"}");
+            prepare_map(SH_MODS_ACT_UNINSTALL, "packaged");
+            pv = run_doc(SH_MODS_ACT_UNINSTALL, "packaged");
+            CHECK(has(pv, "\"ok\":false") && has(pv, "Review the removal") && mt_exists(pkg));
+            free(pv);
+            prepare_map(SH_MODS_ACT_UNINSTALL_PREVIEW, "packaged");
+            free(run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "packaged"));
+            prepare_map(SH_MODS_ACT_UNINSTALL, "packaged");
             pv = run_doc(SH_MODS_ACT_UNINSTALL, "packaged");
             CHECK(has(pv, "\"ok\":true") && GetFileAttributesA(pkg) == INVALID_FILE_ATTRIBUTES);
             CHECK(has(pv, " from this computer. Its folder was moved to the Recycle Bin") && has(pv, "\"message\":\"Removed ") &&
@@ -1704,7 +1955,9 @@ int main(int argc, char **argv)
     union_add(doc);
     free(doc);
     /* Use in this map: twin_a, nothing placed. */
+    int map_scans = sh_ms_test_enumerations();
     g_marks = 0;
+    prepare_map(SH_MODS_ACT_MAP_ADD, "twin_a");
     doc = run_doc(SH_MODS_ACT_MAP_ADD, "twin_a");
     CHECK(has(doc, "\"ok\":true,\"message\":\"Twin A is now used by the whole of Imp Arena; save the map to keep it.\""));
     CHECK(g_marks == 1 && doc_prose_ok(doc));
@@ -1753,13 +2006,17 @@ int main(int argc, char **argv)
     CHECK(has(doc, "\"key\":\"twin_a\",\"salt\":\"") && has(doc, "\"usesMap\":true,\"nothingPlaced\":true"));
     union_add(doc);
     free(doc);
+    prepare_map(SH_MODS_ACT_MAP_REMOVE_PREVIEW, "twin_a");
     doc = run_doc(SH_MODS_ACT_MAP_REMOVE_PREVIEW, "twin_a");
     CHECK(has(doc, "\"preview\":{\"action\":\"mapRemoveMod\",\"key\":\"twin_a\",\"name\":\"Twin A\""));
     CHECK(has(doc, "\"entityCount\":0,") && has(doc, "\"manifestRow\":true"));
     free(doc);
+    prepare_map(SH_MODS_ACT_MAP_REMOVE, "twin_a");
     doc = run_doc(SH_MODS_ACT_MAP_REMOVE, "twin_a");
     CHECK(has(doc, "\"ok\":true,\"message\":\"Removed Twin A from Imp Arena; nothing placed used it.\""));
     free(doc);
+    free(run_doc(SH_MODS_ACT_MAP_UPDATE, "alexrimp"));
+    CHECK(sh_ms_test_enumerations() == map_scans);
     doc = list_doc();
     CHECK(!has(doc, "\"rules\":") && !has(doc, "\"namedRules\":"));
     free(doc);
@@ -1786,12 +2043,37 @@ int main(int argc, char **argv)
     CHECK(ent_alive(1) && ent_alive(2) && g_tagged == 1);
     g_delete_keeps = 0;
     g_deleted_n = 0;
+    {
+        int deletes = g_delete_calls;
+        free(run_doc(SH_MODS_ACT_MAP_REMOVE_PREVIEW, "alex.r2-imp"));
+        g_ents[1].alive = 0;
+        doc = run_doc(SH_MODS_ACT_MAP_REMOVE, "alex.r2-imp");
+        CHECK(has(doc, "\"ok\":false") && has(doc, "Review the removal"));
+        CHECK(g_delete_calls == deletes && current_has("alexrimp") && ent_alive(2));
+        free(doc);
+        g_ents[1].alive = 1;
+        free(run_doc(SH_MODS_ACT_MAP_REMOVE_PREVIEW, "alex.r2-imp"));
+        g_wire_dst[0] = 2;
+        doc = run_doc(SH_MODS_ACT_MAP_REMOVE, "alex.r2-imp");
+        CHECK(has(doc, "\"ok\":false") && g_delete_calls == deletes && ent_alive(1) && ent_alive(2));
+        free(doc);
+        g_wire_dst[0] = 1;
+    }
     /* The imp mod: the dry run of Remove from map and of Uninstall. */
     doc = run_doc(SH_MODS_ACT_MAP_REMOVE_PREVIEW, "alex.r2-imp");
     CHECK(has(doc, "\"entityCount\":2,") && has(doc, "\"tagRemoved\":true,\"vanillaAfter\":true"));
     CHECK(!has(doc, "\"usesMap\":true"));
     free(doc);
+    int walks = g_raw_reads;
+    prepare_map(SH_MODS_ACT_UNINSTALL_PREVIEW, "alex.r2-imp");
+    /* A prefab's direct Use in this map must leave the WebView's prepared
+     * uninstall intact. A second scan here would run on the game thread. */
+    CHECK(sh_modscope_run_action(SH_MODS_ACT_MAP_ADD, "alex.r2-imp") >= 0);
     doc = run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "alex.r2-imp");
+    CHECK(g_raw_reads == walks + 1 && g_raw_thread != GetCurrentThreadId());
+    CHECK(sh_ms_test_enumerations() == map_scans);
+    printf("  warm list, add, update, previews, map removal and commit: %d library enumerations\n",
+           sh_ms_test_enumerations() - map_scans);
     CHECK(has(doc, "\"install\":{\"folder\":\"alex.r2-imp\",\"disposition\":\"recycle\",\"savedMaps\":4,"));
     CHECK(has(doc, "\"savedMapNames\":[\"Crossing\",\"Depot\",\"Imp Arena\",\"ZZZ\"]"));
     CHECK(has(doc, "\"rawmaps\":[\"rawmaps\\\\Arena.json\",\"rawmaps\\\\Zoo.json\"]"));
@@ -1807,6 +2089,25 @@ int main(int argc, char **argv)
     g_raw_fixture = NULL;
     CHECK(has(doc, "\"editorRows\":[") && doc_prose_ok(doc));
     free(doc);
+    prepare_map(SH_MODS_ACT_UNINSTALL, "alex.r2-imp");
+    doc = run_doc(SH_MODS_ACT_UNINSTALL, "alex.r2-imp");
+    CHECK(has(doc, "\"ok\":false") && has(doc, "Review the removal") && ent_alive(1) && ent_alive(2));
+    free(doc);
+    /* A missing committed snapshot is not proof that no map is open.
+     * Neither a failed fallback nor an incomplete list can authorize removal. */
+    g_map_unreadable = 1;
+    for (int fallback = -1; fallback <= 0; ++fallback) {
+        int clears = g_undo_clears, deletes = g_delete_calls, swept = g_sweeps_async;
+        g_placed_count = fallback;
+        prepare_map(SH_MODS_ACT_UNINSTALL, "alex.r2-imp");
+        doc = worker_doc(SH_MODS_ACT_UNINSTALL, "alex.r2-imp", 0, 0, 1);
+        CHECK(has(doc, "\"ok\":false") && has(doc, "could not check every object"));
+        CHECK(clears == g_undo_clears && deletes == g_delete_calls && swept == g_sweeps_async);
+        free(doc);
+    }
+    g_placed_count = -1;
+    g_map_unreadable = 0;
+    free(run_doc(SH_MODS_ACT_UNINSTALL_PREVIEW, "alex.r2-imp"));
     g_undo_available = 0;
     g_sweeps_before_refusal = g_sweeps_async;
     doc = run_doc(SH_MODS_ACT_UNINSTALL, "alex.r2-imp");
@@ -1815,7 +2116,7 @@ int main(int argc, char **argv)
     free(doc);
     g_undo_available = 1;
     g_delete_status = SH_EDITOR_DELETE_BUSY;
-    doc = run_doc(SH_MODS_ACT_UNINSTALL, "alex.r2-imp");
+    doc = worker_doc(SH_MODS_ACT_UNINSTALL, "alex.r2-imp", 0, 0, 1);
     CHECK(has(doc, "\"ok\":false,\"message\":\"R2 Imp copy was not uninstalled: the editor is busy"));
     free(doc);
     g_delete_status = SH_EDITOR_DELETE_DISPATCHED;
@@ -1854,6 +2155,9 @@ int main(int argc, char **argv)
         CHECK(current_has("alexrimp") && g_tagged == 1);   /* the delete has not committed: the row and the tag stay */
         _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\alex.r2-imp", g_root);
         CHECK(!mt_exists(path));
+        /* Even after another disk edit the commit uses only the fresh map, never its old catalog. */
+        mt_write(g_root, "twin_a\\notes.txt", "changed between dispatch and commit");
+        map_scans = sh_ms_test_enumerations();
         /* The row, the tag and the undo history go once the delete committed. */
         g_undo_clears = 0;
         g_undo_pending = 0;
@@ -1864,6 +2168,7 @@ int main(int argc, char **argv)
         g_map_unreadable = 0;
         (void)sh_modui_poll_main(NULL);
         CHECK(g_undo_clears == 1 && !current_has("alexrimp") && g_tagged == 0);
+        CHECK(sh_ms_test_enumerations() == map_scans);
     }
     {
         /* Missing whole-map mods have neither a folder nor a saved name. */
@@ -2291,6 +2596,7 @@ int main(int argc, char **argv)
         doc = list_doc();
         /* each is a row of the conflicts with its kind, what it is about and the mods in the map's order; a value
          * both ask alike and a hook every handler hears are no conflict */
+        map_scans = sh_ms_test_enumerations();
         _snprintf_s(want, sizeof want, _TRUNCATE, "{\"slot\":\"cvar/com_showFPS\",\"kind\":\"cvar\",\"what\":\"com_showFPS\","
                     "\"providers\":[{\"id\":\"%s\",\"name\":\"Clash A\",\"value\":\"60\"},{\"id\":\"%s\",\"name\":\"Clash B\","
                     "\"value\":\"30\"}],\"chosen\":\"\",\"serving\":\"%s\"}", sa, sb, sa);
@@ -2316,12 +2622,19 @@ int main(int argc, char **argv)
         free(doc);
         /* the map chooses, by the same action a field's choice takes, and each kind says what changed */
         _snprintf_s(arg, sizeof arg, _TRUNCATE, "cvar/com_showFPS\t%s", sb);
+        /* The choice result already has its display name. Even an
+         * invalidated catalog cannot trigger a scan inside RUN. */
+        prepare_map(SH_MODS_ACT_CHOOSE, arg);
+        mt_write(b, "notes.txt", "changed between PREPARE_MAP and RUN");
         doc = run_doc(SH_MODS_ACT_CHOOSE, arg);
+        CHECK(sh_ms_test_enumerations() == map_scans);
         CHECK(has(doc, "\"ok\":true,\"message\":\"This map now sets com_showFPS as Clash B asks; save the map to keep it.\""));
         if (!has(doc, "\"ok\":true")) printf("    %.300s\n", doc ? doc : "(null)");
         CHECK(doc_prose_ok(doc));
         free(doc);
         _snprintf_s(arg, sizeof arg, _TRUNCATE, "hook/camera\t%s", sb);
+        prepare_map(SH_MODS_ACT_CHOOSE, arg);
+        map_scans = sh_ms_test_enumerations();
         doc = run_doc(SH_MODS_ACT_CHOOSE, arg);
         CHECK(has(doc, "\"ok\":true,\"message\":\"Clash B now answers on.camera first in this map; save the map to keep it.\""));
         CHECK(doc_prose_ok(doc));
@@ -2347,6 +2660,7 @@ int main(int argc, char **argv)
         g_ents[1].alive = 0;
         doc = list_doc();
         CHECK(has(doc, "\"registryClashes\":[]"));
+        CHECK(sh_ms_test_enumerations() == map_scans);
         free(doc);
         g_placed_count = -1;
         sh_mb_set_stock_ops(NULL);

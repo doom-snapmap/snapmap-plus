@@ -2392,18 +2392,21 @@ void sh_modmanifest_content_for(const char *json, size_t length, const sh_modman
 /* ------------------------------------------------------------ stock content ---- */
 
 static sh_modmanifest_stock_fn volatile g_stock_unit;
+static sh_modmanifest_stock_fn volatile g_stock_lookup;
 static sh_modmanifest_stock_ready_fn volatile g_stock_ready;
 void sh_modmanifest_set_stock(sh_modmanifest_stock_fn unit, sh_modmanifest_stock_ready_fn ready)
 {
     g_stock_unit = unit;
+    g_stock_lookup = unit;
     g_stock_ready = ready;
 }
 
+void sh_modmanifest_set_stock_lookup(sh_modmanifest_stock_fn lookup) { g_stock_lookup = lookup ? lookup : g_stock_unit; }
+
 int sh_modmanifest_stock_bound(void) { return g_stock_unit != NULL; }
 
-int sh_modmanifest_stock_row(const char *const *names, size_t count, sh_modmanifest_row *out)
+static int mm_stock_row(const char *const *names, size_t count, sh_modmanifest_row *out, sh_modmanifest_stock_fn unit)
 {
-    sh_modmanifest_stock_fn unit = g_stock_unit;
     char **roots = NULL, **units = NULL;
     size_t i, k, n = 0;
     int failed = 0, made = 0;
@@ -2439,6 +2442,11 @@ int sh_modmanifest_stock_row(const char *const *names, size_t count, sh_modmanif
     return failed ? -1 : made;
 }
 
+int sh_modmanifest_stock_row(const char *const *names, size_t count, sh_modmanifest_row *out)
+{
+    return mm_stock_row(names, count, out, g_stock_unit);
+}
+
 size_t sh_modmanifest_use_words(unsigned uses, const char **out, size_t cap)
 {
     size_t k, n = 0;
@@ -2447,9 +2455,16 @@ size_t sh_modmanifest_use_words(unsigned uses, const char **out, size_t cap)
     return n;
 }
 
-unsigned sh_modmanifest_uses_of(const char *json, size_t length)
+unsigned sh_modmanifest_feature_uses(const char *json, size_t length, const char *const *names, size_t count)
 {
     sh_modmanifest_uses_fn uses_fn = g_uses;
+    unsigned uses = uses_fn ? uses_fn(json, length, names, count) : 0;
+    if (g_uses_actors && g_uses_actors(json, length)) uses |= SH_MODMANIFEST_USES_DIRECT_ACTORS;
+    return uses;
+}
+
+unsigned sh_modmanifest_uses_of(const char *json, size_t length)
+{
     sh_modmanifest_row stock;
     char **names = NULL;
     size_t count;
@@ -2458,8 +2473,7 @@ unsigned sh_modmanifest_uses_of(const char *json, size_t length)
     if (!json || !length) return 0;
     count = sh_modmanifest_placed_names(json, length, &names, &failed);
     if (failed) return 0;
-    if (uses_fn) uses = uses_fn(json, length, (const char *const *)names, count);
-    if (g_uses_actors && g_uses_actors(json, length)) uses |= SH_MODMANIFEST_USES_DIRECT_ACTORS;
+    uses = sh_modmanifest_feature_uses(json, length, (const char *const *)names, count);
     if (sh_modmanifest_stock_row((const char *const *)names, count, &stock) > 0) {
         uses |= SH_MODMANIFEST_USES_STOCK_CONTENT;
         sh_modmanifest_row_free(&stock);
@@ -2495,13 +2509,14 @@ static int mm_stock_same(const sh_modmanifest_row *a, const sh_modmanifest_row *
  * published map's units are what it plays with. `replace` 1 (the editor's rows, a save) makes it the one the names
  * give now, keeping the list's own while the names are the same. 1 when the row changed, 0 not, -1 failure (the list
  * is kept as it was). */
-static int mm_stock_refresh(sh_modmanifest_list *l, const char *const *names, size_t count, int replace)
+static int mm_stock_refresh(sh_modmanifest_list *l, const char *const *names, size_t count, int replace,
+                            sh_modmanifest_stock_fn unit)
 {
     sh_modmanifest_row fresh;
     int at = mm_stock_at(l), got, ok;
-    if (!g_stock_unit || !l) return 0;
+    if (!unit || !l) return 0;
     if (at >= 0 && !replace) return 0;
-    got = sh_modmanifest_stock_row(names, count, &fresh);
+    got = mm_stock_row(names, count, &fresh, unit);
     if (got < 0) return -1;
     if (at >= 0) {
         if (got > 0 && mm_stock_same(&l->rows[at], &fresh)) { sh_modmanifest_row_free(&fresh); return 0; }
@@ -2525,7 +2540,7 @@ int sh_modmanifest_derive_stock(const char *json, size_t length, sh_modmanifest_
     int failed = 0, result;
     if (!json || !g_stock_unit || mm_stock_at(list) >= 0) return 0;
     count = sh_modmanifest_placed_names(json, length, &names, &failed);
-    result = failed ? -1 : mm_stock_refresh(list, (const char *const *)names, count, 0);
+    result = failed ? -1 : mm_stock_refresh(list, (const char *const *)names, count, 0, g_stock_unit);
     sh_modmanifest_names_free(names, count);
     return result;
 }
@@ -2607,7 +2622,11 @@ static int mm_load_rows(const char *json, size_t length, sh_modmanifest_list *li
     return 1;
 }
 
-typedef struct mm_save_ctx { sh_modmanifest_list list; int failed; } mm_save_ctx;
+typedef struct mm_save_ctx {
+    sh_modmanifest_list list;
+    int failed;
+    int update_current;   /* A save or explicit version update. Previews and paste preparation own only list. */
+} mm_save_ctx;
 
 static void mm_save_visit(void *context, const char *bundle_id, const char *bundle_hash, unsigned long long size,
                           const char *name)
@@ -2704,10 +2723,11 @@ static int (*g_carries)(const char *salt, const char *name);
 
 /* A local build can gain a Toybox row on Refresh. Clear old map flags only
  * when the installed version proves they no longer apply. */
-static void mm_normalize_local(sh_modmanifest_row *row)
+static void mm_normalize_local(sh_modmanifest_row *row, int update_current)
 {
     if (!row->uses_map || row->pinned || !g_carries || g_carries(row->salt, SH_UNIT_ROOT_MAP) != 0) return;
     row->uses_map = 0;
+    if (!update_current) return;
     AcquireSRWLockExclusive(&g_current_lock);
     sh_modmanifest_row *have = mm_list_find(&g_current, row->salt, row->build);
     if (have && !have->pinned) {
@@ -2724,7 +2744,7 @@ static int mm_save_map_rows(mm_save_ctx *ctx, sh_modmanifest_list *map_rows)
     sh_modmanifest_resolve_fn resolve = g_resolve;
     size_t i;
     for (i = 0; i < map_rows->count; i++) {
-        mm_normalize_local(&map_rows->rows[i]);
+        mm_normalize_local(&map_rows->rows[i], ctx->update_current);
         if (!map_rows->rows[i].uses_map) continue;
         /* A view of the row (its strings borrowed, not owned): sh_modmanifest_list_add copies what it keeps. */
         sh_modmanifest_row row = map_rows->rows[i], served;
@@ -2735,7 +2755,7 @@ static int mm_save_map_rows(mm_save_ctx *ctx, sh_modmanifest_list *map_rows)
         row.name_count = 0;
         if (!row.pinned && resolve && resolve(row.build, row.salt, &served) == 1 && !strcmp(served.salt, row.salt) &&
             sh_modmanifest_valid_hash(served.build, strlen(served.build))) {
-            mm_current_rename(row.build, &served);
+            if (ctx->update_current) mm_current_rename(row.build, &served);
             row.name = served.name;
             strcpy_s(row.build, sizeof row.build, served.build);
             row.size = served.size;
@@ -2848,7 +2868,7 @@ static int mm_save_version(mm_save_ctx *ctx, int say)
             for (k = 0; k < p->name_count; k++)
                 if (!sh_modmanifest_row_add_name(l, p->names[k])) return 0;
             if (p->uses_map) l->uses_map = 1;
-            mm_normalize_local(l);
+            mm_normalize_local(l, ctx->update_current);
             if (!sh_modmanifest_row_name(l)[0] && p->name && !sh_modmanifest_row_set_name(l, p->name)) return 0;
             moved = l->name_count;
             if (say)
@@ -3046,6 +3066,7 @@ void sh_modmanifest_save_prepare(const char *json, size_t length, sh_modmanifest
     state->op = SH_CARRIER_PART_KEEP;
     if (!json || !length) return;
     memset(&ctx, 0, sizeof ctx);
+    ctx.update_current = 1;
     stale = mm_carries_rows(json, length);
     state->stale = stale;
     /* No installed bundle serves anything, the map carries no rows and uses no
@@ -3065,11 +3086,10 @@ void sh_modmanifest_save_prepare(const char *json, size_t length, sh_modmanifest
     }
     /* What the map uses of Snapmap+ itself (a resized module, its own navigation) flags it as modded: a game without
      * Snapmap+ cannot load it. */
-    ctx.list.uses = uses_fn ? uses_fn(json, length, (const char *const *)names, count) : 0;
-    if (g_uses_actors && g_uses_actors(json, length)) ctx.list.uses |= SH_MODMANIFEST_USES_DIRECT_ACTORS;
+    ctx.list.uses = sh_modmanifest_feature_uses(json, length, (const char *const *)names, count);
     /* A name the map spells that reaches DOOM files SnapMap does not offer: the map needs Snapmap+ to play it. Its
      * units are made at publish (sh_modpublish_pin_save), never by a save. */
-    if (mm_stock_refresh(&stock_now, (const char *const *)names, count, 1) > 0)
+    if (mm_stock_refresh(&stock_now, (const char *const *)names, count, 1, g_stock_unit) > 0)
         ctx.list.uses |= SH_MODMANIFEST_USES_STOCK_CONTENT;
     if (!stale && !map_rows.count && !sh_modserve_active() && !sh_modmanifest_current(NULL) && !ctx.list.uses) {
         sh_modmanifest_list_free(&stock_now);
@@ -3232,7 +3252,7 @@ char *sh_modmanifest_on_save(const char *json, size_t length, size_t *out_length
     return out;
 }
 
-int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanifest_list *out)
+static int mm_rows_for(const char *const *names, size_t count, sh_modmanifest_list *out, int compose)
 {
     mm_save_ctx ctx;
     sh_modmanifest_list map_rows;
@@ -3256,10 +3276,10 @@ int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanife
     mm_save_order(&ctx.list);
     /* The map's stock content as its names give it now (the map's own units while they are the same names); a new
      * one is composed at once, so the editor serves what the author just placed. */
-    int stock = mm_stock_refresh(&ctx.list, names, count, 1);
+    int stock = mm_stock_refresh(&ctx.list, names, count, 1, compose ? g_stock_unit : g_stock_lookup);
     if (stock < 0) { sh_modmanifest_list_free(&ctx.list); return -1; }
     if (stock > 0) {
-        sh_modmanifest_stock_ready_fn ready = g_stock_ready;
+        sh_modmanifest_stock_ready_fn ready = compose == 1 ? g_stock_ready : NULL;
         sh_modmanifest_list cur;
         int at = mm_stock_at(&ctx.list), was;
         memset(&cur, 0, sizeof cur);
@@ -3284,6 +3304,23 @@ int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanife
     return (int)out->count;
 }
 
+int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanifest_list *out)
+{
+    return mm_rows_for(names, count, out, 1);
+}
+
+int sh_modmanifest_preview_rows(const char *const *names, size_t count, sh_modmanifest_list *out)
+{
+    return mm_rows_for(names, count, out, 0);
+}
+
+int sh_modmanifest_prepare_rows(const char *const *names, size_t count, sh_modmanifest_list *out)
+{
+    /* Persist units like rows_for. The worker owns composition and the
+     * main thread will decide whether this result can still be published. */
+    return mm_rows_for(names, count, out, 2);
+}
+
 int sh_modmanifest_version_rule(const char *const *names, size_t count)
 {
     mm_save_ctx ctx;
@@ -3293,6 +3330,7 @@ int sh_modmanifest_version_rule(const char *const *names, size_t count)
     int moved = 0;
     if (!names || !count) return 0;
     memset(&ctx, 0, sizeof ctx);
+    ctx.update_current = 1;
     memset(&cur, 0, sizeof cur);
     memset(&map_rows, 0, sizeof map_rows);
     (void)sh_modmanifest_current(&cur);

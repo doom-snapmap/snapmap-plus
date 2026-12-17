@@ -1579,7 +1579,8 @@ static void *me_clean(const sig_result *r, size_t n, const char *name)
 static void me_index_changed(void)
 {
     sh_companions_refresh();   /* the companion table follows the index at the next gate or owner spawn */
-    sh_strids_request_refresh();
+    if (sh_modserve_strings_unchanged()) (void)sh_strids_scope_check();
+    else sh_strids_request_refresh();
     if (me_on_main() == 1) (void)sh_strids_refresh_pending();
 }
 
@@ -2595,14 +2596,35 @@ int sh_modserve_boot_finished(int rebuilt)
     return admitted;
 }
 
-int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
+int sh_modserve_refresh_owed(void)
+{
+    sh_modserve_diff d;
+    if (InterlockedCompareExchange(&g_refresh_listing, 0, 0) || me_palette_pending() ||
+        me_rig_conflict(NULL, 0, 1)) return 1;
+    /* An unchanged table retains its previous diff. Only live marks still
+     * require work, not the historical added/changed counts. */
+    sh_modserve_last_diff(&d);
+    return d.pending || sh_modserve_refresh_new_pending();
+}
+
+static void me_refresh_diff(sh_modserve_diff *d, int deferred)
+{
+    sh_modserve_last_diff(d);
+    if (deferred) {
+        int pending = d->pending;
+        memset(d, 0, sizeof *d);
+        d->pending = pending;
+    }
+}
+
+static int me_apply_rescan(sh_modserve_refresh *out, int deferred)
 {
     sh_modserve_refresh r;
     sh_modserve_diff d;
     int play, main = me_on_main(), rows, later;
     const char *why = NULL;
     memset(&r, 0, sizeof r);
-    InterlockedExchange(&g_refresh_listing, 1);
+    if (!deferred) InterlockedExchange(&g_refresh_listing, 1);
     if (main == 1 && me_in_play() != 1) me_refresh_listing("rescan");
     if (main == 1) (void)sh_modserve_refresh_expand();
     if (main == 1) (void)sh_companions_ensure("rescan");
@@ -2613,7 +2635,7 @@ int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
         sh_modserve_gates g;
         (void)sh_modserve_requirements_apply(me_gate_ops(), "rescan", &g);
     }
-    sh_modserve_last_diff(&d);
+    me_refresh_diff(&d, deferred);
     rows = d.added_rows + d.changed_rows + d.gone_rows;
     if (main == 1 && me_rig_conflict(NULL, 0, 1)) {
         r.state = 2;
@@ -2627,7 +2649,8 @@ int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
     if (main == 1 && me_in_play() != 1 && (d.changed || d.gone || d.added_decls) && me_refresh_direct_actors())
         InterlockedExchange(&g_palette_wanted, 1);
     later = d.added_decls - d.added_rows - d.added_active;   /* new names of mods no map has used yet */
-    if (!d.changed && !d.gone && !d.added_decls && !d.pending && !d.changed_scripts) {
+    if (!d.changed && !d.gone && !d.added_decls && !d.pending && !d.changed_scripts &&
+        !me_palette_pending() && !sh_modserve_refresh_new_pending()) {
         strncpy_s(r.note, sizeof r.note, "nothing changed", _TRUNCATE);
         me_rlog("refresh: no served file changed");
         if (out) *out = r;
@@ -2640,12 +2663,12 @@ int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
     else if (!me_refresh_ready_for_apply()) why = "waiting for the first editor entry or map load";
     if (!why) {
         me_refresh_editor("rescan", &r);
-        sh_modserve_last_diff(&d);
+        me_refresh_diff(&d, deferred);
         if (r.palette >= 0 && d.pending) {
             me_refresh_apply("rescan", 0, &r);
-            if (rows && sh_timeline_tile_palette()) me_keep_rows("rescan");
+            if ((rows || r.palette > 0) && sh_timeline_tile_palette()) me_keep_rows("rescan");
             if (r.palette == 0) me_rebuild_palette_after_reparse("rescan", &r);
-            sh_modserve_last_diff(&d);
+            me_refresh_diff(&d, deferred);
         }
     }
     r.pending = d.pending + (why ? sh_modserve_refresh_new_pending() : 0) + (why && me_palette_pending() ? 1 : 0);
@@ -2707,6 +2730,16 @@ int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
             r.needs_map_reload, r.needs_restart, d.gone_names, r.pending);
     if (out) *out = r;
     return r.state;
+}
+
+int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out)
+{
+    return me_apply_rescan(out, 0);
+}
+
+int sh_modserve_refresh_deferred(sh_modserve_refresh *out)
+{
+    return me_apply_rescan(out, 1);
 }
 
 /* A map-scope change (modserve.h): requirements first, so a bundle whose

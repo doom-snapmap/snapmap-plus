@@ -391,7 +391,7 @@ Key capability slots include the File menu's rawmap surface (`rawmap_status`,
 module-prefab state, save, place, status and module-check operations), `budget`
 (the editor budget table and usage for the Prefabs tab's Limits section, built
 on the game thread after each palette build by `budget_table.c`), `mods` (the
-Mods tab's document and actions, `modui.c`, run on the game thread through
+Mods tab's document and actions, `modui.c`, with native editor access through
 `run_on_main`), `prefab_watch` (the Prefabs tab's guarded reads: the Blueprint
 module selection that gates Create, the Load / Place held in the 3D view, and
 the game thread's last paste decision, from `iface_engine.c`, `apply_engine.c`
@@ -466,8 +466,45 @@ worker waits for it to finish; the main thread never waits on the worker.
 A main-thread callback that raises a structured exception reports its status and
 the module and offset of both the fault and the callback. The dispatcher restores
 the process heap before releasing the caller. The mod store releases its write lock
-before requesting a refresh on the main thread. A failed index build releases its
-build lock and keeps the previously published index available.
+before requesting a refresh on the main thread. A failed index build keeps the
+previously published index available.
+
+The Mods worker prepares a private serving table outside the live build lock
+(`sh_modserve_index_prepare`). Preparation captures a publication generation.
+Discovery includes local folders, active Workshop releases and the content
+cache's compositions. The transform cache in `modserve_transforms.inc` belongs
+to the in-memory table. It reuses local engine spellings, namespace rewrites,
+bank stems and event IDs after checking the inputs and derived files. Captions
+can depend on another mod's strings and are resolved again. Pinned reads keep
+their existing verification rules. No new file format or cache directory is
+required. Unchanged inventories can bypass global resolution. Ambiguous cases
+run the full resolver and compare its output privately.
+
+The worker hands the candidate to `sh_modserve_index_commit`. A competing
+publication invalidates the candidate. The worker can then prepare again
+without repeating an install or deletion. Publication reconciles the current
+map scope, refused sources, live registration, opens and pending refresh work
+before exchanging the table. An equivalent result leaves the active table and
+its listeners alone. Outstanding engine work is checked separately. The
+existing reader and registration-plan guards protect old tables. Synchronous
+callers that need immediate publication still use the same builder.
+
+Workshop polling tries the shared record mutex without waiting. A busy
+store defers the poll to a later frame. While a replacement is being
+indexed, a read through the old table verifies the Workshop payload hash
+and can use the matching cache blob. The post-swap cache sweep waits for
+publication. Unrelated publications can reuse an unchanged dictionary
+after comparing all string-bearing inputs and checking live aliases.
+
+For Assets placement the UI captures the target editor context, and a worker
+requests the live map names through the main-thread slot. It resolves the
+combined stock content with `sh_modmanifest_prepare_rows` and
+`sh_cache_stock_compose`. A new composition or a cached one still missing
+from the index uses the same prepare and commit path. The editor
+rechecks map identity and current provider availability before paste. The
+read-only projection for this check and for the Mods tab uses
+`sh_modmanifest_preview_rows`. It cannot request a stock rescan. A changed
+target or cancelled request cannot paste a delayed object into another map.
 
 Navigation and staging maintenance run after a successful native engine
 frame on DOOM's verified main thread. Recovery suppresses that pass. The frontend
@@ -1071,13 +1108,16 @@ These backend files share the work:
   the installer), says when another of the player's mods carries at least
   half of a mod's files at equal bytes (`sameFilesAs`, informational: two
   mods stay two mods), describes the open map and the mods it uses, and runs
-  Install (folders or ZIPs), Refresh and Workshop actions, whose file work runs
-  on the window's worker with no time limit while only their game part
-  (`SH_MODS_ACT_APPLY`) runs on the main thread, and Uninstall, Use in this
-  map, Remove from map, their dry runs and the registry choice on the main
-  thread, as in [The Mods tab's map scope](#the-mods-tabs-map-scope). There
-  is no Migrate, no Rebuild (Refresh builds every changed folder), no folder
-  watcher and no build list. The window never sets where a map finds its
+  Install (folders or ZIPs), Refresh, Workshop actions and Uninstall. A worker
+  owns the file operations. Native captures and edits, serving publication
+  for these actions and the necessary engine refresh run on the game thread.
+  Map actions borrow a reference-counted catalog prepared on the worker.
+  Directory change notifications invalidate cached metadata. They never
+  trigger a build. An unavailable notification falls back to fresh reads.
+  Each operation computes the map-specific state again. A removal confirmation
+  rechecks its target and consequences, and an entity deletion waits for the
+  native undo commit before dropping the map row. See
+  [The Mods tab's map scope](#the-mods-tabs-map-scope). The window never sets where a map finds its
   mods. What the tab does not show, every
   folder's state, conflicts with their winners, the game files mods replace
   and verification, it prints as `sh_mods doctor [verify]` (see
@@ -1212,7 +1252,7 @@ exactly the folders the listing shows. An organizing folder with a mod or any
 file below it is not listed.
 
 The scan (`sh_ms_sync`), at boot, on Refresh, and after an install, a download
-or `sh_mods new`; there is no folder watcher. Under the store lock it:
+or `sh_mods new`, remains explicit. Under the store lock it:
 
 1. salts every root folder with no builder block (`sh_ms_assign_salt`): a new
    salt (`sh_salt_generate_except`, never one a folder of the store holds),

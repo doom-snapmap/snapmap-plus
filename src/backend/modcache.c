@@ -5181,7 +5181,7 @@ static mc_stock_memo *g_stock_memo;
 static size_t g_nstock_memo;
 static SRWLOCK g_stock_lock = SRWLOCK_INIT;
 
-int sh_cache_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
+static int mc_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP], int persist)
 {
     size_t i;
     int stock = -1;
@@ -5195,7 +5195,7 @@ int sh_cache_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
         if (strcmp(g_stock_memo[i].name, name)) continue;
         stock = g_stock_memo[i].stock;
         strcpy_s(unit, SH_MODMANIFEST_HASH_CAP, g_stock_memo[i].unit);
-        if (stock == 1) manifest = sh_textn(g_stock_memo[i].manifest, g_stock_memo[i].len), len = g_stock_memo[i].len;
+        if (persist && stock == 1) manifest = sh_textn(g_stock_memo[i].manifest, g_stock_memo[i].len), len = g_stock_memo[i].len;
         break;
     }
     ReleaseSRWLockShared(&g_stock_lock);
@@ -5238,16 +5238,26 @@ int sh_cache_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
         ReleaseSRWLockExclusive(&g_stock_lock);
     }
     /* The unit's manifest is in the cache whenever a row names it: a sweep may have removed an earlier copy. */
-    if (stock == 1 && !sh_cache_put_manifest(unit, manifest, len)) stock = -1;
+    if (persist && stock == 1 && (!manifest || !sh_cache_put_manifest(unit, manifest, len))) stock = -1;
     free(manifest);
     return stock;
 }
 
-void sh_cache_stock_ready(const sh_modmanifest_list *rows)
+int sh_cache_stock_unit(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
+{
+    return mc_stock_unit(name, unit, 1);
+}
+
+int sh_cache_stock_lookup(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
+{
+    return mc_stock_unit(name, unit, 0);
+}
+
+int sh_cache_stock_compose(const sh_modmanifest_list *rows)
 {
     size_t i;
     int made = 0;
-    if (!rows) return;
+    if (!rows) return 0;
     sh_cache_note_rows(rows, NULL, 0);
     for (i = 0; i < rows->count; i++) {
         char *why = NULL;
@@ -5256,7 +5266,12 @@ void sh_cache_stock_ready(const sh_modmanifest_list *rows)
         if (mc_compose(rows->rows[i].build, NULL, SH_CACHE_ABSENT_OFFLINE, &why, &built, MC_LOAD) && built) made = 1;
         free(why);
     }
-    if (made && g_rescan) (void)g_rescan();
+    return made;
+}
+
+void sh_cache_stock_ready(const sh_modmanifest_list *rows)
+{
+    if (sh_cache_stock_compose(rows) && g_rescan) (void)g_rescan();
 }
 
 void sh_cache_set_map_folders(const char *saved, const char *published)

@@ -177,9 +177,9 @@ void *sh_resolve_cmdsys(const sig_result *results, size_t n, const uint8_t *modu
 static unsigned char fe_palette[32], fe_palette_rows[2 * PAL_STRIDE];
 static unsigned char fe_new_sedef[SEDEF_ENTITYDEF_OFF + sizeof(void *)];
 static unsigned char fe_record[0x58 + sizeof(void *)];
-static int fe_has_palette, fe_rebuilds, fe_native_palette_callbacks, fe_holding;
+static int fe_has_palette, fe_rebuilds, fe_native_palette_callbacks, fe_holding, fe_actor_checks;
 
-int sh_timeline_actor_filter_ready(void) { return fe_has_palette; }
+int sh_timeline_actor_filter_ready(void) { fe_actor_checks++; return fe_has_palette; }
 int sh_timeline_tile_rebuild_busy(void) { return fe_holding; }
 int sh_timeline_tile_rebuild_palette(int *before, int *after)
 {
@@ -679,14 +679,29 @@ static void test_loaded_skeleton_generation(void)
     sh_modserve_scope_set(&hash, 1, 1);
     CHECK(me_rig_conflict(&hash, 1, 0) && me_rig_conflict(NULL, 0, 1));
     CHECK(!me_rig_conflict(&other, 1, 0));
+    CHECK(sh_modserve_refresh_owed());
     CHECK(sh_modserve_refresh_after_rescan(&refresh) == 2 && refresh.needs_restart == 1);
     CHECK(!strcmp(refresh.note, SH_MODSERVE_RIG_RESTART));
+    CHECK(sh_modserve_refresh_deferred(&refresh) == 2 && refresh.needs_restart == 1);
     CHECK(sh_modserve_scope_apply("map load") == SH_MODSERVE_RESTART_REQUIRED);
     CHECK(modserve_activate_bundles(&hash, 1) == SH_MODSERVE_RESTART_REQUIRED);
     CHECK(modserve_activate_bundles(NULL, 0) == 0);
     CHECK(!rig->loads);
     rig->state = 2;
     CHECK(!me_rig_conflict(&hash, 1, 0) && !me_rig_conflict(NULL, 0, 1));
+    /* Once the live conflict clears, a listing retry does not replay the
+     * old skeleton change. The historical report still describes it. */
+    sh_modserve_diff history;
+    sh_modserve_last_diff(&history);
+    CHECK(history.changed_restart == 1);
+    InterlockedExchange(&g_palette_revision, sh_modserve_row_revision());
+    InterlockedExchange(&g_palette_reparse_dirty, 0);
+    InterlockedExchange(&g_refresh_listing, 1);
+    int checks = fe_actor_checks;
+    CHECK(sh_modserve_refresh_owed() && sh_modserve_refresh_deferred(&refresh) == 0);
+    CHECK(!refresh.needs_restart && !refresh.needs_map_reload && !g_refresh_listing && fe_actor_checks == checks);
+    sh_modserve_last_diff(&history);
+    CHECK(history.changed_restart == 1);
     sh_modledger_reset();
     g_res_head = NULL;
     sh_modserve_scope_set(NULL, 0, 0);
@@ -1087,6 +1102,7 @@ static void test_boot_refreshes_an_existing_palette(void)
     CHECK(sh_modserve_index_build(root) == 1);
     sh_modserve_palette_after_build(fe_palette);
     CHECK(me_palette_pending() && !pal_has(NULL, "mods/abcdefgh/placed"));
+    CHECK(sh_modserve_refresh_owed());
     fe_posted = CreateEventW(NULL, FALSE, FALSE, NULL);
     fe_dispatch = fe_post_main;
     CHECK(sh_modserve_boot_finished(0) == 0);
@@ -1153,9 +1169,22 @@ static void test_reparse_of_palette_referenced_entitydef_rebuilds_palette(void)
 
     previous = fe_rebuilds;
     memset(&r, 0, sizeof r);
+    CHECK(sh_modserve_refresh_owed());
     CHECK(sh_modserve_refresh_after_rescan(&r) == 1);
     CHECK(ent->loads == 1 && r.reparsed == 1 && r.palette == 1 && fe_rebuilds == previous + 1);
     CHECK(!me_palette_pending());
+    /* A previous diff is retained on a no-op, but all live marks are settled. */
+    CHECK(!sh_modserve_refresh_owed());
+    /* A rebuild mark alone must drain, without probing direct actors again
+     * for the already-applied entityDef edit above. */
+    int checks = fe_actor_checks;
+    InterlockedExchange(&g_palette_wanted, 1);
+    CHECK(sh_modserve_refresh_owed() && sh_modserve_refresh_deferred(&r) == 1);
+    CHECK(r.palette == 1 && fe_rebuilds == previous + 2 && fe_actor_checks == checks && ent->loads == 1);
+    InterlockedExchange(&g_palette_wanted, 0);
+    InterlockedExchange(&g_refresh_listing, 1);
+    CHECK(sh_modserve_refresh_owed());
+    InterlockedExchange(&g_refresh_listing, 0);
 
     *(void **)(fe_new_sedef + SEDEF_ENTITYDEF_OFF) = NULL;
     fe_has_palette = 0;

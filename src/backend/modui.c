@@ -9,6 +9,8 @@
 #include "snapmap_plus_iface.h"
 #include "../common/text.h"
 #include "modui.h"
+#include "sha256.h"
+#include "modpreview.h"
 #include "modclaim.h"
 #include "modcache.h"
 #include "modauthor.h"  /* sh_ma_engine_name: a Toybox row's entityDef in the engine's spelling */
@@ -38,6 +40,7 @@
 
 #include "modpublish.h"
 #include "modpublished.h"
+#include "modworkshop.h"
 #include "editor_toast.h"
 
 /* ------------------------------------------------------------------ state */
@@ -393,16 +396,24 @@ int sh_modui_scripts(const char *salt, char *out, int out_cap, int *needed)
 
 /* ------------------------------------------------------------------ store model */
 
+/* Folder totals describe the explorer. The build totals still describe publishing. */
+typedef struct mu_disk {
+    mu_disk_file *v;
+    size_t n, cap;
+    unsigned long long bytes;
+} mu_disk;
+static void mu_walk(const char *abs, mu_disk *d, mu_buf *empty_dirs);
+
 /* What the document says about one store entry. */
 typedef struct mu_tile { const char *file; char *image, *category; } mu_tile;
 
 typedef struct mu_entry {
     const sh_ms_entry *e;
-    const char *state;           /* active, unindexed, skipped */
-    char *cause;                 /* the plain sentence: what is wrong and what to do (malloc'd; NULL when ready) */
+    char *name;
+    mu_disk folder;
+    mu_buf details;              /* invariant JSON fields shared by all lists of this catalog */
     int editor_rows;             /* snapEditorEntityDef files */
     int shadows;
-    int admitted;                /* sh_modserve_bundle_state == 1 */
     int same_as;                 /* another root entry carrying at least half of its files, or -1 */
     unsigned same_count;         /* how many of them */
     char **row_names;            /* its editor rows' display names (strings resolved, else the decl name) */
@@ -412,12 +423,31 @@ typedef struct mu_entry {
     sh_json_object english;
 } mu_entry;
 
-typedef struct mu_model {
+/* Hold one reference per reader. The UI worker can replace the catalog while the game is still
+ * answering an earlier request. No lock is held across disk reads, game callbacks or destruction. */
+typedef struct mu_catalog {
+    volatile LONG refs;
+    unsigned revision;
+    HANDLE change;
+    BY_HANDLE_FILE_INFORMATION directory;
+    const char *root;            /* sh_ms_root retains each path for the life of the process */
     sh_ms_list list;
     int listed;
     mu_entry *entries;
-    const char *root;            /* the store root (sh_ms_root), or NULL */
-    int root_ok;
+} mu_catalog;
+
+/* The serving index can change without any change to an installed folder. */
+typedef struct mu_status {
+    const char *state;           /* active, unindexed, skipped */
+    char *cause;
+    int admitted;
+} mu_status;
+
+typedef struct mu_model {
+    mu_catalog *catalog;
+    sh_ms_list list;             /* borrowed from catalog */
+    const mu_entry *entries;
+    mu_status *status;           /* live admission, per request */
 } mu_model;
 
 /* The entry holding the build `hash`, or -1. */
@@ -429,12 +459,9 @@ static int mu_find_hash(const mu_model *m, const char *hash)
 }
 
 /* Whether two hashes name the same installed build. */
-static int mu_same_bundle(const mu_model *m, const char *a, const char *b)
+static int mu_same_bundle(const char *a, const char *b)
 {
-    int x;
-    if (!strcmp(a, b)) return 1;
-    x = mu_find_hash(m, a);
-    return x >= 0 && x == mu_find_hash(m, b);
+    return !_stricmp(a, b);
 }
 
 /* The loaded entry of `salt`; -1 when none. */
@@ -457,20 +484,31 @@ static const char *mu_leaf(const char *folder)
     return s ? s + 1 : (folder ? folder : "");
 }
 
-static void mu_model_free(mu_model *m)
+static void mu_catalog_release(mu_catalog *m)
 {
     size_t i;
     int k;
+    if (!m || InterlockedDecrement(&m->refs)) return;
+    if (m->change != INVALID_HANDLE_VALUE) FindCloseChangeNotification(m->change);
     for (i = 0; m->entries && i < m->list.count; i++) {
         for (k = 0; k < m->entries[i].row_count; k++) { free(m->entries[i].row_names[k]); free(m->entries[i].row_defs[k]);
             free(m->entries[i].tiles[k].image); free(m->entries[i].tiles[k].category); }
         free(m->entries[i].tiles);
         free(m->entries[i].row_names);
         free(m->entries[i].row_defs);
-        free(m->entries[i].cause);
+        free(m->entries[i].name);
+        free(m->entries[i].details.p);
     }
     if (m->listed) sh_ms_list_free(&m->list);
     free(m->entries);
+    free(m);
+}
+
+static void mu_model_free(mu_model *m)
+{
+    for (size_t i = 0; m->status && i < m->list.count; i++) free(m->status[i].cause);
+    free(m->status);
+    mu_catalog_release(m->catalog);
     memset(m, 0, sizeof *m);
 }
 
@@ -589,7 +627,7 @@ static char *mu_decl_value(sh_dt_node *parent, const char *field)
     return sh_textn(n->val, n->val_n);
 }
 
-static void mu_entry_rows(mu_model *m, size_t i)
+static void mu_entry_rows(mu_catalog *m, size_t i)
 {
     mu_entry *u = &m->entries[i];
     const sh_ms_entry *e = u->e;
@@ -695,7 +733,7 @@ static const char **mu_blobs(const sh_ms_entry *e, size_t *n)
 /* For each root mod, the other root mod whose files include the most of its carried files at equal bytes, when that is
  * at least half of them (the scan's blocks; nothing is hashed). Two near-identical mods stay two mods: the tab
  * only says so. */
-static void mu_same_files(mu_model *m)
+static void mu_same_files(mu_catalog *m)
 {
     size_t n = m->list.count, i, k, q;
     const char ***blobs = (const char ***)calloc(n ? n : 1, sizeof *blobs);
@@ -720,12 +758,76 @@ static void mu_same_files(mu_model *m)
     free(counts);
 }
 
-static int mu_model_build(mu_model *m)
+static void mu_put_details(mu_buf *b, const mu_entry *u);
+
+/* A tree notification is only a stale signal. Folder discovery, duplicate handling, failures
+ * and verification stay with the library. A rename of the root itself need not signal the watch. */
+static int mu_catalog_directory(const char *root, BY_HANDLE_FILE_INFORMATION *info, HANDLE *change)
+{
+    wchar_t *path = root ? sh_mb_wpath(root) : NULL;
+    HANDLE h;
+    int ok;
+    if (!path) return 0;
+    h = CreateFileW(path, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    ok = h != INVALID_HANDLE_VALUE && GetFileInformationByHandle(h, info);
+    if (ok && change)
+        *change = FindFirstChangeNotificationW(path, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
+                    FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SECURITY);
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    free(path);
+    return ok;
+}
+
+/* Windows cancels outstanding directory notifications when the issuing thread exits.
+ * The WebView starts a disposable thread per request, so issue only the registration on
+ * a persistent pool thread. There is no polling loop or background catalog updater. */
+static void CALLBACK mu_watch_start(PTP_CALLBACK_INSTANCE instance, void *context, PTP_WORK work)
+{
+    mu_catalog *m = context;
+    (void)instance;
+    (void)work;
+    mu_catalog_directory(m->root, &m->directory, &m->change);
+}
+
+static void mu_watch_catalog(mu_catalog *m)
+{
+    TP_CALLBACK_ENVIRON env;
+    PTP_WORK work;
+    m->change = INVALID_HANDLE_VALUE;
+    if (mu_on_main()) {
+        mu_catalog_directory(m->root, &m->directory, &m->change);
+        return;
+    }
+    InitializeThreadpoolEnvironment(&env);
+    SetThreadpoolCallbackPersistent(&env);
+    work = CreateThreadpoolWork(mu_watch_start, m, &env);
+    if (work) {
+        SubmitThreadpoolWork(work);
+        WaitForThreadpoolWorkCallbacks(work, FALSE);
+        CloseThreadpoolWork(work);
+    }
+    DestroyThreadpoolEnvironment(&env);
+}
+
+static int mu_catalog_current(const mu_catalog *m)
+{
+    BY_HANDLE_FILE_INFORMATION now;
+    return m && m->root == sh_ms_root() && m->listed && m->change != INVALID_HANDLE_VALUE &&
+           mu_catalog_directory(m->root, &now, NULL) &&
+           now.dwVolumeSerialNumber == m->directory.dwVolumeSerialNumber &&
+           now.nFileIndexHigh == m->directory.nFileIndexHigh && now.nFileIndexLow == m->directory.nFileIndexLow &&
+           /* A new top-level folder can already be visible before its
+            * change notification reaches the waiting handle. */
+           CompareFileTime(&now.ftLastWriteTime, &m->directory.ftLastWriteTime) == 0 &&
+           WaitForSingleObject(m->change, 0) == WAIT_TIMEOUT;
+}
+
+static int mu_catalog_load(mu_catalog *m)
 {
     size_t i, k;
-    memset(m, 0, sizeof *m);
     m->root = sh_ms_root();
-    m->root_ok = m->root != NULL;
+    mu_watch_catalog(m);
     m->listed = sh_ms_enumerate(&m->list);
     if (!m->listed) memset(&m->list, 0, sizeof m->list);
     m->entries = (mu_entry *)calloc(m->list.count ? m->list.count : 1, sizeof(mu_entry));
@@ -734,6 +836,8 @@ static int mu_model_build(mu_model *m)
         const sh_ms_entry *e = &m->list.items[i];
         mu_entry *u = &m->entries[i];
         u->e = e;
+        u->name = mu_folder_name(e);
+        mu_walk(e->folder, &u->folder, NULL);
         u->same_as = -1;
         if (!e->loaded) continue;
         sh_mb_row_strings(e->bundle.extra, &u->english);
@@ -746,9 +850,79 @@ static int mu_model_build(mu_model *m)
     }
     for (i = 0; i < m->list.count; i++) mu_entry_rows(m, i);
     for (i = 0; i < m->list.count; i++) sh_json_object_free(&m->entries[i].english);
+    mu_same_files(m);
+    for (i = 0; i < m->list.count; i++) {
+        mu_entry *u = &m->entries[i];
+        mu_put_details(&u->details, u);
+        if (u->details.oom) return 0;
+    }
+    return 1;
+}
+
+static SRWLOCK g_catalog_lock = SRWLOCK_INIT;
+static mu_catalog *g_catalog;
+static unsigned g_catalog_epoch;
+
+/* A build can change its diagnosis in memory alone. A reader already building the previous
+ * snapshot may finish using it but must never publish it over the refreshed one. */
+static void mu_catalog_invalidate(void)
+{
+    mu_catalog *old;
+    AcquireSRWLockExclusive(&g_catalog_lock);
+    old = g_catalog;
+    g_catalog = NULL;
+    g_catalog_epoch++;
+    ReleaseSRWLockExclusive(&g_catalog_lock);
+    mu_catalog_release(old);
+}
+
+static mu_catalog *mu_catalog_acquire(void)
+{
+    mu_catalog *m, *old = NULL;
+    unsigned epoch;
+    AcquireSRWLockShared(&g_catalog_lock);
+    epoch = g_catalog_epoch;
+    m = g_catalog;
+    if (m) InterlockedIncrement(&m->refs);
+    ReleaseSRWLockShared(&g_catalog_lock);
+    if (mu_catalog_current(m)) return m;
+    mu_catalog_release(m);
+    for (int attempt = 0; ; attempt++) {
+        m = (mu_catalog *)calloc(1, sizeof *m);
+        if (!m) return NULL;
+        m->refs = 1;
+        if (!mu_catalog_load(m)) { mu_catalog_release(m); return NULL; }
+        /* An absent root or a filesystem without change notifications is read afresh on demand.
+         * If a write overlapped enumeration, retry once before returning an uncached view. */
+        if (mu_catalog_current(m)) break;
+        if (attempt || m->change == INVALID_HANDLE_VALUE) return m;
+        mu_catalog_release(m);
+    }
+    AcquireSRWLockExclusive(&g_catalog_lock);
+    if (epoch == g_catalog_epoch) {
+        old = g_catalog;
+        g_catalog = m;
+        InterlockedIncrement(&m->refs);
+        m->revision = ++g_catalog_epoch;
+    }
+    ReleaseSRWLockExclusive(&g_catalog_lock);
+    mu_catalog_release(old);
+    return m;
+}
+
+/* Take the caller's catalog reference, including on failure. */
+static int mu_model_attach(mu_model *m, mu_catalog *catalog)
+{
+    size_t i;
+    memset(m, 0, sizeof *m);
+    if (!(m->catalog = catalog)) return 0;
+    m->list = m->catalog->list;
+    m->entries = m->catalog->entries;
+    m->status = (mu_status *)calloc(m->list.count ? m->list.count : 1, sizeof *m->status);
+    if (!m->status) return 0;
     for (i = 0; i < m->list.count; i++) {
         const sh_ms_entry *e = &m->list.items[i];
-        mu_entry *u = &m->entries[i];
+        mu_status *u = &m->status[i];
         char *why = NULL;
         int st;
         if (!e->loaded || e->refused) {
@@ -777,8 +951,12 @@ static int mu_model_build(mu_model *m)
         u->admitted = 1;
         u->state = "active";
     }
-    mu_same_files(m);
     return 1;
+}
+
+static int mu_model_read(mu_model *m)
+{
+    return mu_model_attach(m, mu_catalog_acquire());
 }
 
 /* ------------------------------------------------------------------ published maps */
@@ -819,14 +997,14 @@ static char *mu_copy_str(const mpj *v)
     return d ? d : sh_text("");
 }
 
-static void mu_record_load(const mu_model *m, mu_record *r)
+static void mu_record_load(const mu_catalog *catalog, mu_record *r)
 {
     char *text = NULL;
     mpj *x;
     int i, k, got;
     memset(r, 0, sizeof *r);
-    if (!m->root_ok) return;
-    got = sh_mb_record_get(m->root, MODCLAIM_CLAIMS_SECTION, &text);
+    if (!catalog->root) return;
+    got = sh_mb_record_get(catalog->root, MODCLAIM_CLAIMS_SECTION, &text);
     r->claims_read = got >= 0;
     x = got == 1 && text ? mpj_parse(text, strlen(text)) : NULL;
     free(text);
@@ -849,7 +1027,7 @@ static void mu_record_load(const mu_model *m, mu_record *r)
         }
     }
     mpj_free(x);
-    x = sh_mb_record_get(m->root, "links", &text) == 1 && text ? mpj_parse(text, strlen(text)) : NULL;
+    x = sh_mb_record_get(catalog->root, "links", &text) == 1 && text ? mpj_parse(text, strlen(text)) : NULL;
     free(text);
     if (x && x->type == MPJ_OBJ && x->n) {
         r->links = (mu_link *)calloc((size_t)x->n, sizeof *r->links);
@@ -968,6 +1146,7 @@ static void mu_put_edit_file(void *context, const char *file, const sh_dt_counts
 }
 
 
+/* Last part of the cached row. The live bank states complete this object in mu_put_row. */
 static void mu_put_facts(mu_buf *b, const sh_mb_bundle *bd)
 {
     size_t k;
@@ -1010,8 +1189,6 @@ static void mu_put_facts(mu_buf *b, const sh_mb_bundle *bd)
     if (bd->edits) (void)sh_dt_edits_files(bd->edits, strlen(bd->edits), mu_put_edit_file, &ec);
     mu_puts(b, "],\"registries\":");
     mu_puts(b, bd->registries && bd->registries[0] == '{' ? bd->registries : "{}");
-    mu_put_stock_banks(b, bd);
-    mu_putn(b, "}", 1);
 }
 
 /* What the mod borrows from the game: its game files read from the install
@@ -1033,40 +1210,12 @@ static void mu_put_borrows(mu_buf *b, const sh_mb_bundle *bd)
     mu_putn(b, "}", 1);
 }
 
-/* Folder totals describe the explorer. The build totals still describe publishing. */
-#include "modpreview.h"
-typedef struct mu_disk {
-    mu_disk_file *v;
-    size_t n, cap;
-    unsigned long long bytes;
-} mu_disk;
-static void mu_walk(const char *abs, mu_disk *d, mu_buf *empty_dirs);
-
-/* One row of the tab: one mod folder (payload v4, docs/webview-ui.md). */
-static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, const mu_entry *u)
+static void mu_put_details(mu_buf *b, const mu_entry *u)
 {
     const sh_ms_entry *e = u->e;
     const sh_mb_bundle *bd = &e->bundle;
-    int ok = u->admitted && !u->cause;
-    mu_disk disk = {0};
     size_t k;
     int i;
-    mu_putn(b, "{", 1);
-    mu_kstr(b, "key", e->name, 1);
-    mu_kstr(b, "salt", e->salt, 0);
-    {
-        char *name = mu_folder_name(e);
-        mu_kstr(b, "name", name ? name : "", 0);
-        free(name);
-    }
-    mu_kstr(b, "author", e->loaded && bd->author ? bd->author : "", 0);
-    mu_knum(b, "size", e->loaded ? bd->total_size : 0, 0);
-    mu_knum(b, "files", e->loaded ? bd->file_count - bd->stock_count : 0, 0);
-    mu_walk(e->folder, &disk, NULL);
-    mu_knum(b, "folderFiles", disk.n, 0);
-    mu_knum(b, "folderSize", disk.bytes, 0);
-    mu_kstr(b, "state", ok ? "ready" : "attention", 0);
-    mu_kstr(b, "cause", ok || !u->cause ? "" : u->cause, 0);
     mu_knum(b, "editorRows", (unsigned)u->editor_rows, 0);
     mu_kstr(b, "folder", mu_leaf(e->folder), 0);
     {
@@ -1118,11 +1267,7 @@ static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, const
             if (bd->files[k].is_module && !bd->files[k].stock && !bd->files[k].shadowed) modules++;
         mu_knum(b, "modules", modules, 0);
     }
-    if (rec->claims_read) mu_knum(b, "publishedMaps", mu_published_maps(m, rec, (int)(u - m->entries)), 0);
-    if (e->loaded) {
-        mu_put_facts(b, bd);
-        mu_put_borrows(b, bd);
-    }
+    if (e->loaded) mu_put_borrows(b, bd);
     /* The builder's warnings, in plain words: what the page shows beside the row. */
     mu_key(b, "warnings", 0);
     mu_putn(b, "[", 1);
@@ -1140,19 +1285,46 @@ static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, const
         mu_puts(b, ",\"scripts\":");
         mu_puts(b, bd->scripts);
     }
+    if (e->loaded) mu_put_facts(b, bd);
+}
+
+/* One row of the tab: one mod folder (payload v4, docs/webview-ui.md). */
+static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, size_t index)
+{
+    const mu_entry *u = &m->entries[index];
+    const sh_ms_entry *e = u->e;
+    const sh_mb_bundle *bd = &e->bundle;
+    const mu_status *status = &m->status[index];
+    int ok = status->admitted && !status->cause;
+    mu_putn(b, "{", 1);
+    mu_kstr(b, "key", e->name, 1);
+    mu_kstr(b, "salt", e->salt, 0);
+    mu_kstr(b, "name", u->name, 0);
+    mu_kstr(b, "author", e->loaded && bd->author ? bd->author : "", 0);
+    mu_knum(b, "size", e->loaded ? bd->total_size : 0, 0);
+    mu_knum(b, "files", e->loaded ? bd->file_count - bd->stock_count : 0, 0);
+    mu_knum(b, "folderFiles", u->folder.n, 0);
+    mu_knum(b, "folderSize", u->folder.bytes, 0);
+    mu_kstr(b, "state", ok ? "ready" : "attention", 0);
+    mu_kstr(b, "cause", ok || !status->cause ? "" : status->cause, 0);
+    mu_putn(b, u->details.p, u->details.len);
+    if (e->loaded) {
+        mu_put_stock_banks(b, bd);
+        mu_putn(b, "}", 1);
+    }
+    if (rec->claims_read) mu_knum(b, "publishedMaps", mu_published_maps(m, rec, (int)index), 0);
     mu_put_script_run(b, "scriptRun", e->salt);
     mu_put_closure_misses(b, e->salt);
     mu_put_restart_banks(b, e->salt);
     if (u->same_as >= 0) {
         /* Informational: another of the player's mods carries the same files. */
         const sh_ms_entry *o = &m->list.items[u->same_as];
-        char *name = mu_folder_name(o);
+        const char *name = m->entries[u->same_as].name;
         mu_puts(b, ",\"sameFilesAs\":{");
         mu_kstr(b, "name", name ? name : mu_leaf(o->folder), 1);
         mu_kstr(b, "folder", o->name, 0);
         mu_knum(b, "count", u->same_count, 0);
         mu_putn(b, "}", 1);
-        free(name);
     }
     mu_putn(b, "}", 1);
 }
@@ -1198,7 +1370,7 @@ static void mu_print_shadows(const mu_out *o, const mu_model *m)
     int pass;
     for (i = 0; i < m->list.count; i++) {
         const mu_entry *u = &m->entries[i];
-        if (!u->admitted) continue;
+        if (!m->status[i].admitted) continue;
         for (k = 0; k < u->e->bundle.file_count; k++) {
             const sh_mb_file *f = &u->e->bundle.files[k];
             int conflict = !f->edited &&
@@ -1394,12 +1566,12 @@ typedef struct mu_hit { char *name; int mod; } mu_hit;
  * with the map's JSON, its entities, wires and references, and its details. */
 typedef struct mu_map {
     sh_modmanifest_list rows;
-    /* The rows a save would write now (sh_modmanifest_rows_for over the live placed names): the mods the map uses
+    /* The rows a save would write now (sh_modmanifest_preview_rows over the live placed names): the mods the map uses
      * are exactly these, so the tab never says a map uses a mod the save would drop, or misses one it would add. */
     sh_modmanifest_list save;
     int have_save;
     int stock;                /* the rows name the map's stock content (modmanifest.h SH_MODMANIFEST_STOCK_SALT) */
-    unsigned uses;            /* what the map uses of Snapmap+ itself (sh_modmanifest_uses_of), with `stock` */
+    unsigned uses;            /* product features, combined with stock for the map's audience */
     mu_closure closure;
     int entities;             /* entities read, -1 no editor map, -2 not available */
     size_t names;
@@ -1635,7 +1807,7 @@ static int mu_capture_map(void *context)
 
 static int mu_capture_here(sh_main_call_fn fn, void *context) { return fn(context); }
 
-static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_capture_fn capture)
+static int mu_map_read(mu_map *mp, const mu_record *rec, mu_capture_fn capture)
 {
     mu_map_input input = {0};
     mu_visit visit;
@@ -1654,8 +1826,8 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
             mp->have_mm = 1;
             mp->entities = (int)mp->mm.ent_count;
             count = sh_modmanifest_placed_names(input.json, input.len, &names, &failed);
-            if (failed) { count = 0; names = NULL; }
-            mp->uses = sh_modmanifest_uses_of(input.json, input.len);
+            if (failed) { count = 0; names = NULL; mp->oom = 1; }
+            mp->uses = sh_modmanifest_feature_uses(input.json, input.len, (const char *const *)names, count);
         } else if (input.serialized > 0) {
             mu_log("map: the open map's JSON could not be read (%s)", err);
             if (!capture(mu_capture_names, &input)) { HeapFree(GetProcessHeap(), 0, input.json); return 0; }
@@ -1664,17 +1836,19 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
     }
     if (!mp->have_mm && mp->entities != -1) {
         mu_names *nm = &input.fallback;
-        mp->entities = input.read;
+        /* Only a successful no-map answer from map_json proves that there
+         * is no editor map. The fallback can also fail to read an open one. */
+        mp->entities = input.read < 0 && (mu_engine()->map_json || mp->have_info) ? -2 : input.read;
         mp->names = nm->count;
         if (mp->entities >= 0 && nm->count && sh_modserve_active())
             modserve_bundles_for_names_visit((const char *const *)nm->items, nm->count, mu_map_visit, &visit);
         if (mp->entities >= 0 && !nm->oom)
-            mp->have_save = sh_modmanifest_rows_for((const char *const *)nm->items, nm->count, &mp->save) >= 0;
+            mp->have_save = sh_modmanifest_preview_rows((const char *const *)nm->items, nm->count, &mp->save) >= 0;
         mu_names_free(nm);
     } else if (mp->have_mm) {
         mp->names = count;
         if (count && sh_modserve_active()) modserve_bundles_for_names_visit((const char *const *)names, count, mu_map_visit, &visit);
-        mp->have_save = sh_modmanifest_rows_for((const char *const *)names, count, &mp->save) >= 0;
+        mp->have_save = sh_modmanifest_preview_rows((const char *const *)names, count, &mp->save) >= 0;
         sh_modmanifest_names_free(names, count);
     }
     if (mp->entities >= 0) {
@@ -1693,7 +1867,7 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
             memset(&ref, 0, sizeof ref);
             /* A row of a build the closure reached is that mod. */
             for (k = 0; k < mp->mod_count && mod < 0; k++)
-                if (!strcmp(mp->mods[k].id, row->salt) && mu_same_bundle(m, mp->mods[k].hash, row->build)) mod = (int)k;
+                if (!strcmp(mp->mods[k].id, row->salt) && mu_same_bundle(mp->mods[k].hash, row->build)) mod = (int)k;
             /* The asset rule: a row is its mod by salt, whatever build serves it. */
             for (k = 0; k < mp->mod_count && mod < 0; k++)
                 if (mp->mods[k].in_closure && !_stricmp(mp->mods[k].id, row->salt)) mod = (int)k;
@@ -1708,7 +1882,7 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
             sh_modserve_bundle_ref_free(&ref);
             if (sub_ok[0]) {
                 for (k = 0; k < mp->mod_count && mod < 0; k++)
-                    if (!strcmp(mp->mods[k].id, row->salt) && mu_same_bundle(m, mp->mods[k].hash, sub_ok)) mod = (int)k;
+                    if (!strcmp(mp->mods[k].id, row->salt) && mu_same_bundle(mp->mods[k].hash, sub_ok)) mod = (int)k;
                 if (mod < 0) mod = mu_mapmod_add(mp, sub_ok, row->salt, row->size);
             }
             if (mod < 0) mod = mu_mapmod_add(mp, row->build, row->salt, row->size);
@@ -1740,7 +1914,7 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
             memmove(x, x + 1, (mp->mod_count - i - 1) * sizeof *x);
             mp->mod_count--;
         }
-        if (mp->have_info) {
+        if (rec && mp->have_info) {
             /* A rawmap opened as a new map: the ids are the borrowed saved
              * map's until the first save names it. */
             if (mp->info.opened_from[0]) mp->info.local_id[0] = mp->info.cloud_id[0] = 0;
@@ -1759,9 +1933,9 @@ static int mu_map_read(mu_map *mp, const mu_model *m, const mu_record *rec, mu_c
     return 1;
 }
 
-static void mu_map_build(mu_map *mp, const mu_model *m, const mu_record *rec)
+static void mu_map_build(mu_map *mp, const mu_record *rec)
 {
-    (void)mu_map_read(mp, m, rec, mu_capture_here);
+    (void)mu_map_read(mp, rec, mu_capture_here);
 }
 
 static void mu_map_free(mu_map *mp)
@@ -2198,7 +2372,7 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
     for (i = 0; i < mp->closure.count; i++) {
         const mu_closure_bundle *cb = &mp->closure.items[i];
         int at = mu_find_hash(m, cb->hash), in_manifest = 0;
-        for (k = 0; k < mp->rows.count; k++) if (mu_same_bundle(m, mp->rows.rows[k].build, cb->hash)) in_manifest = 1;
+        for (k = 0; k < mp->rows.count; k++) if (mu_same_bundle(mp->rows.rows[k].build, cb->hash)) in_manifest = 1;
         if (i) mu_putn(b, ",", 1);
         mu_putn(b, "{", 1);
         mu_kstr(b, "salt", cb->id, 1);
@@ -2242,12 +2416,11 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
             mu_kstr(b, "salt", x->id, 0);
             {
                 /* The installed folder's name, else the row's. */
-                char *name = at >= 0 ? mu_folder_name(&m->list.items[at]) : NULL;
+                const char *name = at >= 0 ? m->entries[at].name : NULL;
                 const char *row_name = "";
                 for (k = 0; !name && k < mp->rows.count && !row_name[0]; k++)
                     if (!_stricmp(mp->rows.rows[k].salt, x->id)) row_name = sh_modmanifest_row_name(&mp->rows.rows[k]);
                 mu_kstr(b, "name", name ? name : row_name, 0);
-                free(name);
             }
             mu_kstr(b, "state", mu_mapmod_state(m, mp, x), 0);
             mu_key(b, "placedEntities", 0);
@@ -2324,18 +2497,18 @@ static int mu_list_document(sh_mods_call *call)
     unsigned gen = sh_modui_generation();
     size_t i;
     int n = -1;
-    if (!mu_model_build(&v.model)) goto done;
-    mu_record_load(&v.model, &v.record);
-    if (!mu_map_read(&v.map, &v.model, &v.record, call ? call->capture : mu_capture_here)) { n = -2; goto done; }
+    if (!mu_model_read(&v.model)) goto done;
+    mu_record_load(v.model.catalog, &v.record);
+    if (!mu_map_read(&v.map, &v.record, call ? call->capture : mu_capture_here)) { n = -2; goto done; }
     mu_putn(&b, "{", 1);
     mu_knum(&b, "v", 4, 1);
     mu_knum(&b, "gen", gen, 0);
-    mu_kstr(&b, "root", v.model.root_ok ? v.model.root : "", 0);
-    mu_kbool(&b, "storeReadable", v.model.listed, 0);
+    mu_kstr(&b, "root", v.model.catalog->root, 0);
+    mu_kbool(&b, "storeReadable", v.model.catalog->listed, 0);
     mu_puts(&b, ",\"mods\":[");
     for (i = 0; i < v.model.list.count; i++) {
         if (i) mu_putn(&b, ",", 1);
-        mu_put_row(&b, &v.model, &v.record, &v.model.entries[i]);
+        mu_put_row(&b, &v.model, &v.record, i);
     }
     mu_putn(&b, "]", 1);
     mu_put_map(&b, &v.model, &v.map);
@@ -2478,6 +2651,19 @@ static int mu_stock_exists(void *context, const char *request)
     return r;
 }
 
+static void mu_catalog_refresh(void)
+{
+    mu_catalog *m;
+    mu_catalog_invalidate();
+    if (!(m = mu_catalog_acquire())) return;
+    for (size_t i = 0; i < m->list.count; i++) {
+        const sh_ms_entry *x = &m->list.items[i];
+        if (x->loaded && x->bundle.warnings)
+            mu_log("rescan: mods\\%s: %u warning(s), first: %s", x->name, x->bundle.warnings, sh_mb_first_warning(&x->bundle));
+    }
+    mu_catalog_release(m);
+}
+
 /* The file part of a rescan, on any thread: the rebuild rule (sh_ms_sync: a
  * new folder gets its salt, a folder whose tree changed is built again), then
  * each mod's builder warnings in the log. */
@@ -2486,53 +2672,66 @@ static void mu_sync(void)
     sh_ms_sync_stats sync;
     sh_mb_resolver r;
     mu_stock stock = { 0 };
-    sh_ms_list l;
-    size_t i;
     r.stock = mu_stock_exists;
     r.stock_context = &stock;
     if (sh_ms_sync(&r, &sync) && (sync.rebuilt || sync.failed || sync.salted || sync.resalted))
         mu_log("rescan: %u new mod(s), %u copy(ies) made mods of their own, %u folder(s) built, %u refused (%llu ms)",
                sync.salted, sync.resalted, sync.rebuilt, sync.failed, sync.ms);
+    mu_catalog_refresh();
     sh_modscope_note_changed();
-    if (!sh_ms_enumerate(&l)) return;
-    for (i = 0; i < l.count; i++) {
-        const sh_ms_entry *x = &l.items[i];
-        if (x->loaded && x->bundle.warnings)
-            mu_log("rescan: mods\\%s: %u warning(s), first: %s", x->name, x->bundle.warnings, sh_mb_first_warning(&x->bundle));
-    }
-    sh_ms_list_free(&l);
 }
 
-/* The game's part, on the main thread: the serving index read again, then
- * what changed brought into the running game (*rf; state -1 when that did not
- * run). Returns the mods in use, or -1 with the plain reason in `why`. */
-static int mu_apply(sh_modserve_refresh *rf, char *why, size_t cap)
+/* Only the product rescan has a split build/commit contract. Embedders
+ * supplying a different rescan still own their entire operation. */
+typedef struct mu_scan {
+    sh_modserve_prepared *index;
+    int split, unchanged;
+} mu_scan;
+
+static void mu_prepare(mu_scan *scan)
+{
+    scan->split = mu_engine()->rescan == sh_modserve_index_rescan;
+    scan->index = scan->split ? sh_modserve_index_prepare() : NULL;
+}
+
+/* Main thread. A failed preparation never falls back to scanning on the
+ * frame. -2 lets the worker repeat just the build after a competing publish. */
+static int mu_apply(mu_scan *scan, sh_modserve_refresh *rf, char *why, size_t cap)
 {
     const sh_modui_engine *e = mu_engine();
-    int n;
+    int n, changed = 1;
     memset(rf, 0, sizeof *rf);
     rf->state = -1;
     why[0] = 0;
-    if (!e->rescan) {
+    if (!e->rescan || (scan && scan->split != (e->rescan == sh_modserve_index_rescan))) {
         strncpy_s(why, cap, "The game cannot read the mods folder again from here.", _TRUNCATE);
         return -1;
     }
-    n = e->rescan();
-    sh_modscope_note_changed();
+    if (scan && scan->split) {
+        sh_modserve_prepared *index = scan->index;
+        scan->index = NULL;   /* commit consumes it even on failure */
+        n = sh_modserve_index_commit(index, &changed);
+        scan->unchanged = n >= 0 && !changed;
+    } else n = e->rescan();
     if (n < 0) {
-        strncpy_s(why, cap, "Snapmap+ could not read the mods folder; press Refresh to try again.", _TRUNCATE);
-        return -1;
+        strncpy_s(why, cap, n == -2 ? "The mods changed again. Press Refresh to load the latest changes."
+                                  : "Snapmap+ could not read the mods folder; press Refresh to try again.", _TRUNCATE);
+        return n;
     }
-    if (e->refresh) rf->state = e->refresh(rf);
+    if (changed) sh_modscope_note_changed();
+    if (e->refresh) {
+        if (changed) rf->state = e->refresh(rf);
+#ifndef SH_MODUI_PURE
+        else if (e->refresh == sh_modserve_refresh_after_rescan && sh_modserve_refresh_owed())
+            rf->state = sh_modserve_refresh_deferred(rf);
+#endif
+        else {
+            rf->state = 0;
+            strcpy_s(rf->note, sizeof rf->note, "nothing changed");
+        }
+    }
     mu_log("rescan: %d mod(s) in use; in the game: %s", n, rf->state < 0 ? "no refresh bound" : rf->note);
     return n;
-}
-
-/* Both, on the main thread (an uninstall). */
-static int mu_rescan(sh_modserve_refresh *rf, char *why, size_t cap)
-{
-    mu_sync();
-    return mu_apply(rf, why, cap);
 }
 
 /* What the player must still do for a change to show, as one sentence, or
@@ -2543,8 +2742,8 @@ static int g_restart_said;   /* banks waiting for a restart that a result has na
 static char *mu_refresh_sentence(const sh_modserve_refresh *rf)
 {
     const sh_modui_engine *e = mu_engine();
-    int waiting = e->restart_banks ? e->restart_banks(NULL, NULL) : 0;
     if (!rf || rf->state < 0) return NULL;
+    int waiting = e->restart_banks ? e->restart_banks(NULL, NULL) : 0;
     if (waiting > g_restart_said) {
         /* A sound bank this change replaced: the one thing it needs is named. */
         char *banks;
@@ -2571,65 +2770,121 @@ static void mu_put_refresh(mu_buf *b, const sh_modserve_refresh *rf)
     mu_putn(b, "}", 1);
 }
 
-/* ---- the file actions: Install, New mod, Refresh and Workshop */
+/* ---- the file actions: Install, New mod, Refresh, Uninstall and Workshop */
 
-/* The file work (copies, salts, builds) runs on the calling thread, which may be the window's worker, and is never
- * failed for taking long. Off the main thread the result is kept here and "apply": true asks for SH_MODS_ACT_APPLY,
- * which runs the game's part (mu_apply) and finishes it; on the main thread both run in one call. */
-static int  g_owed_action;
-static int  g_owed_ok;
-static char *g_owed_msg;     /* malloc'd, or NULL */
-static char *g_owed_extra;
+/* The native callback owns only publication, runtime refresh and its
+ * restart advice. The worker assembles the action result, including any
+ * bulk install details, after the callback returns. */
+typedef struct mu_game_result {
+    mu_scan *scan;
+    sh_modserve_refresh refresh;
+    int admitted;
+    char why[200];
+    char *sentence;
+} mu_game_result;
 
-
-/* The finished result: the action's message, then the sentence a change
- * still needs (or why the game could not take it), its own members and what
- * the game did. */
-static int mu_finish(int action, int ok, const char *msg, const char *extra, const sh_modserve_refresh *rf, const char *why)
+static int mu_game_step(void *context)
 {
-    char *sentence = mu_refresh_sentence(rf), *full;
-    const char *tail = why[0] ? why : sentence ? sentence : "";
-    mu_buf b;
-    memset(&b, 0, sizeof b);
-    full = sh_textf("%s%s%s", msg ? msg : "", msg && msg[0] && tail[0] ? " " : "", tail);
-    mu_result_head(&b, action, ok, full ? full : msg ? msg : "");
+    mu_game_result *game = context;
+    if (!mu_on_main()) return 0;
+    game->admitted = mu_apply(game->scan, &game->refresh, game->why, sizeof game->why);
+    game->sentence = mu_refresh_sentence(&game->refresh);
+    return 1;
+}
+
+static int mu_finish(int action, int ok, const char *msg, const char *extra, mu_game_result *game)
+{
+    const char *tail = game->why[0] ? game->why : game->sentence ? game->sentence : "";
+    mu_buf b = {0};
+    /* An install or removal already landed even if the game could not
+     * load it. A Refresh succeeds only if the game took the changes. */
+    if (action == SH_MODS_ACT_RESCAN && game->admitted < 0) ok = 0;
+    char *full = sh_textf("%s%s%s", msg, msg[0] && tail[0] ? " " : "", tail);
+    mu_result_head(&b, action, ok, full ? full : msg);
     free(full);
-    free(sentence);
+    free(game->sentence);
     if (extra) mu_puts(&b, extra);
-    if (rf->state >= 0) mu_put_refresh(&b, rf);
+    if (game->refresh.state >= 0) mu_put_refresh(&b, &game->refresh);
     return mu_result_tail(&b);
 }
 
-/* A file action's result: with `changed` the game's part follows, at once on
- * the main thread, else owed ("apply": true). A failed game part fails a
- * Refresh, whose whole point it is; an install that landed stays installed. */
-static int mu_file_result(int action, int ok, const char *msg, mu_buf *extra, int changed)
+/* Only callers of the two-step RUN/APPLY API use this slot. The window
+ * supplies capture and keeps its action private for the entire request. */
+typedef struct mu_owed {
+    mu_scan scan;
+    int action, ok;
+    char *msg, *members;
+} mu_owed;
+
+static mu_owed *volatile g_owed;
+
+static void mu_owed_free(mu_owed *a)
 {
-    sh_modserve_refresh rf;
-    char why[200] = "";
-    const char *members = extra->p && !extra->oom ? extra->p : NULL;
-    int r;
-    memset(&rf, 0, sizeof rf);
-    rf.state = -1;
+    if (!a) return;
+    if (a->scan.index) sh_modserve_index_discard(a->scan.index);
+    free(a->msg);
+    free(a->members);
+    free(a);
+}
+
+static int mu_apply_owed(void)
+{
+    mu_owed *a = InterlockedExchangePointer((void *volatile *)&g_owed, NULL);
+    mu_game_result game = {0};
+    int length;
+    if (!a) return mu_simple_result(SH_MODS_ACT_APPLY, 1, "");
+    game.scan = &a->scan;
+    mu_game_step(&game);
+    length = mu_finish(a->action, a->ok, a->msg, a->members, &game);
+    mu_owed_free(a);
+    return length;
+}
+
+static int mu_defer(int action, int ok, const char *msg, char *members)
+{
+    mu_owed *a = calloc(1, sizeof *a);
+    mu_buf b = {0};
+    if (!a || !(a->msg = _strdup(msg))) { free(a); free(members); return -1; }
+    a->action = action;
+    a->ok = ok;
+    a->members = members;
+    mu_prepare(&a->scan);
+    mu_result_head(&b, action, ok, msg);
+    if (members) mu_puts(&b, members);
+    mu_kbool(&b, "apply", 1, 0);
+    int length = mu_result_tail(&b);
+    if (length < 0) mu_owed_free(a);
+    else mu_owed_free(InterlockedExchangePointer((void *volatile *)&g_owed, a));
+    return length;
+}
+
+#define MU_APPLY_ATTEMPTS 3
+
+static int mu_file_result(sh_mods_call *call, int action, int ok, const char *msg, mu_buf *extra, int changed)
+{
+    mu_game_result game = {0};
+    mu_scan scan = {0};
+    if (extra->oom) { free(extra->p); extra->p = NULL; }
+    game.refresh.state = -1;
     if (changed && !mu_on_main()) {
-        mu_buf b;
-        memset(&b, 0, sizeof b);
-        free(g_owed_extra);
-        g_owed_extra = members ? _strdup(members) : NULL;
-        g_owed_action = action;
-        g_owed_ok = ok;
-        free(g_owed_msg);
-        g_owed_msg = _strdup(msg ? msg : "");
-        mu_result_head(&b, action, ok, msg ? msg : "");
-        if (members) mu_puts(&b, members);
-        mu_kbool(&b, "apply", 1, 0);
-        free(extra->p);
-        return mu_result_tail(&b);
-    }
-    if (changed && mu_apply(&rf, why, sizeof why) < 0 && action == SH_MODS_ACT_RESCAN) ok = 0;
-    r = mu_finish(action, ok, msg, members, &rf, why);
+        if (!call || !call->capture) return mu_defer(action, ok, msg, extra->p);
+        game.scan = &scan;
+        for (int attempt = 0; attempt < MU_APPLY_ATTEMPTS; ++attempt) {
+            mu_prepare(&scan);
+            int ran = call->capture(mu_game_step, &game);
+            if (scan.index) sh_modserve_index_discard(scan.index);
+            if (!ran) {
+                call->busy = 1;
+                game.admitted = -1;
+                game.why[0] = 0;
+                break;
+            }
+            if (game.admitted != -2) break;
+        }
+    } else if (changed) mu_game_step(&game);
+    int length = mu_finish(action, ok, msg, extra->p, &game);
     free(extra->p);
-    return r;
+    return length;
 }
 
 /* ---- the Workshop (modworkshop.h sh_ws_ui, bound at install) */
@@ -2645,7 +2900,7 @@ static int mu_enable_map(const sh_modmanifest_row *selection)
     return sh_modmanifest_current_use_map(selection);
 }
 
-static int mu_workshop(int action, const char *arg)
+static int mu_workshop(sh_mods_call *call, int action, const char *arg)
 {
     int kind = action == SH_MODS_ACT_WORKSHOP_READ;
     char *message = NULL, *members = NULL, cause[300];
@@ -2665,7 +2920,7 @@ static int mu_workshop(int action, const char *arg)
     if (members) mu_puts(&extra, members);
     free(members);
     if (changed) sh_modscope_note_changed();
-    ok = mu_file_result(action, ok == 1, message ? message : "", &extra, changed);
+    ok = mu_file_result(call, action, ok == 1, message ? message : "", &extra, changed);
     free(message);
     return ok;
 }
@@ -2698,17 +2953,19 @@ char *sh_modui_test_workshop_sentence(const sh_modserve_refresh *rf, const sh_mo
 }
 #endif
 
-int sh_modui_refresh_now(void)
+static int mu_workshop_apply(mu_scan *scan)
 {
     sh_modserve_refresh rf;
     char why[200] = "";
     if (!mu_on_main()) return -1;
-    int result = mu_apply(&rf, why, sizeof why);
+    int result = mu_apply(scan, &rf, why, sizeof why);
 #ifndef SH_MODUI_PURE
     if (result >= 0) {
         sh_modserve_diff diff = {0};
         int editor = sh_modscope_editor_shows_map() == 1;
-        sh_modserve_last_diff(&diff);
+        /* A deferred-only pass keeps the previous diff for diagnostics.
+         * Its removed names and rows are unrelated to this notice. */
+        if (!scan || !scan->split || !scan->unchanged) sh_modserve_last_diff(&diff);
         char *sentence = mu_workshop_sentence(&rf, &diff, editor);
         if (sentence) {
             if (editor) sh_editor_toast(SH_EDITOR_TOAST_TITLE, sentence);
@@ -2720,22 +2977,55 @@ int sh_modui_refresh_now(void)
     return result;
 }
 
-/* SH_MODS_ACT_APPLY, on the main thread: the game's part of the file action
- * that ran on the worker. */
-static int mu_apply_owed(void)
+int sh_modui_refresh_now(void) { return mu_workshop_apply(NULL); }
+
+#ifndef SH_MODUI_PURE
+/* sh_ws_poll serializes swaps on the main thread. A worker owns g_ws_scan
+ * between submit and ready, including when the network lane is cancelled. */
+static mu_scan g_ws_scan;
+static volatile LONG g_ws_ready;
+static int g_ws_attempt;
+
+static int mu_workshop_prepare(void *context, const modnet_io *io)
 {
-    sh_modserve_refresh rf;
-    char why[200] = "";
-    int r, ok = g_owed_ok;
-    if (!g_owed_action) return mu_simple_result(SH_MODS_ACT_APPLY, 1, "");
-    if (mu_apply(&rf, why, sizeof why) < 0 && g_owed_action == SH_MODS_ACT_RESCAN) ok = 0;
-    r = mu_finish(g_owed_action, ok, g_owed_msg, g_owed_extra, &rf, why);
-    g_owed_action = 0;
-    free(g_owed_extra);
-    g_owed_extra = NULL;
-    free(g_owed_msg);
-    g_owed_msg = NULL;
-    return r;
+    (void)context;
+    (void)io;
+    mu_prepare(&g_ws_scan);
+    return MODNET_OK;
+}
+
+static void mu_workshop_ready(void *context, int result)
+{
+    (void)context;
+    InterlockedExchange(&g_ws_ready, result == MODNET_OK ? 1 : -1);
+}
+#endif
+
+int sh_modui_workshop_poll(void)
+{
+#ifndef SH_MODUI_PURE
+    if (!mu_on_main()) return -1;
+    if (g_ws_attempt) {
+        LONG ready = InterlockedExchange(&g_ws_ready, 0);
+        if (!ready) return SH_WS_RESCAN_PENDING;
+        int result = ready > 0 ? mu_workshop_apply(&g_ws_scan) : -1;
+        if (g_ws_scan.index) sh_modserve_index_discard(g_ws_scan.index);
+        memset(&g_ws_scan, 0, sizeof g_ws_scan);
+        if (result != -2 || g_ws_attempt >= MU_APPLY_ATTEMPTS) {
+            g_ws_attempt = 0;
+            return result < 0 ? -1 : result;
+        }
+    }
+    if (mu_engine()->rescan == sh_modserve_index_rescan) {
+        if (!modnet_bg_submit("Workshop refresh", mu_workshop_prepare, mu_workshop_ready, NULL)) {
+            g_ws_attempt = 0;
+            return -1;
+        }
+        ++g_ws_attempt;
+        return SH_WS_RESCAN_PENDING;
+    }
+#endif
+    return sh_modui_refresh_now();
 }
 
 static int mu_absolute(const char *folder)
@@ -2765,9 +3055,8 @@ static char *mu_install_cause(const char *cause)
 
 /* `msg` (malloc'd, taken) with the record's trouble said after it, when the
  * record could not be read or written during the action. */
-static char *mu_record_note(char *msg)
+static char *mu_with_record_note(char *msg, const char *why)
 {
-    const char *why = sh_mb_record_why();
     char *out;
     size_t n;
     if (!why || !why[0] || !msg) return msg;
@@ -2778,13 +3067,15 @@ static char *mu_record_note(char *msg)
     return out;
 }
 
+static char *mu_record_note(char *msg) { return mu_with_record_note(msg, sh_mb_record_why()); }
+
 /* The display name of an installed folder (its build's, else its folder's). Borrowed. */
 static const char *mu_name_of(const sh_mb_bundle *bd, const char *key)
 {
     return bd && bd->name && bd->name[0] ? bd->name : mu_leaf(key);
 }
 
-static int mu_install_one(const char *folder)
+static int mu_install_one(sh_mods_call *call, const char *folder)
 {
     sh_mb_resolver r;
     sh_ms_install_stats st;
@@ -2830,7 +3121,7 @@ static int mu_install_one(const char *folder)
     mu_kbool(&x, "replaced", st.replaced, 0);
     mu_kbool(&x, "inPlace", st.in_place, 0);
     mu_kbool(&x, "stockUnchecked", stock.unavailable, 0);
-    rc = mu_file_result(SH_MODS_ACT_INSTALL, ok, msg ? msg : "", &x, ok);
+    rc = mu_file_result(call, SH_MODS_ACT_INSTALL, ok, msg ? msg : "", &x, ok);
     sh_mb_free(&bd);
     free(key);
     free(cause);
@@ -3024,7 +3315,7 @@ static int mu_unzip(const char *zip, char **dir, char **mod, char **cause)
     return ok;
 }
 
-static int mu_install(const char *arg)
+static int mu_install(sh_mods_call *call, const char *arg)
 {
     mu_bulk_item *items = NULL;
     size_t n = 0, cap = 0, i, picked = 0;
@@ -3120,7 +3411,7 @@ static int mu_install(const char *arg)
         goto out;
     }
     if (picked == 1 && single_mod && n == 1) {
-        rc = mu_install_one(items[0].folder);
+        rc = mu_install_one(call, items[0].folder);
         goto out;
     }
 
@@ -3200,7 +3491,7 @@ static int mu_install(const char *arg)
     mu_key(&x, "items", 0);
     mu_putn(&x, items_json.p && !items_json.oom ? items_json.p : "[]", items_json.p && !items_json.oom ? items_json.len : 2);
     free(items_json.p);
-    rc = mu_file_result(SH_MODS_ACT_INSTALL, installed > 0, msg ? msg : "", &x, installed > 0);
+    rc = mu_file_result(call, SH_MODS_ACT_INSTALL, installed > 0, msg ? msg : "", &x, installed > 0);
 out:
     for (i = 0; i < n; i++) { free(items[i].folder); free((void *)items[i].why); }
     free(items);
@@ -3266,71 +3557,19 @@ static char *mu_verify_message(unsigned passed, unsigned failed, const char *fir
                     "First: %s", failed, passed + failed, first ? first : "");
 }
 
-/* What one removal did. */
-typedef struct mu_removal {
-    size_t removed, failed;
-    unsigned long long freed;
-    char *first_fail;            /* malloc'd, or NULL */
-    char *deleted;               /* the last folder removed (its name in mods\; malloc'd), or NULL */
-    size_t outright;             /* removed folders the Recycle Bin could not take, so deleted */
-    char *outright_why;          /* why the bin could not take the first of them (malloc'd), or NULL */
-} mu_removal;
-
-static void mu_removal_free(mu_removal *r)
-{
-    free(r->first_fail);
-    free(r->deleted);
-    free(r->outright_why);
-    r->first_fail = r->deleted = r->outright_why = NULL;
-}
+/* Only these values cross from an Uninstall's native edit to its file
+ * operation. The folder comes from the checked entry, never from the UI. */
+typedef struct mu_uninstall_job {
+    const char *key;
+    const mu_out *out;
+    int from_slot;
+    char *folder, *title, *record_note;
+    BY_HANDLE_FILE_INFORMATION directory;
+    unsigned store_generation;
+    int ready, map_open, removed_from_map, folder_only, undo, length;
+} mu_uninstall_job;
 
 static const char *mu_entry_title(const sh_ms_entry *s);
-
-/* Move the marked entries' folders to the Windows Recycle Bin under the store lock (sh_ms_delete_mod_folder: a
- * direct child of the store root; links are removed, never followed; deleted outright, counted in `outright`, when
- * the bin cannot take it). An entry whose folder cannot be removed is unmarked and counted as failed. */
-static void mu_remove_marked(const mu_model *m, unsigned char *removing, mu_removal *out)
-{
-    size_t n = m->list.count, i;
-    memset(out, 0, sizeof *out);
-    modlibrary_lock();
-    __try {
-        for (i = 0; i < n; i++) {
-            const sh_ms_entry *e = &m->list.items[i];
-            char *cause = NULL;
-            int how;
-            if (!removing[i]) continue;
-            if ((how = sh_ms_delete_mod_folder(e->folder, &cause)) == 0) {
-                out->failed++;
-                if (!out->first_fail) out->first_fail = _strdup(cause ? cause : "");
-                removing[i] = 0;
-                mu_log("remove %s: the folder could not be deleted: %s", e->name, cause ? cause : "");
-                free(cause);
-                continue;
-            }
-            out->removed++;
-            out->freed += e->bundle.total_size;
-            free(out->deleted);
-            out->deleted = _strdup(mu_leaf(e->folder));
-            if (how == SH_MS_DELETED) {
-                if (!out->outright++) out->outright_why = _strdup(cause ? cause : "");
-                mu_log("remove %s: mods\\%s deleted outright; the Recycle Bin could not take it (%s)", e->name, mu_leaf(e->folder),
-                       cause ? cause : "");
-            } else {
-                mu_log("remove %s: mods\\%s moved to the Recycle Bin", e->name, mu_leaf(e->folder));
-            }
-            free(cause);
-        }
-    } __finally {
-        modlibrary_unlock();
-    }
-    if (out->removed) {
-        sh_modserve_refresh rf;
-        char why[200];
-        if (mu_rescan(&rf, why, sizeof why) < 0) mu_log("uninstall: %s", why);
-        sh_cache_sweep_async();   /* a mod uninstalled: the content cache is swept */
-    }
-}
 
 /* ---- the open map: removal of one mod, and uninstall */
 
@@ -3395,6 +3634,7 @@ static void mu_say_substitutions(const mu_out *o, const mu_model *m, const char 
  * (Ctrl+Z would bring back entities of the gone mod). The native "Delete Selection" commit lands on later editor
  * frames, so the tick (sh_modscope_poll_due, every frame while a clear is owed) waits for it. */
 static volatile LONG g_undo_owed;
+static unsigned g_undo_session;
 static ULONGLONG g_undo_owed_at;
 static char *g_undo_owed_key;   /* malloc'd, or NULL */
 #define MU_UNDO_WAIT_MS 10000
@@ -3426,6 +3666,10 @@ static void mu_undo_tick(void)
     const sh_modui_engine *e = mu_engine();
     int pending;
     if (!InterlockedCompareExchange(&g_undo_owed, 0, 0)) return;
+    if (g_undo_session != sh_modscope_map_session()) {
+        InterlockedExchange(&g_undo_owed, 0);
+        return;
+    }
     pending = e->undo_pending ? e->undo_pending() : 0;
     if (pending > 0 && GetTickCount64() - g_undo_owed_at < MU_UNDO_WAIT_MS) return;
     if (pending > 0) mu_log("uninstall %s: the editor's delete did not commit within %u ms; clearing now",
@@ -3440,6 +3684,7 @@ static void mu_undo_owe(const char *key)
     sh_modui_attach();
     free(g_undo_owed_key);
     g_undo_owed_key = _strdup(key ? key : "");
+    g_undo_session = sh_modscope_map_session();
     g_undo_owed_at = GetTickCount64();
     sh_modscope_poll_now();
     InterlockedExchange(&g_undo_owed, 1);
@@ -3468,7 +3713,7 @@ static void mu_tick_editor(void)
 /* ---- saved maps that use a mod (the Uninstall confirmation) */
 
 typedef struct mu_salt_use {
-    const char *salt;
+    char salt[SH_MODMANIFEST_SALT_CAP];
     mu_names saves, rawmaps, prefabs;
     int count, incomplete;
 } mu_salt_use;
@@ -3525,27 +3770,149 @@ static void mu_prefab_use(void *ctx, const char *path, const sh_modmanifest_list
     if (mu_uses(rows, u->salt)) mu_names_add(&u->prefabs, path);
 }
 
-static int mu_saved_maps_using(mu_salt_use *u, const char *salt)
-{
-    size_t bad = 0;
-    u->salt = salt;
-    if (sh_saved_maps_with_details(mu_saved_use, u, &bad) < 0) u->count = -1;
-    u->incomplete = u->count < 0 || bad != 0;
-    if (sh_cache_each_rawmap(mu_raw_use, u)) u->incomplete = 1;
-    if (!sh_cache_each_prefab(mu_prefab_use, u)) u->incomplete = 1;
-    return u->count;
-}
-
 static int mu_use_cmp(const void *a, const void *b)
 {
     return _stricmp(*(const char *const *)a, *(const char *const *)b);
 }
 
-/* Sort after the last insertion. The name set's hash slots are no longer needed. */
+static int mu_saved_maps_using(mu_salt_use *u, const char *salt)
+{
+    mu_names *sets[] = { &u->saves, &u->rawmaps, &u->prefabs };
+    size_t bad = 0;
+    strcpy_s(u->salt, sizeof u->salt, salt);
+    if (sh_saved_maps_with_details(mu_saved_use, u, &bad) < 0) u->count = -1;
+    u->incomplete = u->count < 0 || bad != 0;
+    if (sh_cache_each_rawmap(mu_raw_use, u)) u->incomplete = 1;
+    if (!sh_cache_each_prefab(mu_prefab_use, u)) u->incomplete = 1;
+    /* Use the same order for display and confirmation, regardless of filesystem order. */
+    for (size_t i = 0; i < sizeof sets / sizeof sets[0]; i++) {
+        mu_names *names = sets[i];
+        if (names->count > 1) qsort(names->items, names->count, sizeof *names->items, mu_use_cmp);
+    }
+    return u->count;
+}
+
+static void mu_uses_free(mu_salt_use *u)
+{
+    mu_names_free(&u->saves);
+    mu_names_free(&u->rawmaps);
+    mu_names_free(&u->prefabs);
+}
+
+/* The WebView runs one action at a time. Only the matching slot request
+ * may take its snapshot. Prefab helpers use the direct API concurrently.
+ * A cancelled job is discarded by the next prepare. */
+typedef struct mu_prepared {
+    char *key;
+    int action;
+    mu_catalog *catalog;
+    char *choice_name, *record_note;
+    mu_record record;
+    mu_salt_use uses;
+} mu_prepared;
+
+static SRWLOCK g_prepared_lock = SRWLOCK_INIT;
+static mu_prepared *g_prepared;
+
+static void mu_prepared_free(mu_prepared *p)
+{
+    if (!p) return;
+    mu_catalog_release(p->catalog);
+    mu_uses_free(&p->uses);
+    mu_record_free(&p->record);
+    free(p->choice_name);
+    free(p->record_note);
+    free(p->key);
+    free(p);
+}
+
+static mu_prepared *mu_prepared_take(int action, const char *key)
+{
+    mu_prepared *p = NULL;
+    AcquireSRWLockExclusive(&g_prepared_lock);
+    if (g_prepared && g_prepared->action == action && !strcmp(g_prepared->key, key)) {
+        p = g_prepared;
+        g_prepared = NULL;
+    }
+    ReleaseSRWLockExclusive(&g_prepared_lock);
+    return p;
+}
+
+static int mu_prepare_map(int action, const char *key)
+{
+    mu_catalog *m = mu_catalog_acquire();
+    mu_prepared *p, *old;
+    if (!m) return 0;
+    p = (mu_prepared *)calloc(1, sizeof *p);
+    if (!p || !(p->key = mu_strdup(key))) {
+        mu_catalog_release(m);
+        free(p);
+        return 0;
+    }
+    p->action = action;
+    p->catalog = m;
+    if (action == SH_MODS_ACT_CHOOSE) {
+        const char *tab = key ? strchr(key, '\t') : NULL;
+        const sh_ms_entry *e = tab && tab[1] ? sh_ms_find_salt(&m->list, tab + 1, NULL) : NULL;
+        if (e) p->choice_name = _strdup(mu_entry_title(e));
+        /* This action addresses a salt. Only its label comes from disk. */
+        p->catalog = NULL;
+        mu_catalog_release(m);
+    } else if (action == SH_MODS_ACT_UNINSTALL || action == SH_MODS_ACT_UNINSTALL_PREVIEW ||
+               action == SH_MODS_ACT_MAP_REMOVE || action == SH_MODS_ACT_MAP_REMOVE_PREVIEW) {
+        /* Record reads take the same mutex as a folder build. Never wait
+         * for that mutex in the WebView's game-thread callback. */
+        sh_mb_record_why_clear();
+        mu_record_load(m, &p->record);
+        if (sh_mb_record_why()) p->record_note = _strdup(sh_mb_record_why());
+        sh_mb_record_why_clear();
+    }
+    if (p->catalog && key && (action == SH_MODS_ACT_UNINSTALL_PREVIEW || action == SH_MODS_ACT_UNINSTALL))
+        for (size_t i = 0; i < p->catalog->list.count; i++) {
+            const sh_ms_entry *e = &p->catalog->list.items[i];
+            if (strcmp(e->name, key)) continue;
+            if (e->loaded) mu_saved_maps_using(&p->uses, e->salt);
+            break;
+        }
+    AcquireSRWLockExclusive(&g_prepared_lock);
+    old = g_prepared;
+    g_prepared = p;
+    ReleaseSRWLockExclusive(&g_prepared_lock);
+    mu_prepared_free(old);
+    return 1;
+}
+
+/* A late change invalidates the prepared action. Do not turn the game callback into
+ * another scan. Direct callers without PREPARE_MAP still use the shared catalog. */
+static int mu_action_model(mu_model *m, int action, const char *key, int from_slot, mu_prepared **out)
+{
+    mu_prepared *p = from_slot ? mu_prepared_take(action, key) : NULL;
+    mu_catalog *catalog;
+    int current;
+    if (!p) return mu_model_read(m);
+    catalog = p->catalog;
+    if (catalog->revision || catalog->change != INVALID_HANDLE_VALUE) {
+        AcquireSRWLockShared(&g_catalog_lock);
+        current = catalog == g_catalog;
+        ReleaseSRWLockShared(&g_catalog_lock);
+        if (!current || !mu_catalog_current(catalog)) {
+            mu_prepared_free(p);
+            memset(m, 0, sizeof *m);
+            return -1;
+        }
+        p->catalog = NULL;
+    } else {
+        /* No usable watch. A fresh read is the only authority for an action. */
+        catalog = mu_catalog_acquire();
+    }
+    if (out) *out = p;
+    else mu_prepared_free(p);
+    return mu_model_attach(m, catalog);
+}
+
 static void mu_put_uses(mu_buf *b, const mu_out *o, const char *key, const char *label, mu_names *names)
 {
     if (names->oom) b->oom = 1;
-    if (names->count > 1) qsort(names->items, names->count, sizeof *names->items, mu_use_cmp);
     mu_key(b, key, 0);
     mu_putn(b, "[", 1);
     for (size_t i = 0; i < names->count; i++) {
@@ -3567,7 +3934,7 @@ static int mu_map_find(const mu_model *m, const mu_map *mp, const char *key)
     for (i = 0; i < m->list.count && entry < 0; i++)
         if (!strcmp(m->list.items[i].name, key) && m->list.items[i].loaded) entry = (int)i;
     for (i = 0; entry >= 0 && i < mp->mod_count; i++)
-        if (mu_same_bundle(m, mp->mods[i].hash, m->list.items[entry].bundle.hash)) return (int)i;
+        if (mu_same_bundle(mp->mods[i].hash, m->list.items[entry].bundle.hash)) return (int)i;
     for (i = 0; entry >= 0 && i < mp->mod_count; i++)
         if (!_stricmp(mp->mods[i].id, m->list.items[entry].salt)) return (int)i;
     for (i = 0; i < mp->mod_count; i++)
@@ -3604,7 +3971,11 @@ static void mu_plan_build(const mu_model *m, const mu_map *mp, const char *key, 
                     "first (at most %d go in one step)", x->uid_count, SH_EDITOR_DELETE_MAX);
     if (x->uid_count && mp->have_mm) {
         p->ref_count = sh_mm_references(&mp->mm, x->uids, x->uid_count, &p->refs);
-        if (p->ref_count == (size_t)-1) { p->ref_count = 0; p->refs = NULL; }
+        if (p->ref_count == (size_t)-1) {
+            p->ref_count = 0;
+            p->refs = NULL;
+            strcpy_s(p->refusal, sizeof p->refusal, "Snapmap+ could not check references to its objects; try again");
+        }
     }
     for (i = 0; i < mp->mod_count; i++) if ((int)i != p->mod) others++;
     p->manifest_row = x->in_rows;
@@ -3662,7 +4033,6 @@ static void mu_drop_rows(const char *key, const char *salt, int untag)
 static void mu_drop_tick(void)
 {
     const sh_modui_engine *e = mu_engine();
-    mu_model m;
     mu_map mp;
     size_t i;
     int left = 0, other = 0, waiting;
@@ -3676,15 +4046,15 @@ static void mu_drop_tick(void)
         }
         return;
     }
-    memset(&mp, 0, sizeof mp);
-    if (mu_model_build(&m)) mu_map_build(&mp, &m, NULL);
+    /* Uninstall can invalidate the catalog between dispatch and commit. Only the freshly
+     * captured objects and their serving rows can establish that the last one is gone. */
+    mu_map_build(&mp, NULL);
     if (!mp.have_mm || mp.oom || !mp.have_save) {
         if (!waiting) {
             InterlockedExchange(&g_drop_owed, 0);
             mu_log("map remove %s: the map could not be read, so its row stays", g_drop_salt);
         }
         mu_map_free(&mp);
-        mu_model_free(&m);
         return;
     }
     InterlockedExchange(&g_drop_owed, 0);
@@ -3698,7 +4068,6 @@ static void mu_drop_tick(void)
         mu_log("map remove %s: %d of its objects are still in the map, so its row stays", g_drop_key ? g_drop_key : "", left);
     else mu_drop_rows(g_drop_key ? g_drop_key : "", g_drop_salt, g_drop_tag && !other && !mp.uses && !mp.stock);
     mu_map_free(&mp);
-    mu_model_free(&m);
 }
 
 /* Remove the planned mod from the open map: its entities in one native Delete Selection (one undo step), then its
@@ -3839,9 +4208,75 @@ static int mu_entry_has_row(const mu_model *m, size_t at, const char *name)
     return 0;
 }
 
-/* mapRemoveModPreview, mapRemoveMod, uninstallPreview and uninstall, for the tab and the console (o non-NULL prints
- * the same consequences; by_key also finds a mod by a nested folder's own name or its salt). */
-static int mu_map_action(int action, const char *key, const mu_out *o, int by_key)
+/* A confirmation may arrive after an edit, a map switch or a replacement of the same folder.
+ * Recompute its effects first. Keep only their digest, never editor pointers or a delete plan
+ * that could be replayed. The console's explicit --yes remains a standalone operation. */
+static int mu_confirm_plan(const mu_model *m, const mu_map *mp, const mu_plan *p, const mu_prepared *prepared,
+                           const char *key, int entry, int uninstall, int apply, const BY_HANDLE_FILE_INFORMATION *directory)
+{
+    static char pending[65];   /* game thread, one modal */
+    char digest[65];
+    sh_sha256 sha;
+    int state[] = { uninstall, mp->entities >= 0, p->mod >= 0, p->manifest_row, p->tag_removed,
+                    p->vanilla_after, p->published, p->uses_map };
+    unsigned session = sh_modscope_map_session();
+    if (apply && !pending[0]) return 1;
+    sh_sha256_init(&sha);
+    sh_sha256_update(&sha, key, strlen(key) + 1);
+    sh_sha256_update(&sha, &session, sizeof session);
+    sh_sha256_update(&sha, state, sizeof state);
+    if (mp->have_info) {
+        sh_sha256_update(&sha, mp->info.local_id, strlen(mp->info.local_id) + 1);
+        sh_sha256_update(&sha, mp->info.cloud_id, strlen(mp->info.cloud_id) + 1);
+        sh_sha256_update(&sha, mp->info.opened_from, strlen(mp->info.opened_from) + 1);
+    }
+    if (entry >= 0) {
+        const sh_ms_entry *e = &m->list.items[entry];
+        if (uninstall) {
+            sh_sha256_update(&sha, &directory->dwVolumeSerialNumber, sizeof directory->dwVolumeSerialNumber);
+            sh_sha256_update(&sha, &directory->nFileIndexHigh, sizeof directory->nFileIndexHigh);
+            sh_sha256_update(&sha, &directory->nFileIndexLow, sizeof directory->nFileIndexLow);
+            sh_sha256_update(&sha, &m->catalog->revision, sizeof m->catalog->revision);
+        }
+        sh_sha256_update(&sha, e->salt, strlen(e->salt) + 1);
+        sh_sha256_update(&sha, e->bundle.hash, strlen(e->bundle.hash) + 1);
+    }
+    if (p->mod >= 0) {
+        const mu_mapmod *x = &mp->mods[p->mod];
+        sh_sha256_update(&sha, x->id, strlen(x->id) + 1);
+        sh_sha256_update(&sha, x->hash, strlen(x->hash) + 1);
+        sh_sha256_update(&sha, &x->uid_count, sizeof x->uid_count);
+        if (x->uid_count) sh_sha256_update(&sha, x->uids, x->uid_count * sizeof *x->uids);
+        for (size_t i = 0; i < x->uid_count; i++) {
+            const sh_mm_entity *entity = sh_mm_find(&mp->mm, x->uids[i]);
+            if (!entity) return 0;
+            sh_sha256_update(&sha, entity->inherit, strlen(entity->inherit) + 1);
+            sh_sha256_update(&sha, entity->label, strlen(entity->label) + 1);
+        }
+        if (p->ref_count) sh_sha256_update(&sha, p->refs, p->ref_count * sizeof *p->refs);
+    }
+    if (prepared) {
+        const mu_salt_use *u = &prepared->uses;
+        const mu_names *sets[] = { &u->saves, &u->rawmaps, &u->prefabs };
+        sh_sha256_update(&sha, &u->count, sizeof u->count);
+        sh_sha256_update(&sha, &u->incomplete, sizeof u->incomplete);
+        for (size_t i = 0; i < sizeof sets / sizeof sets[0]; i++) {
+            const mu_names *set = sets[i];
+            sh_sha256_update(&sha, &set->count, sizeof set->count);
+            for (size_t k = 0; k < set->count; k++)
+                sh_sha256_update(&sha, set->items[k], strlen(set->items[k]) + 1);
+        }
+    }
+    sh_sha256_hex(&sha, digest, 64);
+    if (!apply) strcpy_s(pending, sizeof pending, digest);
+    else if (strcmp(pending, digest)) return 0;
+    else pending[0] = 0;
+    return 1;
+}
+
+/* The console (o non-NULL) prints the same consequences and can also
+ * select a mod by a nested folder's own name or its salt. */
+static int mu_map_action(int action, const char *key, const mu_out *o, int from_slot, mu_uninstall_job *job)
 {
     int uninstall = action == SH_MODS_ACT_UNINSTALL || action == SH_MODS_ACT_UNINSTALL_PREVIEW;
     int apply = action == SH_MODS_ACT_UNINSTALL || action == SH_MODS_ACT_MAP_REMOVE;
@@ -3855,6 +4290,11 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
     char *msg = NULL, cause[300];
     const char *title, *mapname;
     int entry = -1, ok = 1;
+    mu_prepared *prepared = NULL;
+    /* The worker must verify the very same identity the confirmation
+     * hashes. A second read on this thread could pick up a replacement. */
+    BY_HANDLE_FILE_INFORMATION preview_directory;
+    BY_HANDLE_FILE_INFORMATION *directory = job ? &job->directory : &preview_directory;
     unsigned char *targets = NULL;
     size_t i, t;
     memset(&b, 0, sizeof b);
@@ -3871,13 +4311,18 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
         return r;
     }
     sh_mb_record_why_clear();   /* a record read or write this action cannot make is named in its message */
-    if (!mu_model_build(&m)) { mu_model_free(&m); return -1; }
-    mu_record_load(&m, &rec);
-    mu_map_build(&mp, &m, &rec);
+    int ready = mu_action_model(&m, action, key, from_slot, &prepared);
+    if (ready < 0) return mu_simple_result(action, 0, "The mods folder changed. Review the removal again before continuing.");
+    if (!ready) { mu_prepared_free(prepared); mu_model_free(&m); return -1; }
+    if (prepared) {
+        rec = prepared->record;
+        memset(&prepared->record, 0, sizeof prepared->record);
+    } else mu_record_load(m.catalog, &rec);
+    mu_map_build(&mp, &rec);
     targets = (unsigned char *)calloc(m.list.count ? m.list.count : 1, 1);
-    if (!targets) { mu_map_free(&mp); mu_record_free(&rec); mu_model_free(&m); return -1; }
+    if (!targets) { mu_prepared_free(prepared); mu_map_free(&mp); mu_record_free(&rec); mu_model_free(&m); return -1; }
     if (uninstall) {
-        entry = mu_uninstall_target(&m, key, by_key);
+        entry = mu_uninstall_target(&m, key, o != NULL);
         if (entry >= 0) targets[entry] = 1;
     } else {
         for (i = 0; i < m.list.count && entry < 0; i++) if (!strcmp(m.list.items[i].name, key)) entry = (int)i;
@@ -3896,6 +4341,9 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
     if (uninstall && entry < 0) {
         ok = 0;
         mu_msg(&msg, "%s is no longer installed; press Refresh.", mu_leaf(key));
+    } else if (mp.oom || mp.entities < -1 || (mp.entities >= 0 && (!mp.have_mm || !mp.have_save))) {
+        ok = 0;
+        mu_msg(&msg, "Snapmap+ could not check every object in this map. Try again.");
     } else if (!uninstall && p.mod < 0) {
         ok = 0;
         mu_msg(&msg, mp.entities < 0 ? "No map is open in the editor." : "The open map does not use %s.", title);
@@ -3909,6 +4357,13 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
         ok = 0;
         mu_msg(&msg, "%s was not uninstalled: the editor's undo history cannot be cleared on this "
                     "build. Close the map, then uninstall it.", title);
+    } else if (uninstall && (job || !o) && !mu_catalog_directory(m.list.items[entry].folder, directory, NULL)) {
+        ok = 0;
+        mu_msg(&msg, "The folder could not be checked. Press Refresh and try again.");
+    } else if (!o && ((uninstall && prepared && strcmp(prepared->uses.salt, m.list.items[entry].loaded ? m.list.items[entry].salt : "")) ||
+                      !mu_confirm_plan(&m, &mp, &p, uninstall ? prepared : NULL, key, entry, uninstall, apply, directory))) {
+        ok = 0;
+        mu_msg(&msg, "The map or mod changed. Review the removal again before continuing.");
     }
     if (!ok) {
         mu_line(o, "%s %s: %s", verb, key, msg ? msg : "");
@@ -3927,7 +4382,14 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
                 stay = &m.list.items[t];
                 stay_at = t;
             }
-        saved = uninstall && s && s->loaded && !stay ? mu_saved_maps_using(&uses, s->salt) : stay ? 0 : -1;
+        saved = stay ? 0 : -1;
+        if (uninstall && s && s->loaded && !stay) {
+            if (prepared) {
+                uses = prepared->uses;
+                memset(&prepared->uses, 0, sizeof prepared->uses);
+                saved = uses.count;
+            } else saved = mu_saved_maps_using(&uses, s->salt);
+        }
         mu_result_head(&b, action, 1, "");
         mu_puts(&b, ",\"preview\":{");
         mu_kstr(&b, "action", uninstall ? "uninstall" : "mapRemoveMod", 1);
@@ -4002,7 +4464,16 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
          * index, palette rows, strings). */
         char mapmsg[400] = "";
         int removed_from_map = 0;
-        if (p.mod >= 0) {
+        if (job) {
+            /* Reserve the worker's copy before dispatching an irreversible edit. */
+            job->folder = _strdup(m.list.items[entry].folder);
+            job->title = _strdup(title);
+            if (!job->folder || !job->title) {
+                ok = 0;
+                strcpy_s(mapmsg, sizeof mapmsg, "not enough memory");
+            }
+        }
+        if (ok && p.mod >= 0) {
             ok = mu_map_apply(&mp, &p, key, mapmsg, sizeof mapmsg);
             removed_from_map = ok;
         }
@@ -4022,60 +4493,116 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
                             title, mapname, x->uid_count, x->uid_count == 1 ? "" : "s",
                             p.vanilla_after ? "; the map now plays without Snapmap+" : "", x->uid_count == 1 ? "it" : "them");
         } else {
-            unsigned char *removing = (unsigned char *)calloc(m.list.count ? m.list.count : 1, 1);
-            mu_removal rm;
-            int deleted_entities = removed_from_map && mp.mods[p.mod].uid_count > 0, undo = 0;
+            int deleted_entities = removed_from_map && mp.mods[p.mod].uid_count > 0;
             if (removed_from_map && !deleted_entities) mu_mark_modified("Remove Mod From Map");
-            /* A folder that serves nothing (a mod that is not built, an empty folder) is removed, not uninstalled:
-             * nothing of it was installed. */
-            int folder_only = entry >= 0 && !m.list.items[entry].loaded;
-            memset(&rm, 0, sizeof rm);
-            /* The undo history: no snapshot older than the delete may stay. After an entity delete the native commit
-             * lands on a later editor frame and the tick clears once it has; otherwise the clear is immediate. */
-            if (mp.entities >= 0) {
-                if (deleted_entities) { mu_undo_owe(key); undo = 1; }
-                else undo = mu_undo_clear_now(key);
+            job->map_open = mp.entities >= 0;
+            job->removed_from_map = removed_from_map;
+            job->folder_only = !m.list.items[entry].loaded;
+            /* Native Delete Selection commits on a later frame. The tick
+             * owns the row drop and undo clear, even during a slow rescan. */
+            if (job->map_open) {
+                if (deleted_entities) { mu_undo_owe(key); job->undo = 2; }
+                else job->undo = mu_undo_clear_now(key);
             }
-            if (!removing) ok = 0;
-            else {
-                for (t = 0; t < m.list.count; t++) removing[t] = targets[t];
-                mu_remove_marked(&m, removing, &rm);
-                ok = rm.removed > 0 && rm.failed == 0;
-            }
-            mu_log("uninstall %s: %s%s", key, !ok ? "the folder could not be removed" : rm.outright ? "the folder was deleted outright"
-                   : "the folder was moved to the Recycle Bin", removed_from_map ? " after the open map was cleaned of it" : "");
-            if (ok && rm.outright)
-                mu_msg(&msg, "%s %s%s%s. %s deleted because the Recycle Bin could not "
-                            "take it (%s)%s", folder_only ? "Removed" : "Uninstalled", title,
-                            folder_only ? " from this computer" : "", removed_from_map ? " and removed it from the open map" : "",
-                            rm.removed > 1 ? "Their folders were" : "Its folder was", rm.outright_why ? rm.outright_why : "",
-                            mp.entities < 0 ? "." : undo > 0 ? ", and the undo history was cleared."
-                                                             : "; the undo history could not be cleared.");
-            else if (ok)
-                mu_msg(&msg, "%s %s%s%s. %s moved to the Recycle Bin%s", folder_only ? "Removed" : "Uninstalled", title,
-                            folder_only ? " from this computer" : "", removed_from_map ? " and removed it from the open map" : "",
-                            rm.removed > 1 ? "Their folders were" : "Its folder was",
-                            mp.entities < 0 ? "." : undo > 0 ? " and the undo history was cleared."
-                                                             : "; the undo history could not be cleared.");
-            else
-                mu_msg(&msg, "%s could not be %s: %s. Close any program using its folder and "
-                            "try again.%s", title, folder_only ? "removed" : "uninstalled",
-                            rm.first_fail && rm.first_fail[0] ? rm.first_fail : "nothing was deleted",
-                            removed_from_map ? " It was removed from the open map." : "");
-            free(removing);
-            mu_removal_free(&rm);
+            if (prepared && prepared->record_note) {
+                job->record_note = prepared->record_note;
+                prepared->record_note = NULL;
+            } else if (sh_mb_record_why()) job->record_note = _strdup(sh_mb_record_why());
+            (void)modlibrary_lock_busy(&job->store_generation);
+            job->ready = 1;
         }
-        msg = mu_record_note(msg);
-        mu_line(o, "%s %s: %s", verb, key, msg ? msg : "");
-        mu_result_head(&b, action, ok, msg ? msg : "");
+        if (!job || !job->ready) {
+            msg = prepared && prepared->record_note ? mu_with_record_note(msg, prepared->record_note) : mu_record_note(msg);
+            mu_line(o, "%s %s: %s", verb, key, msg ? msg : "");
+            mu_result_head(&b, action, ok, msg ? msg : "");
+        }
     }
     free(targets);
+    mu_prepared_free(prepared);
     free(msg);
     mu_plan_free(&p);
     mu_map_free(&mp);
     mu_record_free(&rec);
     mu_model_free(&m);
+    if (job && job->ready) return 0;
     return mu_result_tail(&b);
+}
+
+static int mu_uninstall_map(void *context)
+{
+    mu_uninstall_job *job = context;
+    if (!mu_on_main()) return 0;
+    job->length = mu_map_action(SH_MODS_ACT_UNINSTALL, job->key, job->out, job->from_slot, job);
+    return 1;
+}
+
+/* Uninstall starts on the game thread. Once the edit succeeds, the worker
+ * owns the folder step. A competing store operation across that handoff
+ * must not let us delete a replacement folder with the same name. */
+static int mu_uninstall(sh_mods_call *call, const char *key, const mu_out *out)
+{
+    mu_uninstall_job job = {0};
+    mu_buf extra = {0};
+    char *cause = NULL, *msg = NULL;
+    int how = 0, changed = 0;
+    job.key = key;
+    job.out = out;
+    job.from_slot = call != NULL;
+    if (mu_on_main()) mu_uninstall_map(&job);
+    else {
+        sh_mb_record_why_clear();
+        if (!call || !call->capture || !call->capture(mu_uninstall_map, &job)) {
+            job.length = -2;
+            goto done;
+        }
+    }
+    if (!job.ready) goto done;   /* refused before deleting anything */
+    modlibrary_lock();
+    __try {
+        unsigned generation;
+        BY_HANDLE_FILE_INFORMATION now;
+        modlibrary_lock_busy(&generation);
+        changed = generation != job.store_generation || !mu_catalog_directory(job.folder, &now, NULL) ||
+                  now.dwVolumeSerialNumber != job.directory.dwVolumeSerialNumber ||
+                  now.nFileIndexHigh != job.directory.nFileIndexHigh || now.nFileIndexLow != job.directory.nFileIndexLow;
+        if (!changed) how = sh_ms_delete_mod_folder(job.folder, &cause);
+    } __finally {
+        modlibrary_unlock();
+    }
+    if (how) {
+        const char *undo = !job.map_open ? "." :
+                           job.undo == 2 ? ". The undo history clears when the editor finishes the delete." :
+                           job.undo > 0 ? " and the undo history was cleared." : "; the undo history could not be cleared.";
+        mu_sync();
+        if (how == SH_MS_DELETED)
+            mu_msg(&msg, "%s %s%s%s. Its folder was deleted because the Recycle Bin could not take it (%s)%s",
+                   job.folder_only ? "Removed" : "Uninstalled", job.title,
+                   job.folder_only ? " from this computer" : "", job.removed_from_map ? " and removed it from the open map" : "",
+                   cause ? cause : "", undo);
+        else
+            mu_msg(&msg, "%s %s%s%s. Its folder was moved to the Recycle Bin%s", job.folder_only ? "Removed" : "Uninstalled",
+                   job.title, job.folder_only ? " from this computer" : "",
+                   job.removed_from_map ? " and removed it from the open map" : "", undo);
+    } else {
+        mu_msg(&msg, "%s could not be %s: %s. %s%s", job.title, job.folder_only ? "removed" : "uninstalled",
+               changed ? "the mods folder changed" : cause && cause[0] ? cause : "nothing was deleted",
+               changed ? "Press Refresh and try again." : "Close any program using its folder and try again.",
+               job.removed_from_map ? " It was removed from the open map." : "");
+    }
+    mu_log("uninstall %s: %s%s", key, !how ? "the folder could not be removed" : how == SH_MS_DELETED ?
+           "the folder was deleted outright" : "the folder was moved to the Recycle Bin",
+           job.removed_from_map ? " after the open map was cleaned of it" : "");
+    msg = job.record_note ? mu_with_record_note(msg, job.record_note) : mu_record_note(msg);
+    mu_line(out, "uninstall %s: %s", key, msg ? msg : "");
+    job.length = mu_file_result(call, SH_MODS_ACT_UNINSTALL, how != 0, msg ? msg : "", &extra, how != 0);
+    if (how) sh_cache_sweep_async();
+done:
+    free(job.folder);
+    free(job.title);
+    free(job.record_note);
+    free(cause);
+    free(msg);
+    return job.length;
 }
 
 /* ---- map add: Use in this map */
@@ -4084,16 +4611,16 @@ static int mu_map_action(int action, const char *key, const mu_out *o, int by_ke
  * for the build of the mod's root folder gets the map root (a row is added when the map has none), applied at once
  * and written by the next save. A folder a downloaded map or prefab brought uses the root folder of its salt, else
  * the player is sent to Add to my mods. */
-static int mu_map_add(const char *key, const mu_out *o)
+static int mu_map_add(const char *key, const mu_out *o, int from_slot)
 {
     const int action = SH_MODS_ACT_MAP_ADD;
     mu_model m;
     mu_map mp;
-    mu_record rec;
+    mu_record rec = {0};
     mu_buf b;
-    char *msg = NULL, cause[300], *why = NULL;
+    char *msg = NULL, cause[300];
     const char *where, *title;
-    int entry = -1, ok = 0, r, st;
+    int entry = -1, ok = 0, r;
     size_t i;
     memset(&b, 0, sizeof b);
     if (!key || !key[0]) {
@@ -4107,17 +4634,16 @@ static int mu_map_add(const char *key, const mu_out *o)
         free(msg);
         return r;
     }
-    if (!mu_model_build(&m)) { mu_model_free(&m); return -1; }
-    mu_record_load(&m, &rec);
-    mu_map_build(&mp, &m, &rec);
+    int ready = mu_action_model(&m, action, key, from_slot, NULL);
+    if (ready < 0) return mu_simple_result(action, 0, "The mods folder changed. Select the mod again.");
+    if (!ready) { mu_model_free(&m); return -1; }
+    mu_map_build(&mp, &rec);
     for (i = 0; i < m.list.count && entry < 0; i++)
         if (!strcmp(m.list.items[i].name, key) && m.list.items[i].loaded) entry = (int)i;
     for (i = 0; i < m.list.count && entry < 0; i++)
         if (sh_ms_entry_matches(&m.list.items[i], key) && m.list.items[i].loaded) entry = (int)i;
     title = entry >= 0 ? mu_entry_title(&m.list.items[entry]) : key;
     where = mu_where(&mp);
-    st = entry >= 0 ? sh_modserve_bundle_state(m.list.items[entry].bundle.hash, &why) : 0;
-    free(why);
     if (mp.entities < 0)
         mu_msg(&msg, mp.entities == -1 ? "No map is open in the editor."
                                                                    : "Snapmap+ cannot read this map in this game version; use Send feedback.");
@@ -4130,9 +4656,9 @@ static int mu_map_add(const char *key, const mu_out *o)
                     m.list.items[entry].bundle.classes.editor, m.list.items[entry].bundle.classes.editor == 1 ? "" : "s");
     else if (sh_mb_placeable(&m.list.items[entry].bundle))
         mu_msg(&msg, "Place an object or use an asset from %s to add it to this map.", title);
-    else if (st <= 0 || m.entries[entry].cause)
+    else if (!m.status[entry].admitted || m.status[entry].cause)
         mu_msg(&msg, "%s cannot be used yet. %s", title,
-                    m.entries[entry].cause ? m.entries[entry].cause : "Snapmap+ has not read it yet; press Refresh.");
+                    m.status[entry].cause ? m.status[entry].cause : "Snapmap+ has not read it yet; press Refresh.");
     else {
         const sh_ms_entry *e = &m.list.items[entry];
         sh_modmanifest_row row;
@@ -4141,7 +4667,7 @@ static int mu_map_add(const char *key, const mu_out *o)
         memset(&row, 0, sizeof row);
         /* A row the map already has for this mod (another build of it) is the one marked. */
         for (i = 0; i < mp.rows.count && !found; i++)
-            if (mu_same_bundle(&m, mp.rows.rows[i].build, e->bundle.hash) || !_stricmp(mp.rows.rows[i].salt, e->salt)) {
+            if (mu_same_bundle(mp.rows.rows[i].build, e->bundle.hash) || !_stricmp(mp.rows.rows[i].salt, e->salt)) {
                 row = mp.rows.rows[i];
                 found = 1;
             }
@@ -4154,7 +4680,7 @@ static int mu_map_add(const char *key, const mu_out *o)
         row.names = NULL;
         row.name_count = 0;
         row.choices = NULL;
-        for (i = 0; i < mp.mod_count && !x; i++) if (mu_same_bundle(&m, mp.mods[i].hash, e->bundle.hash)) x = &mp.mods[i];
+        for (i = 0; i < mp.mod_count && !x; i++) if (mu_same_bundle(mp.mods[i].hash, e->bundle.hash)) x = &mp.mods[i];
         r = mu_enable_map(&row);
         if (r < 0) mu_msg(&msg, "%s could not be added to %s; press Refresh and try again.", title, where);
         else if (r == 0) {
@@ -4174,7 +4700,6 @@ static int mu_map_add(const char *key, const mu_out *o)
     mu_result_head(&b, action, ok, msg ? msg : "");
     free(msg);
     mu_map_free(&mp);
-    mu_record_free(&rec);
     mu_model_free(&m);
     return mu_result_tail(&b);
 }
@@ -4205,13 +4730,12 @@ static const char *mu_update_name(const mu_model *m, const mu_map *mp, const cha
 
 /* Update: every placed object of the mod `salt` moves to the installed version's files, unless that version lacks
  * one of them: then nothing moves and the sentence says which. Nothing is saved until the author saves. */
-static int mu_map_update(const char *salt, const mu_out *o)
+static int mu_map_update(const char *salt, int from_slot)
 {
     const int action = SH_MODS_ACT_MAP_UPDATE;
     const sh_modui_engine *e = mu_engine();
     mu_model m;
     mu_map mp;
-    mu_record rec;
     mu_names placed;
     char *msg = NULL, cause[300], prefix[SH_MODMANIFEST_SALT_CAP + 8];
     const char *title, *gone = NULL;
@@ -4225,14 +4749,16 @@ static int mu_map_update(const char *salt, const mu_out *o)
         free(msg);
         return r;
     }
-    if (!mu_model_build(&m)) { mu_model_free(&m); return -1; }
-    mu_record_load(&m, &rec);
-    mu_map_build(&mp, &m, &rec);
+    int ready = mu_action_model(&m, action, salt, from_slot, NULL);
+    if (ready < 0) return mu_simple_result(action, 0, "The mods folder changed. Select the mod again.");
+    if (!ready) { mu_model_free(&m); return -1; }
+    mu_map_build(&mp, NULL);
     memset(&placed, 0, sizeof placed);
     entry = mu_root_entry(&m, salt);
     title = mu_update_name(&m, &mp, salt);
     _snprintf_s(prefix, sizeof prefix, _TRUNCATE, "mods/%s/", salt);
-    if (mp.entities < 0) mu_msg(&msg, "No map is open in the editor.");
+    if (mp.entities < -1) mu_msg(&msg, "Snapmap+ could not read the open map's objects; try again.");
+    else if (mp.entities == -1) mu_msg(&msg, "No map is open in the editor.");
     else if (entry < 0 || !title) mu_msg(&msg, "This map has no other version of that mod to update.");
     else if (!e->placed_names || e->placed_names(mu_names_add, &placed) < 0 || placed.oom)
         mu_msg(&msg, "Snapmap+ could not read the open map's objects; try again.");
@@ -4262,13 +4788,11 @@ static int mu_map_update(const char *salt, const mu_out *o)
                    m.list.items[entry].bundle.hash, n);
         }
     }
-    mu_line(o, "map update %s: %s", salt, msg ? msg : "");
     r = mu_simple_result(action, ok, msg ? msg : "");
     free(msg);
     free((void *)mine);
     mu_names_free(&placed);
     mu_map_free(&mp);
-    mu_record_free(&rec);
     mu_model_free(&m);
     return r;
 }
@@ -4298,7 +4822,7 @@ static char *mu_slot_text(const char *slot)
 /* The open map's registry choice for a slot several declared mods set
  * (`sh_mods choose`, the tab's clash select): applied at once, written into
  * the row of its key at the map's next save (modmanifest.c mm_choices_save). */
-static int mu_choose(const char *slot, const char *key, const mu_out *o)
+static int mu_choose(const char *slot, const char *key, const mu_out *o, const mu_prepared *prepared)
 {
     const int action = SH_MODS_ACT_CHOOSE;
     char *line = NULL, cause[300], *msg = NULL, *name = NULL, *where;
@@ -4320,14 +4844,15 @@ static int mu_choose(const char *slot, const char *key, const mu_out *o)
     else mu_log("%s", said + (strncmp(said, "MODS: ", 6) ? 0 : 6));
     {
         /* The page names the chosen mod; the line's salt is for the log. */
-        sh_ms_list l;
-        if (key && key[0] && sh_ms_enumerate(&l)) {
-            const sh_ms_entry *e = sh_ms_find_salt(&l, key, NULL);
+        mu_catalog *m;
+        if (!prepared && key && key[0] && (m = mu_catalog_acquire()) != NULL) {
+            const sh_ms_entry *e = sh_ms_find_salt(&m->list, key, NULL);
             if (e) name = _strdup(mu_entry_title(e));
-            sh_ms_list_free(&l);
+            mu_catalog_release(m);
         }
         const char *what = "", *kind = mu_slot_kind(slot ? slot : "", &what);
-        const char *who = name && name[0] ? name : "the chosen mod";
+        const char *label = prepared ? prepared->choice_name : name;
+        const char *who = label && label[0] ? label : "the chosen mod";
         where = mu_slot_text(slot);
         if (r < 0)
             msg = mu_sentence_end(sh_textf("That choice was refused: %s", said + (strncmp(said, "MODS: choose: ", 14) ? 0 : 14)));
@@ -4870,13 +5395,13 @@ static int mu_content(const char *arg)
 /* newMod: a mod folder named after the mod with a working example (an entityDef and its Toybox row), built at once
  * by the rescan so the list shows it ready. There is no folder watcher: the message says Refresh picks up the
  * author's edits. */
-static int mu_new_mod(const char *name)
+static int mu_new_mod(sh_mods_call *call, const char *name)
 {
     const int action = SH_MODS_ACT_NEW_MOD;
     char salt[SH_MB_ID_MAX + 1], *folder = NULL, *example = NULL, *cause = NULL, *plain = NULL, *msg = NULL, *key;
-    sh_ms_list l;
+    mu_catalog *catalog;
     const sh_ms_entry *e = NULL;
-    int ok, rc;
+    int rc;
     size_t i;
     mu_buf x;
     memset(&x, 0, sizeof x);
@@ -4892,10 +5417,10 @@ static int mu_new_mod(const char *name)
     }
     mu_log("new mod: %s (salt %s) with its example %s", folder, salt, example);
     mu_sync();
-    ok = sh_ms_enumerate(&l);
-    for (i = 0; ok && i < l.count && !e; i++)
-        if (l.items[i].folder && !_stricmp(l.items[i].folder, folder)) e = &l.items[i];
-    if (!e && ok) e = sh_ms_find_salt(&l, salt, NULL);
+    catalog = mu_catalog_acquire();
+    for (i = 0; catalog && i < catalog->list.count && !e; i++)
+        if (!_stricmp(catalog->list.items[i].folder, folder)) e = &catalog->list.items[i];
+    if (!e && catalog) e = sh_ms_find_salt(&catalog->list, salt, NULL);
     key = _strdup(e ? e->name : mu_leaf(folder));
     if (e && sh_ms_entry_usable(e))
         msg = sh_textf("Created %s in your mods folder, as %s. Its Example crate is in the Toybox. After you change its "
@@ -4907,8 +5432,8 @@ static int mu_new_mod(const char *name)
     }
     mu_kstr(&x, "key", key ? key : "", 0);
     mu_kstr(&x, "file", example ? example : "", 0);
-    if (ok) sh_ms_list_free(&l);
-    rc = mu_file_result(action, 1, msg ? msg : "", &x, 1);
+    mu_catalog_release(catalog);
+    rc = mu_file_result(call, action, 1, msg ? msg : "", &x, 1);
     free(key);
     free(plain);
     free(msg);
@@ -4928,9 +5453,9 @@ static void mu_say_map(const mu_out *o)
     mu_map mp;
     mu_record rec;
     size_t i, k;
-    if (!mu_model_build(&m)) { mu_model_free(&m); mu_line(o, "map: out of memory"); return; }
-    mu_record_load(&m, &rec);
-    mu_map_build(&mp, &m, &rec);
+    if (!mu_model_read(&m)) { mu_model_free(&m); mu_line(o, "map: out of memory"); return; }
+    mu_record_load(m.catalog, &rec);
+    mu_map_build(&mp, &rec);
     if (mp.entities < 0) mu_line(o, "map: %s", mp.entities == -1 ? "no map is open in the editor" : "the open map cannot be read on this build");
     else {
         char when[64] = "unknown";
@@ -5004,14 +5529,14 @@ int sh_modui_command(int argc, const char *const *argv, sh_modui_line_fn line, v
         }
         /* The mod by its name or folder, among the mods the open map uses
          * (sh_modregistry_choose_command resolves it). */
-        (void)mu_choose(argv[1], argc == 3 ? argv[2] : "", &o);
+        (void)mu_choose(argv[1], argc == 3 ? argv[2] : "", &o, NULL);
         return 1;
     }
     if (!_stricmp(verb, "map") && argc == 1) { mu_say_map(&o); return 1; }
     first = !_stricmp(verb, "map") ? 2 : 1;
     if (!_stricmp(verb, "map") && !_stricmp(argv[1], "add")) {
         if (argc != 3 || !argv[2][0]) { mu_line(&o, "map: usage: sh_mods map add \"<mod folder>\""); return 1; }
-        (void)mu_map_add(argv[2], &o);
+        (void)mu_map_add(argv[2], &o, 0);
         return 1;
     }
     if (!_stricmp(verb, "map") && _stricmp(argv[1], "remove")) {
@@ -5028,8 +5553,9 @@ int sh_modui_command(int argc, const char *const *argv, sh_modui_line_fn line, v
         mu_line(&o, "%s: usage: sh_mods %s \"<mod folder>\" [--yes]", verb, !_stricmp(verb, "map") ? "map remove" : "uninstall");
         return 1;
     }
-    if (!_stricmp(verb, "map")) (void)mu_map_action(yes ? SH_MODS_ACT_MAP_REMOVE : SH_MODS_ACT_MAP_REMOVE_PREVIEW, key, &o, 0);
-    else (void)mu_map_action(yes ? SH_MODS_ACT_UNINSTALL : SH_MODS_ACT_UNINSTALL_PREVIEW, key, &o, 1);
+    if (!_stricmp(verb, "map")) (void)mu_map_action(yes ? SH_MODS_ACT_MAP_REMOVE : SH_MODS_ACT_MAP_REMOVE_PREVIEW, key, &o, 0, NULL);
+    else if (yes) (void)mu_uninstall(NULL, key, &o);
+    else (void)mu_map_action(SH_MODS_ACT_UNINSTALL_PREVIEW, key, &o, 0, NULL);
     return 1;
 }
 
@@ -5038,10 +5564,11 @@ int sh_modui_command(int argc, const char *const *argv, sh_modui_line_fn line, v
 static void mu_print_entry(const mu_out *o, const mu_model *m, size_t i)
 {
     const mu_entry *u = &m->entries[i];
+    const mu_status *status = &m->status[i];
     const sh_ms_entry *e = u->e;
     mu_say(o, "mod mods\\%s (%s): %s%s%s", e->name, mu_entry_title(e),
-           u->admitted && !u->cause ? "ready" : !strcmp(u->state, "unindexed") ? "not read yet" : "needs attention",
-           u->cause ? ": " : "", u->cause ? u->cause : "");
+           status->admitted && !status->cause ? "ready" : !strcmp(status->state, "unindexed") ? "not read yet" : "needs attention",
+           status->cause ? ": " : "", status->cause ? status->cause : "");
     if (e->loaded) {
         size_t k;
         for (k = 0; k < e->bundle.warning_list_count; k++) {
@@ -5064,10 +5591,10 @@ int sh_modui_doctor(int verify, sh_modui_line_fn line, void *context)
     if (!mu_on_main()) return -1;
     o.fn = line;
     o.context = context;
-    if (!mu_model_build(&m)) { mu_model_free(&m); return -1; }
+    if (!mu_model_read(&m)) { mu_model_free(&m); return -1; }
     sh_modserve_get_stats(&st);
     mu_say(&o, "mods folder %s: %zu mod folder(s); all listed in the Mods tab%s",
-           m.root_ok ? m.root : "(unresolved)", m.list.count, m.listed ? "" : "; the folder cannot be read");
+           m.catalog->root ? m.catalog->root : "(unresolved)", m.list.count, m.catalog->listed ? "" : "; the folder cannot be read");
     mu_say(&o, "in use: %d of %d mod(s), %d file(s), %d replaced game file(s), %d conflict(s) (%d combined), %d Toybox row(s)",
            st.bundles_admitted, st.bundles_seen, st.files, st.shadows, st.conflicts, st.conflicts_composed, st.editor_rows_registered);
     for (i = 0; i < m.list.count; i++) mu_print_entry(&o, &m, i);
@@ -5116,27 +5643,28 @@ int sh_modui_doctor(int verify, sh_modui_line_fn line, void *context)
     return 1;
 }
 
-int sh_modui_run(int action, const char *arg)
+static int mu_run(sh_mods_call *call, int action, const char *arg)
 {
     const sh_modui_engine *e = mu_engine();
     char note[160];
     /* File actions run on the worker. Changes that need the game are finished by APPLY. */
     if (action == SH_MODS_ACT_KEY) return mu_key_request(arg);
-    if (!mu_on_main() && !sh_mods_worker_action(action)) return -1;
+    if (!mu_on_main() && !sh_mods_worker_action(action) &&
+        !(action == SH_MODS_ACT_UNINSTALL && call && call->capture)) return -1;
     /* Reading a mod's files needs no engine hook; every other action does. */
     if (action != SH_MODS_ACT_TILE && action != SH_MODS_ACT_FILES && action != SH_MODS_ACT_FILE_TEXT &&
         sh_feature_refusal(SH_FEATURE_MODS, note, sizeof note))
         return mu_simple_result(action, 0, note);
     switch (action) {
     case SH_MODS_ACT_INSTALL:
-        return mu_install(arg);
+        return mu_install(call, arg);
     case SH_MODS_ACT_RESCAN: {
         /* Refresh: every changed folder built again, then the game's part.
          * Its message is only the sentence a change still needs. */
         mu_buf x;
         memset(&x, 0, sizeof x);
         mu_sync();
-        return mu_file_result(action, 1, "", &x, 1);
+        return mu_file_result(call, action, 1, "", &x, 1);
     }
     case SH_MODS_ACT_APPLY:
         return mu_apply_owed();
@@ -5151,19 +5679,22 @@ int sh_modui_run(int action, const char *arg)
             : "Palette not rebuilt: open a map in the editor and release any held entity or wire, then try again.");
     }
     case SH_MODS_ACT_UNINSTALL:
+        return mu_uninstall(call, arg, NULL);
     case SH_MODS_ACT_UNINSTALL_PREVIEW:
     case SH_MODS_ACT_MAP_REMOVE:
     case SH_MODS_ACT_MAP_REMOVE_PREVIEW:
-        return mu_map_action(action, arg, NULL, 0);
+        return mu_map_action(action, arg, NULL, call != NULL, NULL);
     case SH_MODS_ACT_MAP_ADD:
-        return mu_map_add(arg, NULL);
+        return mu_map_add(arg, NULL, call != NULL);
     case SH_MODS_ACT_CHOOSE: {
         const char *tab = arg ? strchr(arg, '\t') : NULL;
         char *slot;
         int r;
         if (!tab) return mu_simple_result(action, 0, "Choose which mod's value this map uses.");
         if (!(slot = sh_textn(arg, (size_t)(tab - arg)))) return -1;
-        r = mu_choose(slot, tab + 1, NULL);
+        mu_prepared *prepared = call ? mu_prepared_take(action, arg) : NULL;
+        r = mu_choose(slot, tab + 1, NULL, prepared);
+        mu_prepared_free(prepared);
         free(slot);
         return r;
     }
@@ -5176,18 +5707,20 @@ int sh_modui_run(int action, const char *arg)
     case SH_MODS_ACT_EDITOR_IDS:
         return mu_editor_ids(arg);
     case SH_MODS_ACT_NEW_MOD:
-        return mu_new_mod(arg);
+        return mu_new_mod(call, arg);
     case SH_MODS_ACT_CONTENT:
         return mu_content(arg);
     case SH_MODS_ACT_MAP_UPDATE:
-        return mu_map_update(arg, NULL);
+        return mu_map_update(arg, call != NULL);
     case SH_MODS_ACT_WORKSHOP:
     case SH_MODS_ACT_WORKSHOP_READ:
-        return mu_workshop(action, arg);
+        return mu_workshop(call, action, arg);
     default:
         return mu_simple_result(action, 0, "Unknown action.");
     }
 }
+
+int sh_modui_run(int action, const char *arg) { return mu_run(NULL, action, arg); }
 
 /* ------------------------------------------------------------------ the slot */
 
@@ -5227,6 +5760,8 @@ int sh_modui_slot(struct sh_iface *self, struct sh_mods_call *call)
     call->out = NULL;
     call->generation = sh_modscope_generation();
     switch (call->op) {
+    case SH_MODS_PREPARE_MAP:
+        return mu_prepare_map(call->action, call->arg);
     case SH_MODS_LIST_VIEW:
         if (!call->capture) return 0;
         sh_modserve_read_begin();
@@ -5238,9 +5773,10 @@ int sh_modui_slot(struct sh_iface *self, struct sh_mods_call *call)
         call->generation = sh_modscope_generation();
         return n >= 0;
     case SH_MODS_RUN:
-        n = sh_modui_run(call->action, call->arg);
+        call->busy = 0;
+        n = mu_run(call, call->action, call->arg);
         call->generation = sh_modscope_generation();
-        return n >= 0;
+        return n == -2 ? -1 : n >= 0;
     case SH_MODS_FETCH:
         return mu_owned(mu_read_fetch, &call->generation, &call->out);
     case SH_MODS_SCRIPTS:

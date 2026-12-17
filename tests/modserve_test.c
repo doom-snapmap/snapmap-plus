@@ -472,7 +472,8 @@ static double now_ns(void)
 /* Index listeners: every call site keeps its own link, so each listener is called after each table in
  * registration order. */
 static int g_heard[8], g_heard_n;
-static void heard0(void) { g_heard[g_heard_n++ & 7] = 0; }
+static int g_strings_same;
+static void heard0(void) { g_heard[g_heard_n++ & 7] = 0; g_strings_same = sh_modserve_strings_unchanged(); }
 static void heard1(void) { g_heard[g_heard_n++ & 7] = 1; }
 static void heard2(void) { g_heard[g_heard_n++ & 7] = 2; }
 static void heard3(void) { g_heard[g_heard_n++ & 7] = 3; }
@@ -568,6 +569,246 @@ static void test_callback_lock_cleanup(void)
     CHECK(caught && g_readers == readers);
     check_lock_released(&g_scope_lock);
     CHECK(sh_modserve_index_build(g_root) == 6);
+}
+
+static HANDLE scan_entered, scan_resume;
+static DWORD scan_main;
+
+/* Stop inside the folder walk, not at a delay relative to the worker start. */
+static char *hold_build_cause(const char *folder)
+{
+    (void)folder;
+    if (GetCurrentThreadId() != scan_main) {
+        SetEvent(scan_entered);
+        if (WaitForSingleObject(scan_resume, 30000) != WAIT_OBJECT_0) exit(1);
+    }
+    return NULL;
+}
+
+static DWORD WINAPI prepare_scan(void *context)
+{
+    *(sh_modserve_prepared **)context = sh_modserve_index_prepare();
+    return 0;
+}
+
+static const char *prepared_generated_text;
+static void prepared_generate(const char *salt, const char *mod_name, const char *tag,
+                              const char *request, const char *text, size_t len,
+                              sh_modserve_gen_add_decl_fn add_decl, sh_modserve_gen_add_string_fn add_string, void *ctx)
+{
+    (void)salt; (void)mod_name; (void)tag; (void)text; (void)len; (void)add_string;
+    if (!strcmp(request, A_ENT)) {
+        sh_modserve_gen_decl decl = { A_FIRE, prepared_generated_text };
+        CHECK(add_decl(ctx, &decl));
+    }
+}
+
+static void test_prepared_index(void)
+{
+    extern SRWLOCK g_build_lock, g_scope_lock;
+    extern volatile LONG g_readers;
+    static const fx_file first[] = {
+        { A_ENT, "entityDef imp {}", -1, "entityDef", "mods/alexpink/imp", NULL, '1' },
+        { SHADOW, "entityDef pink {}", -1, "entityDef", "monster/imp", NULL, '2' },
+    };
+    static const fx_file second[] = {
+        { B_THING, "entityDef thing {}", -1, "entityDef", "mods/bobskins/thing", NULL, '3' },
+    };
+    static const char renamed[] = "{\"name\":\"New name\",\"snapmap-plus\":{\"format\":2,\"salt\":\"alexpink\"}}";
+    char root[MAX_PATH], path[MAX_PATH], hash[65], *name;
+    const char *list[] = { hash64('a', hash) };
+    sh_modserve_prepared *p, *stale;
+    sh_modserve_hit before, after;
+    sh_modserve_diff diff;
+    int changed = 1;
+    LONG readers = g_readers;
+    CHECK(sh_modserve_index_commit(NULL, &changed) == -1 && !changed);
+    sh_modserve_index_discard(NULL);
+    strcpy_s(root, sizeof root, g_root);
+    *strrchr(root, '\\') = 0;
+    strcat_s(root, sizeof root, "\\prepared\\mods");
+    make_bundle(root, "first", "alexpink", 'a', "\"" SHADOW "\"", first, 2, NULL);
+    sh_modserve_scope_enable(1);
+    sh_modserve_scope_set(NULL, 0, 1);
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_lookup(A_ENT, &before) && !sh_modserve_lookup(SHADOW, NULL));
+    long revision = sh_modserve_skeleton_revision();
+    sh_modserve_set_index_listener(heard0);
+    g_heard_n = 0;
+    p = sh_modserve_index_prepare();
+    CHECK(p && g_readers == readers && !g_heard_n);
+    CHECK(sh_modserve_index_commit(p, &changed) == 1 && !changed && !g_heard_n);
+    CHECK(sh_modserve_skeleton_revision() == revision && sh_modserve_lookup(A_ENT, &after) &&
+          before.request == after.request);
+
+    /* No payload changes and the same build hash, but metadata changed. */
+    snprintf(path, sizeof path, "%s\\first\\mod.json", root);
+    write_file(path, renamed, strlen(renamed));
+    p = sh_modserve_index_prepare();
+    sh_modserve_index_discard(p);
+    name = sh_modserve_bundle_name(hash);
+    CHECK(name && !strcmp(name, "alexpink") && !g_heard_n);
+    free(name);
+    p = sh_modserve_index_prepare();
+    CHECK(sh_modserve_index_commit(p, &changed) == 1 && changed && g_heard_n == 1);
+    name = sh_modserve_bundle_name(hash);
+    CHECK(name && !strcmp(name, "New name"));
+    free(name);
+
+    /* Commit must use the scope and opens at publication, not at preparation. */
+    make_bundle(root, "second", "bobskins", 'b', NULL, second, 1, NULL);
+    p = sh_modserve_index_prepare();
+    stale = sh_modserve_index_prepare();
+    CHECK(p && stale && g_readers == readers && !sh_modserve_lookup(B_THING, NULL));
+    CHECK(sh_modserve_scope_set(list, 1, 1) > 0);
+    CHECK(sh_modserve_lookup(SHADOW, NULL));
+    unsigned char *bytes = NULL;
+    size_t size = 0;
+    CHECK(sh_modserve_open(A_ENT, &bytes, &size) == 1);
+    if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+    int opens = sh_modserve_open_count(A_ENT);
+    CHECK(sh_modserve_index_commit(p, &changed) == 2 && changed && g_heard_n == 2);
+    CHECK(g_strings_same && !sh_modserve_strings_unchanged());
+    CHECK(sh_modserve_lookup(SHADOW, NULL) && sh_modserve_lookup(B_THING, NULL) &&
+          opens > 0 && sh_modserve_open_count(A_ENT) == opens);
+    sh_modserve_last_diff(&diff);
+    CHECK(diff.added == 1 && !diff.changed);
+    CHECK(sh_modserve_index_commit(stale, &changed) == -2 && !changed && g_heard_n == 2);
+    sh_modserve_set_index_listener(NULL);
+
+    /* Generated files can disappear or change independently of a mod's hash. */
+    sh_modserve_set_entity_rows_provider(prepared_generate);
+    prepared_generated_text = "entityDef fireball { one }";
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 2 && changed);
+    CHECK(sh_modserve_lookup(A_FIRE, &before));
+    write_file(before.disk_path, "bad", 3);
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 2 && !changed);
+    bytes = NULL;
+    CHECK(sh_modserve_open_disk(A_FIRE, &bytes, &size) == 1 && size == strlen(prepared_generated_text) &&
+          !memcmp(bytes, prepared_generated_text, size));
+    if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+    prepared_generated_text = "entityDef fireball { two }";
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 2 && changed);
+    CHECK(sh_modserve_lookup(A_FIRE, &after) && strcmp(before.file_hash, after.file_hash));
+    sh_modserve_set_entity_rows_provider(NULL);
+
+    /* A worker in the middle of a scan must neither block game locks nor
+     * resurrect the old root when another build wins and retires it. */
+    snprintf(path, sizeof path, "%s\\unfinished\\mod.json", root);
+    write_file(path, "{}", 2);
+    scan_entered = CreateEventW(NULL, TRUE, FALSE, NULL);
+    scan_resume = CreateEventW(NULL, TRUE, FALSE, NULL);
+    scan_main = GetCurrentThreadId();
+    sh_modserve_set_build_cause(hold_build_cause);
+    p = NULL;
+    HANDLE worker = CreateThread(NULL, 0, prepare_scan, &p, 0, NULL);
+    CHECK(worker && WaitForSingleObject(scan_entered, 10000) == WAIT_OBJECT_0);
+    check_lock_released(&g_build_lock);
+    check_lock_released(&g_scope_lock);
+    CHECK(sh_modserve_lookup(B_THING, NULL));
+    sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(0);
+    CHECK(sh_modserve_index_build(g_root) == 6);
+    CHECK(sh_modserve_index_rescan() == 6);
+    (void)sh_modserve_index_retire();
+    SetEvent(scan_resume);
+    if (WaitForSingleObject(worker, 10000) != WAIT_OBJECT_0) exit(1);
+    CloseHandle(worker);
+    CloseHandle(scan_resume);
+    CloseHandle(scan_entered);
+    sh_modserve_set_build_cause(NULL);
+    CHECK(p && sh_modserve_index_commit(p, &changed) == -2 && !changed);
+    CHECK(sh_modserve_index_rescan() == 6 && g_readers == readers);
+    printf("-- private scan, no-op, current scope and concurrent publication\n");
+}
+
+/* Size the lookup tables like a full library, using stock pointers to avoid
+ * creating thousands of files. Times are diagnostic, never a pass threshold. */
+static void test_prepared_cost(void)
+{
+    enum { count = 26000 };
+    const char descriptor[] = "{\"name\":\"Large\",\"snapmap-plus\":{\"format\":2,\"salt\":\"large000\"}}";
+    const char renamed[] = "{\"name\":\"Renamed\",\"snapmap-plus\":{\"format\":2,\"salt\":\"large000\"}}";
+    char root[MAX_PATH], path[MAX_PATH], hash[65];
+    size_t cap = 256 * (count + 1), len;
+    char *text = malloc(cap);
+    if (!text) exit(1);
+    strcpy_s(root, sizeof root, g_root);
+    *strrchr(root, '\\') = 0;
+    strcat_s(root, sizeof root, "\\large\\mods");
+    len = snprintf(text, cap, "{\"format\":2,\"salt\":\"large000\",\"build\":\"%s\",\"stock\":[", hash64('7', hash));
+    for (int i = 0; i < count; ++i)
+        len += snprintf(text + len, cap - len, "%s{\"path\":\"native/generated/image/stock/%d.bimage\","
+                        "\"source\":\"generated/image/stock/%d.bimage\",\"sha256\":\"%s\"}", i ? "," : "", i, i, hash);
+    len += snprintf(text + len, cap - len, "]}");
+    snprintf(path, sizeof path, "%s\\large\\" SH_MB_BUILD_MANIFEST, root);
+    write_file(path, text, len);
+    free(text);
+    snprintf(path, sizeof path, "%s\\large\\mod.json", root);
+    write_file(path, descriptor, strlen(descriptor));
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 1);
+    sh_modserve_stats stats;
+    sh_modserve_get_stats(&stats);
+    CHECK(stats.files == count);
+    for (int edit = 0; edit <= 1; ++edit) {
+        if (edit) write_file(path, renamed, strlen(renamed));
+        log_clear();
+        double start = now_ns();
+        sh_modserve_prepared *p = sh_modserve_index_prepare();
+        double handoff = now_ns();
+        int changed = -1;
+        CHECK(sh_modserve_index_commit(p, &changed) == 1 && changed == edit);
+        CHECK(log_has("serving inventory unchanged") == !edit);
+        printf("modserve_test: %d stock pointers, %s, prepare %.3f ms, commit %.3f ms\n", count,
+               edit ? "metadata edit" : "unchanged", (handoff - start) / 1e6, (now_ns() - handoff) / 1e6);
+    }
+    sh_modserve_scope_enable(0);
+}
+
+static int component_stock(void *ctx, const char *source, const char *sha, char *out, size_t cap)
+{
+    (void)source;
+    (void)sha;
+    if (*(int *)ctx == SH_MB_STOCK_OK) strcpy_s(out, cap, "gameresources");
+    return *(int *)ctx;
+}
+
+/* A use component can be qualified only after the game confirms its bare
+ * name is absent. The folder, hash, file size and write time never change. */
+static void test_component_reuse(void)
+{
+    static const fx_file files[] = {
+        { A_ENT, "{ edit = { useableComponentDecl = \"pickup/item\"; } }", -1, "entityDef", "mods/alexpink/imp",
+          "[{\"type\":\"propItem\",\"name\":\"mods/alexpink/pickup/item\"}]", '1' },
+        { "generated/decls/propitem/mods/alexpink/pickup/item.decl", "{ edit = {} }", -1,
+          "propItem", "mods/alexpink/pickup/item", NULL, '2' },
+    };
+    char root[MAX_PATH], text[256];
+    int state = SH_MB_STOCK_UNAVAILABLE, changed = -1;
+    sh_mb_stock_ops ops = {0};
+    ops.container = component_stock;
+    ops.context = &state;
+    sh_mb_set_stock_ops(&ops);
+    strcpy_s(root, sizeof root, g_root);
+    *strrchr(root, '\\') = 0;
+    strcat_s(root, sizeof root, "\\component\\mods");
+    make_bundle(root, "first", "alexpink", 'a', NULL, files, 2, NULL);
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(open_text(A_ENT, text, sizeof text) == 1 && strstr(text, "\"pickup/item\""));
+    state = SH_MB_STOCK_ABSENT;
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 1 && changed);
+    CHECK(open_text(A_ENT, text, sizeof text) == 1 && strstr(text, "\"mods/alexpink/pickup/item\""));
+    /* A reused table carries the query too, even after the old arena retires. */
+    for (int i = 0; i < 2; ++i) {
+        log_clear();
+        CHECK(sh_modserve_index_rescan() == 1 && log_has("reused serving transforms for 1 of 1"));
+    }
+    (void)sh_modserve_index_retire();
+    state = SH_MB_STOCK_OK;
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 1 && changed);
+    CHECK(open_text(A_ENT, text, sizeof text) == 1 && strstr(text, "\"pickup/item\""));
+    sh_mb_set_stock_ops(NULL);
 }
 
 static int repair_loaded_unknown(void *context, const char *request)
@@ -896,6 +1137,22 @@ static void test_placed_captions(void)
     CHECK(!titles[3]);
     for (int i = 0; i < 4; i++) { free(titles[i]); titles[i] = NULL; }
     CHECK(MoveFileA(offline, root));
+    /* Local transform reuse must still resolve titles owned by a different
+     * mod, even when the tile's own input has not changed. */
+    g_bundle_extra = "\"strings\":{\"en\":{\"snapentity_demon_imp\":\"Changed elsewhere\"}},";
+    make_bundle(root, "other", "titlealt", 'd', NULL, other, 1, NULL);
+    g_bundle_extra = NULL;
+    log_clear();
+    g_strings_same = 1;
+    sh_modserve_set_index_listener(heard0);
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), NULL) == 2);
+    CHECK(!g_strings_same);
+    sh_modserve_set_index_listener(NULL);
+    CHECK(log_has("reused serving transforms for 1 of 2"));
+    sh_modserve_placed_labels(names + 1, 1, titles);
+    CHECK(titles[0] && !strcmp(titles[0], "Changed elsewhere"));
+    free(titles[0]);
+    titles[0] = NULL;
     g_bundle_extra = "\"strings\":{\"en\":{\"tile\":\"Revised title\"}},";
     make_bundle(root, "rows", "titlemod", 'c', NULL, rows, 4, NULL);
     g_bundle_extra = NULL;
@@ -5905,9 +6162,15 @@ static void test_workshop_area(void)
     mkdirs(ws);
     g_bundle_name = "Doors Pack";
     make_bundle(root, "My doors", "kown0000", 'a', NULL, mine, 1, NULL);
+    /* Workshop paths can be replaced before the new table is installed.
+     * Use real payload hashes, as on a downloaded release. */
+    sh_mb_sha256_hex(release[0].body, strlen(release[0].body), hw);
+    g_fx_sha = hw;
     make_bundle(ws, "kown0000", "kown0000", 'b', NULL, release, 1, NULL);
     g_bundle_name = "Crates";
+    sh_mb_sha256_hex(only[0].body, strlen(only[0].body), hw);
     make_bundle(ws, "wsonly00", "wsonly00", 'c', NULL, only, 1, NULL);
+    g_fx_sha = NULL;
     g_bundle_name = NULL;
     _snprintf_s(g_ws_folders[0], sizeof g_ws_folders[0], _TRUNCATE, "%s\\kown0000", ws);
     _snprintf_s(g_ws_folders[1], sizeof g_ws_folders[1], _TRUNCATE, "%s\\wsonly00", ws);
@@ -5947,6 +6210,16 @@ static void test_workshop_area(void)
     CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
     CHECK(!strcmp(ad_served(SP_THING), "entityDef thing { release }"));
     CHECK(sh_modserve_salt_area("kown0000") == SH_MODSERVE_AREA_WORKSHOP);
+    {
+        sh_modserve_hit previous;
+        CHECK(sh_modserve_lookup(SP_THING, &previous));
+        if (previous.disk_path) {
+            const char *other = "entityDef thing { changed }";
+            CHECK(strlen(other) == strlen(release[0].body));
+            write_file(previous.disk_path, other, strlen(other));
+            CHECK(strcmp(ad_served(SP_THING), other) != 0);
+        }
+    }
     sh_modserve_set_workshop_source(NULL);
     sh_modserve_scope_enable(0);
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\wsarea", top);
@@ -7071,6 +7344,30 @@ static void test_namespace_maps(void)
         CHECK(sh_modserve_own_event("bbank000", from) && sh_modserve_own_event("BBANK000", from));
         CHECK(!sh_modserve_own_event("bbank000", to) && !sh_modserve_own_event("bbank000", other) &&
               !sh_modserve_own_event("another0", from) && !sh_modserve_own_event(NULL, from));
+        /* Force publication three times so the owning arena of the original
+         * bank is retired. The event map and served bytes must survive. */
+        for (int k = 0; k < 3; k++) {
+            log_clear();
+            CHECK(sh_modserve_index_build(root) == 1 && log_has("reused serving transforms for 1 of 1"));
+            (void)sh_modserve_index_retire();
+            CHECK(sh_modserve_own_event("bbank000", from) && sh_modserve_lookup(req, &hit));
+        }
+        bytes = NULL;
+        CHECK(sh_modserve_open_disk(req, &bytes, &len) == 1 && len == sizeof b2 && !memcmp(bytes + 16, b2 + 16, sizeof b2 - 16));
+        if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+        write_file(hit.disk_path, "bad", 3);
+        log_clear();
+        int changed = -1;
+        CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 1 &&
+              log_has("reused serving transforms for 0 of 1"));
+        bytes = NULL;
+        CHECK(sh_modserve_open_disk(req, &bytes, &len) == 1 && len == sizeof b2 && !memcmp(bytes + 16, b2 + 16, sizeof b2 - 16));
+        if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+        /* The new write time belongs to the repaired copy. No future scan
+         * should need to generate the same bank again. */
+        log_clear();
+        CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 1 && !changed &&
+              log_has("reused serving transforms for 1 of 1"));
     }
 }
 
@@ -8085,12 +8382,20 @@ static int hs_stock_id(void *ctx, const char *req, char sha[SH_MB_HASH_HEX + 1],
     return SH_MB_STOCK_OK;
 }
 
+static int hs_probe_reads;
+
 static int hs_stock_read(void *ctx, const char *req, const char *sha, unsigned char **bytes, size_t *len)
 {
     const char *src = NULL;
     unsigned char *buf;
     (void)ctx;
     (void)sha;
+    if (hs_probe_reads) {
+        extern SRWLOCK g_build_lock, g_scope_lock;
+        check_lock_released(&g_build_lock);
+        check_lock_released(&g_scope_lock);
+        hs_probe_reads++;
+    }
     if (!_stricmp(req, SH_HS_TARGET_MP) || !_stricmp(req, SH_HS_TARGET_SP)) src = HS_STOCK_MP;
     else if (!_stricmp(req, SH_HS_TARGET_MP_D1) || !_stricmp(req, SH_HS_TARGET_SP_D1)) src = HS_STOCK_D1;
     else return SH_MB_STOCK_ABSENT;
@@ -8243,6 +8548,24 @@ static void test_hands_subweb_modserve(void)
         CHECK(sa && sb && sa < sb);
         CHECK(sa && strstr(sa, "tree { modelIndex 0 } tree { modelIndex 2 }") != NULL);
         CHECK(sb && strstr(sb, "tree { modelIndex 0 } tree { modelIndex 3 }") != NULL);
+    }
+
+    /* Prepare an unrelated addition. All registry source reads must occur
+     * without game locks and the selected subwebs must survive publication. */
+    {
+        static const fx_file extra[] = {
+            { B_THING, "entityDef thing {}", -1, "entityDef", "mods/bobskins/thing", NULL, '3' },
+        };
+        make_bundle(root, "other", "bobskins", 'd', NULL, extra, 1, NULL);
+        hs_probe_reads = 1;
+        sh_modserve_prepared *prepared = sh_modserve_index_prepare();
+        CHECK(prepared && hs_probe_reads > 1);
+        int changed = 0;
+        CHECK(sh_modserve_index_commit(prepared, &changed) == 3 && changed);
+        hs_probe_reads = 0;
+        text[0] = 0;
+        CHECK(open_text(SH_HS_TARGET_MP, text, sizeof text) == 1 &&
+              strstr(text, "alpha_web") && strstr(text, "beta_web"));
     }
 
     /* Back to vanilla map: zero bleed */
@@ -9122,6 +9445,7 @@ int main(void)
     test_empty_index();
     test_early_defaults();
     test_callback_lock_cleanup();
+    test_prepared_index();
     test_product_hashed_served();
 
     test_index_and_isolation();
@@ -9212,6 +9536,8 @@ int main(void)
     test_pinned_source();
     test_play_cache_toybox();
     test_live_workshop_toybox_refresh();
+    test_prepared_cost();
+    test_component_reuse();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) { *slash = 0; remove_tree(top); }

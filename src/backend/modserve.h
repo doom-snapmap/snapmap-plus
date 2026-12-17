@@ -27,6 +27,19 @@ int sh_modserve_index_boot(void);
  * modserve_palette_rebuild_requested. */
 int sh_modserve_index_rescan(void);
 
+/* Prepare on a worker after the store operation. This scans the last published
+ * root, without changing the live table. Discard, or commit once on the game
+ * thread. Commit consumes the result even on error. It returns the admitted
+ * bundle count, -1 on failure (including NULL), or -2 if another scan committed
+ * first (prepare again). A successful no-op leaves the table and its pending
+ * refresh work intact. *changed is one only when a new table was published. */
+typedef struct sh_modserve_prepared sh_modserve_prepared;
+sh_modserve_prepared *sh_modserve_index_prepare(void);
+/* During listener delivery only. Active aliases and edit scope still need checking. */
+int sh_modserve_strings_unchanged(void);
+int sh_modserve_index_commit(sh_modserve_prepared *prepared, int *changed);
+void sh_modserve_index_discard(sh_modserve_prepared *prepared);
+
 /* Bound before boot. A composition can read an exact hash from a local folder. Return a malloc'd path or NULL
  * to use the view's cache path. The second callback invalidates the folder index before each serving scan. */
 typedef char *(*sh_modserve_blob_fn)(const char *sha, uint64_t size);
@@ -1232,6 +1245,11 @@ int sh_modserve_scope_activation_owed(void);
  * next registration pass, which applies them between publishing its sources and running its loads. Fills *out (when
  * non-NULL) and returns its state: 0 nothing changed, 1 applied, 2 deferred. */
 int sh_modserve_refresh_after_rescan(sh_modserve_refresh *out);
+/* Main thread. An unchanged index may still owe the editor a deferred refresh. */
+int sh_modserve_refresh_owed(void);
+/* Drain outstanding work on an unchanged index. Preserve the last publication's
+ * diff for diagnostics without replaying it as a new edit. */
+int sh_modserve_refresh_deferred(sh_modserve_refresh *out);
 
 /* The serving subcommands of the sh_mods console command (modcmd.c owns the command and dispatches here): status,
  * rescan, palette rebuild. `args` is the engine's idCmdArgs. Returns 1 when `verb` is one of them (handled), 0

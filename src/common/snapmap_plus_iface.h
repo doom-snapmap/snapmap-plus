@@ -360,6 +360,9 @@ typedef int (*sh_prefab_grab_status_fn)(struct sh_iface *self, sh_prefab_grab_in
 /* META_READ for the selected prefab's full text. Its view includes any recoverable campaign units,
  * including when the file has no block. The return value still identifies the on-disk source. */
 #define SH_MODULE_PREFAB_META_INSPECT 16
+/* Asset worker. Prepare the stock closure for text, without changing the editor.
+ * The actual command still validates the captured map and current providers. */
+#define SH_MODULE_PREFAB_PREPARE_ASSET 17
 typedef struct sh_module_prefab_call {
     int         op;
     const char *path;        /* SAVE, MODS_RECORD, META_WRITE, EXPORT: prefab file; IMPORT: prefabs folder */
@@ -376,6 +379,7 @@ typedef struct sh_module_prefab_call {
     const char *zip_path;    /* EXPORT, IMPORT: the ZIP (IMPORT: or a .json in an extracted export) */
     int         tail;        /* META_READ in: text is the end of a larger file */
     int         map_open;    /* STATE out: the editor holds a map object (0 at the hub or after the editor left it) */
+    volatile long *cancel_flag; /* PREPARE_ASSET only, owned by its caller for the duration of this call */
 } sh_module_prefab_call;
 typedef int (*sh_module_prefab_fn)(struct sh_iface *self, sh_module_prefab_call *call);
 /* Editor budget table for the Prefabs tab's Limits section (backend/budget_table.c); out is UTF-8 JSON, owned. TABLE
@@ -400,9 +404,10 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call);
  * rows and placed-name closure. Returns 1, or 0 when refused (off the main thread, no memory). */
 #define SH_MODS_LIST    1
 /* Runs `action` with `arg` and keeps its result document; returns 1 when the action ran (the document's "ok" says
- * whether it succeeded), 0 when refused before it ran. Main thread, except INSTALL, NEW_MOD, RESCAN and ADD_MINE,
- * which may run on any thread with no time limit and, off the main thread, answer "apply": true to ask for APPLY on
- * the main thread; KEY runs on any thread, touches no engine, and its arg (a passphrase) is never logged. */
+ * whether it succeeded), 0 when refused before it ran. Worker actions supply capture for the native part of the
+ * action (including Uninstall's initial map edit), with busy set if the game did not take the finished changes.
+ * Without capture, file actions answer "apply": true to ask for APPLY on the main thread. KEY runs on any thread,
+ * touches no engine, and its arg (a passphrase) is never logged. */
 #define SH_MODS_RUN     2
 /* Any thread: the buffer in out; 1, or 0 when nothing is built yet. */
 #define SH_MODS_FETCH   3
@@ -418,6 +423,7 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call);
 #define SH_MODS_GENERATION 8   /* any thread: 1 with generation set, nothing else */
 #define SH_MODS_LIST_VIEW 9    /* worker: build the document in out; capture the open map on the game thread */
 #define SH_MODS_PUBLISH_PROGRESS 10 /* any thread: live Workshop publish upload progress JSON in out */
+#define SH_MODS_PREPARE_MAP 11  /* worker: warm the installed catalog for action and arg before a map decision */
 /* SH_MODS_SCRIPTS answers a log's tail; an arg of this prefix and the salt asks for the whole log (Copy log). */
 #define SH_MODS_SCRIPTS_FULL "full:"
 /* Op 5 and actions 2, 5 to 9, 14, 15, 17, 19 and 24 are unassigned; the slot answers them "Unknown action.". */
@@ -451,12 +457,12 @@ static inline int sh_mods_worker_action(int action)
 
 typedef struct sh_mods_call {
     int          op;
-    int          action;       /* RUN */
-    const char  *arg;          /* RUN, SCRIPTS */
+    int          action;       /* RUN, PREPARE_MAP */
+    const char  *arg;          /* RUN, PREPARE_MAP, SCRIPTS */
     char        *out;          /* out, owned (NULL in): FETCH, ROOT, SCRIPTS */
-    int          busy;         /* out: STORE */
+    int          busy;         /* out: STORE, RUN (files landed but apply did not start) */
     unsigned int generation;   /* out */
-    int (*capture)(sh_main_call_fn fn, void *context);  /* LIST_VIEW: 1 when the game ran fn */
+    int (*capture)(sh_main_call_fn fn, void *context);  /* LIST_VIEW, RUN: 1 when the game ran fn */
 } sh_mods_call;
 typedef int (*sh_mods_fn)(struct sh_iface *self, sh_mods_call *call);
 
@@ -466,6 +472,7 @@ typedef int (*sh_mods_fn)(struct sh_iface *self, sh_mods_call *call);
 #define SH_PREFAB_HELD_NONE     0
 #define SH_PREFAB_HELD_OBJECTS  1
 #define SH_PREFAB_HELD_MODULES  2
+#define SH_PREFAB_HELD_PENDING  3   /* native paste queued, not yet counted in the 3D view */
 #define SH_PREFAB_MAP_CHANGED "The map changed while the prefab was being prepared. Place it in the open map when ready."
 #define SH_PREFAB_PLACE_MAP_CHANGED (-1)
 #define SH_PREFAB_PLACE_FAILED  0
@@ -594,6 +601,7 @@ typedef char        *(*sh_serialize_entity_fn)(struct sh_iface *self, int id);
  * 2 stages and arms native paste; 3 writes a target reference. Scheduling
  * deep-copies text into a single pending batch, replacing older pending work. */
 #define SH_APPLY_PLACE_IN_MAP 5
+#define SH_APPLY_PREPARED_ASSET 6
 typedef struct sh_apply_item {
     int         kind;       /* 0 entity edit, 1 stage, 2 stage/paste, 3 target write, 4 fly to entity, 5 place in map id. */
     int         id;         /* Live entity ID for kinds 0/3/4; ignored for prefab staging. */

@@ -1245,13 +1245,137 @@ static int ae_mkcmd_one(const char *prefab_text)
  * _world.bmodel and Campaign materials never cache a defaulted magenta idMaterial on
  * initial Place in map. Armed via sh_modserve_prefab_files so sh_modscope_prefab_finished
  * cleanly reconciles map scope on placement or Esc cancel. */
-static int ae_prepare_paste_content(const char *prefab_text)
+typedef struct ae_asset_input {
+    int context;
+    char **names;
+    size_t count;
+    volatile LONG *cancel;
+    sh_modserve_prepared *index;
+} ae_asset_input;
+
+static int ae_asset_cancelled(const ae_asset_input *in)
+{
+    return in->cancel && InterlockedCompareExchange(in->cancel, 0, 0);
+}
+
+/* An asynchronous placement must never evict a selection, staged prefab
+ * or held object acquired while it was being prepared. Main thread only. */
+static int ae_asset_idle(void)
+{
+    const uint8_t *ed = ae_editor_session();
+    void *sel = NULL;
+    int state, mode, count, hover;
+    return ed && !g_paste_finishing && !InterlockedCompareExchange(&g_paste_watch, 0, 0) &&
+           !sh_modscope_game_busy() &&
+           ae_read_u32_safe(ed + ED_ENTITY_MODE_OFF, &state) && state == 2 &&
+           ae_read_u32_safe(ed + ED_MODE_OBJ_OFF + AE_MODE_STATE_OFF, &mode) && mode == 1 &&
+           sh_read_ptr(ed + ED_SEL_OBJ_OFF, &sel) && sel &&
+           ae_read_u32_safe((const uint8_t *)sel + SEL_COUNT_OFF, &count) && !count &&
+           ae_read_u32_safe((const uint8_t *)sel + SEL_HOVERED_OFF, &hover) && hover == -1;
+}
+
+static int ae_capture_asset_names(void *ctx)
+{
+    ae_asset_input *in = ctx;
+    return !ae_asset_cancelled(in) && in->context && in->context == sh_editor_frame_map_context() &&
+           ae_asset_idle() &&
+           sh_modscope_live_names(&in->names, &in->count) >= 0;
+}
+
+static int ae_commit_asset(void *ctx)
+{
+    ae_asset_input *in = ctx;
+    if (ae_asset_cancelled(in) || in->context != sh_editor_frame_map_context() || !ae_asset_idle()) return 0;
+    sh_modserve_prepared *index = in->index;
+    in->index = NULL;
+    int changed = 0, r = sh_modserve_index_commit(index, &changed);
+    if (changed) sh_modscope_note_changed();
+    return r < 0 ? r : 1;
+}
+
+static int ae_asset_main(ae_asset_input *in, sh_main_call_fn fn)
+{
+    int result;
+    ULONGLONG deadline = GetTickCount64() + 3000;
+    while (!ae_asset_cancelled(in)) {
+        if (slot_run_on_main(NULL, fn, in, 1000, &result)) return result;
+        if (GetTickCount64() >= deadline) break;
+        Sleep(10);
+    }
+    return 0;
+}
+
+static int ae_asset_stock(ae_asset_input *in, sh_modmanifest_row *row)
+{
+    sh_modmanifest_list one = {0};
+    one.rows = row;
+    one.count = 1;
+    if (ae_asset_cancelled(in)) return 0;
+    int built = sh_cache_stock_compose(&one);
+    /* A cancelled attempt can leave a valid composition on disk without
+     * having ever published it. A pin requires the exact composition hash. */
+    if (!built && sh_modserve_row_served(row, NULL) == SH_MODSERVE_ROW_SERVED) return 1;
+    for (int i = 0; i < 3 && !ae_asset_cancelled(in); ++i) {
+        in->index = sh_modserve_index_prepare();
+        if (!in->index) return 0;
+        int r = ae_asset_main(in, ae_commit_asset);
+        if (in->index) sh_modserve_index_discard(in->index);
+        in->index = NULL;
+        if (r != -2) return r == 1 && sh_modserve_row_served(row, NULL) == SH_MODSERVE_ROW_SERVED;
+    }
+    return 0;
+}
+
+/* The worker and the native drain ask the same resolver about the union of
+ * the incoming object and the current map. Only the worker may create a new
+ * composition for a prepared asset. No borrowed engine memory crosses here. */
+static int ae_paste_rows(char **live, size_t nl, char **incoming, size_t ni, int preview,
+                         sh_modmanifest_list *rows)
+{
+    const char **all = calloc(nl + ni, sizeof *all);
+    if (!all) return 0;
+    for (size_t i = 0; i < nl; ++i) all[i] = live[i];
+    for (size_t i = 0; i < ni; ++i) all[nl + i] = incoming[i];
+    int n = preview == 2 ? sh_modmanifest_prepare_rows(all, nl + ni, rows)
+          : preview ? sh_modmanifest_preview_rows(all, nl + ni, rows)
+                    : sh_modmanifest_rows_for(all, nl + ni, rows);
+    free(all);
+    return n >= 0;
+}
+
+int sh_apply_prepare_asset(int context, const char *text, volatile long *cancel_flag)
+{
+    ae_asset_input in = {0};
+    sh_modmanifest_list rows = {0};
+    char **names = NULL;
+    int failed = 0, ok = 0;
+    if (ae_on_main_thread() != 0 || !context || !text || !*text) return 0;
+    in.context = context;
+    in.cancel = cancel_flag;
+    size_t count = sh_modmanifest_placed_names(text, strlen(text), &names, &failed);
+    if (!failed && !count) ok = 1;
+    if (!failed && count) {
+        if (ae_asset_main(&in, ae_capture_asset_names) == 1) {
+            sh_modserve_read_begin();
+            __try { ok = ae_paste_rows(in.names, in.count, names, count, 2, &rows); }
+            __finally { sh_modserve_read_end(); }
+            for (size_t i = 0; ok && i < rows.count; ++i)
+                if (sh_modmanifest_row_is_stock(&rows.rows[i])) ok = ae_asset_stock(&in, &rows.rows[i]);
+        }
+    }
+    sh_modmanifest_list_free(&rows);
+    sh_modmanifest_names_free(in.names, in.count);
+    sh_modmanifest_names_free(names, count);
+    return ok;
+}
+
+static int ae_prepare_paste_content(const char *prefab_text, int prepared)
 {
     sh_modmanifest_list rows = {0};
     char **pnames = NULL, **mnames = NULL;
     char (*hashes)[65] = NULL;
-    const char **all = NULL, **listing = NULL;
-    size_t pcount, mcount = 0, plen, i;
+    const char **listing = NULL;
+    size_t pcount, mcount = 0, plen;
     int failed = 0, nh, changed, ok = 0;
 
     if (!prefab_text || !prefab_text[0]) return 0;
@@ -1260,11 +1384,14 @@ static int ae_prepare_paste_content(const char *prefab_text)
     if (failed) goto done;
     if (!pcount) { ok = 1; goto done; }
     if (sh_modscope_live_names(&mnames, &mcount) < 0) goto done;
-    all = (const char **)calloc(mcount + pcount, sizeof *all);
-    if (!all) goto done;
-    for (i = 0; i < mcount; i++) all[i] = mnames[i];
-    for (i = 0; i < pcount; i++) all[mcount + i] = pnames[i];
-    if (sh_modmanifest_rows_for(all, mcount + pcount, &rows) < 0) goto done;
+    if (!ae_paste_rows(mnames, mcount, pnames, pcount, prepared, &rows)) goto done;
+    if (prepared) {
+        /* A concurrent edit can change the required stock unit. Do not
+         * instantiate against stale materials or rescan on this thread. */
+        for (size_t i = 0; i < rows.count; ++i)
+            if (sh_modmanifest_row_is_stock(&rows.rows[i]) &&
+                sh_modserve_row_served(&rows.rows[i], NULL) != SH_MODSERVE_ROW_SERVED) goto done;
+    }
     nh = sh_modmanifest_listing(&rows, NULL, 0, &hashes);
     if (nh < 0) goto done;
     if (nh && sh_modserve_scope_enabled()) {
@@ -1283,7 +1410,6 @@ static int ae_prepare_paste_content(const char *prefab_text)
 done:
     free(listing);
     free(hashes);
-    free(all);
     sh_modmanifest_list_free(&rows);
     sh_modmanifest_names_free(mnames, mcount);
     sh_modmanifest_names_free(pnames, pcount);
@@ -1291,10 +1417,10 @@ done:
 }
 #endif
 
-static int ae_mkcmd_instantiate(const char *prefab_text)
+static int ae_mkcmd_instantiate(const char *prefab_text, int prepared)
 {
 #ifndef SH_APPLY_ENGINE_TESTING
-    if (!ae_prepare_paste_content(prefab_text)) {
+    if (!ae_prepare_paste_content(prefab_text, prepared)) {
         g_place_why = "required content for this placement could not be prepared";
         backend_log("APPLY place: required content unavailable before native paste");
         return AE_PASTE_FAILED;
@@ -1447,7 +1573,8 @@ static int (*g_apply_test_executor)(int, int, const char *);
 #endif
 static int ae_run_item(int kind, int id, const char *text)
 {
-    if (kind == SH_APPLY_PLACE_IN_MAP) {
+    int prepared = kind == SH_APPLY_PREPARED_ASSET;
+    if (kind == SH_APPLY_PLACE_IN_MAP || prepared) {
         if (!id || id != sh_editor_frame_map_context()) {
             g_place_reason = SH_PREFAB_MAP_CHANGED;
             InterlockedExchange(&g_place_decided, SH_PREFAB_PLACE_MAP_CHANGED);
@@ -1462,11 +1589,17 @@ static int ae_run_item(int kind, int id, const char *text)
     if (!text) return 0;
     if (kind == 2) {
         const uint8_t *session = ae_editor_session();
+        if (prepared && !ae_asset_idle()) {
+            g_place_reason = "the editor is busy or the selection changed";
+            InterlockedExchange(&g_place_decided, AE_PASTE_FAILED);
+            InterlockedIncrement(&g_place_seq);
+            return 0;
+        }
         free(g_paste_notice);
         g_paste_notice = session && ae_undo_mark(session, &g_paste_cursor, &g_paste_count)
             ? sh_prefab_mods_take_notice(id, text) : NULL;
         g_paste_context = id;
-        int pr = ae_mkcmd_instantiate(text);
+        int pr = ae_mkcmd_instantiate(text, prepared);
         g_place_reason = pr == AE_PASTE_ARMED ? "" : (g_place_why ? g_place_why : "");
         InterlockedExchange(&g_place_decided, pr);
         if (pr != AE_PASTE_ARMED) {
@@ -3915,7 +4048,7 @@ int sh_apply_engine_place_watch(int *seq, int *result, const char **reason)
     /* Held and let go (Space or Esc), or queued and never picked up. */
     if (w == 2 || GetTickCount64() - g_paste_queued_at > AE_PASTE_HOLD_WAIT_MS)
         InterlockedCompareExchange(&g_paste_watch, 0, w);
-    return 0;
+    return InterlockedCompareExchange(&g_paste_watch, 0, 0) == 1 ? 2 : 0;
 }
 
 /* Polls nav maintenance after a successful native Frame on the main thread. On leaving RUNNING it keeps verified

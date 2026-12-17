@@ -108,6 +108,7 @@ static void ms_mark_actor_standins(ms_index *x)
         if (row < 0 || (row = ms_refusal_provider(x, f, row)) < 0 || x->files[row].bundle != f->bundle) continue;
         size_t len = 0;
         unsigned char *bytes = ms_file_raw(f, &len);
+        if (!bytes) x->inventory_incomplete = 1;
         if (bytes && len == sizeof def - 1 && !memcmp(bytes, def, len)) {
             f->actor_standin = 1;
             x->has_actor_standins = 1;
@@ -223,24 +224,41 @@ static int ms_add_gone(ms_index *x, int *cap, const char *type, const char *name
     return 1;
 }
 
-/* A registration pass registered a decl of mod `id` from table `t`, or from
- * a table before it (t->reg_ids): the mod is in use this session. */
+/* Only file numbers cross the handoff. They refer to immutable parts of one
+ * generation. Scope, registration and open state can still change until commit. */
+typedef struct ms_match {
+    int winner;                          /* previous table's key for this path */
+    int provider;                        /* same source as a decl, otherwise winner */
+} ms_match;
+
+struct sh_modserve_prepared {
+    ms_index *index;                     /* NULL after the worker proves equivalence */
+    uint64_t generation;
+    ms_match *matches;
+    int *removed, nremoved;
+    int same_strings;
+};
+
+/* This hint belongs to one notification, even during nested publications. */
+static __declspec(thread) int t_same_strings;
+int sh_modserve_strings_unchanged(void) { return t_same_strings; }
+
+static uint64_t g_index_generation;       /* under g_build_lock, including no-op commits */
+static volatile LONG g_preparing;         /* do not prune served paths before commit */
+
+/* ms_carry_forward collects all salts in use once, including newly registered
+ * decls, before checking the added names. */
 static int ms_id_registered(const ms_index *t, const char *id)
 {
-    int i;
-    if (!t) return 0;
-    for (i = 0; i < t->nreg_ids; ++i) if (!strcmp(t->reg_ids[i], id)) return 1;
-    for (i = 0; i < t->nfiles; ++i)
-        if (t->files[i].reg_state == 1 && !t->files[i].is_sedef && !strcmp(t->bundles[t->files[i].bundle].id, id))
-            return 1;
+    for (int i = 0; i < t->nreg_ids; ++i) if (!strcmp(t->reg_ids[i], id)) return 1;
     return 0;
 }
 
 /* What the new table carries from the old one, so no later question reads the old table: the salts registered
  * this session, and per file whether the old table served the same bytes the engine read. */
-void ms_carry_forward(ms_index *x, const ms_index *old)
+static int ms_carry_forward(ms_index *x, const ms_index *old, const ms_match *matches)
 {
-    int i, j, cap = 0;
+    int i, cap = 0;
     for (i = 0; i < old->nreg_ids + old->nfiles; ++i) {
         const char *id;
         if (i < old->nreg_ids) id = old->reg_ids[i];
@@ -249,27 +267,39 @@ void ms_carry_forward(ms_index *x, const ms_index *old)
             if (f->reg_state != 1 || f->is_sedef) continue;
             id = old->bundles[f->bundle].id;
         }
-        for (j = 0; j < x->nreg_ids && strcmp(x->reg_ids[j], id); ++j) {}
-        if (j < x->nreg_ids) continue;
-        if (!ms_grow((void **)&x->reg_ids, &cap, x->nreg_ids + 1, sizeof *x->reg_ids)) return;
+        if (ms_id_registered(x, id)) continue;
+        if (!ms_grow((void **)&x->reg_ids, &cap, x->nreg_ids + 1, sizeof *x->reg_ids)) return 0;
         x->reg_ids[x->nreg_ids] = ms_strdup(x, id);
-        if (x->reg_ids[x->nreg_ids]) x->nreg_ids++;
+        if (!x->reg_ids[x->nreg_ids]) return 0;
+        x->nreg_ids++;
     }
     for (i = 0; i < x->nfiles; ++i) {
         ms_file *f = &x->files[i];
-        int o = old->nkeys ? ms_find(old->slots, old->mask, f->request) : -1;
+        int o = matches[i].provider, w = matches[i].winner;
         const ms_file *of = o >= 0 ? &old->files[o] : NULL;
-        if (of && ms_same_bytes(f, of) &&
+        int same = of && ms_same_bytes(f, of);
+        if (f->is_decl && of && !f->withdrawn && !of->withdrawn && (of->reg_state == 1 || same)) {
+            f->reg_state = of->reg_state;
+            f->plan_seen = of->plan_seen;
+        }
+        if (same) {
+            f->opens = of->opens;
+            f->reparse_tried = of->reparse_tried;
+            f->opened_ungated = of->opened_ungated;
+        }
+        of = w >= 0 ? &old->files[w] : NULL;
+        if (of && (o == w ? same : ms_same_bytes(f, of)) &&
             (of->settled || InterlockedCompareExchange((volatile LONG *)&of->opens, 0, 0) ||
              InterlockedCompareExchange((volatile LONG *)&of->reparse_tried, 0, 0)))
             f->settled = 1;
     }
+    return 1;
 }
 
 /* Per served request path, the new table against the old one. Marks of unchanged bytes carry over; changed
  * decls, models and images and gone shadow decls become pending; a gone new name stays registered until
  * DOOM restarts. */
-static void ms_diff(ms_index *x, const ms_index *old)
+static int ms_diff(ms_index *x, const ms_index *old, const sh_modserve_prepared *p)
 {
     sh_modserve_diff *d = &x->diff;
     int i, cap = 0;
@@ -277,7 +307,7 @@ static void ms_diff(ms_index *x, const ms_index *old)
         ms_file *f = &x->files[i];
         int o, kind;
         if (!(f->layout_anchor && f->registry_keyed) && (!f->served || !x->bundles[f->bundle].admitted)) continue;
-        o = old->nkeys ? ms_find(old->slots, old->mask, f->request) : -1;
+        o = p->matches[i].winner;
         if (o >= 0 && !old->files[o].served && !old->files[o].layout_anchor) o = -1;
         if (o < 0) {
             int cur = ms_scoped(x, i);
@@ -290,7 +320,7 @@ static void ms_diff(ms_index *x, const ms_index *old)
             if (f->is_decl && !f->is_shadow) {
                 d->added_decls++;
                 if (f->is_sedef) d->added_rows++;
-                else if (!ms_surface(f) && ms_id_registered(old, x->bundles[f->bundle].id)) { f->refresh_new = 1; d->added_active++; }
+                else if (!ms_surface(f) && ms_id_registered(x, x->bundles[f->bundle].id)) { f->refresh_new = 1; d->added_active++; }
             } else if (f->is_shadow && cf) {
                 /* A shadow the previous table did not serve replaces a stock file the engine may already hold
                  * parsed: pending like a changed file, so the refresh re-parses or reloads it. A shadow the
@@ -333,12 +363,9 @@ static void ms_diff(ms_index *x, const ms_index *old)
         else if (f->ptype && !strcmp(f->ptype, "script")) d->changed_scripts++;
         else { d->changed_restart++; ms_diff_note(d->restart_first, sizeof d->restart_first, f->request); }
     }
-    for (i = 0; i < old->nfiles; ++i) {
+    for (int j = 0; j < p->nremoved; ++j) {
+        i = p->removed[j];
         const ms_file *of = &old->files[i];
-        int n;
-        if (!(of->layout_anchor && of->registry_keyed) && (!of->served || !old->bundles[of->bundle].admitted)) continue;
-        n = x->nkeys ? ms_find(x->slots, x->mask, of->request) : -1;
-        if (n >= 0 && (x->files[n].served || x->files[n].layout_anchor)) continue;
         d->gone++;
         /* A shadow the map scope had withdrawn: the engine holds the game's bytes already. */
         if (of->is_shadow && !of->is_restore && ms_scoped(old, i) < 0) continue;
@@ -348,10 +375,10 @@ static void ms_diff(ms_index *x, const ms_index *old)
         if (of->is_decl && of->is_shadow && !of->is_restore && of->ptype && of->pname) {
             d->gone_shadows++;
             if (!ms_add_gone(x, &cap, of->ptype, of->pname, of->request, old->bundles[of->bundle].id, of->is_shadow, 1))
-                ms_log("refresh: out of memory; a removed shadow keeps its bundle's text");
+                return 0;
         } else if (of->is_sedef && !of->is_restore && of->ptype && of->pname) {
             if (!ms_add_gone(x, &cap, of->ptype, of->pname, of->request, old->bundles[of->bundle].id, of->is_shadow, 1))
-                ms_log("refresh: out of memory; a removed editor row stays in the palette");
+                return 0;
         } else if (of->is_decl) d->gone_names++;
     }
     /* Registries: a rescan that changes the text a registry generates for the listing marks the path that
@@ -380,8 +407,9 @@ static void ms_diff(ms_index *x, const ms_index *old)
         if (!InterlockedCompareExchange((volatile LONG *)&g->pending, 0, 0)) continue;
         n = x->nkeys ? ms_find(x->slots, x->mask, g->request) : -1;
         if (n >= 0 && (x->files[n].served || x->files[n].layout_anchor)) continue;
-        (void)ms_add_gone(x, &cap, g->type, g->name, g->request, g->bundle_id, g->is_shadow, 1);
+        if (!ms_add_gone(x, &cap, g->type, g->name, g->request, g->bundle_id, g->is_shadow, 1)) return 0;
     }
+    return 1;
 }
 
 /* Map scope: the current map's listing, the bundle hashes it declares in row order. Written by
@@ -423,7 +451,6 @@ static int ms_prefab_build(const ms_bundle *b)
 typedef struct ms_view { char hash[SH_MODSERVE_HASH_HEX + 1]; char **off; size_t noff; char **rule_off; size_t nrule_off; } ms_view;
 static ms_view *g_views;
 static int g_nviews;
-volatile LONG g_views_live;        /* some file is outside its row's view in the listing in force */
 
 ms_miss *g_misses;
 int g_nmisses, g_cmisses;
@@ -521,7 +548,7 @@ static int ms_views_apply(ms_index *x, int play)
             live |= off == 1;
         }
     }
-    InterlockedExchange(&g_views_live, live);
+    InterlockedExchange(&x->views_live, live);
     return moved;
 }
 
@@ -632,20 +659,18 @@ typedef struct ms_reg_memo {
     struct ms_reg_memo *next;
 } ms_reg_memo;
 
-/* The current listing's stand-ins (ms_registry_compute publishes them; the kill
- * score's detour reads them on the game thread without the scope lock). */
-static volatile LONG g_spawn_standin[32];
-
+/* Stand-ins belong to the published registry. A private build never changes them. */
 unsigned sh_modserve_spawn_type_standin(unsigned type)
 {
-    int b;
+    unsigned result = 0;
     if (!type || (type & ((1u << 19) - 1u)) || (type & (1u << 30))) return 0;   /* a stock type: the game's own */
-    for (b = 19; b < 32; ++b)
-        if (type & (1u << b)) {
-            unsigned s = (unsigned)InterlockedCompareExchange(&g_spawn_standin[b], 0, 0);
-            if (s) return s;
-        }
-    return 0;
+    sh_modserve_read_begin();
+    ms_index *x = g_index;
+    const ms_reg_memo *m = x ? InterlockedCompareExchangePointer((PVOID volatile *)&x->reg_cur, NULL, NULL) : NULL;
+    for (int b = 19; m && !result && b < 32; ++b)
+        if (type & (1u << b)) result = m->standin[b];
+    sh_modserve_read_end();
+    return result;
 }
 
 typedef struct ms_scope_choice { char *slot, *key; } ms_scope_choice;   /* both malloc'd */
@@ -802,10 +827,17 @@ static void ms_mark_edits(ms_index *x)
     }
 }
 
+/* A later refresh must retry failed reads before deciding the inventory is equivalent. */
+static char *ms_inventory_text(ms_index *x, const ms_file *f, size_t *len)
+{
+    char *text = ms_reg_text(f, len);
+    if (!text) x->inventory_incomplete = 1;
+    return text;
+}
+
 /* The single-demon encounters of the installed mods' root builds (each snapAiEncounter a mod's own Toybox
  * placeable spawns, via idPlaceableSnapAIEncounter encounterToSpawn), offered by the editor's pickers
  * (SH_MR_GROWN_LISTS); a grown list never declares a mod, only referencing the mod's entity does. */
-
 static int ms_registry_grown(ms_index *x)
 {
     const char **names = NULL;
@@ -821,7 +853,7 @@ static int ms_registry_grown(ms_index *x)
             char *t, spawn[512];
             int q;
             if ((!f->served && f->alt_of < 0) || f->edit || f->is_shadow || !ms_is_type(f->ptype, "entityDef") || !f->pname) continue;
-            if (!(t = ms_reg_text(f, &len))) continue;
+            if (!(t = ms_inventory_text(x, f, &len))) continue;
             q = sh_modregistry_placeable_encounter(t, len, spawn, sizeof spawn);
             HeapFree(GetProcessHeap(), 0, t);
             if (!q) continue;
@@ -884,7 +916,7 @@ static int ms_registry_grown_weapons(ms_index *x)
             char ent_static[512] = "", ent_pinata[512] = "", prop_name[512] = "", wep_name[512] = "";
             int d, held = 0;
             if ((!sf->served && sf->alt_of < 0) || sf->edit || sf->is_shadow || !ms_is_type(sf->ptype, "snapEditorEntityDef")) continue;
-            if (!(st = ms_reg_text(sf, &slen))) continue;
+            if (!(st = ms_inventory_text(x, sf, &slen))) continue;
             if (!sh_modregistry_decl_string(st, slen, "entityDef", sedef_ent, sizeof sedef_ent) || !sedef_ent[0]) {
                 HeapFree(GetProcessHeap(), 0, st);
                 continue;
@@ -894,7 +926,7 @@ static int ms_registry_grown_weapons(ms_index *x)
             HeapFree(GetProcessHeap(), 0, st);
 
             ef = ms_bundle_find_decl(x, b, "entityDef", sedef_ent);
-            if (!ef || !(et = ms_reg_text(ef, &elen))) continue;
+            if (!ef || !(et = ms_inventory_text(x, ef, &elen))) continue;
             (void)sh_modregistry_decl_string(et, elen, "entityStatic", ent_static, sizeof ent_static);
             (void)sh_modregistry_decl_string(et, elen, "entityPinata", ent_pinata, sizeof ent_pinata);
             (void)sh_modregistry_decl_string(et, elen, "useableComponentDecl", prop_name, sizeof prop_name);
@@ -905,7 +937,7 @@ static int ms_registry_grown_weapons(ms_index *x)
             if (!prop_name[0] && _stricmp(ent_static, sedef_ent) != 0) {
                 const ms_file *esf = ms_bundle_find_decl(x, b, "entityDef", ent_static);
                 size_t eslen = 0;
-                char *est = esf ? ms_reg_text(esf, &eslen) : NULL;
+                char *est = esf ? ms_inventory_text(x, esf, &eslen) : NULL;
                 if (est) {
                     (void)sh_modregistry_decl_string(est, eslen, "useableComponentDecl", prop_name, sizeof prop_name);
                     HeapFree(GetProcessHeap(), 0, est);
@@ -913,7 +945,7 @@ static int ms_registry_grown_weapons(ms_index *x)
             }
             if (!prop_name[0]) continue;
             pf = ms_bundle_find_decl(x, b, "propItem", prop_name);
-            if (!pf || !(pt = ms_reg_text(pf, &plen))) continue;
+            if (!pf || !(pt = ms_inventory_text(x, pf, &plen))) continue;
             (void)sh_modregistry_decl_string(pt, plen, "inventoryDecl", wep_name, sizeof wep_name);
             HeapFree(GetProcessHeap(), 0, pt);
             if (!wep_name[0]) continue;
@@ -924,13 +956,15 @@ static int ms_registry_grown_weapons(ms_index *x)
                 unsigned long long size;
                 if (!sh_mb_need_requests("weapon", wep_name, &request, 1)) continue;
                 int shipped = sh_mb_stock_identify(request, sha, &size) == SH_MB_STOCK_OK;
+                /* This decision depends on installed game content outside the folder inventory. */
+                x->inventory_incomplete = 1;
                 free(request);
                 if (!shipped) continue;
             }
             for (d = 0; d < n && !held; ++d) held = !_stricmp(list[d].weapon, wep_name);
             if (held) continue;
 
-            if (wf && (wt = ms_reg_text(wf, &wlen)) != NULL) {
+            if (wf && (wt = ms_inventory_text(x, wf, &wlen)) != NULL) {
                 if (!disp[0]) (void)sh_modregistry_decl_string(wt, wlen, "displayName", disp, sizeof disp);
                 if (!desc[0]) (void)sh_modregistry_decl_string(wt, wlen, "description", desc, sizeof desc);
                 if (!ent_pinata[0]) {
@@ -1201,26 +1235,36 @@ static void ms_single_actor(void *context, int encounter, const char *actor)
     if (f >= 0 && encounter >= 0 && encounter < x->nfiles) x->files[encounter].encounter_need = f + 1;
 }
 
-static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, uint64_t sig, int grow)
+/* Only immutable inputs cross from scope selection to registry generation.
+ * Bundle pointers and copied strings belong to the private index. */
+typedef struct ms_registry_inputs {
+    ms_bundle **set;
+    int n, grow, nchoices;
+    uint64_t sig;
+    sh_mr_choice *choices;
+    const char **rules;
+} ms_registry_inputs;
+
+static ms_reg_memo *ms_registry_generate(ms_index *x, const ms_registry_inputs *in)
 {
+    ms_bundle **set = in->set;
+    int n = in->n, grow = in->grow;
     sh_mr_source *src = (sh_mr_source *)calloc((size_t)(n ? n : 1), sizeof *src);
     sh_mr_decl **decls = (sh_mr_decl **)calloc((size_t)(n ? n : 1), sizeof *decls);
     char **derived = (char **)calloc((size_t)(n ? n : 1), sizeof *derived);   /* a shadow's edits (malloc'd) */
     sh_mr_target *tg = (sh_mr_target *)calloc((size_t)(x->reg_count + 1), sizeof *tg);
     char **owned = NULL;
     int nowned = 0, cowned = 0, i, k;
-    sh_mr_choice *choices = (sh_mr_choice *)calloc((size_t)(g_scope_nchoice + 1), sizeof *choices);
     sh_mr_result r;
     ms_reg_memo *m = NULL;
     memset(&r, 0, sizeof r);
-    if (!src || !decls || !derived || !tg || !choices) goto done;
+    if (!src || !decls || !derived || !tg) goto done;
     for (k = 0; k < x->reg_count; ++k) {
         ms_registry_stock(x, k);
         tg[k].request = x->files[x->reg_first + k].request;
         tg[k].text = x->reg_xtext[k];
         tg[k].len = x->reg_xlen[k];
     }
-    for (i = 0; i < g_scope_nchoice; ++i) { choices[i].slot = g_scope_choice[i].slot; choices[i].key = g_scope_choice[i].key; }
     for (i = 0; i < n; ++i) {
         ms_bundle *b = set[i];
         sh_mr_source *s = &src[i];
@@ -1240,7 +1284,7 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
             /* Published units already contain the selected changes. Local
              * placeables carry their full edits with any placement. */
             s->rule_filter = !b->placeable && !b->place;
-            if (s->rule_filter) s->rules = ms_strdup(x, ms_scope_rules_of(b->id));
+            if (s->rule_filter) s->rules = in->rules[i];
         }
         /* A full shadow copy contributes its diff. Skip withdrawn files before composing it. */
         for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
@@ -1334,13 +1378,13 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, ms_bundle **set, int n, ui
             s->ndecls = nd;
         }
     }
-    if (!sh_modregistry_generate_ex(src, n, tg, x->reg_count, choices, g_scope_nchoice, grow ? x->grown : NULL,
+    if (!sh_modregistry_generate_ex(src, n, tg, x->reg_count, in->choices, in->nchoices, grow ? x->grown : NULL,
                                     grow ? x->ngrown : 0, grow ? x->grown_weapons : NULL,
                                     grow ? x->ngrown_weapons : 0, &r)) goto done;
     m = (ms_reg_memo *)ms_alloc(x, sizeof *m);
     if (!m) goto done;
     memset(m, 0, sizeof *m);
-    m->sig = sig;
+    m->sig = in->sig;
     m->nsources = n;
     if (r.nweapon_filters) {
         m->weapon_filters = ms_alloc(x, (size_t)r.nweapon_filters * sizeof *m->weapon_filters);
@@ -1515,7 +1559,7 @@ done:
         if (derived) free(derived[i]);
         if (src) free(src[i].absent);
     }
-    free(src); free(decls); free(derived); free(tg); free(choices);
+    free(src); free(decls); free(derived); free(tg);
     return m;
 }
 
@@ -1619,67 +1663,88 @@ int sh_modserve_spawn_pins(void (*fn)(void *context, const char *salt, const cha
     return n;
 }
 
-/* The registries of the current listing, memoized (caller holds the scope and build locks): the bundles that
- * serve and edit a game file, in row order, editor-time bundles after the rows. Nothing is generated with map
- * scope off. Returns 1 when the generated texts changed. */
-static int ms_registry_compute(ms_index *x, int on)
+/* With the scope lock held, capture just what the registry generator
+ * needs for this listing. A memo hit needs no copy of rules or choices. */
+static int ms_registry_select(ms_index *x, int play, ms_registry_inputs *in, ms_reg_memo **found)
 {
     ms_bundle **set;
-    ms_reg_memo *m = NULL, *was = x->reg_cur;
     int n = 0, i;
     /* The pickers grow in the editor only: in Play (the editor's, or a launched map) no undeclared mod serves, so
      * a list naming its encounters would name decls nothing serves; the game's lists serve there. */
-    int grow = (x->has_spawn_choices || x->ngrown > 0 || x->ngrown_weapons > 0 || x->has_weapon_decls) && !(InterlockedCompareExchange(&g_scope_open, 0, 0) &&
-                                                             InterlockedCompareExchange(&g_scope_play, 0, 0));
+    int grow = (x->has_spawn_choices || x->ngrown > 0 || x->ngrown_weapons > 0 || x->has_weapon_decls) && !play;
     uint64_t sig = (1469598103934665603ull ^ x->refusal_revision) * 1099511628211ull ^ (uint64_t)grow;
-    if (!x->reg_count && !x->has_weapon_decls) {
-        for (i = 0; i < 32; ++i) InterlockedExchange(&g_spawn_standin[i], 0);
-        return 0;
+    if (x->refusals) sig ^= 2;
+    in->set = set = (ms_bundle **)malloc(sizeof(ms_bundle *) * (size_t)(x->nbundles ? x->nbundles : 1));
+    if (!set) return 0;
+    for (i = 0; i < x->nbundles; ++i) {
+        ms_bundle *b = &x->bundles[i];
+        if (!b->admitted || !b->reg_relevant || b->inert) continue;
+        if (b->rank < 0 && !(grow && !b->place && (b->has_weapon_decls || b->has_spawn_choices))) continue;
+        set[n++] = b;   /* every serving bundle, plus installed picker contributions in the editor */
     }
-    if (on) ms_spawn_type_members();
+    qsort(set, (size_t)n, sizeof *set, ms_reg_order);
+    for (i = 0; i < n; ++i) {
+        const char *h = set[i]->hash;
+        int fi;
+        for (; *h; ++h) sig = (sig ^ (unsigned char)*h) * 1099511628211ull;
+        sig = (sig ^ (uint64_t)(set[i]->rank >= 0 ? 'D' : 'E')) * 1099511628211ull;
+        sig = (sig ^ '|') * 1099511628211ull;
+        /* One build and rule set can have many different placement closures. */
+        for (fi = set[i]->first_file; fi < set[i]->first_file + set[i]->file_count && fi < x->nfiles; ++fi)
+            if (x->files[fi].view_off) sig = (sig ^ (uint64_t)(fi + 1)) * 1099511628211ull;
+    }
+    for (i = 0; i < g_scope_nchoice; ++i) {
+        const char *p;
+        for (p = g_scope_choice[i].slot; *p; ++p) sig = (sig ^ (unsigned char)*p) * 1099511628211ull;
+        sig = (sig ^ '=') * 1099511628211ull;
+        for (p = g_scope_choice[i].key; *p; ++p) sig = (sig ^ (unsigned char)*p) * 1099511628211ull;
+        sig = (sig ^ ';') * 1099511628211ull;
+    }
+    /* Whole-map selections change the set of active edits. */
+    for (i = 0; i < g_scope_nrules; ++i) {
+        const char *p;
+        for (p = g_scope_rules[i].salt; *p; ++p) sig = (sig ^ (unsigned char)*p) * 1099511628211ull;
+        sig = (sig ^ ':') * 1099511628211ull;
+        for (p = g_scope_rules[i].rules; *p; ++p) sig = (sig ^ (unsigned char)*p) * 1099511628211ull;
+        sig = (sig ^ '#') * 1099511628211ull;
+    }
+    if (!n && !grow) return 1;
+    for (ms_reg_memo *m = x->reg_memo; m; m = m->next)
+        if (m->sig == sig) { *found = m; return 1; }
+    in->n = n;
+    in->grow = grow;
+    in->sig = sig;
+    in->nchoices = g_scope_nchoice;
+    if (n && !(in->rules = ms_alloc(x, (size_t)n * sizeof *in->rules))) return 0;
+    for (i = 0; i < n; ++i) {
+        const ms_bundle *b = set[i];
+        if (b->rank >= 0 && !b->placeable && !b->place &&
+            !(in->rules[i] = ms_strdup(x, ms_scope_rules_of(b->id)))) return 0;
+    }
+    if (in->nchoices && !(in->choices = ms_alloc(x, (size_t)in->nchoices * sizeof *in->choices))) return 0;
+    for (i = 0; i < in->nchoices; ++i) {
+        in->choices[i].slot = ms_strdup(x, g_scope_choice[i].slot);
+        in->choices[i].key = ms_strdup(x, g_scope_choice[i].key);
+        if (!in->choices[i].slot || !in->choices[i].key) return 0;
+    }
+    return 1;
+}
+
+/* A worker may already have built the memo. Only the live scope pass
+ * extends the engine enum or selects a memo to serve. */
+static int ms_registry_compute(ms_index *x, int on, int play)
+{
+    ms_reg_memo *m = NULL, *was = x->reg_cur;
+    int i;
+    if (!x->reg_count && !x->has_weapon_decls) return 0;
     if (on) {
-        set = (ms_bundle **)malloc(sizeof(ms_bundle *) * (size_t)(x->nbundles ? x->nbundles : 1));
-        if (!set) return 0;
-        for (i = 0; i < x->nbundles; ++i) {
-            ms_bundle *b = &x->bundles[i];
-            if (!b->admitted || !b->reg_relevant || b->inert) continue;
-            if (b->rank < 0 && !(grow && !b->place && (b->has_weapon_decls || b->has_spawn_choices))) continue;
-            set[n++] = b;   /* every serving bundle, plus installed picker contributions in the editor */
-        }
-        qsort(set, (size_t)n, sizeof *set, ms_reg_order);
-        for (i = 0; i < n; ++i) {
-            const char *h = set[i]->hash;
-            int fi;
-            for (; *h; ++h) sig = (sig ^ (unsigned char)*h) * 1099511628211ull;
-            sig = (sig ^ (uint64_t)(set[i]->rank >= 0 ? 'D' : 'E')) * 1099511628211ull;
-            sig = (sig ^ '|') * 1099511628211ull;
-            /* One build and rule set can have many different placement closures. */
-            for (fi = set[i]->first_file; fi < set[i]->first_file + set[i]->file_count && fi < x->nfiles; ++fi)
-                if (x->files[fi].view_off) sig = (sig ^ (uint64_t)(fi + 1)) * 1099511628211ull;
-        }
-        for (i = 0; i < g_scope_nchoice; ++i) {
-            const char *p;
-            for (p = g_scope_choice[i].slot; *p; ++p) sig = (sig ^ (unsigned char)*p) * 1099511628211ull;
-            sig = (sig ^ '=') * 1099511628211ull;
-            for (p = g_scope_choice[i].key; *p; ++p) sig = (sig ^ (unsigned char)*p) * 1099511628211ull;
-            sig = (sig ^ ';') * 1099511628211ull;
-        }
-        /* Whole-map selections change the set of active edits. */
-        for (i = 0; i < g_scope_nrules; ++i) {
-            const char *p;
-            for (p = g_scope_rules[i].salt; *p; ++p) sig = (sig ^ (unsigned char)*p) * 1099511628211ull;
-            sig = (sig ^ ':') * 1099511628211ull;
-            for (p = g_scope_rules[i].rules; *p; ++p) sig = (sig ^ (unsigned char)*p) * 1099511628211ull;
-            sig = (sig ^ '#') * 1099511628211ull;
-        }
-        if (n || grow) {
-            for (m = x->reg_memo; m && m->sig != sig; m = m->next) {}
-            if (!m) m = ms_registry_generate(x, set, n, sig, grow);
-        }
-        free(set);
+        ms_registry_inputs in = {0};
+        ms_spawn_type_members();
+        if (ms_registry_select(x, play, &in, &m) && !m && (in.n || in.grow))
+            m = ms_registry_generate(x, &in);
+        free(in.set);
     }
     InterlockedExchangePointer((PVOID volatile *)&x->reg_cur, m);
-    for (i = 0; i < 32; ++i) InterlockedExchange(&g_spawn_standin[i], m ? (LONG)m->standin[i] : 0);
     /* What serves from now on, said when it changes: the lines of the mods the listing declares, never a memo made
      * for another map's listing. */
     if (m != was) {
@@ -1721,25 +1786,16 @@ static int ms_local_or_standin(const ms_index *x, int first, int second)
     return ab->place ? first : second;
 }
 
-/* Set every admitted bundle's serve flags from the listing and the mode, then choose the file serving each
- * path (caller holds g_scope_lock and the build lock). Declared bundles serve everything they carry; a build
- * of a salt the map declares at another hash is inert. An undeclared bundle serves its names (root build only)
- * and surfaces for the Toybox, never its shadows, with no map open or in the editor, and nothing in Play. With
- * `mark`, a path whose served bytes changed is marked pending as at a rescan. Returns the bundles changed. */
-int ms_scope_compute(ms_index *x, int mark)
+/* Assign bundle ranks and views, without looking up or composing any files. */
+static int ms_scope_bundles(ms_index *x, int on, int open, int play)
 {
-    int i, k, changed = 0, marked = 0, on = InterlockedCompareExchange(&g_scope_on, 0, 0) != 0;
-    int open = InterlockedCompareExchange(&g_scope_open, 0, 0) != 0;
-    int play = open && InterlockedCompareExchange(&g_scope_play, 0, 0) != 0, next = 0, av_built = 0;
-    ms_avail av = { NULL, 0 };
-    if (!x) return 0;
-    x->scope_revision++;
+    int i, k, next = 0, changed = 0;
     for (i = 0; i < x->nbundles; ++i) x->bundles[i].inert = 0;
     /* The declared bundles, by hash, in row order (ms_bundle_by_hash picks the root's folder, else the
      * composition); a later row naming another build of a salt already declared is not one. */
     {
         LONG *rank = (LONG *)malloc(sizeof(LONG) * ((size_t)x->nbundles + 1));
-        if (!rank) return 0;
+        if (!rank) return -1;
         for (i = 0; i < x->nbundles; ++i) rank[i] = -1;
         for (k = 0; k < g_scope_n; ++k) {
             int b = ms_bundle_by_hash(x, g_scope_hashes[k], 1), dup = 0;
@@ -1766,7 +1822,7 @@ int ms_scope_compute(ms_index *x, int mark)
             if (!on || rank[i] >= 0) sv = MS_SV_ALL;
             else if (overlay) sv = (ms_scope_always(b) ? MS_SV_EDITOR : 0) | MS_SV_NEW;
             else if (inert) sv = 0;
-            else if (!play && g_scope_open && ms_prefab_build(b)) sv = MS_SV_NEW;
+            else if (!play && open && ms_prefab_build(b)) sv = MS_SV_NEW;
             else if (play || !b->root_build) sv = ms_scope_always(b) ? MS_SV_EDITOR : 0;
             else sv = (ms_scope_always(b) ? MS_SV_EDITOR : 0) | MS_SV_NEW | MS_SV_RESTORE;
             /* Only a declared bundle's requirements apply: an undeclared mod's Toybox rows register without
@@ -1790,6 +1846,44 @@ int ms_scope_compute(ms_index *x, int mark)
     }
     /* A local row's Play view: what its closure does not reach leaves the listing while the map is played. */
     if (ms_views_apply(x, on && play)) changed++;
+    return changed;
+}
+
+/* Capture the current inputs under the scope lock, then read and compose
+ * registry payloads without it. The normal pass rechecks the key at commit.
+ * If the map changed in the meantime it selects the new set as usual. */
+static void ms_prepare_registries(ms_index *x)
+{
+    ms_registry_inputs in = {0};
+    ms_reg_memo *found = NULL;
+    int generate = 0;
+    if (!x->reg_count && !x->has_weapon_decls) return;
+    AcquireSRWLockShared(&g_scope_lock);
+    __try {
+        int open = g_scope_open != 0, play = open && g_scope_play;
+        if (g_scope_on && ms_scope_bundles(x, 1, open, play) >= 0)
+            generate = ms_registry_select(x, play, &in, &found) && !found && (in.n || in.grow);
+    } __finally { ReleaseSRWLockShared(&g_scope_lock); }
+    __try {
+        if (generate) (void)ms_registry_generate(x, &in);
+    } __finally { free(in.set); }
+}
+
+/* Set every admitted bundle's serve flags from the listing and the mode, then choose the file serving each
+ * path (caller holds g_scope_lock and the build lock). Declared bundles serve everything they carry; a build
+ * of a salt the map declares at another hash is inert. An undeclared bundle serves its names (root build only)
+ * and surfaces for the Toybox, never its shadows, with no map open or in the editor, and nothing in Play. With
+ * `mark`, a path whose served bytes changed is marked pending as at a rescan. Returns the bundles changed. */
+int ms_scope_compute(ms_index *x, int mark)
+{
+    int i, k, changed = 0, marked = 0, on = InterlockedCompareExchange(&g_scope_on, 0, 0) != 0;
+    int open = InterlockedCompareExchange(&g_scope_open, 0, 0) != 0;
+    int play = open && InterlockedCompareExchange(&g_scope_play, 0, 0) != 0, av_built = 0;
+    ms_avail av = { NULL, 0 };
+    if (!x) return 0;
+    changed = ms_scope_bundles(x, on, open, play);
+    if (changed < 0) return 0;
+    x->scope_revision++;
     /* Requirement conflicts among the bundles whose requirements apply: the mods the map chose for a cvar, then
      * the open map's rows in row order (ms_req_conflicts). */
     for (i = 0; i < x->nbundles; ++i) {
@@ -1805,7 +1899,7 @@ int ms_scope_compute(ms_index *x, int mark)
     }
     if (ms_req_conflicts(x)) changed++;
     /* Registries from the bundles that serve (ms_registry_compute). */
-    if (ms_registry_compute(x, on)) changed++;
+    if (ms_registry_compute(x, on, play)) changed++;
     /* The per-path arrays are sized once to the most providers any path has. */
     int pmax = 64, s_cand[64], s_d[64], s_unres[64], s_share[64], s_order[64];
     long s_ok[64], s_ook[64];
@@ -2894,7 +2988,7 @@ int ms_write_served(const char *path, const unsigned char *bytes, size_t len)
     int same = have && have_len == len && !memcmp(have, bytes, len), ok = 0;
     if (have) HeapFree(GetProcessHeap(), 0, have);
     if (same) return 1;
-    tmp = sh_textf("%s.%lu.tmp", path, (unsigned long)GetCurrentProcessId());
+    tmp = sh_textf("%s.%lu.%lu.tmp", path, (unsigned long)GetCurrentProcessId(), (unsigned long)GetCurrentThreadId());
     if (tmp && ms_mkdirs_for(path) && (wide = sh_mb_wpath(path)) != NULL && (wtmp = sh_mb_wpath(tmp)) != NULL) {
         h = CreateFileW(wtmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (h != INVALID_HANDLE_VALUE) {
@@ -2946,7 +3040,7 @@ int sh_modserve_served_prune(void)
     const ms_index *x;
     wchar_t name[64], *wroot;
     int removed = 0, other = 0;
-    AcquireSRWLockShared(&g_build_lock);
+    AcquireSRWLockExclusive(&g_build_lock);
     x = g_index;
     /* Another game instance using this same mods folder may serve files this table does not name, so the
      * folder is left whole. The mark is named for the folder like its store lock (store_lock.h), so a game on
@@ -2966,8 +3060,9 @@ int sh_modserve_served_prune(void)
     }
     free(wroot);
     if (other) ms_log("index: another game instance uses this mods folder; cache\\served is left as it is");
-    else if (x) removed = ms_prune_served_dir(x, "banks") + ms_prune_served_dir(x, "files");
-    ReleaseSRWLockShared(&g_build_lock);
+    else if (x && !InterlockedCompareExchange(&g_preparing, 0, 0))
+        removed = ms_prune_served_dir(x, "banks") + ms_prune_served_dir(x, "files");
+    ReleaseSRWLockExclusive(&g_build_lock);
     if (removed) ms_log("index: %d file(s) no mod uses any more removed from cache\\served", removed);
     return removed;
 }
@@ -3113,7 +3208,9 @@ void sh_modserve_placed_labels(const char *const *names, size_t count, char **ti
 /* Every decl a mod carries (its own and its edits of the game's), served as the engine names its names
  * (modauthor.h): the rewritten bytes go under cache\served\files\ by their hash, as a renamed bank's decls do, so
  * every open, the ledger and the bank rename after this see the engine's text. A stock pointer is the game's own. */
-typedef struct ms_component_needs { const ms_index *index; const ms_file *file; } ms_component_needs;
+#include "modserve_transforms.inc"
+
+typedef struct ms_component_needs { ms_index *index; const ms_file *file; } ms_component_needs;
 
 static int ms_bind_component(void *context, const char *bare, const char *qualified)
 {
@@ -3125,7 +3222,12 @@ static int ms_bind_component(void *context, const char *bare, const char *qualif
         if (!_stricmp(need->name, bare)) return 0;
         if (!_stricmp(need->name, qualified)) found = 1;
     }
-    return found ? sh_mb_stock_use_component_absent(bare) : 0;
+    if (!found) return 0;
+    int absent = sh_mb_stock_use_component_absent(bare);
+    ms_bundle *b = &refs->index->bundles[refs->file->bundle];
+    if (b->prepared && !ms_remember_component(refs->index, b->prepared, bare, absent))
+        b->prepared = NULL;
+    return absent;
 }
 
 static int ms_engine_names(ms_index *x)
@@ -3133,14 +3235,16 @@ static int ms_engine_names(ms_index *x)
     ms_caption_catalog *catalogs = calloc(x->nbundles ? x->nbundles : 1, sizeof *catalogs);
     int bi, i, ok = 1;
     if (!catalogs) return 0;
-    for (bi = 0; bi < x->nbundles; ++bi) {
+    ok = ms_reuse_transforms(x, catalogs);
+    for (bi = 0; ok && bi < x->nbundles; ++bi) {
         ms_bundle *b = &x->bundles[bi];
         sh_ma_keys keys;
         int changed = 0;
         char ns[5 + SH_SALT_LEN + 2];
+        if (b->prepared && b->prepared->reused) continue;
         if (!b->admitted || !b->id || !sh_salt_valid(b->id, strlen(b->id)) || b->file_count <= 0) continue;
         _snprintf_s(ns, sizeof ns, _TRUNCATE, "mods/%s/", b->id);
-        if (!ms_own_keys(b, &keys)) { ms_log("bundle '%s': out of memory; its names are served as written", b->id); continue; }
+        if (!ms_own_keys(b, &keys)) { b->prepared = NULL; ms_log("bundle '%s': out of memory; its names are served as written", b->id); continue; }
         for (i = b->first_file; i < b->first_file + b->file_count && i < x->nfiles; ++i) {
             ms_file *f = &x->files[i];
             unsigned char *bytes;
@@ -3149,7 +3253,7 @@ static int ms_engine_names(ms_index *x)
             if (f->stock || !f->disk || (!f->is_decl && _strnicmp(f->request, "maps/modules/", 13) &&
                 (!f->ptype || _stricmp(f->ptype, "handsSubweb")))) continue;
             bytes = ms_file_raw(f, &len);
-            if (!bytes) continue;
+            if (!bytes) { b->prepared = NULL; continue; }
             if (!b->place && f->is_sedef && !strncmp(f->pname, ns, sizeof ns - 1) &&
                 !ms_capture_caption(x, f, catalogs, (const char *)bytes, len)) ok = 0;
             char *bound = NULL;
@@ -3168,7 +3272,7 @@ static int ms_engine_names(ms_index *x)
             HeapFree(GetProcessHeap(), 0, bytes);
             if (!text) continue;
             if (ms_serve_rewritten(x, f, (const unsigned char *)text, tl, NULL)) changed++;
-            else ms_log("bundle '%s': %s could not be written to the serving cache; it is served as written", b->id, f->request);
+            else { b->prepared = NULL; ms_log("bundle '%s': %s could not be written to the serving cache; it is served as written", b->id, f->request); }
             free(text);
         }
         if (changed) ms_log("bundle '%s': %d decl(s) served with the mod's names as the engine names them", b->id, changed);
@@ -3211,6 +3315,7 @@ static void ms_respelled(ms_index *x)
     int bi, i;
     for (bi = 0; bi < x->nbundles; ++bi) {
         ms_bundle *b = &x->bundles[bi];
+        if (b->prepared && b->prepared->reused) continue;
         int changed = 0;
         if (!b->admitted || !b->id || !b->spelled || !sh_salt_valid(b->spelled, strlen(b->spelled)) ||
             !_stricmp(b->spelled, b->id) || b->file_count <= 0)
@@ -3221,10 +3326,10 @@ static void ms_respelled(ms_index *x)
             size_t len = 0;
             if (f->stock || !f->disk) continue;
             bytes = ms_file_raw(f, &len);
-            if (!bytes) continue;
+            if (!bytes) { b->prepared = NULL; continue; }
             if (sh_modserve_respell(bytes, len, b->spelled, b->id)) {
                 if (ms_serve_rewritten(x, f, bytes, len, NULL)) changed++;
-                else ms_log("bundle '%s': %s could not be written to the serving cache; it is served as written", b->id, f->request);
+                else { b->prepared = NULL; ms_log("bundle '%s': %s could not be written to the serving cache; it is served as written", b->id, f->request); }
             }
             HeapFree(GetProcessHeap(), 0, bytes);
         }
@@ -3242,10 +3347,12 @@ static void ms_bank_stems(ms_index *x)
         char (*stems)[SH_MB_BANK_STEM_MAX + 1] = NULL, (*renamed)[SH_MB_BANK_STEM_MAX + 20] = NULL;
         int n = 0, i, k;
         ms_event_list held = { NULL, 0, 0 };
+        if (b->prepared && b->prepared->reused) continue;
         if (!b->admitted || !b->hash || strlen(b->hash) != 64 || !b->id || b->file_count <= 0) continue;
         stems = calloc((size_t)b->file_count, sizeof *stems);
         renamed = calloc((size_t)b->file_count, sizeof *renamed);
         if (!stems || !renamed) {
+            b->prepared = NULL;
             free(stems);
             free(renamed);
             ms_log("bundle '%s': out of memory; its banks keep their names", b->id);
@@ -3272,6 +3379,7 @@ static void ms_bank_stems(ms_index *x)
                 _snprintf_s(renamed[n], sizeof renamed[0], _TRUNCATE, "%s.%.16s", stem, sha);
             } else _snprintf_s(renamed[n], sizeof renamed[0], _TRUNCATE, "%s.%.16s", stem, f->blob);
             if (!bytes || !sh_modserve_bank_patch_id(bytes, len, renamed[n])) {
+                b->prepared = NULL;
                 if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
                 ms_log("bundle '%s': %s cannot be served under a stem of its own (unreadable or not a BKHD bank); it keeps "
                        "its name", b->id, f->request);
@@ -3279,6 +3387,7 @@ static void ms_bank_stems(ms_index *x)
             }
             _snprintf_s(req, sizeof req, _TRUNCATE, "sound/soundbanks/pc/%s.bnk", renamed[n]);
             if (!ms_serve_rewritten(x, f, bytes, len, renamed[n])) {
+                b->prepared = NULL;
                 HeapFree(GetProcessHeap(), 0, bytes);
                 ms_log("bundle '%s': %s could not be written to the serving cache; it keeps its name", b->id, f->request);
                 continue;
@@ -3298,7 +3407,7 @@ static void ms_bank_stems(ms_index *x)
                 qsort(own, held.n, sizeof *own, ms_u32_cmp);
                 b->bank_events = own;
                 b->nbank_events = (int)held.n;
-            }
+            } else b->prepared = NULL;
         }
         free(held.v);
         if (!n) { free(stems); free(renamed); continue; }
@@ -3311,8 +3420,9 @@ static void ms_bank_stems(ms_index *x)
             int changed = 0;
             if (!f->is_decl || f->stock) continue;
             bytes = ms_file_raw(f, &len);
-            if (!bytes) continue;
+            if (!bytes) { b->prepared = NULL; continue; }
             text = (char *)malloc(len + 1);
+            if (!text) b->prepared = NULL;
             if (text) { memcpy(text, bytes, len); text[len] = 0; tl = len; }
             HeapFree(GetProcessHeap(), 0, bytes);
             for (k = 0; text && k < n; ++k) {
@@ -3323,34 +3433,33 @@ static void ms_bank_stems(ms_index *x)
             if (changed && text) {
                 if (ms_serve_rewritten(x, f, (const unsigned char *)text, tl, NULL))
                     ms_log("bundle '%s': %s names its bank; served with the bank's own stem", b->id, f->request);
-                else ms_log("bundle '%s': %s names its bank but could not be rewritten", b->id, f->request);
+                else { b->prepared = NULL; ms_log("bundle '%s': %s names its bank but could not be rewritten", b->id, f->request); }
             }
             free(text);
         }
         free(stems);
         free(renamed);
     }
+    ms_finish_transforms(x);
 }
 
-static int ms_build_index_locked(ms_index *x, const char *mods_root)
+static int ms_scan_inventory(ms_index *x)
 {
-    ms_index *old;
-    double t0 = ms_now_ms();
-    int i;
-    x->root = _strdup(mods_root);
-    x->cache = sh_mod_cache_dir(mods_root);
-    if (!x->root || !x->cache) return 0;
-    if (!g_last_root || strcmp(g_last_root, mods_root)) {
-        char *last = _strdup(mods_root);
-        if (last) { free(g_last_root); g_last_root = last; }
-    }
-    ms_scan_folder(x, mods_root);
+    x->cache = sh_mod_cache_dir(x->root);
+    if (!x->cache) return 0;
+    ms_scan_folder(x, x->root);
     ms_one_per_area(x);
     int names_ready = ms_engine_names(x);
     ms_respelled(x);
     ms_bank_stems(x);
+    return names_ready;
+}
+
+static int ms_build_private(ms_index *x)
+{
+    int i;
     ms_mark_edits(x);
-    if (!names_ready || !ms_resolve(x) || !ms_registry_files(x) || !ml_build(x) || !ms_build_tables(x) ||
+    if (!ms_resolve(x) || !ms_registry_files(x) || !ml_build(x) || !ms_build_tables(x) ||
         !ms_prepare_holds(x)) {
         return 0;
     }
@@ -3366,113 +3475,316 @@ static int ms_build_index_locked(ms_index *x, const char *mods_root)
         b->root_build = b->admitted && !b->place;
         b->rank = -1;
     }
-    x->build_ms = ms_now_ms() - t0;
-    /* Previously refused decls carry over before scope computation so refusal closure applies to the new table. */
-    old = g_index;
-    if (old) {
-        for (i = 0; i < x->nfiles; ++i) {
-            ms_file *f = &x->files[i];
-            int o, k, w;
-            if (!f->is_decl || (!f->served && f->alt_of < 0)) continue;
-            o = ms_find(old->slots, old->mask, f->request);
-            if (o < 0) continue;
-            w = o;
-            for (k = -1; k < old->files[w].alt_count; ++k) {
-                const ms_bundle *b = &x->bundles[f->bundle], *ob;
-                o = k < 0 ? w : old->alts[old->files[w].alt_first + k];
-                ob = &old->bundles[old->files[o].bundle];
-                if (!strcmp(b->id, ob->id) && ms_same_area(b, ob) &&
-                    (!b->place || !strcmp(b->hash, ob->hash))) break;
-            }
-            if (k == old->files[w].alt_count) continue;
-            if (old->files[o].refused && f->blob && old->files[o].blob && !strcmp(f->blob, old->files[o].blob)) {
-                if (old->files[o].refused_body) {
-                    size_t len = old->files[o].refused_len;
-                    unsigned char *copy = (unsigned char *)ms_alloc(x, len ? len : 1);
-                    if (!copy) continue;
-                    memcpy(copy, old->files[o].refused_body, len);
-                    f->refused_body = copy;
-                    f->refused_len = len;
-                }
-                f->refused = 1;
-                x->refusals++;
+    return 1;
+}
+
+/* Only compare immutable data. A build hash alone omits the location, editor
+ * metadata, generated rows and resolution of pinned files. A refresh diff
+ * alone omits changes outside the current map's scope. */
+static int ms_equal_text(const char *a, const char *b)
+{
+    return a == b || (a && b && !strcmp(a, b));
+}
+
+static int ms_same_bundle(const ms_bundle *a, const ms_bundle *b)
+{
+    if (a->admitted != b->admitted || a->workshop != b->workshop || a->installed_at != b->installed_at ||
+        a->file_count != b->file_count || a->first_file != b->first_file || a->stale_files != b->stale_files ||
+        a->total != b->total || a->nstock_roots != b->nstock_roots || a->nbank_events != b->nbank_events ||
+        a->placeable != b->placeable || a->editor_only != b->editor_only ||
+        !ms_equal_text(a->folder, b->folder) || !ms_equal_text(a->dir, b->dir) || !ms_equal_text(a->place, b->place) ||
+        !ms_equal_text(a->id, b->id) || !ms_equal_text(a->hash, b->hash) || !ms_equal_text(a->unit, b->unit) ||
+        !ms_equal_text(a->name, b->name) || !ms_equal_text(a->extra, b->extra) || !ms_equal_text(a->cause, b->cause) ||
+        !ms_equal_text(a->req_text, b->req_text) || !ms_equal_text(a->registries, b->registries) ||
+        !ms_equal_text(a->edits, b->edits) || !ms_equal_text(a->spelled, b->spelled) ||
+        !ms_same_transforms(a, b)) return 0;
+    for (int i = 0; i < a->nstock_roots; ++i) {
+        const struct ms_stock_root *l = &a->stock_roots[i], *r = &b->stock_roots[i];
+        if (l->standin != r->standin || !ms_equal_text(l->unit, r->unit) || !ms_equal_text(l->name, r->name)) return 0;
+    }
+    return !a->nbank_events || !memcmp(a->bank_events, b->bank_events, sizeof *a->bank_events * (size_t)a->nbank_events);
+}
+
+static int ms_same_index(const ms_index *a, const ms_index *b, int inventory)
+{
+    if (!b || a->nbundles != b->nbundles || a->nneeds != b->nneeds || a->ncaptions != b->ncaptions ||
+        !ms_equal_text(a->root, b->root)) return 0;
+    if (inventory) {
+        /* The first synthetic file is the end of the scanned inventory.
+         * Re-evaluate stock layouts, conflict composition and failed inputs
+         * in full, including results obtained from outside the inventory. */
+        if (a->nfiles != b->reg_first || b->conflicts ||
+            b->inventory_incomplete || b->admitted != b->nbundles) return 0;
+        for (int i = 0; i < b->nlayouts; ++i) {
+            /* Private tiles with fixed tab/order have no stock or preference
+             * input. Their complete layout is in the compared editor JSON. */
+            const ms_layout_row *row = &b->layouts[i];
+            if (row->nsheets || row->anchor >= 0 || strncmp(row->request, MS_TILE_PREFIX "mods/",
+                                                           sizeof(MS_TILE_PREFIX "mods/") - 1)) return 0;
+        }
+    } else if (a->nfiles != b->nfiles || a->nlayouts != b->nlayouts || a->installed_layouts != b->installed_layouts ||
+               a->ngrown != b->ngrown || a->ngrown_weapons != b->ngrown_weapons || a->nalts != b->nalts ||
+               a->reg_count != b->reg_count || a->inventory_incomplete != b->inventory_incomplete) return 0;
+    for (int i = 0; i < a->nbundles; ++i)
+        if (!ms_same_bundle(&a->bundles[i], &b->bundles[i])) return 0;
+    for (int i = 0; i < a->nfiles; ++i) {
+        const ms_file *l = &a->files[i], *r = &b->files[i];
+        if (l->bundle != r->bundle || l->size != r->size || l->source_time != r->source_time ||
+            l->view_file != r->view_file || l->external != r->external ||
+            l->need_first != r->need_first || l->need_count != r->need_count || l->is_shadow != r->is_shadow ||
+            l->is_restore != r->is_restore || l->is_closure != r->is_closure || l->product != r->product ||
+            !ms_equal_text(l->request, r->request) || !ms_equal_text(l->disk, r->disk) || !ms_equal_text(l->blob, r->blob) ||
+            !ms_equal_text(l->path, r->path) || !ms_equal_text(l->stock, r->stock) ||
+            !ms_equal_text(l->ptype, r->ptype) || !ms_equal_text(l->pname, r->pname)) return 0;
+        if (inventory) {
+            if (!l->blob || (!l->stock && l->path && !l->source_time)) return 0;
+        } else if (l->served != r->served || l->alt_of != r->alt_of || l->alt_first != r->alt_first ||
+                   l->alt_count != r->alt_count || l->actor_standin != r->actor_standin ||
+                   l->placeable_encounter != r->placeable_encounter || l->body_len != r->body_len ||
+                   !!l->body != !!r->body || (l->body && memcmp(l->body, r->body, l->body_len))) return 0;
+    }
+    for (int i = 0; i < a->nneeds; ++i) {
+        const ms_need *l = &a->needs[i], *r = &b->needs[i];
+        if ((!inventory && l->file != r->file) || !ms_equal_text(l->type, r->type) || !ms_equal_text(l->name, r->name)) return 0;
+    }
+    for (int i = 0; i < a->ncaptions; ++i) {
+        const ms_caption *l = &a->captions[i], *r = &b->captions[i];
+        if (l->file != r->file || !ms_equal_text(l->entity, r->entity) || !ms_equal_text(l->title, r->title)) return 0;
+    }
+    if (inventory) return 1;
+    for (int i = 0; i < a->ngrown; ++i)
+        if (!ms_equal_text(a->grown[i], b->grown[i])) return 0;
+    for (int i = 0; i < a->ngrown_weapons; ++i) {
+        const sh_mr_weapon *l = &a->grown_weapons[i], *r = &b->grown_weapons[i];
+        if (!ms_equal_text(l->weapon, r->weapon) || !ms_equal_text(l->display_name, r->display_name) ||
+            !ms_equal_text(l->description, r->description) || !ms_equal_text(l->entity_static, r->entity_static) ||
+            !ms_equal_text(l->entity_pinata, r->entity_pinata)) return 0;
+    }
+    return !a->nalts || !memcmp(a->alts, b->alts, sizeof *a->alts * (size_t)a->nalts);
+}
+
+/* A decl has a registration per provider. Local rebuilds follow their salt,
+ * while a pinned composition must match the exact build. */
+static int ms_previous_provider(const ms_index *old, int w, const ms_bundle *b)
+{
+    if (w < 0) return -1;
+    const ms_file *winner = &old->files[w];
+    for (int k = -1; k < winner->alt_count; ++k) {
+        int o = k < 0 ? w : old->alts[winner->alt_first + k];
+        const ms_bundle *other = &old->bundles[old->files[o].bundle];
+        if (!strcmp(b->id, other->id) && ms_same_area(b, other) &&
+            (!b->place || !strcmp(b->hash, other->hash))) return o;
+    }
+    return -1;
+}
+
+/* The injector ignores bundles without a strings member. Compare the
+ * complete metadata (including tab labels) and the sort keys of every
+ * remaining provider. Any ambiguity costs a refresh, never a missed text. */
+static const ms_bundle *ms_next_strings(const ms_index *x, int *at)
+{
+    while (*at < x->nbundles) {
+        const ms_bundle *b = &x->bundles[(*at)++];
+        if (!b->admitted || !b->extra) continue;
+        mpj_cursor cur = { b->extra, b->extra + strlen(b->extra) };
+        if (!mpj_enter(&cur, '{')) return b;
+        while (mpj_next(&cur, '}')) {
+            char key[128];
+            const char *v, *ve;
+            if (!mpj_member(&cur, key, sizeof key, &v, &ve) || !strcmp(key, "strings")) return b;
+        }
+    }
+    return NULL;
+}
+
+static int ms_same_strings(const ms_index *x, const ms_index *old)
+{
+    int i = 0, j = 0;
+    for (;;) {
+        const ms_bundle *a = ms_next_strings(x, &i), *b = ms_next_strings(old, &j);
+        if (!a || !b) return a == b;
+        if (!ms_equal_text(a->folder, b->folder) || !ms_equal_text(a->place, b->place) ||
+            !ms_equal_text(a->id, b->id) || !ms_equal_text(a->hash, b->hash) ||
+            !ms_equal_text(a->extra, b->extra)) return 0;
+    }
+}
+
+static int ms_match_files(sh_modserve_prepared *p, const ms_index *old, int force)
+{
+    ms_index *x = p->index;
+    p->same_strings = !force && ms_same_strings(x, old);
+    if (x->nfiles && !(p->matches = malloc((size_t)x->nfiles * sizeof *p->matches))) return 0;
+    if (old->nfiles && !(p->removed = malloc((size_t)old->nfiles * sizeof *p->removed))) return 0;
+    for (int i = 0; i < x->nfiles; ++i) {
+        const ms_file *f = &x->files[i];
+        ms_match *m = &p->matches[i];
+        m->winner = ms_find(old->slots, old->mask, f->request);
+        m->provider = -1;
+        if (f->is_decl && (f->served || f->alt_of >= 0))
+            m->provider = ms_previous_provider(old, m->winner, &x->bundles[f->bundle]);
+        else if (!f->is_decl && f->served) m->provider = m->winner;
+        /* The ledger asks about thousands of native decls at activation.
+         * Reuse only an affirmative plain-file verdict for an unchanged
+         * local transform. Refusals and compiled outputs remain lazy. */
+        if (!force && m->provider >= 0 && f->is_decl && !f->stock && f->blob &&
+            x->bundles[f->bundle].prepared && x->bundles[f->bundle].prepared->reused) {
+            const ms_file *o = &old->files[m->provider];
+            LONG epoch = InterlockedCompareExchange(&g_filter_epoch, 0, 0);
+            if (epoch && InterlockedCompareExchange((volatile LONG *)&o->plain_epoch, 0, 0) == epoch &&
+                ms_equal_text(o->blob, f->blob) && ms_equal_text(o->request, f->request) &&
+                ms_equal_text(o->disk, f->disk) && o->size == f->size && o->source_time == f->source_time) {
+                x->files[i].plain_epoch = epoch;
+                x->files[i].look_state = 1;
             }
         }
     }
-    /* The new table's map scope, from the current listing, before carry-over and the diff
-     * compare composed/rewritten/layout scope_body bytes. */
+    for (int i = 0; i < old->nfiles; ++i) {
+        const ms_file *of = &old->files[i];
+        if (!(of->layout_anchor && of->registry_keyed) && (!of->served || !old->bundles[of->bundle].admitted)) continue;
+        int n = ms_find(x->slots, x->mask, of->request);
+        if (n < 0 || (!x->files[n].served && !x->files[n].layout_anchor)) p->removed[p->nremoved++] = i;
+    }
+    return 1;
+}
+
+static int ms_copy_refusals(ms_index *x, const ms_index *old, const ms_match *matches)
+{
+    if (!old->refusals) return 1;
+    for (int i = 0; i < x->nfiles; ++i) {
+        ms_file *f = &x->files[i];
+        int o = matches[i].provider;
+        if (!f->is_decl || o < 0) continue;
+        const ms_file *previous = &old->files[o];
+        if (!previous->refused || !f->blob || !previous->blob || strcmp(f->blob, previous->blob)) continue;
+        if (previous->refused_body) {
+            size_t len = previous->refused_len;
+            unsigned char *copy = ms_alloc(x, len ? len : 1);
+            if (!copy) return 0;
+            memcpy(copy, previous->refused_body, len);
+            f->refused_body = copy;
+            f->refused_len = len;
+        }
+        f->refused = 1;
+        x->refusals++;
+    }
+    return 1;
+}
+
+void sh_modserve_index_discard(sh_modserve_prepared *p)
+{
+    if (!p) return;
+    ms_index_free(p->index);
+    free(p->matches);
+    free(p->removed);
+    free(p);
+    InterlockedDecrement(&g_preparing);
+}
+
+/* The read pin keeps immutable data alive without serializing readers or
+ * publishers. The generation check also catches a recycled table address. */
+static sh_modserve_prepared *ms_prepare_index(const char *root, int force)
+{
+    sh_modserve_prepared *p = calloc(1, sizeof *p);
+    int ready = 0;
+    if (!p) return NULL;
+    AcquireSRWLockShared(&g_build_lock);
+    InterlockedIncrement(&g_preparing);
+    p->generation = g_index_generation;
+    if (!root && g_index) root = g_index->root;
+    if (root && (p->index = calloc(1, sizeof *p->index)) != NULL)
+        p->index->root = _strdup(root);
+    ReleaseSRWLockShared(&g_build_lock);
+    __try {
+        ms_index *x = p->index;
+        if (!x || !x->root) __leave;
+        if (g_blob_rescan) g_blob_rescan();
+        double t0 = ms_now_ms();
+        if (!ms_scan_inventory(x)) __leave;
+        if (!force) {
+            sh_modserve_read_begin();
+            __try { ready = ms_same_index(x, g_index, 1); }
+            __finally { sh_modserve_read_end(); }
+            if (ready) {
+                ms_index_free(x);
+                p->index = NULL;
+                ms_log("serving inventory unchanged; keeping the current index");
+                __leave;
+            }
+        }
+        if (!ms_build_private(x)) __leave;
+        x->build_ms = ms_now_ms() - t0;
+
+        int stale, same = 0;
+        const ms_index *old;
+        AcquireSRWLockShared(&g_build_lock);
+        stale = g_index_generation != p->generation;
+        old = g_index;
+        if (!force && old && !stale && old->nlayouts == x->nlayouts) {
+            same = 1;
+            for (int i = 0; same && i < old->nlayouts; ++i)
+                same = old->layouts[i].preferences == x->layouts[i].preferences;
+        }
+        sh_modserve_read_begin();
+        ReleaseSRWLockShared(&g_build_lock);
+        __try {
+            if (same) same = ms_same_index(x, old, 0);
+            ready = stale || same || !old || ms_match_files(p, old, force);
+        } __finally { sh_modserve_read_end(); }
+        if (stale || same) {
+            /* Releasing an entire table belongs on the worker, too. */
+            ms_index_free(x);
+            p->index = NULL;
+        } else if (ready && !force) ms_prepare_registries(x);
+    } __finally {
+        if (!ready || AbnormalTermination()) sh_modserve_index_discard(p);
+    }
+    return ready ? p : NULL;
+}
+
+sh_modserve_prepared *sh_modserve_index_prepare(void)
+{
+    return ms_prepare_index(NULL, 0);
+}
+
+/* Only the caller that wins publication reconciles with live game state.
+ * Apply the current map and any refusals before comparing scoped bytes. */
+static int ms_publish_locked(sh_modserve_prepared *p)
+{
+    ms_index *old = g_index, *x = p->index;
+    if (old && !ms_copy_refusals(x, old, p->matches)) return 0;
+    for (int i = 0; i < x->nlayouts; ++i) {
+        ms_layout_row *row = &x->layouts[i];
+        if (row->nsheets) row->preferences = sh_editor_sheets_preferences_key(row->sheets, row->nsheets);
+    }
     AcquireSRWLockShared(&g_scope_lock);
     __try { (void)ms_scope_compute(x, 0); }
     __finally { ReleaseSRWLockShared(&g_scope_lock); }
-    /* Previously registered decls and open/reparse state keep their state across a rescan. */
-    if (old) {
-        for (i = 0; i < x->nfiles; ++i) {
-            ms_file *f = &x->files[i];
-            int o, k, w;
-            if (!f->is_decl || (!f->served && f->alt_of < 0)) continue;
-            o = ms_find(old->slots, old->mask, f->request);
-            if (o < 0) continue;
-            w = o;
-            for (k = -1; k < old->files[w].alt_count; ++k) {
-                const ms_bundle *b = &x->bundles[f->bundle], *ob;
-                o = k < 0 ? w : old->alts[old->files[w].alt_first + k];
-                ob = &old->bundles[old->files[o].bundle];
-                if (!strcmp(b->id, ob->id) && ms_same_area(b, ob) &&
-                    (!b->place || !strcmp(b->hash, ob->hash))) break;
-            }
-            if (k == old->files[w].alt_count) continue;
-            if (!f->withdrawn && !old->files[o].withdrawn &&
-                (old->files[o].reg_state == 1 || ms_same_bytes(f, &old->files[o]))) {
-                f->reg_state = old->files[o].reg_state;
-                f->plan_seen = old->files[o].plan_seen;
-            }
-            /* The engine holds what an earlier table served: a shadow whose
-             * bytes did not change is not offered to the early-decl pass again. */
-            if (o >= 0 && ms_same_bytes(f, &old->files[o])) {
-                f->opens = old->files[o].opens;
-                f->reparse_tried = old->files[o].reparse_tried;
-                f->opened_ungated = old->files[o].opened_ungated;
-            }
-        }
-        for (i = 0; i < x->nfiles; ++i) {
-            ms_file *f = &x->files[i];
-            int o;
-            if (f->is_decl || !f->served) continue;
-            o = ms_find(old->slots, old->mask, f->request);
-            if (o >= 0 && ms_same_bytes(f, &old->files[o])) {
-                f->opens = old->files[o].opens;
-                f->reparse_tried = old->files[o].reparse_tried;
-                f->opened_ungated = old->files[o].opened_ungated;
-            }
-        }
-    }
-    /* The log lines of the requirements the scope's conflicts left standing, and what is live already. */
+    if (!x->scope_revision) return 0;
+    if (old && (!ms_carry_forward(x, old, p->matches) || !ms_diff(x, old, p))) return 0;
     ms_req_index(x, old);
     ms_scope_log(x, old);
-    if (old) { ms_diff(x, old); ms_carry_forward(x, old); }
     x->prev = old;
-    /* Publish the complete table; the old one stays while a reader may hold
-     * it, and sh_modserve_index_retire frees it two tables later. */
     InterlockedExchangePointer((void *volatile *)&g_index, x);
+    p->index = NULL;
     InterlockedIncrement(&g_skeleton_revision);
     if (!old || x->diff.added_rows || x->diff.changed_rows || x->diff.gone_rows)
         InterlockedIncrement(&g_row_revision);
     return 1;
 }
 
-int sh_modserve_index_build(const char *mods_root)
+int sh_modserve_index_commit(sh_modserve_prepared *p, int *changed)
 {
-    ms_index *x;
-    int built = 0, admitted, skipped, conflicts, files;
-    double build_ms;
-    if (!mods_root) return -1;
-    x = (ms_index *)calloc(1, sizeof *x);
-    if (!x) { ms_log("index refused: out of memory"); return -1; }
+    int published = 0, admitted = -1, skipped = 0, conflicts = 0, files = 0;
+    double build_ms = 0;
+    if (changed) *changed = 0;
+    if (!p) return -1;
+    int same_strings = p->same_strings;
     AcquireSRWLockExclusive(&g_build_lock);
     __try {
-        if (g_blob_rescan) g_blob_rescan();
-        built = ms_build_index_locked(x, mods_root);
-        if (built) {
+        if (p->generation != g_index_generation) admitted = -2;
+        else if (!p->index || (published = ms_publish_locked(p)) != 0) {
+            ++g_index_generation;
+            const ms_index *x = g_index;
             admitted = x->admitted;
             skipped = x->nbundles - admitted;
             files = x->served_files;
@@ -3481,17 +3793,36 @@ int sh_modserve_index_build(const char *mods_root)
         }
     } __finally {
         ReleaseSRWLockExclusive(&g_build_lock);
-        if (!built) ms_index_free(x);
+        sh_modserve_index_discard(p);
     }
-    if (!built) {
-        ms_log("index refused: out of memory; the previous table stays");
-        return -1;
-    }
+    if (!published) return admitted;
+    if (changed) *changed = 1;
     ms_log("index built in %.1f ms (%d bundles, %d files)%s%s", build_ms, admitted, files,
            skipped ? "; skipped bundles are listed above" : "",
            conflicts ? "; conflicts are listed above" : "");
-    { sh_modserve_index_link *l; for (l = g_index_links; l; l = l->next) if (l->fn) l->fn(); }
+    int outer = t_same_strings;
+    t_same_strings = same_strings;
+    __try {
+        for (sh_modserve_index_link *l = g_index_links; l; l = l->next) if (l->fn) l->fn();
+    } __finally { t_same_strings = outer; }
     return admitted;
+}
+
+/* Legacy callers request a fresh table and notification even if equivalent.
+ * They have no retry protocol, so recapture the root after a racing commit. */
+static int ms_rebuild(const char *root)
+{
+    int admitted;
+    do {
+        admitted = sh_modserve_index_commit(ms_prepare_index(root, 1), NULL);
+    } while (admitted == -2);
+    if (admitted < 0) ms_log("index refused: out of memory; the previous table stays");
+    return admitted;
+}
+
+int sh_modserve_index_build(const char *mods_root)
+{
+    return mods_root ? ms_rebuild(mods_root) : -1;
 }
 
 void sh_modserve_index_link_add(sh_modserve_index_link *link, sh_modserve_index_fn fn)
@@ -3537,15 +3868,11 @@ int sh_modserve_index_boot(void)
 
 int sh_modserve_index_rescan(void)
 {
-    char *root = NULL;
-    int admitted;
+    int have_root;
     AcquireSRWLockShared(&g_build_lock);
-    if (g_last_root) root = _strdup(g_last_root);
+    have_root = g_index && g_index->root[0];
     ReleaseSRWLockShared(&g_build_lock);
-    if (!root || !root[0]) { free(root); return sh_modserve_index_boot(); }
-    admitted = sh_modserve_index_build(root);
-    free(root);
-    return admitted;
+    return have_root ? ms_rebuild(NULL) : sh_modserve_index_boot();
 }
 
 int sh_modserve_active(void)

@@ -66,6 +66,19 @@ int ui_prefab_watch(sh_prefab_watch *w, std::string *reason)
     return r;
 }
 
+/* Object placements share one native decision sequence. Check before resolving a prefab,
+ * which can also change the serving scope of a paste that is still in hand. */
+const char *ui_placement_blocked(sh_prefab_watch &watch)
+{
+    if (ui_new_entity_pending() || g_mods_wait_seq || g_module_place_seq || g_place_wait)
+        return "Another placement is in progress. Wait for it to finish and try again.";
+    if (ui_prefab_watch(&watch) != 1)
+        return "Open a map in the editor and try again.";
+    if (watch.held != SH_PREFAB_HELD_NONE)
+        return "Place the item in hand or press Esc to cancel it, then try again.";
+    return nullptr;
+}
+
 static int ui_prefab_grab_status(sh_prefab_grab_info *info)
 {
     memset(info, 0, sizeof *info);
@@ -647,18 +660,12 @@ static bool ui_resolve_prefab_mods(const std::string &name, const std::string &f
     return false;
 }
 
-void ui_prefab_clear_mods_wait_if_idle()
-{
-    if (!g_mods_wait_seq) g_mods_wait_body.clear();
-}
-
 static void ui_apply_load_prefab(const std::string &name, const std::string &folder, int context, int resume_seq,
-                                  int &out_result, bool &out_modules, std::string &out_message)
+                                  int place_seq, int &out_result, bool &out_modules, std::string &out_message)
 {
     out_result = -1;
     out_modules = false;
     out_message.clear();
-    g_place_wait = false;   /* a newer Load / Place answers for itself */
     if (name.empty()) return;
     if (!g_iface || !g_iface->vtbl || !g_iface->vtbl->apply_edit) { ui_log("load-prefab: ABORT (iface/slot missing)"); return; }
     std::string path;
@@ -675,11 +682,6 @@ static void ui_apply_load_prefab(const std::string &name, const std::string &fol
     if (body.empty()) { ui_log("load-prefab: ABORT (empty file)"); return; }
 
     if (sh_webview_json::top_level_type(body) == "idSnapMap") out_modules = true;
-    if (g_mods_wait_seq) {
-        out_result = -7;
-        out_message = "Another prefab is being prepared. Place this one when it finishes.";
-        return;
-    }
     if (!ui_resolve_prefab_mods(name, folder, context, resume_seq, body, out_result, out_message)) return;
     body.resize(sh_prefab_block_strip(&body[0], body.size()));
     if (out_modules) {
@@ -688,13 +690,11 @@ static void ui_apply_load_prefab(const std::string &name, const std::string &fol
     }
 
     sh_apply_item it; it.kind = SH_APPLY_PLACE_IN_MAP; it.id = context; it.text = body.c_str();
-    sh_prefab_watch watch;
-    bool watched = ui_prefab_watch(&watch) >= 0;
     out_result = ui_apply_edit_seh(&it, 1, "load-prefab");
     ui_logp("load-prefab: name='%s' queued=%d for map %d", name.c_str(), out_result, context);
-    if (out_result == 1 && watched) {
+    if (out_result == 1) {
         g_place_wait = true;
-        g_place_wait_seq = watch.place_seq;
+        g_place_wait_seq = place_seq;
         g_place_wait_deadline = GetTickCount64() + 2500;
         g_place_wait_name = name;
         g_place_wait_folder = folder;
@@ -706,7 +706,15 @@ void ui_exec_load_prefab(const std::string &name, const std::string &folder, int
     int result = -1;
     bool modules = false;
     std::string message;
-    ui_apply_load_prefab(name, folder, context, resume_seq, result, modules, message);
+    sh_prefab_watch watch = {};
+    if (const char *blocked = ui_placement_blocked(watch)) {
+        std::wstring m = L"{\"kind\":\"loadPrefabResult\",\"result\":-7,\"name\":\"";
+        m += sh_webview_json::escape_wide(name.c_str());
+        m += L"\",\"message\":\""; m += sh_webview_json::escape_wide(blocked); m += L"\"}";
+        ui_post_json(m.c_str());
+        return;
+    }
+    ui_apply_load_prefab(name, folder, context, resume_seq, watch.place_seq, result, modules, message);
     if (!(modules && result == 2) && !g_place_wait) {
         std::wstring m = L"{\"kind\":\"loadPrefabResult\",\"result\":"; m += std::to_wstring(result);
         m += L",\"name\":\""; m += sh_webview_json::escape_wide(name.c_str()); m += L"\"";
@@ -719,11 +727,15 @@ void ui_exec_load_prefab(const std::string &name, const std::string &folder, int
     }
 }
 
-void ui_exec_place_module_asset(const std::string &module_name, const std::string &label)
+void ui_exec_place_module_asset(const std::string &module_name, const std::string &label, int context)
 {
     int result = -1;
     std::string message;
-    if (!module_name.empty()) {
+    sh_prefab_watch watch = {};
+    if (const char *blocked = ui_placement_blocked(watch)) {
+        result = -7;
+        message = blocked;
+    } else if (!module_name.empty()) {
         if (!SH_IFACE_HAS_SLOT(g_iface, module_prefab)) {
             message = "Blueprint module placement is unavailable in this backend.";
         } else {
@@ -733,6 +745,9 @@ void ui_exec_place_module_asset(const std::string &module_name, const std::strin
             if (ui_module_prefab_call(&st) != 1 || !st.map_open || !st.editor_context) {
                 result = -4;
                 message = "Open a SnapMap in Blueprint mode first.";
+            } else if (context != st.editor_context) {
+                result = -7;
+                message = SH_PREFAB_MAP_CHANGED;
             } else if (!st.blueprint) {
                 result = -4;
                 message = "Switch to Blueprint mode (Tab in the editor) to place as a room module.";
@@ -801,8 +816,7 @@ void ui_poll_place_outcome()
     if (!g_place_wait) return;
     sh_prefab_watch watch;
     std::string reason;
-    ui_prefab_watch(&watch, &reason);
-    bool decided = watch.place_seq != g_place_wait_seq;
+    bool decided = ui_prefab_watch(&watch, &reason) >= 0 && watch.place_seq != g_place_wait_seq;
     if (!decided && GetTickCount64() < g_place_wait_deadline) return;
     g_place_wait = false;
     const char *placed = !decided ? "unknown"
@@ -839,14 +853,10 @@ void ui_poll_prefab_mods()
                 g_mods_wait_seq, r);
     g_mods_wait_seq = 0;
     if (r == 1) {
-        /* Retry through the ordinary Load/Place in the original map. */
-        UiPendingCommand cmd;
-        cmd.kind = UiCmdKind::LoadPrefab;
-        cmd.name = g_mods_wait_name;
-        cmd.folder = g_mods_wait_folder;
-        cmd.context = g_mods_wait_context;
-        cmd.resume_seq = call.seq;
-        g_cmd_queue.push(std::move(cmd));
+        /* Resume before the next command batch can take the slot or clear the
+         * original body needed to verify the file is unchanged. */
+        ui_exec_load_prefab(g_mods_wait_name, g_mods_wait_folder, g_mods_wait_context, call.seq);
+        if (!g_mods_wait_seq) g_mods_wait_body.clear();
         return;
     }
     std::wstring m = L"{\"kind\":\"loadPrefabResult\",\"result\":-7,\"name\":\"";

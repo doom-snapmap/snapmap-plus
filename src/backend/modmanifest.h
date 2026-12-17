@@ -113,6 +113,8 @@ typedef void (*sh_modmanifest_stock_ready_fn)(const struct sh_modmanifest_list *
 typedef void (*sh_modmanifest_stock_field_fn)(const char *, size_t, int, const char *, void (*)(void *, char *), void *);
 void sh_modmanifest_set_stock_field(sh_modmanifest_stock_field_fn qualify);
 void sh_modmanifest_set_stock(sh_modmanifest_stock_fn unit, sh_modmanifest_stock_ready_fn ready);
+/* Optional read-only unit resolver for previews. Rebinding stock resets this to the unit step. */
+void sh_modmanifest_set_stock_lookup(sh_modmanifest_stock_fn lookup);
 /* 1 while a stock unit step is bound: a placed DOOM name can list content with no mod installed. */
 int sh_modmanifest_stock_bound(void);
 /* Count local stock-content uses as one dependency even before its units are pinned. */
@@ -122,6 +124,8 @@ int sh_modmanifest_derive_stock(const char *json, size_t length, sh_modmanifest_
 /* What a map text uses of Snapmap+ itself, as its save would record it (SH_MODMANIFEST_USES_*): the bound uses step,
  * the direct actors and its stock content. With a mod row or any of these the map needs Snapmap+ (its audience). */
 unsigned sh_modmanifest_uses_of(const char *json, size_t length);
+/* Product features and direct actors, excluding the stock content already accounted for by preview rows. */
+unsigned sh_modmanifest_feature_uses(const char *json, size_t length, const char *const *names, size_t count);
 /* The word of each bit set in `uses`, in the product entry's order, into out[0..cap): their count. */
 size_t sh_modmanifest_use_words(unsigned uses, const char **out, size_t cap);
 /* The stock row of placed names `names` (names under mods/ are a mod's, never stock): 1 with *out (sh_modmanifest_row_free)
@@ -341,6 +345,10 @@ size_t sh_modmanifest_rows_choices(const sh_modmanifest_list *rows, char **out);
 /* The rows a save of a map placing `names` would write (the placed names' closure, the rows that use their mod
  * map-wide, the pinned rows kept), without a map text. Returns the count, -1 on failure; free *out. */
 int sh_modmanifest_rows_for(const char *const *names, size_t count, sh_modmanifest_list *out);
+/* The same rows for inspection, without composing stock content or triggering a serving rescan. */
+int sh_modmanifest_preview_rows(const char *const *names, size_t count, sh_modmanifest_list *out);
+/* Resolve and persist stock units, leaving composition and publication to the caller. */
+int sh_modmanifest_prepare_rows(const char *const *names, size_t count, sh_modmanifest_list *out);
 
 /* The publish's pin step (modpin.h), bound while a publish is armed: the save calls it with a copy of the rows it
  * writes and the saved text, to pin that copy for the published copy alone. Returns 1 when it pinned them. */

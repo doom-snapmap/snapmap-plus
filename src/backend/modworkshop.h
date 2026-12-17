@@ -43,7 +43,9 @@ void sh_ws_set_signer(sh_ws_signer_fn fn);
 #define SH_WS_SAFE_MENU   1
 #define SH_WS_SAFE_EDITOR 2
 void sh_ws_set_safe_point(int (*fn)(void));
-/* The Refresh path (modui.c): read the serving areas again and let the game take the change. Main thread. */
+/* Main thread at a safe point. Return SH_WS_RESCAN_PENDING to be polled again at a safe point after preparing
+ * the index in the background. A nonnegative result completes the swap, -1 asks the player to retry. */
+#define SH_WS_RESCAN_PENDING (-2)
 void sh_ws_set_rescan(int (*fn)(void));
 /* Opens the browser at a URL (the device link); tests capture it. */
 void sh_ws_set_browser(void (*open)(const char *url));

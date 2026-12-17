@@ -1355,7 +1355,9 @@ static int slot_prefab_watch(sh_iface *self, sh_prefab_watch *out)
     memset(out, 0, sizeof *out);
     held = sh_apply_engine_place_watch(&out->place_seq, &out->place_result, &reason);
     if (reason && reason[0]) out->place_reason = sh_iface_text(reason);
-    if (held)
+    if (held == 2)
+        out->held = SH_PREFAB_HELD_PENDING;
+    else if (held)
         out->held = SH_PREFAB_HELD_OBJECTS;
     else if (sh_module_prefab_held())
         out->held = SH_PREFAB_HELD_MODULES;

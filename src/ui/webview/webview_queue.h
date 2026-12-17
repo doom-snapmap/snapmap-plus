@@ -51,8 +51,7 @@ struct UiPendingCommand {
     UiCmdKind kind = UiCmdKind::Deselect;
 
     int eid = -1;
-    int context = 0;        /* LoadPrefab editor context, SoundSession on/off, SoundPreview seq */
-    int resume_seq = 0;     /* LoadPrefab carried-mods resume sequence */
+    int context = 0;        /* Placement editor context, SoundSession on/off, SoundPreview seq */
 
     std::string name;
     std::string folder;

@@ -3533,6 +3533,7 @@
   var abPendingNewVM = null;      /* {mount, opt, name} while a rect lookup is in flight */
 
   function abNewEntity(m) {
+    if (abPreparingAsset) { toast('Wait for the asset or press Esc to cancel placement.', 'warn'); return; }
     var opts = abNewOptions(m.type, m.sel);
     if (!opts || !m.sel) return;
     var placeReason = abPlaceReason(m);
@@ -3544,7 +3545,7 @@
       var modDecl = abModuleDecl(m.sel);
       if (!modDecl) { toast('This module cannot be placed in Blueprint mode.', 'warn'); return; }
       var leaf = m.sel.slice(m.sel.lastIndexOf('/') + 1).replace(/\.bmodel$/i, '');
-      post({cmd:'placeModuleAsset', moduleName: modDecl, label: leaf});
+      post({cmd:'placeModuleAsset', moduleName: modDecl, label: leaf, context: abEdMode().context || 0});
       abNewFromModal = (m.mode === 'modal');
       return;
     }
@@ -3600,13 +3601,26 @@
     /* Name it after the asset, so the placed entity is identifiable in the entity list rather than
      * arriving as a bare class name among however many others share that class. */
     var leaf = name.slice(name.lastIndexOf('/') + 1);
-    post({cmd:'newEntity', label: opt.label + ': ' + name,
+    post({cmd:'newEntity', asset: name, label: opt.label + ': ' + name, context: abEdMode().context || 0,
           json: neePrefab(opt, body, opt.label + ' ' + leaf)});
     abNewFromModal = (m.mode === 'modal');
   }
   /* Wait for host acceptance before feedback or closing; hover can still refuse the request. */
   var abNewFromModal = false;
+  var abPreparingAsset = false;
+  function abCancelPlacement(e) {
+    if (abPreparingAsset && e.key === 'Escape' && !e.repeat)
+      post({cmd:'newEntity', cancel:1});
+  }
   function onNewEntityResult(d) {
+    if (d.result === -5) { toast(d.reason || 'Another placement is in progress. Try again when it finishes.', 'warn'); return; }
+    abPreparingAsset = d.result === 3;
+    if (abPreparingAsset) { toast('Preparing the selected asset. Press Esc to cancel placement.', 'info'); return; }
+    if (d.result === -8) { toast(d.reason || 'The editor is busy. Try placing the asset again.', 'warn'); return; }
+    if (d.result === -6) { toast('Placement cancelled.', 'info'); return; }
+    if (d.result === -7) { toast('The map changed. Place the asset again in the open map.', 'warn'); return; }
+    if (d.placed === 'unknown') { toast('The editor has not confirmed placement. Check the 3D view before trying again.', 'warn'); return; }
+    if (d.placed === 'failed' && d.reason) { toast('Could not place the asset. ' + d.reason, 'warn'); return; }
     if (d.result === -4) { toast('Switch to Object mode (Tab in the editor) to place this entity', 'warn'); return; }
     if (d.result === -2) { toast('Move the mouse off that entity first -- the editor will not paste while hovering one', 'warn'); return; }
     if (d.result === -3) { toast('Deselect in the 3D view first -- a new entity cannot be pasted over a selection', 'warn'); return; }
@@ -3699,6 +3713,7 @@
   }
   function initAssetsBrowser() {
     if (typeof document === 'undefined') return;
+    window.addEventListener('keydown', abCancelPlacement, true);
     abTabMount = abMount(document.getElementById('abTabHost'), 'tab');
     abModalMount = abMount(document.getElementById('abModalHost'), 'modal');
     amOverlay = document.getElementById('assetModal');

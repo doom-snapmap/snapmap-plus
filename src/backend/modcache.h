@@ -118,8 +118,13 @@ void  sh_cache_note_rows(const struct sh_modmanifest_list *rows, char *const *pl
  * game (modunit.h sh_unit_stock, once per name), its manifest put in the cache. 1 with its hash in `unit`, 0 when
  * SnapMap offers the name, -1 when the game cannot be read. */
 int   sh_cache_stock_unit(const char *name, char unit[65]);
+/* Same lookup for previews. Never writes a unit manifest to disk. */
+int   sh_cache_stock_lookup(const char *name, char unit[65]);
 /* A stock row made outside a load: noted and composed, the composition indexed when it was built. */
 void  sh_cache_stock_ready(const struct sh_modmanifest_list *rows);
+/* Prepare stock bytes without publishing an index. Returns whether any
+ * view was built. A cached view can still require publication. */
+int   sh_cache_stock_compose(const struct sh_modmanifest_list *rows);
 /* 1 when `chash` is a pinned row noted from a map. */
 int   sh_cache_row_known(const char *chash);
 /* 1 when a unit's pointer from `source` (its "game" entry) is checked against this install's bytes before the unit

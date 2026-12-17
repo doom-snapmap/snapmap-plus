@@ -118,6 +118,35 @@ void ui_mods_post_result(const wchar_t *action, bool ok, const wchar_t *message,
     ui_post_json(sh_mods_message::result_message(action, ok, message, data).c_str());
 }
 
+static int ui_mods_game_step(sh_main_call_fn fn, void *ctx)
+{
+    InterlockedExchange(&g_mods_phase, 2);
+    int ran = ui_mods_on_main(fn, ctx);
+    InterlockedExchange(&g_mods_phase, 1);
+    return ran;
+}
+
+static bool ui_mods_prepare_map(const UiModsJob &job)
+{
+    switch (job.action) {
+    case SH_MODS_ACT_MAP_ADD:
+    case SH_MODS_ACT_MAP_REMOVE:
+    case SH_MODS_ACT_MAP_REMOVE_PREVIEW:
+    case SH_MODS_ACT_UNINSTALL:
+    case SH_MODS_ACT_UNINSTALL_PREVIEW:
+    case SH_MODS_ACT_MAP_UPDATE:
+    case SH_MODS_ACT_CHOOSE: {
+        sh_mods_call call = {};
+        call.op = SH_MODS_PREPARE_MAP;
+        call.action = job.action;
+        call.arg = job.arg.c_str();
+        return ui_mods_slot(&call) == 1;
+    }
+    default:
+        return true;
+    }
+}
+
 static DWORD WINAPI ui_mods_thread(LPVOID)
 {
     UiModsJob &job = g_mods_job;
@@ -141,25 +170,19 @@ static DWORD WINAPI ui_mods_thread(LPVOID)
         });
         if (r == -3) job.run_rc = -3;
     }
-    if (job.action && job.run_rc != -3 && sh_mods_worker_action(job.action)) {
+    if (!ui_mods_prepare_map(job)) {
+        job.run_rc = 0;
+    } else if (job.action && job.run_rc != -3 && (sh_mods_worker_action(job.action) || job.action == SH_MODS_ACT_UNINSTALL)) {
         sh_mods_call call;
         memset(&call, 0, sizeof call);
         call.op = SH_MODS_RUN;
         call.action = job.action;
         call.arg = job.arg.c_str();
+        call.capture = ui_mods_game_step;
         InterlockedExchange(&g_mods_phase, 1);
-        job.run_rc = (ui_mods_slot(&call) == 1 && ui_mods_fetch(job.run_doc)) ? 1 : 0;
-        if (job.run_rc == 1 && job.run_doc.find("\"apply\":true") != std::string::npos) {
-            /* The game's part: the serving index and the refresh, on DOOM's main thread. */
-            UiModsMain m;
-            std::string done;
-            memset(&m, 0, sizeof m);
-            m.call.op = SH_MODS_RUN;
-            m.call.action = SH_MODS_ACT_APPLY;
-            InterlockedExchange(&g_mods_phase, 2);
-            if (ui_mods_on_main(ui_mods_main_call, &m) && m.rc == 1 && ui_mods_fetch(done)) job.run_doc = done;
-            else job.apply_pending = true;
-        }
+        int rc = ui_mods_slot(&call);
+        job.run_rc = rc == -1 ? -1 : (rc == 1 && ui_mods_fetch(job.run_doc)) ? 1 : 0;
+        job.apply_pending = call.busy != 0;
     } else if (job.action && job.run_rc != -3) {
         UiModsMain m;
         memset(&m, 0, sizeof m);
