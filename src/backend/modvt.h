@@ -231,6 +231,15 @@ int sh_modvt_mapping_shift(const unsigned char to[16], const float in[4], float 
 /* 1 when `m` reads as a square family of 16 squares and 12 levels with a member count in range. */
 int sh_modvt_mega_ok(const uint8_t *m);
 
+/* Remember only a reader just created by our SetSource. A slot can be
+ * recycled by the engine before the next synchronization. */
+typedef struct sh_modvt_reader {
+    uint8_t *record, *reader;
+    void (*destroy)(void *, int);
+} sh_modvt_reader;
+void sh_modvt_reader_capture(sh_modvt_reader *owner, uint8_t *record);
+void sh_modvt_reader_release(sh_modvt_reader *owner, uint8_t *record, void (*release)(void *));
+
 /* Move every member `src` loaded into the square to[] gives it in `dst` (header level table rewritten for the new
  * square, page table stored last), raise dst's count to cover it, and leave in src only the members not moved, from
  * slot 0 with its count set, so src's destructor frees exactly those. Returns how many moved; -1 (nothing moved) when

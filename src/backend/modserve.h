@@ -198,6 +198,16 @@ int sh_modserve_module_served(const char *module_name);
  * the name, -1 when it serves it but the file cannot be read at its indexed size (the caller falls through to the
  * engine). A stock pointer's bytes come from the installed game through the stock reader (modstock.c). */
 int sh_modserve_open(const char *request, unsigned char **bytes, size_t *length);
+
+/* Only native streams can transfer an already owned VT buffer across a local
+ * editor Play. A non-NULL snapshot owns the bytes until stream close. */
+typedef struct sh_modserve_vt_file sh_modserve_vt_file;
+int sh_modserve_open_stream(const char *request, unsigned char **bytes, size_t *length, sh_modserve_vt_file **snapshot);
+void sh_modserve_vt_close(sh_modserve_vt_file *snapshot);
+void sh_modserve_vt_begin(unsigned editor_session, int play, size_t budget);
+void sh_modserve_vt_end(void);
+size_t sh_modserve_vt_idle_bytes(void);
+void sh_modserve_vt_trim(unsigned editor_session, size_t budget);
 int sh_modserve_blocking_material_listed(const char *material);
 
 /* The bound entityDef's own admitted AI behavior, including same-mod inherits. Caller frees. */

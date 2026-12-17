@@ -273,7 +273,6 @@ void sh_modserve_set_blob_source(sh_modserve_blob_fn source, void (*rescan)(void
 unsigned char *ms_read_whole(const char *path, size_t max, size_t *len)
 {
     HANDLE h;
-    LARGE_INTEGER size;
     unsigned char *buf = NULL;
     wchar_t *wide = sh_mb_wpath(path);
     *len = 0;
@@ -282,6 +281,17 @@ unsigned char *ms_read_whole(const char *path, size_t max, size_t *len)
                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     free(wide);
     if (h == INVALID_HANDLE_VALUE) return NULL;
+    buf = ms_read_handle(h, max, len);
+    CloseHandle(h);
+    return buf;
+}
+
+/* A reusable VT snapshot must be read from the handle whose identity was checked. */
+unsigned char *ms_read_handle(HANDLE h, size_t max, size_t *len)
+{
+    LARGE_INTEGER size;
+    unsigned char *buf = NULL;
+    *len = 0;
     if (GetFileSizeEx(h, &size) && size.QuadPart >= 0 && (uint64_t)size.QuadPart <= max &&
         (uint64_t)size.QuadPart < (uint64_t)SIZE_MAX) {
         size_t want = (size_t)size.QuadPart, have = 0;
@@ -297,7 +307,6 @@ unsigned char *ms_read_whole(const char *path, size_t max, size_t *len)
         }
         if (buf) { buf[want] = 0; *len = want; }
     }
-    CloseHandle(h);
     return buf;
 }
 

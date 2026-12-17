@@ -762,6 +762,50 @@ static void shared_records(void)
 }
 
 /* The pure helpers of sharing: squares, the mapping, the page-source move, the parm read. */
+static int reader_closed;
+static void reader_destroy(void *reader, int flags)
+{
+    CHECK(reader && flags == 1);
+    ++reader_closed;
+}
+
+static void drop_active(void *record)
+{
+    put_ptr((uint8_t *)record + SH_VT_REC_READER, NULL);
+}
+
+static void drop_both(void *record)
+{
+    drop_active(record);
+    put_ptr((uint8_t *)record + SH_VT_REC_MEGA2, NULL);
+}
+
+static void reader_lifetime(uint8_t *mega)
+{
+    uint8_t record[REC_BYTES] = {0}, other[REC_BYTES] = {0};
+    void *table[] = { (void *)reader_destroy };
+    sh_modvt_reader owner;
+    put_ptr(mega, table);
+    for (int i = 0; i < 6; ++i) {
+        reader_closed = 0;
+        put_ptr(record + SH_VT_REC_READER, mega);
+        put_ptr(record + SH_VT_REC_MEGA2, mega);
+        put_ptr(record + SH_VT_REC_PAGESFILE, NULL);
+        sh_modvt_reader_capture(&owner, record);
+        CHECK(owner.reader == mega);
+        if (i == 1) put_ptr(record + SH_VT_REC_READER, other);
+        if (i == 2) put_ptr(record + SH_VT_REC_MEGA2, other);
+        if (i == 3) put_ptr(record + SH_VT_REC_PAGESFILE, other);
+        if (i == 4) memcpy(other, record, sizeof other);
+        sh_modvt_reader_release(&owner, i == 4 ? other : record, i == 5 ? drop_both : drop_active);
+        CHECK(!owner.reader && reader_closed == (i == 0));
+        if (!i) CHECK(!get_ptr(record + SH_VT_REC_MEGA2));
+        sh_modvt_reader_release(&owner, record, drop_active);
+        CHECK(reader_closed == (i == 0));
+    }
+    put_ptr(mega, NULL);
+}
+
 static void shared_helpers(void)
 {
     unsigned char to[16];
@@ -826,6 +870,7 @@ static void shared_helpers(void)
     memcpy(src + SH_VT_M2_COUNT, &zero, 4);
     memcpy(src + SH_VT_M2_GEOMETRY, &zero, 4);
     CHECK(sh_modvt_mega_ok(src) == 0 && sh_modvt_mega_ok(dst) == 1);
+    reader_lifetime(dst);
 
     /* An idParmBlock: the last op naming the index wins, as the setter finds it. */
     memset(&block, 0, sizeof block);
@@ -1274,6 +1319,91 @@ static void families_follow_the_map(void)
     mt_remove_tree(root);
 }
 
+static void editor_buffers(void)
+{
+    char root[MAX_PATH], dir[MAX_PATH];
+    const char *name = "virtualtextures/mods/vtbuffer/fam_sq1.mega2";
+    const char *rel = "virtual-textures\\fam_sq1.mega2";
+    const size_t n = SH_MODSERVE_CACHE_FILE;
+    char *body = malloc(n + 1);
+    unsigned char *first = NULL, *bytes = NULL;
+    sh_modserve_vt_file *s = NULL, *next = NULL;
+    size_t len = 0;
+    printf("-- local editor Play returns a stream buffer only to the same source and session\n");
+    CHECK(body && mt_temp_dir("vt_buffer", root, sizeof root));
+    if (!body) return;
+    memset(body, 'A', n);
+    body[n] = 0;
+    _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\vtbuffer", root);
+    put_mod(dir, "vtbuffer");
+    mt_write(dir, rel, body);
+    CHECK(build_folder(dir, NULL));
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_open_stream(name, &first, &len, &s) == 1 && s && len == n);
+    sh_modserve_vt_begin(7, 1, n);
+    sh_modserve_vt_close(s);
+    sh_modserve_vt_end();
+    CHECK(sh_modserve_vt_idle_bytes() == n);
+    /* A spare buffer cannot be read by an ordinary stream, even from
+     * another open of the same file while it is waiting for the editor. */
+    CHECK(sh_modserve_open_stream(name, &bytes, &len, &next) == 1 && next && next != s && bytes != first);
+    sh_modserve_vt_close(next);
+    CHECK(sh_modserve_vt_idle_bytes() == n);
+    CHECK(sh_modserve_scope_set(NULL, 0, 1) >= 0);
+    CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) >= 0);
+    CHECK(sh_modserve_open_stream(name, &bytes, &len, &next) == 0 && !next && !bytes);
+    CHECK(sh_modserve_vt_idle_bytes() == n);
+    CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) >= 0);
+    CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
+    sh_modserve_vt_begin(7, 0, n);
+    CHECK(sh_modserve_open_stream(name, &bytes, &len, &next) == 1 && next == s && bytes == first && len == n);
+    CHECK(!sh_modserve_vt_idle_bytes());
+    sh_modserve_vt_end();
+
+    /* Edit the member without changing the length. No old handle pins the path. */
+    sh_modserve_vt_begin(7, 1, n);
+    sh_modserve_vt_close(next);
+    sh_modserve_vt_end();
+    body[n - 1] = 'B';
+    mt_write(dir, rel, body);
+    sh_modserve_vt_begin(7, 0, n);
+    CHECK(sh_modserve_open_stream(name, &bytes, &len, &s) == 1 && s && len == n && bytes[n - 1] == 'B');
+    sh_modserve_vt_end();
+    sh_modserve_vt_begin(7, 1, n - 1);
+    sh_modserve_vt_close(s);
+    sh_modserve_vt_end();
+    CHECK(!sh_modserve_vt_idle_bytes());
+    for (int i = 0; i < 4; ++i) {
+        CHECK(sh_modserve_open_stream(name, &bytes, &len, &s) == 1 && s);
+        sh_modserve_vt_begin(7, 1, n);
+        sh_modserve_vt_close(s);
+        sh_modserve_vt_end();
+        CHECK(sh_modserve_vt_idle_bytes() == n);
+        if (i == 0) sh_modserve_vt_trim(7, n - 1);
+        if (i == 1) sh_modserve_vt_trim(8, n);
+        if (i == 2) {
+            CHECK(sh_modserve_index_build(root) == 1);
+            sh_modserve_vt_begin(7, 0, n);
+            CHECK(sh_modserve_open_stream(name, &bytes, &len, &next) == 1 && next && next != s);
+            sh_modserve_vt_close(next);
+            sh_modserve_vt_end();
+        }
+        if (i == 3) {
+            /* A published launch has no editor session, even for identical files. */
+            sh_modserve_vt_begin(0, 1, n);
+            CHECK(!sh_modserve_vt_idle_bytes());
+            CHECK(sh_modserve_open_stream(name, &bytes, &len, &next) == 1 && next);
+            sh_modserve_vt_close(next);
+            sh_modserve_vt_end();
+        }
+        CHECK(!sh_modserve_vt_idle_bytes());
+    }
+    sh_modserve_scope_enable(0);
+    free(body);
+    mt_remove_tree(root);
+}
+
 static void mod_board_and_vmtr_rules(void)
 {
     printf("-- mod board and stock vmtr skip rules\n");
@@ -1553,6 +1683,7 @@ int main(int argc, char **argv)
     member_rule();
     decode_helpers();
     plain_map();
+    editor_buffers();
     families();
     shared_records();
     shared_helpers();

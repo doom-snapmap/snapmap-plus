@@ -431,6 +431,12 @@ int sh_modscope_launch_active(void)
     return at == MS_LAUNCH_LAUNCHED || at == MS_LAUNCH_LOADING || at == MS_LAUNCH_PLAYING || at == MS_LAUNCH_RUNNING;
 }
 
+unsigned sh_modscope_editor_session(void)
+{
+    return InterlockedCompareExchange(&g_scope_editor, 0, 0) && !sh_modscope_launch_active() ?
+           sh_modscope_map_session() : 0;
+}
+
 static int ms_lobby_state(void)
 {
     const sh_modscope_engine *e = sh_modscope_engine_get();

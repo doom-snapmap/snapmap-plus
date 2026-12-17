@@ -422,7 +422,7 @@ extern sh_modserve_blob_fn g_blob_source;
 extern void (*g_blob_rescan)(void);
 unsigned char *ms_file_raw(const ms_file *f, size_t *len);
 int ms_product_request(const char *request);
-int ms_open(const char *request, unsigned char **bytes, size_t *length);
+unsigned char *ms_read_handle(HANDLE file, size_t max, size_t *len);
 int ms_row_name_resolves_here(const ms_index *x, const char *lower);
 int ms_bundle_carries(const ms_index *x, int b, const char *lower);
 int ms_standin_supplement(const ms_index *x, int b);

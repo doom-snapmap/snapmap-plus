@@ -156,6 +156,8 @@ void     sh_modscope_note_changed(void);
 /* The open map's turn: bumped when a map is loaded and when the scope closes the map it held, so two documents with
  * one value describe the same opening of the same map (the Mods tab drops a notice about the map before). Any thread. */
 unsigned sh_modscope_map_session(void);
+/* Zero outside the local editor and its own Play. */
+unsigned sh_modscope_editor_session(void);
 
 /* The main-thread tick after each native frame: sh_modscope_poll_due is cheap (0 when nothing is owed or under
  * 250 ms since the last map-scope tick; every frame while an urgent UI tick is owed). When it returns 1 the

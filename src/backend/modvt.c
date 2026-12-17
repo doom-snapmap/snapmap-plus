@@ -527,6 +527,38 @@ int sh_modvt_mega_ok(const uint8_t *m)
     return log2 == 2 && side == 4 && squares == 16 && levels == 12 && count >= 0 && count <= 16;
 }
 
+typedef void (*mv_vdelete_fn)(void *self, int flags);
+
+void sh_modvt_reader_capture(sh_modvt_reader *owner, uint8_t *r)
+{
+    uint8_t *reader = *(uint8_t **)(r + SH_VT_REC_MEGA2);
+    memset(owner, 0, sizeof *owner);
+    if (reader && reader == *(uint8_t **)(r + SH_VT_REC_READER) && sh_modvt_mega_ok(reader)) {
+        owner->record = r;
+        owner->reader = reader;
+        owner->destroy = (mv_vdelete_fn)(*(void ***)reader)[0];
+    }
+}
+
+void sh_modvt_reader_release(sh_modvt_reader *owner, uint8_t *r, void (*release)(void *))
+{
+    uint8_t *reader = owner->reader;
+    mv_vdelete_fn destroy = owner->destroy;
+    int own = reader && destroy && r == owner->record &&
+              reader == *(uint8_t **)(r + SH_VT_REC_READER) && reader == *(uint8_t **)(r + SH_VT_REC_MEGA2) &&
+              !*(void **)(r + SH_VT_REC_PAGESFILE) && (mv_vdelete_fn)(*(void ***)reader)[0] == destroy &&
+              sh_modvt_mega_ok(reader);
+    release(r);
+    /* Release drops the active reader and physical pages but leaves
+     * the Mega2 owner behind. SetSource would overwrite that owner.
+     * Detach it once and close its member streams in this heap scope. */
+    memset(owner, 0, sizeof *owner);
+    if (own && !*(void **)(r + SH_VT_REC_READER) && *(uint8_t **)(r + SH_VT_REC_MEGA2) == reader) {
+        *(void **)(r + SH_VT_REC_MEGA2) = NULL;
+        destroy(reader, 1);
+    }
+}
+
 static uint8_t *mv_slot(uint8_t *m, int j) { return m + SH_VT_M2_SLOTS + (size_t)j * SH_VT_M2_SLOT; }
 static void *mv_slot_ptr(uint8_t *m, int j, size_t off) { void *p; memcpy(&p, mv_slot(m, j) + off, sizeof p); return p; }
 
@@ -1513,11 +1545,11 @@ typedef void (*mv_copy_fn)(void *material);
 typedef void (*mv_str_ctor_fn)(void *str, const char *text);
 typedef void (*mv_str_dtor_fn)(void *str);
 typedef uint8_t *(*mv_loader_fn)(void *path);
-typedef void (*mv_vdelete_fn)(void *self, int flags);
 typedef int (*mv_vheader_fn)(void *self, void *header);
 
 static mv_setsource_fn g_setsource;
 static mv_loader_fn g_loader;        /* the mega2 loader SetSource calls (NULL: no sharing) */
+static sh_modvt_reader g_mega[SH_MODVT_SLOTS];
 static mv_str_ctor_fn g_str_ctor;
 static mv_str_dtor_fn g_str_dtor;
 static mv_record_fn g_release;
@@ -1659,7 +1691,12 @@ int sh_modvt_engine_set_source(int k, const char *name, const char *path, int fl
     QueryPerformanceCounter(&a);
     g_fault_code = 0;
     __try {
-        __try { ret = g_setsource(r, name, path, flavor, 2, 0, NULL); ok = 1; }
+        __try {
+            memset(&g_mega[k], 0, sizeof g_mega[k]);
+            ret = g_setsource(r, name, path, flavor, 2, 0, NULL);
+            if (ret && g_loader) sh_modvt_reader_capture(&g_mega[k], r);
+            ok = 1;
+        }
         __except (mv_filter(GetExceptionCode())) { ok = 0; }
     } __finally {
         if (!sh_process_heap_leave(&heap)) mv_log("SetSource: the process heap scope did not balance");
@@ -1683,7 +1720,11 @@ int sh_modvt_engine_release(int k, unsigned *fault)
     if (!sh_process_heap_enter(&g_heap, &heap)) return 0;
     g_fault_code = 0;
     __try {
-        __try { g_sync(g_sys); g_release(r); ok = 1; }
+        __try {
+            g_sync(g_sys);
+            sh_modvt_reader_release(&g_mega[k], r, g_release);
+            ok = 1;
+        }
         __except (mv_filter(GetExceptionCode())) { ok = 0; }
     } __finally {
         if (!sh_process_heap_leave(&heap)) mv_log("Release: the process heap scope did not balance");
@@ -2006,6 +2047,25 @@ static int mv_get_vec4(void *parms, void *handle, float *out4)
 
 /* ------------------------------------------------------------------ points */
 
+/* Reuse CPU buffers only. An inactive native record still occupies a slot
+ * and locks material pages, even when it gets no feedback. The budget is
+ * spare capacity during Play, capped at one eighth of RAM and 3 GiB. */
+static size_t mv_buffer_budget(void)
+{
+    MEMORYSTATUSEX mem = { sizeof mem };
+    const ULONGLONG gib = 1ull << 30;
+    ULONGLONG available, reserve, budget;
+    if (!GlobalMemoryStatusEx(&mem)) return 0;
+    available = mem.ullAvailPhys < mem.ullAvailPageFile ? mem.ullAvailPhys : mem.ullAvailPageFile;
+    reserve = mem.ullTotalPhys / 8;
+    if (reserve < 2 * gib) reserve = 2 * gib;
+    if (available <= reserve) return 0;
+    budget = mem.ullTotalPhys / 8;
+    if (budget > 3 * gib) budget = 3 * gib;
+    if (budget > available - reserve) budget = available - reserve;
+    return (size_t)budget;
+}
+
 static void mv_sync_now(const char *phase, int release_now)
 {
     static unsigned last_session;
@@ -2031,7 +2091,15 @@ static void mv_sync_now(const char *phase, int release_now)
         sh_modvt_families_free(fams, n);
         return;
     }
-    if (sh_modvt_sync(fams, n, &g_ops, phase, release_now, &res) < 0 || res.pending) InterlockedExchange(&g_pending, 1);
+    unsigned editor = sh_modscope_editor_session();
+    int play = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_PLAY;
+    sh_modserve_vt_begin(editor, play, editor && (play || sh_modserve_vt_idle_bytes()) ? mv_buffer_budget() : 0);
+    __try {
+        if (sh_modvt_sync(fams, n, &g_ops, phase, release_now, &res) < 0 || res.pending)
+            InterlockedExchange(&g_pending, 1);
+    } __finally {
+        sh_modserve_vt_end();
+    }
     sh_modvt_families_free(fams, n);
 }
 
@@ -2052,8 +2120,10 @@ static void mv_frame_detour(void *sys)
 {
     static ULONGLONG next_check;
     ULONGLONG now = GetTickCount64();
-    if (g_bound && sh_modvt_owned_count() && now >= next_check && sh_modvt_engine_on_main() == 1) {
+    if (g_bound && (sh_modvt_owned_count() || sh_modserve_vt_idle_bytes()) && now >= next_check &&
+        sh_modvt_engine_on_main() == 1) {
         next_check = now + 1000;
+        if (sh_modserve_vt_idle_bytes()) sh_modserve_vt_trim(sh_modscope_editor_session(), mv_buffer_budget());
         for (int i = 0; i < SH_MODVT_SLOTS; ++i) {
             mv_owned *o = &g_owned[i];
             if (!o->used) continue;

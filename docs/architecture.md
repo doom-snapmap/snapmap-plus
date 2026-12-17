@@ -4246,6 +4246,26 @@ its materials are parsed.
   before is bound again at once (index, binder through its detour, block copy),
   so its parameter block never keeps the released page table. An index rebuilt
   on any thread only marks a sync for the next frame boundary.
+- Returning from local editor Play. Releasing a record removes its physical
+  pages and clears the active reader. On build 13954591 the Mega2 owner
+  remains in a separate field which the next SetSource replaces. The mod
+  manager records the reader created by its own SetSource, checks that the
+  same record still owns it, then detaches and destroys the leftover owner
+  inside the synchronized release. The destructor closes host and guest
+  streams. Keeping a whole record during Play would tie up a slot and
+  locked pages even when the map never requests them.
+  During this release, local Mega2 streams of at least 1 MiB can transfer
+  their existing buffers to a temporary list on the game thread. Each
+  returning stream resolves its provider normally. Only a matching editor
+  session, serving index, file entry, volume and file ID, size, write time
+  and change time can reclaim a buffer. The check and any fresh read use
+  the same handle. Pinned views, workshop files and stock references use
+  their ordinary read and verification paths. No file or handle stays open
+  for reuse. Remaining buffers are freed at the end of the return pass or
+  when the session changes. The limit is the smallest of 3 GiB, one eighth
+  of physical RAM and the available physical and commit headroom above a
+  reserve. The reserve is one eighth of RAM with a 2 GiB minimum. The frame
+  update checks pressure once per second while buffers are idle.
 - How many: the record table has 32 slots and the feedback word a 5-bit source,
   so the engine has records 1 to 31. Record 1 is the game's own board, record 31
   is reused by the engine on every lookup miss, and each map's own unique

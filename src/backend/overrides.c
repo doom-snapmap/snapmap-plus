@@ -62,6 +62,7 @@ typedef struct ov_stream {
     const unsigned char *buf;/* memory backing: static text or an owned heap copy */
     long long    pos;        /* memory-backing read cursor */
     int          owns_buf;   /* 1: the destructor frees buf */
+    sh_modserve_vt_file *snapshot; /* optional owner of a local VT member */
 } ov_stream;
 
 /* Native virtual-method implementations; self arrives in RCX. Slot positions are in g_stream_vtable. */
@@ -72,6 +73,9 @@ static void  ov_dtor(ov_stream *s)                                   /* close + 
 {
     if (s) {
         if (s->fp) { fclose(s->fp); s->fp = NULL; }
+#ifndef SH_OVERRIDES_TESTING
+        if (s->snapshot) sh_modserve_vt_close(s->snapshot);
+#endif
         if (s->buf && s->owns_buf) HeapFree(GetProcessHeap(), 0, (void *)s->buf);
         s->buf = NULL; s->length = 0; s->name = NULL; s->flag16 = 0;
         HeapFree(GetProcessHeap(), 0, s);
@@ -768,10 +772,12 @@ static void *ov_open_body(void *self, const char *name, unsigned char b1, unsign
     if (mode < 2 && name != NULL && (sh_modserve_active() || sh_direct_actor_key(name))) {
         unsigned char *bytes = NULL;
         size_t length = 0;
-        if (sh_modserve_open(name, &bytes, &length) > 0) {
-            ov_stream *s = make_mem_stream(bytes, (long long)length, name, 1);
-            if (s) return s;
-            HeapFree(GetProcessHeap(), 0, bytes);
+        sh_modserve_vt_file *snapshot = NULL;
+        if (sh_modserve_open_stream(name, &bytes, &length, &snapshot) > 0) {
+            ov_stream *s = make_mem_stream(bytes, (long long)length, name, !snapshot);
+            if (s) { s->snapshot = snapshot; return s; }
+            if (snapshot) sh_modserve_vt_close(snapshot);
+            else HeapFree(GetProcessHeap(), 0, bytes);
         }
     }
     if (mode < 2 && name != NULL) {

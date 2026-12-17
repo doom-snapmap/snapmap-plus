@@ -902,7 +902,136 @@ int sh_modserve_preview_matches(const char *request, const void *object, int *mi
     return result;
 }
 
-int ms_open(const char *request, unsigned char **bytes, size_t *length)
+/* A native mega2 reader owns a whole-file heap buffer. Release its GPU
+ * record, bindings and locks normally. During the local Play sweep only,
+ * the closing stream can hand its buffer to the returning editor. Ownership
+ * moves once in each direction. Nothing here holds an index or file open. */
+struct sh_modserve_vt_file {
+    sh_modserve_vt_file *next;
+    uint64_t source;
+    size_t length;
+    unsigned char *bytes;
+    FILE_ID_INFO id;
+    LARGE_INTEGER changed, written;
+};
+
+/* Native board synchronization is serialized on the game thread. A close
+ * or open on another thread always uses normal stream ownership. */
+static __declspec(thread) struct {
+    sh_modserve_vt_file *idle;
+    size_t bytes, budget;
+    unsigned session, hits, count;
+    int saving, restoring;
+} t_vt;
+
+static void ms_vt_free(sh_modserve_vt_file *s)
+{
+    HeapFree(GetProcessHeap(), 0, s->bytes);
+    free(s);
+}
+
+void sh_modserve_vt_close(sh_modserve_vt_file *s)
+{
+    if (!s) return;
+    if (t_vt.saving && t_vt.bytes <= t_vt.budget && s->length <= t_vt.budget - t_vt.bytes) {
+        s->next = t_vt.idle;
+        t_vt.idle = s;
+        t_vt.bytes += s->length;
+        ++t_vt.count;
+    } else ms_vt_free(s);
+}
+
+size_t sh_modserve_vt_idle_bytes(void) { return t_vt.bytes; }
+
+void sh_modserve_vt_trim(unsigned session, size_t budget)
+{
+    if (!session || session != t_vt.session) budget = 0;
+    while (t_vt.idle && t_vt.bytes > budget) {
+        sh_modserve_vt_file *s = t_vt.idle;
+        t_vt.idle = s->next;
+        t_vt.bytes -= s->length;
+        --t_vt.count;
+        ms_vt_free(s);
+    }
+}
+
+void sh_modserve_vt_begin(unsigned session, int play, size_t budget)
+{
+    sh_modserve_vt_trim(session, budget);
+    t_vt.session = session;
+    t_vt.budget = budget;
+    t_vt.saving = session && play && budget;
+    t_vt.restoring = session && !play && t_vt.idle;
+    t_vt.hits = 0;
+}
+
+void sh_modserve_vt_end(void)
+{
+    if (t_vt.restoring) {
+        ms_log("VT: restored %u editor member buffers, discarded %u", t_vt.hits, t_vt.count);
+        sh_modserve_vt_trim(0, 0);
+    } else if (t_vt.saving && t_vt.bytes)
+        ms_log("VT: held %u editor member buffers (%zu bytes) during Play", t_vt.count, t_vt.bytes);
+    t_vt.restoring = t_vt.saving = 0;
+}
+
+/* The source token identifies an exact file in one immutable serving index.
+ * Check the live file too, including same-size edits and path replacement.
+ * Keep the no-writer handle through any read. A missing stamp is a cold open. */
+static unsigned char *ms_vt_open(const ms_index *x, const ms_file *f, size_t *length, sh_modserve_vt_file **snapshot)
+{
+    FILE_BASIC_INFO info;
+    FILE_ID_INFO id;
+    LARGE_INTEGER size;
+    wchar_t *path = sh_mb_wpath(f->disk);
+    HANDLE h;
+    unsigned char *buf = NULL;
+    uint64_t source = ((uint64_t)x->publication << 32) | (unsigned)(f - x->files);
+    if (!path) return NULL;
+    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);
+    free(path);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+    if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && (uint64_t)size.QuadPart == f->size &&
+        GetFileInformationByHandleEx(h, FileIdInfo, &id, sizeof id) &&
+        GetFileInformationByHandleEx(h, FileBasicInfo, &info, sizeof info) && info.ChangeTime.QuadPart) {
+        if (t_vt.restoring) {
+            sh_modserve_vt_file **link = &t_vt.idle;
+            while (*link) {
+                sh_modserve_vt_file *s = *link;
+                if (s->source != source) { link = &s->next; continue; }
+                *link = s->next;
+                t_vt.bytes -= s->length;
+                --t_vt.count;
+                if (s->length == f->size && !memcmp(&s->id, &id, sizeof id) &&
+                    s->changed.QuadPart == info.ChangeTime.QuadPart && s->written.QuadPart == info.LastWriteTime.QuadPart) {
+                    s->next = NULL;
+                    *snapshot = s;
+                    *length = s->length;
+                    buf = s->bytes;
+                    ++t_vt.hits;
+                } else ms_vt_free(s);
+                break;
+            }
+        }
+        if (!buf && (buf = ms_read_handle(h, (size_t)f->size, length)) != NULL) {
+            sh_modserve_vt_file *s = calloc(1, sizeof *s);
+            if (s) {
+                s->source = source;
+                s->length = *length;
+                s->bytes = buf;
+                s->id = id;
+                s->changed = info.ChangeTime;
+                s->written = info.LastWriteTime;
+                *snapshot = s;
+            }
+        }
+    }
+    CloseHandle(h);
+    return buf;
+}
+
+static int ms_open(const char *request, unsigned char **bytes, size_t *length, sh_modserve_vt_file **snapshot)
 {
     sh_modserve_serve_fn listen;
     const ms_index *x = NULL;
@@ -932,7 +1061,10 @@ int ms_open(const char *request, unsigned char **bytes, size_t *length)
     }
     if (buf && !body) InterlockedIncrement(&g_cache_hits);
     else if (!buf) {
-        buf = ms_file_raw(f, &len);
+        if (snapshot && x->publication && !f->view_file && !f->external && !f->stock && !f->is_shadow &&
+            !f->product && f->disk && f->size >= SH_MODSERVE_CACHE_FILE && sh_mb_vt_member(f->request, NULL, NULL))
+            buf = ms_vt_open(x, f, &len, snapshot);
+        if (!buf) buf = ms_file_raw(f, &len);
         if (!buf && f->product && ms_derive(x, f, 0)) buf = ms_file_raw(f, &len);
         if (!buf) {
             InterlockedIncrement(&g_open_failures);
@@ -1605,11 +1737,29 @@ int sh_modserve_uses_stock_actor(const char *json, size_t len, int (*covered)(co
 
 int sh_modserve_open(const char *request, unsigned char **bytes, size_t *length)
 {
+    return sh_modserve_open_stream(request, bytes, length, NULL);
+}
+
+int sh_modserve_open_stream(const char *request, unsigned char **bytes, size_t *length, sh_modserve_vt_file **snapshot)
+{
     int r;
+    if (snapshot) *snapshot = NULL;
+#ifdef SH_DIAG
+    LARGE_INTEGER a, b, f;
+    int vt = request && !_strnicmp(request, "virtualtextures/", 16);
+    if (vt) QueryPerformanceCounter(&a);
+#endif
     if (sh_modserve_has_actor_rows() && (r = ms_actor_open(request, bytes, length)) != 0) return r;
     InterlockedIncrement(&g_readers);
-    r = ms_open(request, bytes, length);
+    r = ms_open(request, bytes, length, snapshot);
     InterlockedDecrement(&g_readers);
+#ifdef SH_DIAG
+    if (vt && r > 0 && length && *length >= (1u << 20)) {
+        QueryPerformanceCounter(&b);
+        QueryPerformanceFrequency(&f);
+        ms_log("VTFILE %s %zu bytes %.2f ms", request, *length, 1000.0 * (b.QuadPart - a.QuadPart) / f.QuadPart);
+    }
+#endif
     return r;
 }
 
