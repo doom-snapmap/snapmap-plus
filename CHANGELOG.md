@@ -3,6 +3,26 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.19 -- 2026-12-17 (beta)
+
+**Studio previews, Workshop publishing, and mod fixes**
+
+Studio now previews textured models, layered effects, playable media, and local mod files directly. This release also refreshes Workshop publishing, makes placeable mods include their shared changes automatically, and fixes boss targeting and Workshop mod reloads.
+
+### New
+- Inspect textured models, layered effects, playable media, and local mod textures, meshes, animations, and sound banks directly in Studio.
+
+### Improved
+- Edit a mod's name, description, up to 12 tags, and up to eight screenshots when publishing or updating on the Workshop, even with unchanged files.
+- Placing a mod's objects brings in its shared changes automatically and removes them when the last placement is deleted, retiring separate map rule switches.
+
+### Fixed
+- Campaign bosses and custom enemies clear stale targets when players respawn, become incapacitated, or spectate, requiring fresh sight on a new life.
+- Published mods in the Mods tab immediately show On Workshop and Publish update when the tab opens or refreshes, without opening Workshop first.
+- Downloaded Workshop mods with older text formats or bundled editor definitions reload cleanly instead of being rejected when applied.
+
+_Plus 2 smaller fixes and internal changes._
+
 ## v1.0.0-beta.18 -- 2026-12-16 (beta)
 
 **Campaign boss encounters and custom enemy improvements**
