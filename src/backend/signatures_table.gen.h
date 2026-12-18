@@ -3241,11 +3241,31 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 8D 05 ?? ?? ?? ?? 48 89 03 C6 83 28 01 00 00 00 C7 83 2C 01 00 00 01 00 00 00 48 8B C3 48 83 "
       "C4 30 5B C3",
       0x145B272u, 0x145B302u },
+    /* Read ambient lighting through a temporary file. */
+    { "VfAmbientRead",
+      "48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 40 48 8B 01 48 8B F2",
+      0x18A1CF0u, 0x18981B0u },
     /* idAmbientLighting::LoadAmbientLighting missing monolithic DynamicSnapMap.ambientsh warning. */
     { "VfAmbientShMissing",
       "40 57 B8 A0 40 00 00 E8 ?? ?? ?? 00 48 2B E0 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 C0 40 00 00 "
       "48 8B 05 ??",
       0x18A1F20u, 0x18983E0u },
+    /* Arcade start menu teardown. */
+    { "VfArcadeDestroy",
+      "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 01 48 8B 89 B8 "
+      "01 00 00 48 85 C9 74 11 E8 ?? ?? ?? ?? 90 48 C7 83 B8 01 00 00 00 00 00 00 48 8B 8B 10 02 00 00",
+      0xC0D840u, 0xC0CEF0u },
+    /* Arcade start menu setup. */
+    { "VfArcadeInit",
+      "48 8B C4 55 41 56 41 57 48 8D 68 A1 48 81 EC A0 00 00 00 48 C7 45 07 FE FF FF FF 48 89 58 10 48 "
+      "89 70 18 48 89 78 20 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 3F 48 8B D9 45 33 F6 4C 89 74 24 28 "
+      "4C 89 74 24 20 45 33 C9 45 33 C0 48 8D 15 ?? ?? ?? ?? E8 ?? ?? ?? ?? B9 B0 01 00 00",
+      0xC0E230u, 0xC0D930u },
+    /* Identify the plain menu widget type. */
+    { "VfBaseWidget",
+      "48 89 4C 24 08 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 8B D9 48 8D 05 ?? ?? "
+      "?? ?? 48 89 01 33 FF 48 89 79 08 40 88 79 10",
+      0xFADAD0u, 0xFACFE0u },
     /* Missing idBecomeDemonPropSpawner warning on SnapMap maps without a placed Demon Rune spawner. */
     { "VfBecomeDemonSpawner",
       "48 8B C4 57 41 56 41 57 48 83 EC 50 48 C7 40 B8 FE FF FF FF 48 89 58 08 48 89 68 18 48 89 70 20 "
@@ -3259,6 +3279,12 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfCmdExecToken",
       "40 55 56 57 41 56 41 57 B8 70 40 00 00 E8 ?? ?? ?? 01 48 2B",
       0x2985D0u, 0x298830u },
+    /* Release a native list of owned diagnostic GUI pages. */
+    { "VfDeleteGuiPages",
+      "48 89 5C 24 18 55 48 83 EC 20 33 ED 48 89 74 24 30 48 8B D9 8B F5 39 69 08 7E 34 48 89 7C 24 38 "
+      "8B FD 48 8B 03 48 8B 0C 07 48 85 C9 74 0A 48 8B 01 BA 01 00 00 00 FF 10 48 8B 03 FF C6 48 89 2C "
+      "07 48 83 C7 08",
+      0x304030u, 0x1280EE0u },
     { "VfDupEntPalette",
       "48 89 6C 24 20 57 48 83 EC 20 BD 01 00 00 00 48 8B F9 39 69",
       0x11A9E00u, 0x11A8EF0u },
@@ -3271,10 +3297,34 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? "
       "48 8B 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 48 8B 0D ?? ?? ?? ?? 48 83 C4 28",
       0x12723E0u, 0x1271990u },
+    /* Dossier menu teardown. */
+    { "VfEndLevelDestroy",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 "
+      "01 48 8B 89 C8 01 00 00 33 FF 48 85 C9 74 0D E8 ?? ?? ?? ?? 90 48 89 BB C8 01 00 00 48 8B 8B D0 "
+      "01 00 00 48 85 C9 74 0D E8 ?? ?? ?? ?? 90 48 89 BB D0 01 00 00 48 8B 8B E8 01 00 00",
+      0xBA4D90u, 0xBA42A0u },
+    /* Dossier menu setup. */
+    { "VfEndLevelInit",
+      "4C 8B DC 57 48 81 EC 90 00 00 00 49 C7 43 B0 FE FF FF FF 49 89 5B 10 49 89 6B 18 49 89 73 20 48 "
+      "8B 05",
+      0xBA5C10u, 0xBA5120u },
+    /* Ordinary idEntity removal method shared by idle pooled entities. */
+    { "VfEntityRemove",
+      "40 53 48 83 EC 20 83 B9 50 0C 00 00 00 48 8B D9",
+      0x825FD0u, 0x825190u },
     /* idEnvironmentSuit no-health-decl warning on shell_map player_0 (preserves health=0 init). */
     { "VfEnvSuitNoHealth",
       "40 53 48 83 EC 20 48 8B 41 30 48 8B D9 48 8B 88 10 03 00 00",
       0xB89230u, 0xB88430u },
+    /* Create a read-only memory file over a resource buffer. */
+    { "VfFileView",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 8B F9 B9 80 01 00 00 E8 ?? ?? ?? "
+      "?? 48 89 44 24 40 48 85 C0 74 11",
+      0x172B330u, 0x172BFC0u },
+    /* Read flight data from a resource. */
+    { "VfFlightLoad",
+      "48 8B C4 55 57 41 55 41 56 41 57 48 8D 6C 24 80",
+      0x5D0F20u, 0x5D0180u },
     { "VfFoliageOpen",
       "40 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D9 48 81 EC E0 00 00 00 48 C7 45 9F FE FF FF FF "
       "48 89 9C 24 30 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 17 4C 8B F1 48 8D 4D B7 E8 ?? ??",
@@ -3286,6 +3336,14 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfGiveItemDup",
       "48 8B C4 44 89 48 20 48 89 50 10 48 89 48 08 55 53 56 57 41",
       0xEEE720u, 0xEEDCD0u },
+    /* Identify the GUI model vtable. */
+    { "VfGuiCtor",
+      "48 8B C4 48 89 48 08 57 48 83 EC 60 48 C7 40 C8 FE FF FF FF",
+      0x158DDB0u, 0x158EE30u },
+    /* Deleting destructor of the GUI model. Used for identity only. */
+    { "VfGuiModelDelete",
+      "48 89 5C 24 08 57 48 83 EC 20 8B DA 48 8B F9 E8 ?? ?? ?? ?? F6 C3 01 74 0D BA F0 4E 00 00",
+      0x158E310u, 0x158F380u },
     /* idHands::Reset "hands webAnimator decl null" printed on shell_map and initial Play spawn. */
     { "VfHandsResetNull",
       "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC B0 00 00 00 48 C7 44 24 40 FE FF FF FF 48 89 9C 24 "
@@ -3295,16 +3353,45 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfInfluenceMissing",
       "40 53 48 83 EC 30 83 3D ?? ?? ?? ?? 00 48 8B D9 74 7D 48 8B",
       0xE83720u, 0xE82BE0u },
+    /* Resolve the SWF statistics page types. */
+    { "VfInitStatsGui",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 74 24 50 48 8B F9 B9 78 00 00 "
+      "00",
+      0xEC56A0u, 0xEC4AF0u },
+    /* Resolve the Sync HUD page types. */
+    { "VfInitSyncGui",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 6C 24 50 48 89 74 24 58 48 8B "
+      "F1 B9 70 00 00 00",
+      0xEAF730u, 0xEAECB0u },
+    /* Release the detached leaderboard indicator. */
+    { "VfLeaderboardDestroy",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 "
+      "01 48 81 C1 50 02 00 00",
+      0x10C61F0u, 0x10C5250u },
+    /* Replace a leaderboard's initial loading indicator with score rows. */
+    { "VfLeaderboardRows",
+      "40 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 50 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 98 00 00 "
+      "00",
+      0x10C7560u, 0x10C6650u },
     /* idGameLocal::LoadMap leftover dev cmdSystem->AppendCommandText("sys_dumpMemory"). */
     { "VfLoadMapDumpMem",
       "48 8B 0D ?? ?? ?? ?? 48 8B 01 48 8D 15 ?? ?? ?? ?? FF 50 48 F3 0F 10 0D",
       0x39E82Fu, 0x39E13Fu },
+    /* Release entity pools before draining a discarded world's removal queue. */
+    { "VfPoolClear",
+      "48 89 5C 24 20 41 56 48 83 EC 20 48 89 6C 24 30 45 33 F6 48 63 69 20",
+      0x836360u, 0x8354D0u },
     /* PVS loader "failed to open maps/game/shell_map/shell_map.pvs" (preserves bad-version error). */
     { "VfPvsOpenFailed",
       "41 56 B8 A0 40 00 00 E8 ?? ?? ?? 00 48 2B E0 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 B8 40 00 00 "
       "48 89 B4 24 C0 40 00 00 48 89 BC 24 C8 40 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 90 40 "
       "00 00 48 8B F1 E8 E6 F0 FF FF 48 8D 56 28 48 8D",
       0x16656F0u, 0x1666270u },
+    /* Append a managed entity reference for deferred deletion. */
+    { "VfQueueRemoval",
+      "40 55 48 8B EC 48 83 EC 50 48 C7 45 D0 FE FF FF FF 48 89 5C 24 60 48 89 74 24 70 48 89 7C 24 78 "
+      "48 8B F9 8B 82 28 07 00 00 C1 E8 02",
+      0x817F40u, 0x817070u },
     /* RestartRenderThread early-return dev message: tail-jump E9 Printf at +0x22 -> RET. */
     { "VfRestartRenderUnsync",
       "40 55 56 48 83 EC 38 0F B6 41 0D 48 8B EA 48 8B F1 84 C0 75",
@@ -3315,6 +3402,18 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "B8 72 02 00 00 00 75 0B 48 8B 47 70 80 88 51 01 00 00 08 48 8B 03 F6 80 D0 03 00 00 08 74 0B 48 "
       "8B 47 70 80 88 50 01 00 00 02",
       0x12ABA8Eu, 0x12AB16Eu },
+    /* Build sound geometry from a loaded resource. */
+    { "VfSoundBuild",
+      "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 50 BD FF FF",
+      0x1151440u, 0x1150640u },
+    /* Read sound geometry through a temporary file. */
+    { "VfSoundRead",
+      "40 55 53 41 56 48 8B EC 48 83 EC 40 48 8B DA 4C 8B F1",
+      0x189E4F0u, 0x18948A0u },
+    /* Clear the state collection and its owned factories. */
+    { "VfStateClear",
+      "48 89 5C 24 18 55 48 83 EC 20 33 ED 48 89 74 24 30 48 8B D9 8B F5 39 69 10 7E 42",
+      0x6505C0u, 0x64F9C0u },
     /* idResource::~idResource staticResource warning fired 16x when boot intro Bink videos unload. */
     { "VfStaticResDtor1",
       "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 48 8D 05 ?? ?? ?? 01 48 89 01 83 79 28 04 "
@@ -3344,6 +3443,15 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 55 56 57 48 83 EC 70 48 C7 44 24 30 FE FF FF FF 48 89 9C 24 98 00 00 00 48 8B 05 ?? ?? ?? ?? "
       "48 33 C4 48 89 44 24 68 49 8B D8",
       0x6CD030u, 0x6CC3C0u },
+    /* Read the Umbra visibility data. */
+    { "VfTomeLoad",
+      "41 56 48 83 EC 40 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50 48 89 6C 24 58 48 89 74 24 60 48 89 "
+      "7C 24 68 41 0F B6 E9",
+      0x181A4B0u, 0x181B280u },
+    /* Clear the native state transition factory including its owned copies. */
+    { "VfTransitionClear",
+      "48 89 5C 24 18 55 48 83 EC 20 33 ED 48 89 74 24 30 48 8B D9 8B F5 39 69 10 7E 37",
+      0xB64F50u, 0x64F8E0u },
     /* Empty-name " is an invalid traversal entity for late addition" during palette scan. */
     { "VfTraversalInvalid",
       "48 8D 0D ?? ?? ?? 01 E8 ?? ?? 0E FF 48 8B 4D 3F 48 33 CC E8",
@@ -3365,6 +3473,20 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 8B C4 57 41 56 41 57 48 83 EC 60 48 C7 40 A8 FE FF FF FF 48 89 58 10 48 89 70 18 48 8B 05 ?? "
       "?? ?? ?? 48",
       0x193FB80u, 0x1934540u },
+    /* Identify detached menu lists. */
+    { "VfWidgetListCtor",
+      "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 E8 ?? ?? ?? ?? 90 48 8D 05 ?? ?? ?? ?? 48 "
+      "89 03 33 C0 C7 83 C0 01 00 00 00 00 51 00",
+      0x10C8430u, 0x10C7520u },
+    /* Release one native menu widget reference. */
+    { "VfWidgetRelease",
+      "48 83 EC 28 83 A9 AC 01 00 00 01 75 12 48 8B 01",
+      0xFB05A0u, 0xFAFAB0u },
+    /* World destructor. Clears entity pools, then drains the removal queue. Also clears the AI state factory. */
+    { "VfWorldDestroy",
+      "40 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 60 48 89 6C 24 "
+      "68 48 89 74 24 70 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 01 48 8B D1",
+      0x36F190u, 0x36EB60u },
     /* idVirtualMaterialManager::FindOrCreate(mgr, material) -> vmtr row or NULL. Hashes material->name in stock _vmtr.vmtr; logs "Cannot create new vmtr for %s on the console, operation unsupported" on miss. 16-byte PI prologue on VK & GL. */
     { "VmtrFindOrCreate",
       "40 55 57 48 83 EC 28 48 8B EA 48 8B F9 48 85 D2",
@@ -3584,20 +3706,34 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     9, 4, 28, 28, 28, 28, 9, 9, 9, 9, 9, 9, 9, 21, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29,
     29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 25, 30, 30, 30, 19, 19, 19, 19, 19,
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 30, 30, 30, 30, 30, 9, 9, 30, 30, 30,
-    30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 23, 23, 23, 23,
+    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
+    19, 19, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 30, 30, 30, 30, 30, 9, 9, 30,
+    30, 30, 30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 23, 23, 23, 23,
 };
 
-const sh_sig_check SH_SIGNATURE_CHECKS[5] = {
+const sh_sig_check SH_SIGNATURE_CHECKS[18] = {
     { SH_SIG_IsBranchMap, SH_SIG_CHECK_CALLEE_LEA_STRING, 0x10u, SH_SIG_NONE, "map:branch" },
     { SH_SIG_Md6EventsInWindow, SH_SIG_CHECK_CALL, 0xB3u, SH_SIG_Md6EventsQueryWindow, NULL },
     { SH_SIG_Md6EventsOfType, SH_SIG_CHECK_CALL, 0xC3u, SH_SIG_Md6EventsQueryType, NULL },
     { SH_SIG_Md6EventsOfType2, SH_SIG_CHECK_CALL, 0xC3u, SH_SIG_Md6EventsQueryType2, NULL },
     { SH_SIG_ScriptOnAnimNotify, SH_SIG_CHECK_LEA_STRING, 0x4Cu, SH_SIG_NONE, "OnAnimNotify" },
+    { SH_SIG_VfAmbientShMissing, SH_SIG_CHECK_CALL, 0xFDu, SH_SIG_VfFileView, NULL },
+    { SH_SIG_VfAmbientShMissing, SH_SIG_CHECK_CALL, 0x108u, SH_SIG_VfAmbientRead, NULL },
+    { SH_SIG_VfArcadeDestroy, SH_SIG_CHECK_CALL, 0x28u, SH_SIG_VfWidgetRelease, NULL },
+    { SH_SIG_VfEndLevelDestroy, SH_SIG_CHECK_CALL, 0x2Fu, SH_SIG_VfWidgetRelease, NULL },
+    { SH_SIG_VfFlightLoad, SH_SIG_CHECK_CALL, 0xEFu, SH_SIG_VfFileView, NULL },
+    { SH_SIG_VfInitStatsGui, SH_SIG_CHECK_CALL, 0x17Bu, SH_SIG_VfGuiCtor, NULL },
+    { SH_SIG_VfInitSyncGui, SH_SIG_CHECK_CALL, 0x133u, SH_SIG_VfGuiCtor, NULL },
+    { SH_SIG_VfSoundBuild, SH_SIG_CHECK_CALL, 0x3BAu, SH_SIG_VfFileView, NULL },
+    { SH_SIG_VfSoundBuild, SH_SIG_CHECK_CALL, 0x3C6u, SH_SIG_VfSoundRead, NULL },
+    { SH_SIG_VfTomeLoad, SH_SIG_CHECK_CALL, 0x6Bu, SH_SIG_VfFileView, NULL },
+    { SH_SIG_VfWorldDestroy, SH_SIG_CHECK_CALL, 0x265u, SH_SIG_VfPoolClear, NULL },
+    { SH_SIG_VfWorldDestroy, SH_SIG_CHECK_CALL, 0x7D0u, SH_SIG_VfStateClear, NULL },
+    { SH_SIG_VfWorldDestroy, SH_SIG_CHECK_CALL, 0x826u, SH_SIG_RenderEntityUpdate, NULL },
 };
-const size_t SH_SIGNATURE_CHECK_COUNT = 5;
+const size_t SH_SIGNATURE_CHECK_COUNT = 18;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[192] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[206] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
     { SH_SIG_AlgoCurveEval, 0x0u, -1, 0, SH_SIG_REPLAYS, 0x0u, "backend/algo.c" },
@@ -3774,6 +3910,20 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[192] = {
     { SH_SIG_SwfTextOnKeyCall, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/swf_textedit.c" },
     { SH_SIG_TagInfoLookup, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/attach_tags.c" },
     { SH_SIG_UpdatePlayerWeaponSpread, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/script/api/weapon/script_weapon_hooks.c" },
+    { SH_SIG_VfAmbientRead, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfArcadeDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
+    { SH_SIG_VfArcadeInit, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
+    { SH_SIG_VfEndLevelDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
+    { SH_SIG_VfEndLevelInit, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
+    { SH_SIG_VfFileView, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfFlightLoad, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfLeaderboardDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
+    { SH_SIG_VfLeaderboardRows, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
+    { SH_SIG_VfPoolClear, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
+    { SH_SIG_VfQueueRemoval, 0x0u, -1, 17, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
+    { SH_SIG_VfSoundRead, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfStateClear, 0x0u, -1, 17, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
+    { SH_SIG_VfTomeLoad, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
     { SH_SIG_VmtrFindOrCreate, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/modvt.c" },
     { SH_SIG_VtForMaterial, 0x0u, -1, 18, SH_SIG_RELOCATES, 0xBu, "backend/modvt.c" },
     { SH_SIG_VtFrameCall, 0x0u, 0x11u, 15, SH_SIG_REPLAYS, 0x0u, "backend/modvt.c" },
@@ -3791,4 +3941,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[192] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 192;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 206;

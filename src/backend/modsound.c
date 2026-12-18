@@ -297,7 +297,59 @@ static loadbanks_fn g_loadbanks_orig;
 static submit_fn g_submit;
 static void **g_hw_slot;              /* &soundSystem+0x140 */
 static void *g_test_hw;
-static sh_modsound_table *volatile g_table;   /* published; retired tables are never freed */
+/* One owner reference per publication. Readers pin while holding only a
+ * short publication lock. Never hold it through Wwise or registry callbacks.
+ * The asynchronous bank view owns its own leaf, bytes and completion event. */
+static SRWLOCK g_publication = SRWLOCK_INIT;
+static sh_modsound_table *g_table;
+static sh_modsound_needs *g_needs;
+
+static sh_modsound_table *ms_table_acquire(void)
+{
+    sh_modsound_table *t;
+    AcquireSRWLockShared(&g_publication);
+    t = g_table;
+    if (t) InterlockedIncrement(&t->references);
+    ReleaseSRWLockShared(&g_publication);
+    return t;
+}
+
+static void ms_table_release(sh_modsound_table *t)
+{
+    if (t && !InterlockedDecrement(&t->references)) {
+        sh_modsound_table_free(t);
+        free(t);
+    }
+}
+
+static sh_modsound_needs *ms_needs_acquire(void)
+{
+    sh_modsound_needs *t;
+    AcquireSRWLockShared(&g_publication);
+    t = g_needs;
+    if (t) InterlockedIncrement(&t->references);
+    ReleaseSRWLockShared(&g_publication);
+    return t;
+}
+
+static void ms_needs_release(sh_modsound_needs *t)
+{
+    if (t && !InterlockedDecrement(&t->references)) {
+        free(t->bundles);
+        free(t);
+    }
+}
+
+static void ms_publish_needs(sh_modsound_needs *t)
+{
+    sh_modsound_needs *old;
+    if (t) t->references = 1;
+    AcquireSRWLockExclusive(&g_publication);
+    old = g_needs;
+    g_needs = t;
+    ReleaseSRWLockExclusive(&g_publication);
+    ms_needs_release(old);
+}
 static volatile LONG g_gen = 1;       /* LoadBanks generation: bumped after each LoadBanks */
 static volatile LONG g_opened, g_open_failed, g_submits, g_pending;
 static int g_live;
@@ -372,10 +424,9 @@ static int ms_hardware_ready(void *hw)
     return (flags & 2) != 0;
 }
 
-static int32_t __fastcall ms_open_name(void *self, const wchar_t *name, int32_t mode, const void *flags,
+static int32_t ms_open_table(const sh_modsound_table *t, void *self, const wchar_t *name, int32_t mode, const void *flags,
                                        uint8_t *sync, sh_modsound_file_desc *desc)
 {
-    const sh_modsound_table *t = g_table;
     const sh_modsound_bank *b = sh_modsound_lookup(t, name, mode);
     wchar_t wpath[MAX_PATH * 2];
     HANDLE h;
@@ -400,6 +451,16 @@ static int32_t __fastcall ms_open_name(void *self, const wchar_t *name, int32_t 
     if (InterlockedIncrement(&g_opened) <= 32)
         ms_log("opened %s for Wwise from %s (%llu bytes)", b->leaf, b->bundle, (unsigned long long)b->size);
     return 1;   /* AK_Success */
+}
+
+static int32_t __fastcall ms_open_name(void *self, const wchar_t *name, int32_t mode, const void *flags,
+                                       uint8_t *sync, sh_modsound_file_desc *desc)
+{
+    sh_modsound_table *t = ms_table_acquire();
+    int32_t result;
+    __try { result = ms_open_table(t, self, name, mode, flags, sync, desc); }
+    __finally { ms_table_release(t); }
+    return result;
 }
 
 static SRWLOCK g_table_lock = SRWLOCK_INIT;
@@ -716,16 +777,17 @@ static void ms_prepare_preview(sh_modsound_table *t, const char *sound)
 
 void sh_modsound_preview(const char *sound)
 {
-    sh_modsound_table *t = g_table;
-    int previous;
+    sh_modsound_table *t;
     if (ms_on_main() != 1) return;
-    previous = ms_clear_preview();
-    ms_prepare_preview(t, sound);
-    if (previous) ms_unload_unused(t);
+    t = ms_table_acquire();
+    __try {
+        int previous = ms_clear_preview();
+        ms_prepare_preview(t, sound);
+        if (previous) ms_unload_unused(t);
+    } __finally { ms_table_release(t); }
 }
 static int g_stock_live;
 static unsigned g_stock_wait_ms = SH_MODSOUND_STOCK_WAIT_MS;
-static sh_modsound_needs *volatile g_needs;   /* published; retired tables are never freed */
 
 /* One stock bank asked for in this process. Slots are claimed on the main
  * thread and never released; the callback finds its slot by cookie. Each
@@ -872,9 +934,8 @@ static int ms_stock_load(const char *leaf, const char *key, const char *phase)
 /* The map pass: every bank the declared bundles need, once per process. The
  * hashes are the builds that serve the map's rows (sh_modserve_row_build), so
  * each names its build as it is. */
-static int ms_stock_pass(const char *const *hashes, int n)
+static int ms_stock_load_needed(const sh_modsound_needs *t, const char *const *hashes, int n)
 {
-    const sh_modsound_needs *t = g_needs;
     int i, k, loaded = 0;
     void *hw;
     if (!g_stock_live || !t || !t->count || !hashes || n <= 0) return 0;
@@ -895,11 +956,19 @@ static int ms_stock_pass(const char *const *hashes, int n)
     return loaded;
 }
 
+static int ms_stock_pass(const char *const *hashes, int n)
+{
+    sh_modsound_needs *t = ms_needs_acquire();
+    int result;
+    __try { result = ms_stock_load_needed(t, hashes, n); }
+    __finally { ms_needs_release(t); }
+    return result;
+}
+
 /* Submit every bank of the current table not yet submitted in this
  * generation. Main thread only. */
-static int ms_pass(const char *phase)
+static int ms_pass_table(sh_modsound_table *t, const char *phase)
 {
-    sh_modsound_table *t = (sh_modsound_table *)InterlockedCompareExchangePointer((void *volatile *)&g_table, NULL, NULL);
     void *hw;
     LONG gen = InterlockedCompareExchange(&g_gen, 0, 0);
     int i, n = 0, deferred = 0;
@@ -927,6 +996,15 @@ static int ms_pass(const char *phase)
         }
     InterlockedExchange(&g_pending, deferred ? 1 : 0);
     return n;
+}
+
+static int ms_pass(const char *phase)
+{
+    sh_modsound_table *t = ms_table_acquire();
+    int result;
+    __try { result = ms_pass_table(t, phase); }
+    __finally { ms_table_release(t); }
+    return result;
 }
 
 static void __fastcall ms_loadbanks(void *hardware)
@@ -1033,8 +1111,11 @@ static int ms_publish_locked(sh_modsound_table *nt)
         return 0;
     }
     ms_carry(nt, old);
-    InterlockedExchangePointer((void *volatile *)&g_table, nt);
-    /* `old` is retired, never freed: an open on Wwise's thread may hold it. */
+    nt->references = 1;
+    AcquireSRWLockExclusive(&g_publication);
+    g_table = nt;
+    ReleaseSRWLockExclusive(&g_publication);
+    ms_table_release(old);
     return 1;
 }
 
@@ -1048,6 +1129,8 @@ static int ms_publish(sh_modsound_table *nt)
 }
 
 #ifdef SH_MODSOUND_TESTING
+sh_modsound_table *sh_modsound_test_acquire(void) { return ms_table_acquire(); }
+void sh_modsound_test_release(sh_modsound_table *t) { ms_table_release(t); }
 void sh_modsound_test_manager(void **slot) { g_bank_manager = slot; }
 void sh_modsound_test_select(const char *salt)
 {
@@ -1091,8 +1174,15 @@ void sh_modsound_test_bind_stock(sh_modsound_opnew_fn op_new, sh_modsound_cookie
     g_engine_cb = (ms_cb_fn)engine_callback;
     g_stock_wait_ms = wait_ms;
     g_stock_live = op_new && ctor && load_bank;
-    if (t && needs) memcpy(t, needs, sizeof *t);
-    InterlockedExchangePointer((void *volatile *)&g_needs, t);
+    if (t && needs && needs->count) {
+        size_t bytes = (size_t)needs->count * sizeof *needs->bundles;
+        t->bundles = malloc(bytes);
+        if (t->bundles) {
+            memcpy(t->bundles, needs->bundles, bytes);
+            t->count = t->cap = needs->count;
+        }
+    }
+    ms_publish_needs(t);
 }
 void sh_modsound_test_log(void (*sink)(const char *line)) { g_test_sink = sink; }
 void sh_modsound_test_bank_callback(uint32_t bank_id, const void *in_memory, int32_t result, int32_t pool, void *cookie)
@@ -1151,7 +1241,7 @@ static void ms_rebuild_needs(void)
     AcquireSRWLockExclusive(&g_needs_lock);
     /* The game's bank index is read only when a build lists a bank. */
     (void)sh_modserve_each_bundle_registries(ms_need_registries, t);
-    InterlockedExchangePointer((void *volatile *)&g_needs, t);   /* the old table is retired, never freed */
+    ms_publish_needs(t);
     for (i = 0; i < t->count; i++) banks += t->bundles[i].count;
     list[0] = 0;
     if (banks) {
@@ -1208,13 +1298,22 @@ int sh_modsound_stock_before_map(const char *const *bundle_hashes, int n)
     return ms_stock_pass(bundle_hashes, n);
 }
 
+static int ms_has_banks(void)
+{
+    int present;
+    AcquireSRWLockShared(&g_publication);
+    present = g_table && g_table->count > 0;
+    ReleaseSRWLockShared(&g_publication);
+    return present;
+}
+
 /* The serving index listener: any thread. */
 static void ms_index_changed(void)
 {
     if (!g_live) return;
     ms_rebuild();
     if (ms_on_main() == 1) (void)ms_pass("install");
-    else if (g_table && g_table->count) InterlockedExchange(&g_pending, 1);
+    else if (ms_has_banks()) InterlockedExchange(&g_pending, 1);
 }
 
 void sh_modsound_before_pass(const char *phase)
@@ -1229,15 +1328,14 @@ void sh_modsound_before_pass(const char *phase)
 int sh_modsound_apply_rows(void)
 {
     if (!g_live) return 0;
-    if (ms_on_main() != 1) return g_table && g_table->count > 0;
+    if (ms_on_main() != 1) return ms_has_banks();
     ms_rebuild_banks();
     (void)ms_pass("map sounds");
     return 0;
 }
 
-void sh_modsound_print_status(void)
+static void ms_print_status(const sh_modsound_table *t, const sh_modsound_needs *nd)
 {
-    sh_modsound_table *t = g_table;
     int i, submitted = 0;
     if (!g_live) { sh_printf("sh_mods: sound banks: route unavailable on this build\n"); return; }
     for (i = 0; t && i < t->count; i++) if (t->banks[i].submitted_gen == g_gen) submitted++;
@@ -1248,7 +1346,6 @@ void sh_modsound_print_status(void)
         sh_printf("  %s  %s  %llu bytes  %s\n", t->banks[i].leaf, t->banks[i].bundle,
                   (unsigned long long)t->banks[i].size, t->banks[i].submitted_gen == g_gen ? "submitted" : "not submitted");
     {
-        const sh_modsound_needs *nd = g_needs;
         int k;
         for (i = 0; nd && i < nd->count; i++)
             for (k = 0; k < nd->bundles[i].count; k++) {
@@ -1264,6 +1361,14 @@ void sh_modsound_print_status(void)
     }
 }
 
+
+void sh_modsound_print_status(void)
+{
+    sh_modsound_table *t = ms_table_acquire();
+    sh_modsound_needs *nd = ms_needs_acquire();
+    __try { ms_print_status(t, nd); }
+    __finally { ms_needs_release(nd); ms_table_release(t); }
+}
 
 static int ms_swap(void **slot, void *expect, void *with)
 {

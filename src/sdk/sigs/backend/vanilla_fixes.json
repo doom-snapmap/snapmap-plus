@@ -2,6 +2,318 @@
   "doc": [],
   "signatures": [
     {
+      "name": "VfLeaderboardRows",
+      "doc": "Replace a leaderboard's initial loading indicator with score rows.",
+      "pattern": [
+        "40 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 50 48 C7 44 24 20 FE FF FF",
+        "FF 48 89 9C 24 98 00 00 00"
+      ],
+      "rva_vk": "0x10C7560",
+      "rva_gl": "0x10C6650",
+      "detours": [
+        { "in": "backend/vanilla_widgets.c", "steal": 16 }
+      ]
+    },
+    {
+      "name": "VfLeaderboardDestroy",
+      "doc": "Release the detached leaderboard indicator.",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48",
+        "8D 05 ?? ?? ?? ?? 48 89 01 48 81 C1 50 02 00 00"
+      ],
+      "rva_vk": "0x10C61F0",
+      "rva_gl": "0x10C5250",
+      "detours": [
+        { "in": "backend/vanilla_widgets.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "VfBaseWidget",
+      "doc": "Identify the plain menu widget type.",
+      "pattern": [
+        "48 89 4C 24 08 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48",
+        "48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 01 33 FF 48 89 79 08 40 88 79 10"
+      ],
+      "rva_vk": "0xFADAD0",
+      "rva_gl": "0xFACFE0"
+    },
+    {
+      "name": "VfSoundRead",
+      "doc": "Read sound geometry through a temporary file.",
+      "pattern": "40 55 53 41 56 48 8B EC 48 83 EC 40 48 8B DA 4C 8B F1",
+      "rva_vk": "0x189E4F0",
+      "rva_gl": "0x18948A0",
+      "detours": [
+        { "in": "backend/vanilla_files.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "VfAmbientRead",
+      "doc": "Read ambient lighting through a temporary file.",
+      "pattern": "48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 40 48 8B 01 48 8B F2",
+      "rva_vk": "0x18A1CF0",
+      "rva_gl": "0x18981B0",
+      "detours": [
+        { "in": "backend/vanilla_files.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "VfSoundBuild",
+      "doc": "Build sound geometry from a loaded resource.",
+      "pattern": "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 50 BD FF FF",
+      "rva_vk": "0x1151440",
+      "rva_gl": "0x1150640",
+      "checks": [
+        { "call_at": "0x3BA", "target": "VfFileView" },
+        { "call_at": "0x3C6", "target": "VfSoundRead" }
+      ]
+    },
+    {
+      "name": "VfFileView",
+      "doc": "Create a read-only memory file over a resource buffer.",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 8B F9 B9",
+        "80 01 00 00 E8 ?? ?? ?? ?? 48 89 44 24 40 48 85 C0 74 11"
+      ],
+      "rva_vk": "0x172B330",
+      "rva_gl": "0x172BFC0",
+      "detours": [
+        { "in": "backend/vanilla_files.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "VfFlightLoad",
+      "doc": "Read flight data from a resource.",
+      "pattern": "48 8B C4 55 57 41 55 41 56 41 57 48 8D 6C 24 80",
+      "rva_vk": "0x5D0F20",
+      "rva_gl": "0x5D0180",
+      "detours": [
+        { "in": "backend/vanilla_files.c", "steal": 16 }
+      ],
+      "checks": [
+        { "call_at": "0xEF", "target": "VfFileView" }
+      ]
+    },
+    {
+      "name": "VfTomeLoad",
+      "doc": "Read the Umbra visibility data.",
+      "pattern": [
+        "41 56 48 83 EC 40 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50 48 89 6C 24",
+        "58 48 89 74 24 60 48 89 7C 24 68 41 0F B6 E9"
+      ],
+      "rva_vk": "0x181A4B0",
+      "rva_gl": "0x181B280",
+      "detours": [
+        { "in": "backend/vanilla_files.c", "steal": 15 }
+      ],
+      "checks": [
+        { "call_at": "0x6B", "target": "VfFileView" }
+      ]
+    },
+    {
+      "name": "VfDeleteGuiPages",
+      "doc": "Release a native list of owned diagnostic GUI pages.",
+      "pattern": [
+        "48 89 5C 24 18 55 48 83 EC 20 33 ED 48 89 74 24 30 48 8B D9 8B F5 39 69",
+        "08 7E 34 48 89 7C 24 38 8B FD 48 8B 03 48 8B 0C 07 48 85 C9 74 0A 48 8B",
+        "01 BA 01 00 00 00 FF 10 48 8B 03 FF C6 48 89 2C 07 48 83 C7 08"
+      ],
+      "rva_vk": "0x304030",
+      "rva_gl": "0x1280EE0"
+    },
+    {
+      "name": "VfInitSyncGui",
+      "doc": "Resolve the Sync HUD page types.",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 6C 24",
+        "50 48 89 74 24 58 48 8B F1 B9 70 00 00 00"
+      ],
+      "rva_vk": "0xEAF730",
+      "rva_gl": "0xEAECB0",
+      "checks": [
+        { "call_at": "0x133", "target": "VfGuiCtor" }
+      ]
+    },
+    {
+      "name": "VfInitStatsGui",
+      "doc": "Resolve the SWF statistics page types.",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 74 24",
+        "50 48 8B F9 B9 78 00 00 00"
+      ],
+      "rva_vk": "0xEC56A0",
+      "rva_gl": "0xEC4AF0",
+      "checks": [
+        { "call_at": "0x17B", "target": "VfGuiCtor" }
+      ]
+    },
+    {
+      "name": "VfGuiCtor",
+      "doc": "Identify the GUI model vtable.",
+      "pattern": "48 8B C4 48 89 48 08 57 48 83 EC 60 48 C7 40 C8 FE FF FF FF",
+      "rva_vk": "0x158DDB0",
+      "rva_gl": "0x158EE30"
+    },
+    {
+      "name": "VfEndLevelInit",
+      "doc": "Dossier menu setup.",
+      "pattern": [
+        "4C 8B DC 57 48 81 EC 90 00 00 00 49 C7 43 B0 FE FF FF FF 49 89 5B 10 49",
+        "89 6B 18 49 89 73 20 48 8B 05"
+      ],
+      "rva_vk": "0xBA5C10",
+      "rva_gl": "0xBA5120",
+      "detours": [
+        { "in": "backend/vanilla_widgets.c", "steal": 19 }
+      ]
+    },
+    {
+      "name": "VfEndLevelDestroy",
+      "doc": "Dossier menu teardown.",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48",
+        "8D 05 ?? ?? ?? ?? 48 89 01 48 8B 89 C8 01 00 00 33 FF 48 85 C9 74 0D E8",
+        "?? ?? ?? ?? 90 48 89 BB C8 01 00 00 48 8B 8B D0 01 00 00 48 85 C9 74 0D",
+        "E8 ?? ?? ?? ?? 90 48 89 BB D0 01 00 00 48 8B 8B E8 01 00 00"
+      ],
+      "rva_vk": "0xBA4D90",
+      "rva_gl": "0xBA42A0",
+      "detours": [
+        { "in": "backend/vanilla_widgets.c", "steal": 15 }
+      ],
+      "checks": [
+        { "call_at": "0x2F", "target": "VfWidgetRelease" }
+      ]
+    },
+    {
+      "name": "VfArcadeInit",
+      "doc": "Arcade start menu setup.",
+      "pattern": [
+        "48 8B C4 55 41 56 41 57 48 8D 68 A1 48 81 EC A0 00 00 00 48 C7 45 07 FE",
+        "FF FF FF 48 89 58 10 48 89 70 18 48 89 78 20 48 8B 05 ?? ?? ?? ?? 48 33",
+        "C4 48 89 45 3F 48 8B D9 45 33 F6 4C 89 74 24 28 4C 89 74 24 20 45 33 C9",
+        "45 33 C0 48 8D 15 ?? ?? ?? ?? E8 ?? ?? ?? ?? B9 B0 01 00 00"
+      ],
+      "rva_vk": "0xC0E230",
+      "rva_gl": "0xC0D930",
+      "detours": [
+        { "in": "backend/vanilla_widgets.c", "steal": 19 }
+      ]
+    },
+    {
+      "name": "VfArcadeDestroy",
+      "doc": "Arcade start menu teardown.",
+      "pattern": [
+        "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 48 8D 05 ?? ?? ??",
+        "?? 48 89 01 48 8B 89 B8 01 00 00 48 85 C9 74 11 E8 ?? ?? ?? ?? 90 48 C7",
+        "83 B8 01 00 00 00 00 00 00 48 8B 8B 10 02 00 00"
+      ],
+      "rva_vk": "0xC0D840",
+      "rva_gl": "0xC0CEF0",
+      "detours": [
+        { "in": "backend/vanilla_widgets.c", "steal": 15 }
+      ],
+      "checks": [
+        { "call_at": "0x28", "target": "VfWidgetRelease" }
+      ]
+    },
+    {
+      "name": "VfWidgetListCtor",
+      "doc": "Identify detached menu lists.",
+      "pattern": [
+        "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 E8 ?? ?? ?? ?? 90",
+        "48 8D 05 ?? ?? ?? ?? 48 89 03 33 C0 C7 83 C0 01 00 00 00 00 51 00"
+      ],
+      "rva_vk": "0x10C8430",
+      "rva_gl": "0x10C7520"
+    },
+    {
+      "name": "VfWidgetRelease",
+      "doc": "Release one native menu widget reference.",
+      "pattern": "48 83 EC 28 83 A9 AC 01 00 00 01 75 12 48 8B 01",
+      "rva_vk": "0xFB05A0",
+      "rva_gl": "0xFAFAB0"
+    },
+    {
+      "name": "VfGuiModelDelete",
+      "doc": "Deleting destructor of the GUI model. Used for identity only.",
+      "pattern": [
+        "48 89 5C 24 08 57 48 83 EC 20 8B DA 48 8B F9 E8 ?? ?? ?? ?? F6 C3 01 74",
+        "0D BA F0 4E 00 00"
+      ],
+      "rva_vk": "0x158E310",
+      "rva_gl": "0x158F380"
+    },
+    {
+      "name": "VfWorldDestroy",
+      "doc": "World destructor. Clears entity pools, then drains the removal queue. Also clears the AI state factory.",
+      "pattern": [
+        "40 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48",
+        "89 5C 24 60 48 89 6C 24 68 48 89 74 24 70 48 8B D9 48 8D 05 ?? ?? ?? ??",
+        "48 89 01 48 8B D1"
+      ],
+      "rva_vk": "0x36F190",
+      "rva_gl": "0x36EB60",
+      "checks": [
+        { "call_at": "0x265", "target": "VfPoolClear" },
+        { "call_at": "0x7D0", "target": "VfStateClear" },
+        { "call_at": "0x826", "target": "RenderEntityUpdate" }
+      ]
+    },
+    {
+      "name": "VfPoolClear",
+      "doc": "Release entity pools before draining a discarded world's removal queue.",
+      "pattern": "48 89 5C 24 20 41 56 48 83 EC 20 48 89 6C 24 30 45 33 F6 48 63 69 20",
+      "rva_vk": "0x836360",
+      "rva_gl": "0x8354D0",
+      "detours": [
+        { "in": "backend/vanilla_world.c", "steal": 16 }
+      ]
+    },
+    {
+      "name": "VfQueueRemoval",
+      "doc": "Append a managed entity reference for deferred deletion.",
+      "pattern": [
+        "40 55 48 8B EC 48 83 EC 50 48 C7 45 D0 FE FF FF FF 48 89 5C 24 60 48 89",
+        "74 24 70 48 89 7C 24 78 48 8B F9 8B 82 28 07 00 00 C1 E8 02"
+      ],
+      "rva_vk": "0x817F40",
+      "rva_gl": "0x817070",
+      "detours": [
+        { "in": "backend/vanilla_world.c", "steal": 17 }
+      ]
+    },
+    {
+      "name": "VfEntityRemove",
+      "doc": "Ordinary idEntity removal method shared by idle pooled entities.",
+      "pattern": "40 53 48 83 EC 20 83 B9 50 0C 00 00 00 48 8B D9",
+      "rva_vk": "0x825FD0",
+      "rva_gl": "0x825190"
+    },
+    {
+      "name": "VfStateClear",
+      "doc": "Clear the state collection and its owned factories.",
+      "pattern": [
+        "48 89 5C 24 18 55 48 83 EC 20 33 ED 48 89 74 24 30 48 8B D9 8B F5 39 69",
+        "10 7E 42"
+      ],
+      "rva_vk": "0x6505C0",
+      "rva_gl": "0x64F9C0",
+      "detours": [
+        { "in": "backend/vanilla_world.c", "steal": 17 }
+      ]
+    },
+    {
+      "name": "VfTransitionClear",
+      "doc": "Clear the native state transition factory including its owned copies.",
+      "pattern": [
+        "48 89 5C 24 18 55 48 83 EC 20 33 ED 48 89 74 24 30 48 8B D9 8B F5 39 69",
+        "10 7E 37"
+      ],
+      "rva_vk": "0xB64F50",
+      "rva_gl": "0x64F8E0"
+    },
+    {
       "name": "VfVkPipelineRead",
       "doc": "Vulkan-only: vulkan_pipelines.bin entry loader (FUN_141897bc0). Keeps *(entry+8)=0 so the caller skips absent campaign/MP renderProgs while suppressing the 31 stale cache-entry warnings.",
       "pattern": [
@@ -121,7 +433,11 @@
         "48 89 9C 24 C0 40 00 00 48 8B 05 ??"
       ],
       "rva_vk": "0x18A1F20",
-      "rva_gl": "0x18983E0"
+      "rva_gl": "0x18983E0",
+      "checks": [
+        { "call_at": "0xFD", "target": "VfFileView" },
+        { "call_at": "0x108", "target": "VfAmbientRead" }
+      ]
     },
     {
       "name": "VfPvsOpenFailed",

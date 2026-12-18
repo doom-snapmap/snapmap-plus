@@ -21,6 +21,7 @@ void backend_log(const char *message) { (void)message; }
 void sh_world_area_cell_editor_tick(void) {}
 void sh_fly_to_tick(void *editor) { (void)editor; ++ticks; }
 void sh_module_prefab_tick(void *editor) { (void)editor; }
+void sh_modtypeinfo_collect(void) { }
 void sh_timeline_tile_tick(void *editor) { (void)editor; }
 void sh_budget_table_tick(void *editor) { (void)editor; }
 void sh_editor_zoom_tick(void) {}

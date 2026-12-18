@@ -9,6 +9,7 @@
 #include <intrin.h>   /* _ReturnAddress: which engine read the filter sees */
 
 #include "editor_frame.h"
+#include "modtypeinfo.h"
 #include <limits.h>
 #include "world_area_cell.h"
 #include "fly_to.h"
@@ -275,6 +276,7 @@ static const char *ef_reload_blocker(void)
 static void sh_editor_frame_detour(void *editor, void *arg)
 {
     g_frame_orig(editor, arg);     /* the engine's own frame, first and unconditionally */
+    sh_modtypeinfo_collect();
 
     int map_context = sh_editor_frame_map_context();   /* notice a close even when the page is hidden */
     if (editor == NULL) return;

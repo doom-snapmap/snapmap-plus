@@ -111,6 +111,16 @@ Room, installed mod or product built-in) claims the path. It is strictly interna
 (never listed in Mods or written to manifests) and can be disabled with
 `SNAPMAP_PLUS_NO_VANILLA_FIXES=1`.
 
+During world teardown, `vanilla_world.c` preserves references to idle pooled
+entities until the deletion queue stops moving. It verifies ownership, pool
+membership, the native removal method, and the queued target before letting
+the game's reverse drain destroy them. The same rules apply to modded
+definitions. State-machine transitions and diagnostic pages use the engine's
+own collection cleanup. GUI models retire through the renderer's deferred
+update queue. `vanilla_widgets.c` balances references for controls detached
+from the menu tree, and `vanilla_files.c` closes the temporary memory-file
+views of four synchronous readers. The underlying resources retain their bytes.
+
 Every code write -- a detour's prologue, a call's operand, a single byte -- goes
 through `code_patch` (`patch.c`), which suspends the process's other threads,
 checks that none is executing inside the bytes being changed or about to return
@@ -1074,8 +1084,9 @@ These backend files share the work:
   node; one `MODS: typeinfo:` line per boot says how many mod rows resolve
   through the table. An entityDef re-parsed from other bytes (a refresh, a
   map that serves a composition of the salt) loses its entry and is rebuilt at
-  its next use; the old tree is never freed, since the lookup handed the
-  engine the tree itself and the engine may still hold it.
+  its next use. Get makes a private copy. Lookup borrows the original for a
+  synchronous comparison. Invalidated trees leave the search immediately
+  and are destroyed on the editor thread after the native frame returns.
 - `modledger.c` is the served-bytes ledger: per request path, the bytes the
   provider gave the engine this session, read lock-free by the refresh
   decision and `sh_mods held` (the diagnostic build, `build.ps1 -Diag`).
@@ -1751,7 +1762,12 @@ when `sh_mods install` rebuilds the index. The bank list is taken again at
 every main-thread pass from the serving index in the open map's context
 (each served bank's file through `sh_modserve_lookup`), so a map that uses
 another build of a mod than the root's gets that build's banks at its map
-pass; a list equal to the current one is not published again. The engine prints its own result,
+pass. Equal lists share one publication. Readers retain the table for the
+duration of each open, submission, preview or status query. A publication
+lock protects acquisition and replacement only. The last reader releases
+the retired table. The asynchronous view and callback keep their own data.
+Selection state belongs to the publication, so a recycled address cannot
+inherit a previous selection. The engine prints its own result,
 
 `async load success id <id> : <name>` with the id as a signed number. The
 LoadBanks slot (`AudioLoadBanks`, hardware vtable `+0x30`) resubmits every

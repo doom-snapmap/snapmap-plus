@@ -80,16 +80,14 @@ static void select_row(sh_modsound_table *t, sh_modmanifest_row *r)
 
 void sh_modsound_select_banks(sh_modsound_table *t)
 {
-    static const sh_modsound_table *last;
-    static LONG last_revision;
-    static int last_open;
     sh_modmanifest_list copy = {0};
     int open = sh_modserve_scope_map_open(), ok;
     size_t i;
     LONG revision;
     AcquireSRWLockShared(&g_lock);
     revision = g_revision;
-    if (t == last && revision == last_revision && open == last_open) {
+    /* A freshly published allocation can reuse a retired table's address. */
+    if (t->selected && revision == t->selection_revision && open == t->selection_open) {
         ReleaseSRWLockShared(&g_lock);
         return;
     }
@@ -98,9 +96,9 @@ void sh_modsound_select_banks(sh_modsound_table *t)
     if (ok) {
         for (i = 0; i < (size_t)t->count; i++) t->banks[i].wanted = 0;
         for (i = 0; i < copy.count; i++) select_row(t, &copy.rows[i]);
-        last = t;
-        last_revision = revision;
-        last_open = open;
+        t->selected = 1;
+        t->selection_revision = revision;
+        t->selection_open = open;
     }
     sh_modmanifest_list_free(&copy);
 }

@@ -745,23 +745,44 @@ typedef enum sh_sig_id {
     SH_SIG_UpdatePlayerWeaponSpread,
     SH_SIG_UseableItemGiveInventory,
     SH_SIG_UseableWeaponComponentVtable,
+    SH_SIG_VfAmbientRead,
     SH_SIG_VfAmbientShMissing,
+    SH_SIG_VfArcadeDestroy,
+    SH_SIG_VfArcadeInit,
+    SH_SIG_VfBaseWidget,
     SH_SIG_VfBecomeDemonSpawner,
     SH_SIG_VfChromaDllFound,
     SH_SIG_VfCmdExecToken,
+    SH_SIG_VfDeleteGuiPages,
     SH_SIG_VfDupEntPalette,
     SH_SIG_VfEditorNullEntDef,
     SH_SIG_VfEditorSwfPreload,
+    SH_SIG_VfEndLevelDestroy,
+    SH_SIG_VfEndLevelInit,
+    SH_SIG_VfEntityRemove,
     SH_SIG_VfEnvSuitNoHealth,
+    SH_SIG_VfFileView,
+    SH_SIG_VfFlightLoad,
     SH_SIG_VfFoliageOpen,
     SH_SIG_VfFxClientAhead,
     SH_SIG_VfGiveItemDup,
+    SH_SIG_VfGuiCtor,
+    SH_SIG_VfGuiModelDelete,
     SH_SIG_VfHandsResetNull,
     SH_SIG_VfInfluenceMissing,
+    SH_SIG_VfInitStatsGui,
+    SH_SIG_VfInitSyncGui,
+    SH_SIG_VfLeaderboardDestroy,
+    SH_SIG_VfLeaderboardRows,
     SH_SIG_VfLoadMapDumpMem,
+    SH_SIG_VfPoolClear,
     SH_SIG_VfPvsOpenFailed,
+    SH_SIG_VfQueueRemoval,
     SH_SIG_VfRestartRenderUnsync,
     SH_SIG_VfSnapRenderSlotDecals,
+    SH_SIG_VfSoundBuild,
+    SH_SIG_VfSoundRead,
+    SH_SIG_VfStateClear,
     SH_SIG_VfStaticResDtor1,
     SH_SIG_VfStaticResDtor2,
     SH_SIG_VfSwfFileNotFound,
@@ -769,11 +790,16 @@ typedef enum sh_sig_id {
     SH_SIG_VfSwfNoSound1,
     SH_SIG_VfSwfNoSound2,
     SH_SIG_VfThreatSensorInit,
+    SH_SIG_VfTomeLoad,
+    SH_SIG_VfTransitionClear,
     SH_SIG_VfTraversalInvalid,
     SH_SIG_VfUpgradeRelease,
     SH_SIG_VfUpgradeTouch,
     SH_SIG_VfVkPipelineRead,
     SH_SIG_VfVmtrLoadLoop,
+    SH_SIG_VfWidgetListCtor,
+    SH_SIG_VfWidgetRelease,
+    SH_SIG_VfWorldDestroy,
     SH_SIG_VmtrFindOrCreate,
     SH_SIG_VtCoarseCells,
     SH_SIG_VtForMaterial,
@@ -987,6 +1013,20 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_SwfTextOnKeyCall 15
 #define SH_SIG_STEAL_TagInfoLookup 15
 #define SH_SIG_STEAL_UpdatePlayerWeaponSpread 14
+#define SH_SIG_STEAL_VfAmbientRead 15
+#define SH_SIG_STEAL_VfArcadeDestroy 15
+#define SH_SIG_STEAL_VfArcadeInit 19
+#define SH_SIG_STEAL_VfEndLevelDestroy 15
+#define SH_SIG_STEAL_VfEndLevelInit 19
+#define SH_SIG_STEAL_VfFileView 15
+#define SH_SIG_STEAL_VfFlightLoad 16
+#define SH_SIG_STEAL_VfLeaderboardDestroy 15
+#define SH_SIG_STEAL_VfLeaderboardRows 16
+#define SH_SIG_STEAL_VfPoolClear 16
+#define SH_SIG_STEAL_VfQueueRemoval 17
+#define SH_SIG_STEAL_VfSoundRead 15
+#define SH_SIG_STEAL_VfStateClear 17
+#define SH_SIG_STEAL_VfTomeLoad 15
 #define SH_SIG_STEAL_VmtrFindOrCreate 16
 #define SH_SIG_STEAL_VtForMaterial 18
 #define SH_SIG_STEAL_VtFrameCall 15

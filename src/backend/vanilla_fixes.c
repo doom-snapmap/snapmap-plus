@@ -24,6 +24,7 @@
  *   5. Lowest-priority fallback strings for 34 missing stock string IDs (never overrides stock/product/mod). */
 #include "vanilla_fixes.h"
 #ifndef SH_VANILLA_FIXES_PURE
+#include "vanilla_world.h"
 #include "backend_log.h"
 #include "hook.h"
 #include "near_page.h"
@@ -1719,6 +1720,9 @@ int sh_vanilla_fixes_install(const sig_result *results, size_t db, const uint8_t
 
     g_has_mod_renderprog = has_mod_renderprog;
     (void)sh_vanilla_fixes_install_early(results, db, module_base);
+    sh_vanilla_world_install(results, db, module_base);
+    sh_vanilla_widgets_install(results, db);
+    sh_vanilla_files_install(results, db);
 
     /* Register lowest-priority resource and string fallback callbacks. */
     sh_overrides_set_vanilla_fallback(sh_vanilla_fixes_wants_resource,

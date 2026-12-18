@@ -312,7 +312,14 @@ static void test_routes(void)
         memset(&u, 0, sizeof u);
         CHECK(sh_modsound_table_add(&u, "sound/soundbanks/pc/p6probe_sfx.bnk", path2, sizeof bytes, "p6probe", 0) == 1);
         CHECK(sh_modsound_table_add(&u, "sound/soundbanks/pc/p6probe_more.bnk", path, sizeof bytes + 1, "p6probe", 0) == 1);
+        /* An audio open may be using the previous publication while the
+         * main thread changes scope. Only its reader owns it after swap. */
+        sh_modsound_table *pinned = sh_modsound_test_acquire();
+        CHECK(pinned && pinned->references == 2);
         sh_modsound_test_bind(fake_open, fake_loadbanks, fake_submit, hardware, &u);
+        CHECK(pinned && pinned->references == 1);
+        CHECK(sh_modsound_lookup(pinned, L"p6probe_sfx.bnk", 0) != NULL);
+        sh_modsound_test_release(pinned);
         CHECK(strstr(g_log_last, "Restart DOOM to hear the new p6probe_") != NULL);
         CHECK(sh_modsound_test_pass() == 0 && n_submit == before);
         sh_modsound_test_log(NULL);

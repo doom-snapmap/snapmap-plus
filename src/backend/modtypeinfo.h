@@ -38,7 +38,7 @@ typedef struct sh_typeinfo_entry {
 
 typedef struct sh_typeinfo_table {
     sh_typeinfo_entry *entries;
-    int count, capacity;
+    int count, capacity, retired;
 } sh_typeinfo_table;
 
 void *sh_typeinfo_table_find(const sh_typeinfo_table *t, const void *key);
@@ -46,10 +46,11 @@ void *sh_typeinfo_table_find(const sh_typeinfo_table *t, const void *key);
 int sh_typeinfo_table_insert(sh_typeinfo_table *t, const void *key, void *tree);
 /* Remove one key; returns its tree (the caller destroys it) or NULL. */
 void *sh_typeinfo_table_remove(sh_typeinfo_table *t, const void *key);
-/* Forget every entry whose key names `name` (case-insensitive, the engine's
- * decl-name rule). The trees are never destroyed: the lookup handed the
- * engine the tree itself, and the engine may still hold it. Returns the count. */
+/* Invalidate every matching name immediately. Keep the prior trees alive
+ * until the synchronous users of the old definitions have returned. */
 int sh_typeinfo_table_forget_name(sh_typeinfo_table *t, const char *name);
+void sh_typeinfo_table_collect(sh_typeinfo_table *t, void (*destroy)(void *, void *), void *context);
+void sh_modtypeinfo_collect(void);
 void sh_typeinfo_table_free(sh_typeinfo_table *t, void (*destroy)(void *context, void *tree), void *context);
 
 /* 1 when the boot self-check can run: the game's cache has entries and the game object the product builds a

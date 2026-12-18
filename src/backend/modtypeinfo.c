@@ -61,10 +61,12 @@ int sh_typeinfo_table_insert(sh_typeinfo_table *t, const void *key, void *tree)
     if (!t || !key || !tree) return 0;
     i = t->entries ? tt_lower(t, key) : 0;
     if (i < t->count && t->entries[i].key == key) return 0;
-    if (t->count == t->capacity) {
+    if (t->count + t->retired == t->capacity) {
         int cap = t->capacity ? t->capacity * 2 : 64;
         sh_typeinfo_entry *e = (sh_typeinfo_entry *)realloc(t->entries, (size_t)cap * sizeof *e);
         if (!e) return 0;
+        if (t->retired)
+            memmove(e + cap - t->retired, e + t->capacity - t->retired, (size_t)t->retired * sizeof *e);
         t->entries = e;
         t->capacity = cap;
     }
@@ -97,7 +99,12 @@ int sh_typeinfo_table_forget_name(sh_typeinfo_table *t, const char *name)
     if (!t || !t->entries || !name || !name[0]) return 0;
     for (i = 0; i < t->count;) {
         if (!_stricmp((const char *)t->entries[i].key, name)) {
-            (void)tt_take(t, i);
+            /* The removed slot guarantees space at the high end. Retirement
+             * needs no allocation and cannot lose the tree on allocation failure. */
+            void *tree = tt_take(t, i);
+            sh_typeinfo_entry *old = t->entries + t->capacity - ++t->retired;
+            old->key = NULL;
+            old->tree = tree;
             removed++;
         } else {
             i++;
@@ -106,14 +113,25 @@ int sh_typeinfo_table_forget_name(sh_typeinfo_table *t, const char *name)
     return removed;
 }
 
+void sh_typeinfo_table_collect(sh_typeinfo_table *t, void (*destroy)(void *, void *), void *context)
+{
+    if (!t || !destroy) return;
+    while (t->retired) {
+        void *tree = t->entries[t->capacity - t->retired].tree;
+        --t->retired;
+        destroy(context, tree);
+    }
+}
+
 void sh_typeinfo_table_free(sh_typeinfo_table *t, void (*destroy)(void *context, void *tree), void *context)
 {
     int i;
     if (!t) return;
+    sh_typeinfo_table_collect(t, destroy, context);
     if (destroy) for (i = 0; i < t->count; i++) destroy(context, t->entries[i].tree);
     free(t->entries);
     t->entries = NULL;
-    t->count = t->capacity = 0;
+    t->count = t->capacity = t->retired = 0;
 }
 
 int sh_typeinfo_check_due(int cache_count, int max_types, int game_ready)
@@ -205,6 +223,7 @@ static int g_installed;          /* both detours committed */
 static int g_checked, g_ok;      /* the boot self-check ran; it passed (the table serves) */
 static int g_depth;              /* inside the product's builder: the game's own path answers */
 static sh_typeinfo_table g_table;
+static int g_get_depth;
 static long g_served, g_built, g_failed;
 static int g_reported_mods, g_reported_missing, g_reported_checked = -2;
 static int g_log_lines;
@@ -524,6 +543,7 @@ static void *ti_get_detour(void *cache, void **out, void *entity)
         if (out) *out = NULL;
         return out;
     }
+    ++g_get_depth;
     __try {
         unsigned char view[SH_TYPEINFO_VIEW_BYTES];
         if (entity && !ti_rd_ptr((const unsigned char *)entity + ENTITY_KEY_OFF, (void **)&key)) key = NULL;
@@ -535,6 +555,7 @@ static void *ti_get_detour(void *cache, void **out, void *entity)
         /* A miss in either cache may construct a native entity definition. */
         result = g_get(cache, out, entity);
     } __finally {
+        --g_get_depth;
         if (!sh_process_heap_leave(&scope)) ti_log("MODS: typeinfo: native Get heap scope did not balance");
     }
     return result;
@@ -667,6 +688,17 @@ void sh_modtypeinfo_after_palette(void *palette)
     else
         ti_log("MODS: typeinfo: %d of %d mod rows are not in the game's cache of %d types (%d rows registered) and the "
                "product's table is not serving them", missing, mods, n, rows);
+}
+
+/* Get returns a deep copy. Lookup's three native users read the tree
+ * synchronously on the editor thread. Reclaim only after the engine frame. */
+void sh_modtypeinfo_collect(void)
+{
+    sh_process_heap_scope heap;
+    if (!g_installed || ti_on_main() != 1 || !g_table.retired || g_depth || g_get_depth) return;
+    if (!sh_process_heap_enter(&g_heap, &heap)) return;
+    __try { sh_typeinfo_table_collect(&g_table, ti_tree_free, NULL); }
+    __finally { sh_process_heap_leave(&heap); }
 }
 
 void sh_modtypeinfo_decl_changed(const char *type, const char *name)

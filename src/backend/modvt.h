@@ -255,6 +255,9 @@ int sh_modvt_parm_get(const void *parms, int index, float out[4]);
 
 /* Boards placed in a shared record now. */
 int sh_modvt_guest_count(void);
+#ifdef SH_MODVT_PURE
+int sh_modvt_guest_slots(void); /* retained generations, including stale reservations */
+#endif
 
 /* The boards placed in shared records (name, build, record), for the material scan. */
 typedef void (*sh_modvt_guest_fn)(void *context, const char *name, const char *bundle_hash, int record);

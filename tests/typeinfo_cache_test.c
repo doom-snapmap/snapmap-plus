@@ -110,8 +110,7 @@ int main(void)
     CHECK(t.count == 3 && sh_typeinfo_table_find(&t, k3) == NULL);
     CHECK(sh_typeinfo_table_find(&t, k0) == trees[0] && sh_typeinfo_table_find(&t, k5) == trees[5]);
 
-    /* Forget by name: the decl-name rule ignores case; every match goes, and
-     * no tree is destroyed (the engine may hold the one the lookup returned). */
+    /* Invalidation removes every case variant before any borrowed tree dies. */
     CHECK(sh_typeinfo_table_insert(&t, k3, trees[3]) == 1);
     g_ndestroyed = 0;
     CHECK(sh_typeinfo_table_forget_name(&t, "Mods/X/One") == 2);
@@ -122,6 +121,22 @@ int main(void)
     CHECK(sh_typeinfo_table_forget_name(&t, NULL) == 0);
     CHECK(g_ndestroyed == 0);
 
+    CHECK(t.retired == 2);
+    CHECK(sh_typeinfo_table_insert(&t, k2, trees[4]));
+    sh_typeinfo_table_collect(&t, note_destroy, NULL);
+    CHECK(g_ndestroyed == 2 && !t.retired);
+    CHECK(g_destroyed[0] == trees[3] && g_destroyed[1] == trees[2]);
+    CHECK(sh_typeinfo_table_remove(&t, k2) == trees[4]);
+    sh_typeinfo_table_collect(&t, note_destroy, NULL);
+    CHECK(g_ndestroyed == 2);
+    /* Growing the live region must preserve the pending suffix. */
+    for (i = 0; i < 300; ++i) {
+        CHECK(sh_typeinfo_table_insert(&t, k3, trees[3]));
+        CHECK(sh_typeinfo_table_forget_name(&t, k3) == 1);
+    }
+    g_ndestroyed = 0;
+    sh_typeinfo_table_collect(&t, note_destroy, NULL);
+    CHECK(g_ndestroyed == 300 && t.count == 2);
     /* Free destroys what is left. */
     g_ndestroyed = 0;
     sh_typeinfo_table_free(&t, note_destroy, NULL);

@@ -66,6 +66,9 @@ typedef struct sh_modsound_table {
     int count, cap;         /* banks grows: the mods in use carry as many banks as they have */
     int skipped;            /* stock pointers and repeated names, logged */
     sh_modsound_bank *banks;
+    volatile long references; /* publication and outstanding readers */
+    long selection_revision;
+    int selection_open, selected;
 } sh_modsound_table;
 
 struct sh_modmanifest_list;
@@ -110,6 +113,7 @@ typedef struct sh_modsound_need {
 typedef struct sh_modsound_needs {
     int count, cap;
     sh_modsound_need *bundles;
+    volatile long references;
 } sh_modsound_needs;
 
 /* Add that the bundle `hash` (key `key`) needs stock bank `bank`: 1 added, 0
@@ -144,6 +148,8 @@ int  sh_modsound_stock_before_map(const char *const *bundle_hashes, int n);
 #endif
 
 #ifdef SH_MODSOUND_TESTING
+sh_modsound_table *sh_modsound_test_acquire(void);
+void sh_modsound_test_release(sh_modsound_table *table);
 typedef int32_t (*sh_modsound_open_fn)(void *self, const wchar_t *name, int32_t mode, const void *flags,
                                        uint8_t *sync, sh_modsound_file_desc *desc);
 typedef int (*sh_modsound_submit_fn)(void *hardware, const char *name);

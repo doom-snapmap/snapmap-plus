@@ -290,7 +290,6 @@ typedef struct mv_owned {
  * squares cannot be handed to another board, since pages of them may still be resident in the shared cache under
  * that record's coordinates. A later build of the same board goes to new squares; the old entry is kept, stale. */
 typedef struct mv_guest {
-    int used;             /* placed; 0 once its record was released or lost */
     int stale;            /* a later build of the board took other squares */
     int record;
     void *rec;
@@ -454,7 +453,7 @@ static int mv_rebind(const sh_modvt_ops *ops, const char *name, int k)
 static void mv_guests_recount(void)
 {
     int i, live = 0;
-    for (i = 0; i < g_nguests; ++i) live += g_guests[i].used && !g_guests[i].stale;
+    for (i = 0; i < g_nguests; ++i) live += !g_guests[i].stale;
     InterlockedExchange(&g_nguests_live, live);
 }
 
@@ -463,7 +462,7 @@ static int mv_guest_by_name(const char *name)
 {
     int i;
     for (i = 0; i < g_nguests; ++i)
-        if (g_guests[i].used && !g_guests[i].stale && !strcmp(g_guests[i].name, name)) return i;
+        if (!g_guests[i].stale && !strcmp(g_guests[i].name, name)) return i;
     return -1;
 }
 
@@ -473,19 +472,29 @@ static unsigned mv_record_used(const mv_owned *o)
     unsigned used = o->squares;
     int i;
     for (i = 0; i < g_nguests; ++i)
-        if (g_guests[i].used && g_guests[i].record == o->record) used |= g_guests[i].squares;
+        if (g_guests[i].record == o->record) used |= g_guests[i].squares;
     return used;
 }
 
 /* Forget every guest of record k (the record was released or lost). */
 static void mv_guests_drop(int k)
 {
-    int i;
+    int i, kept = 0;
     AcquireSRWLockExclusive(&g_lock);
-    for (i = 0; i < g_nguests; ++i)
-        if (g_guests[i].used && g_guests[i].record == k) { g_guests[i].used = 0; g_guests[i].rec = NULL; }
-    ReleaseSRWLockExclusive(&g_lock);
+    for (i = 0; i < g_nguests; ++i) {
+        mv_guest *guest = &g_guests[i];
+        if (guest->record == k) {
+            free(guest->name);
+            free(guest->bundle);
+        } else {
+            /* Stale squares on other live records stay reserved. */
+            if (kept != i) g_guests[kept] = *guest;
+            ++kept;
+        }
+    }
+    g_nguests = kept;
     mv_guests_recount();
+    ReleaseSRWLockExclusive(&g_lock);
 }
 
 /* 1 when a guest of record k is still wanted (served here from the build it was placed from). */
@@ -493,7 +502,7 @@ static int mv_guests_wanted(int k, const sh_modvt_family *wanted, int n)
 {
     int i, w;
     for (i = 0; i < g_nguests; ++i) {
-        if (!g_guests[i].used || g_guests[i].stale || g_guests[i].record != k) continue;
+        if (g_guests[i].stale || g_guests[i].record != k) continue;
         w = mv_wanted_by_name(wanted, n, g_guests[i].name);
         if (w >= 0 && !strcmp(wanted[w].bundle_hash, g_guests[i].bundle_hash)) return 1;
     }
@@ -646,6 +655,10 @@ int sh_modvt_parm_get(const void *parms, int index, float out[4])
     return 0;
 }
 
+#ifdef SH_MODVT_PURE
+int sh_modvt_guest_slots(void) { return g_nguests; }
+#endif
+
 int sh_modvt_guest_count(void) { return (int)InterlockedCompareExchange(&g_nguests_live, 0, 0); }
 
 static int mv_rebind_guest(const sh_modvt_ops *ops, void *material, int k, const char *name, LONG read)
@@ -657,7 +670,7 @@ static int mv_rebind_guest(const sh_modvt_ops *ops, void *material, int k, const
     if (!m || !r) return -1;
     AcquireSRWLockShared(&g_lock);
     for (i = 0; name && i < g_nguests; ++i)
-        if (g_guests[i].used && !g_guests[i].stale && g_guests[i].record == k && !strcmp(g_guests[i].name, name)) {
+        if (!g_guests[i].stale && g_guests[i].record == k && !strcmp(g_guests[i].name, name)) {
             live_gen = g_guests[i].gen;
             break;
         }
@@ -694,7 +707,7 @@ void sh_modvt_each_guest(sh_modvt_guest_fn fn, void *context)
     AcquireSRWLockShared(&g_lock);
     if (g_nguests && (list = (one *)calloc((size_t)g_nguests, sizeof *list)) != NULL)
         for (i = 0; i < g_nguests; ++i)
-            if (g_guests[i].used && !g_guests[i].stale && (list[n].name = sh_text(g_guests[i].name)) != NULL) {
+            if (!g_guests[i].stale && (list[n].name = sh_text(g_guests[i].name)) != NULL) {
                 strcpy_s(list[n].hash, sizeof list[n].hash, g_guests[i].bundle_hash);
                 list[n++].record = g_guests[i].record;
             }
@@ -740,7 +753,6 @@ static int mv_share(const sh_modvt_family *f, const sh_modvt_ops *ops, const cha
         if (name && bundle && g_nguests < g_capguests) {
             g = &g_guests[g_nguests++];
             memset(g, 0, sizeof *g);
-            g->used = 1;
             g->record = o->record;
             g->rec = o->rec;
             g->name = name;
@@ -941,7 +953,7 @@ int sh_modvt_sync(const sh_modvt_family *wanted, int n, const sh_modvt_ops *ops,
         unsigned active = w >= 0 && !strcmp(wanted[w].bundle_hash, o->bundle_hash) ? o->squares : 0;
         for (int j = 0; j < g_nguests; ++j) {
             mv_guest *g = &g_guests[j];
-            if (!g->used || g->stale || g->record != o->record) continue;
+            if (g->stale || g->record != o->record) continue;
             w = mv_wanted_by_name(wanted, n, g->name);
             int served = w >= 0 && !strcmp(wanted[w].bundle_hash, g->bundle_hash);
             if (served && !g->served) g_check_all = 1;   /* a retained board re-entered scope */
@@ -1037,7 +1049,7 @@ void *sh_modvt_board_record(const char *name)
     for (i = 0; i < SH_MODVT_SLOTS && !rec; ++i)
         if (g_owned[i].used && g_owned[i].rec && g_owned[i].name && !strcmp(g_owned[i].name, name)) rec = g_owned[i].rec;
     for (i = 0; i < g_nguests && !rec; ++i)
-        if (g_guests[i].used && !g_guests[i].stale && g_guests[i].rec && !strcmp(g_guests[i].name, name)) rec = g_guests[i].rec;
+        if (!g_guests[i].stale && g_guests[i].rec && !strcmp(g_guests[i].name, name)) rec = g_guests[i].rec;
     ReleaseSRWLockShared(&g_lock);
     return rec;
 }
@@ -1097,7 +1109,7 @@ int sh_modvt_bind_board(void *parms, void *record, const sh_modvt_bind_ops *ops)
     AcquireSRWLockShared(&g_lock);
     /* A shared record serves several boards: the material's landpagefile says which. */
     for (i = 0; land && i < g_nguests && !held; ++i)
-        if (g_guests[i].used && !g_guests[i].stale && g_guests[i].rec == record && !strcmp(g_guests[i].name, land)) {
+        if (!g_guests[i].stale && g_guests[i].rec == record && !strcmp(g_guests[i].name, land)) {
             name = sh_text(g_guests[i].name);
             memcpy(to, g_guests[i].to, sizeof to);
             guest_gen = g_guests[i].gen;
@@ -1550,7 +1562,7 @@ int sh_modvt_bind_pending(const sh_modvt_ops *ops)
         }
     }
     for (int i = 0; i < g_nguests; ++i)
-        if (g_guests[i].used && !g_guests[i].stale && g_guests[i].served)
+        if (!g_guests[i].stale && g_guests[i].served)
             s.guests[s.n++] = i;
     if (s.n > 1) qsort(s.guests, (size_t)s.n, sizeof(int), mv_guest_order);
     if (g_paths.revision != InterlockedCompareExchange(&g_revision, 0, 0)) {
@@ -1966,7 +1978,7 @@ static void *mv_vf_detour(void *sys, void *material)
                 if (g_owned[i].used && g_owned[i].rec && g_owned[i].name && mv_cstr_is(slot, g_owned[i].name))
                     rec = g_owned[i].rec;
             for (i = 0; i < g_nguests && !rec; ++i)
-                if (g_guests[i].used && !g_guests[i].stale && g_guests[i].rec && mv_cstr_is(slot, g_guests[i].name))
+                if (!g_guests[i].stale && g_guests[i].rec && mv_cstr_is(slot, g_guests[i].name))
                     rec = g_guests[i].rec;
             ReleaseSRWLockShared(&g_lock);
             if (rec) return rec;

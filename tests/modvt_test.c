@@ -1737,6 +1737,7 @@ static void incremental_guests(void)
     CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 5);
     sm_mapping(&skin, v);
     CHECK(v[2] == 0.5f);
+    CHECK(sh_modvt_guest_slots() == 2); /* stale placement still occupies its squares */
     /* Withdrawal keeps the shared record alive, without binding the guest. */
     sh_modserve_scope_enable(1);
     CHECK(sh_modserve_scope_set(list, 1, 1) >= 0);
@@ -1765,6 +1766,7 @@ static void incremental_guests(void)
     CHECK(sh_modvt_bind_pending(&ops) == 0 && !g_held_calls);
     f.name[30][0] = f.path[30][0] = 0;
     CHECK(sm_pass(&ops, "frame") == 1);
+    CHECK(sh_modvt_guest_slots() == 1); /* the old record no longer owns either placement */
     (void)sh_modvt_bind_pending(&ops);
     CHECK(g_held_calls == 2);
     sh_modserve_set_index_listener(NULL);
