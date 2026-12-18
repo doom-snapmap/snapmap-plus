@@ -26,7 +26,12 @@
 #include "../src/backend/script/script_compile.h"
 #include "../src/backend/script/script_runtime.h"
 
-void backend_log(const char *message) { (void)message; }
+static int g_plan_timings;
+void backend_log(const char *message)
+{
+    if (g_plan_timings && (strstr(message, "inventory timings") || strstr(message, "index built in") ||
+                           strstr(message, "serving transforms"))) fprintf(stderr, "%s\n", message);
+}
 
 /* The served request of a bank whose request begins `prefix` ("sound/soundbanks/pc/<stem>."). */
 typedef struct bank_find { const char *prefix; char *found; } bank_find;
@@ -139,6 +144,7 @@ static int time_editor_plans(const char *root)
     LARGE_INTEGER frequency, start, end;
     sh_modserve_stats stats;
     int run;
+    g_plan_timings = 1;
     if (sh_modserve_index_build(root) < 0) return 1;
     sh_modserve_scope_enable(1);
     (void)sh_modserve_scope_set(NULL, 0, 0);

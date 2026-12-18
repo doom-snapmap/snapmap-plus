@@ -1105,6 +1105,16 @@ These backend files share the work:
   fails is skipped with one `MODS:` line and nothing else is affected. Needs are
   resolved once per table, through the same request paths the builder uses.
   Lookups allocate nothing.
+- `modserve_batch.inc` overlaps file reads and content-addressed writes during
+  name rewriting and copied-namespace repair. Each batch admits up to 256 local
+  files and 8 MiB of input. A larger file runs alone, as do pinned views and
+  external sources. The preparing thread participates with at most 15 Windows
+  pool callbacks and can finish a batch alone. It owns all component queries,
+  captions, parent metadata and index mutations in manifest order. Concurrent
+  writers to a shared output serialize the byte check and atomic replacement.
+  Cache pruning uses a sorted list of live paths under the existing publisher
+  lock. The first local map still waits for installation and folder discovery,
+  so validation always sees the complete provider set.
 - `modserve_engine.c` registers editor rows inside the palette build (Timeline
   tile detour), answers the decl existence probe for served decls, activates a map's gameplay decls at
   the engine's own level 1, and rebuilds the live palette inside process heap 0.

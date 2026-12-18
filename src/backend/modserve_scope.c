@@ -2987,7 +2987,7 @@ static int ms_mkdirs_for(const char *path)
 int ms_write_served(const char *path, const unsigned char *bytes, size_t len)
 {
     size_t have_len = 0;
-    unsigned char *have = ms_read_whole(path, MS_ANY_SIZE, &have_len);
+    unsigned char *have = ms_read_whole(path, len, &have_len);
     char *tmp;
     wchar_t *wide = NULL, *wtmp = NULL;
     HANDLE h;
@@ -2996,8 +2996,10 @@ int ms_write_served(const char *path, const unsigned char *bytes, size_t len)
     if (have) HeapFree(GetProcessHeap(), 0, have);
     if (same) return 1;
     tmp = sh_textf("%s.%lu.%lu.tmp", path, (unsigned long)GetCurrentProcessId(), (unsigned long)GetCurrentThreadId());
-    if (tmp && ms_mkdirs_for(path) && (wide = sh_mb_wpath(path)) != NULL && (wtmp = sh_mb_wpath(tmp)) != NULL) {
+    if (tmp && (wide = sh_mb_wpath(path)) != NULL && (wtmp = sh_mb_wpath(tmp)) != NULL) {
         h = CreateFileW(wtmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PATH_NOT_FOUND && ms_mkdirs_for(path))
+            h = CreateFileW(wtmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (h != INVALID_HANDLE_VALUE) {
             ok = WriteFile(h, bytes, (DWORD)len, &put, NULL) && put == (DWORD)len;
             CloseHandle(h);
@@ -3011,23 +3013,26 @@ int ms_write_served(const char *path, const unsigned char *bytes, size_t len)
     return ok;
 }
 
-/* Delete every file under cache\served\<sub> that no file of `x` is served
- * from. Returns the count. */
-static int ms_prune_served_dir(const ms_index *x, const char *sub)
+static int ms_served_path_order(const void *a, const void *b)
+{
+    return _stricmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+/* Both directories share the same sorted list of live paths. */
+static int ms_prune_served_dir(const ms_index *x, const char *sub, const char **live, size_t count)
 {
     char *dir = sh_textf("%s\\served\\%s", x->cache, sub), *pattern = dir ? sh_textf("%s\\*", dir) : NULL;
     wchar_t *wide = pattern ? sh_mb_wpath(pattern) : NULL;
     WIN32_FIND_DATAW fd;
     HANDLE h = wide ? FindFirstFileW(wide, &fd) : INVALID_HANDLE_VALUE;
-    int removed = 0, i, used;
+    int removed = 0;
     free(pattern);
     free(wide);
     while (h != INVALID_HANDLE_VALUE) {
         char *name = fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? NULL : sh_mb_utf8(fd.cFileName);
         char *path = name ? sh_textf("%s\\%s", dir, name) : NULL;
         if (path) {
-            for (used = 0, i = 0; i < x->nfiles && !used; ++i) used = x->files[i].disk && !_stricmp(x->files[i].disk, path);
-            if (!used && (wide = sh_mb_wpath(path)) != NULL) {
+            if (!bsearch(&path, live, count, sizeof *live, ms_served_path_order) && (wide = sh_mb_wpath(path)) != NULL) {
                 if (DeleteFileW(wide)) removed++;
                 free(wide);
             }
@@ -3067,8 +3072,17 @@ int sh_modserve_served_prune(void)
     }
     free(wroot);
     if (other) ms_log("index: another game instance uses this mods folder; cache\\served is left as it is");
-    else if (x && !InterlockedCompareExchange(&g_preparing, 0, 0))
-        removed = ms_prune_served_dir(x, "banks") + ms_prune_served_dir(x, "files");
+    else if (x && !InterlockedCompareExchange(&g_preparing, 0, 0)) {
+        const char **live = malloc(((size_t)x->nfiles + 1) * sizeof *live);
+        if (live) {
+            size_t n = 0;
+            for (int i = 0; i < x->nfiles; ++i)
+                if (x->files[i].disk) live[n++] = x->files[i].disk;
+            qsort(live, n, sizeof *live, ms_served_path_order);
+            removed = ms_prune_served_dir(x, "banks", live, n) + ms_prune_served_dir(x, "files", live, n);
+            free(live);
+        }
+    }
     ReleaseSRWLockExclusive(&g_build_lock);
     if (removed) ms_log("index: %d file(s) no mod uses any more removed from cache\\served", removed);
     return removed;
@@ -3088,23 +3102,39 @@ static void ms_record_parent(ms_file *f, const unsigned char *bytes, size_t len)
     f->disk_parent = parent ? parent : ms_no_parent;
 }
 
-int ms_serve_rewritten(ms_index *x, ms_file *f, const unsigned char *bytes, size_t len, const char *bank_stem)
+static char *ms_rewritten_path(const ms_index *x, const ms_file *f, const unsigned char *bytes, size_t len,
+                               const char *bank_stem, char blob[SH_MB_HASH_HEX + 1])
 {
-    char *path, blob[SH_MB_HASH_HEX + 1], *p;
+    char *path, *p;
     const char *dot = strrchr(f->request, '.'), *slash = strrchr(f->request, '/');
     sh_mb_sha256_hex(bytes, len, blob);
     if (bank_stem) path = sh_textf("%s\\served\\banks\\%s.bnk", x->cache, bank_stem);
     else path = sh_textf("%s\\served\\files\\%.16s%s", x->cache, blob, dot && (!slash || dot > slash) ? dot : "");
-    if (!path) return 0;
+    if (!path) return NULL;
     for (p = path; *p; ++p) if (*p == '/') *p = '\\';
-    if (!ms_write_served(path, bytes, len)) { free(path); return 0; }
-    f->disk = ms_strdup(x, path);
-    free(path);
-    f->blob = ms_strdup(x, blob);
+    return path;
+}
+
+static int ms_bind_rewritten(ms_index *x, ms_file *f, const unsigned char *bytes, size_t len,
+                             const char *path, const char *blob)
+{
+    const char *disk = ms_strdup(x, path), *hash = ms_strdup(x, blob);
+    if (!disk || !hash) return 0;
+    f->disk = disk;
+    f->blob = hash;
     f->size = (uint64_t)len;
     f->view_file = f->external = 0;   /* this derived file now has its own hash and lifetime */
     ms_record_parent(f, bytes, len);
-    return f->disk && f->blob;
+    return 1;
+}
+
+int ms_serve_rewritten(ms_index *x, ms_file *f, const unsigned char *bytes, size_t len, const char *bank_stem)
+{
+    char blob[SH_MB_HASH_HEX + 1];
+    char *path = ms_rewritten_path(x, f, bytes, len, bank_stem, blob);
+    int ok = path && ms_write_served(path, bytes, len) && ms_bind_rewritten(x, f, bytes, len, path, blob);
+    free(path);
+    return ok;
 }
 
 /* The mod's own strings keys as its author wrote them: the keys of the engine-named extra (sh_ma_json) that carry
@@ -3237,7 +3267,9 @@ static int ms_bind_component(void *context, const char *bare, const char *qualif
     return absent;
 }
 
-static int ms_engine_names(ms_index *x)
+#include "modserve_batch.inc"
+
+static int ms_engine_names(ms_index *x, ms_batch *batch)
 {
     ms_caption_catalog *catalogs = calloc(x->nbundles ? x->nbundles : 1, sizeof *catalogs);
     int bi, i, ok = 1;
@@ -3247,41 +3279,10 @@ static int ms_engine_names(ms_index *x)
         ms_bundle *b = &x->bundles[bi];
         sh_ma_keys keys;
         int changed = 0;
-        char ns[5 + SH_SALT_LEN + 2];
         if (b->prepared && b->prepared->reused) continue;
         if (!b->admitted || !b->id || !sh_salt_valid(b->id, strlen(b->id)) || b->file_count <= 0) continue;
-        _snprintf_s(ns, sizeof ns, _TRUNCATE, "mods/%s/", b->id);
         if (!ms_own_keys(b, &keys)) { b->prepared = NULL; ms_log("bundle '%s': out of memory; its names are served as written", b->id); continue; }
-        for (i = b->first_file; i < b->first_file + b->file_count && i < x->nfiles; ++i) {
-            ms_file *f = &x->files[i];
-            unsigned char *bytes;
-            char *text;
-            size_t len = 0, tl = 0;
-            if (f->stock || !f->disk || (!f->is_decl && _strnicmp(f->request, "maps/modules/", 13) &&
-                (!f->ptype || _stricmp(f->ptype, "handsSubweb")))) continue;
-            bytes = ms_file_raw(f, &len);
-            if (!bytes) { b->prepared = NULL; continue; }
-            if (!b->place && f->is_sedef && !strncmp(f->pname, ns, sizeof ns - 1) &&
-                !ms_capture_caption(x, f, catalogs, (const char *)bytes, len)) ok = 0;
-            char *bound = NULL;
-            size_t bound_len = len;
-            if (f->need_count && ms_is_type(f->ptype, "entityDef") && !_strnicmp(f->pname, ns, strlen(ns))) {
-                ms_component_needs refs = { x, f };
-                if (!sh_mb_bind_use_components(b->id, (const char *)bytes, len, ms_bind_component, &refs,
-                                               &bound, &bound_len, NULL)) {
-                    HeapFree(GetProcessHeap(), 0, bytes); ok = 0; break;
-                }
-            }
-            text = sh_ma_text(b->id, bound ? bound : (const char *)bytes, bound_len, sh_ma_keys_has, &keys, &tl);
-            if (!text && tl == (size_t)-1) { free(bound); HeapFree(GetProcessHeap(), 0, bytes); ok = 0; break; }
-            if (!text && bound) { text = bound; tl = bound_len; } else free(bound);
-            ms_record_parent(f, bytes, len);
-            HeapFree(GetProcessHeap(), 0, bytes);
-            if (!text) continue;
-            if (ms_serve_rewritten(x, f, (const unsigned char *)text, tl, NULL)) changed++;
-            else { b->prepared = NULL; ms_log("bundle '%s': %s could not be written to the serving cache; it is served as written", b->id, f->request); }
-            free(text);
-        }
+        ok = ms_transform_files(batch, x, b, &keys, catalogs, &changed);
         if (changed) ms_log("bundle '%s': %d decl(s) served with the mod's names as the engine names them", b->id, changed);
         sh_ma_keys_free(keys.keys, keys.count);
     }
@@ -3317,9 +3318,9 @@ size_t sh_modserve_respell(unsigned char *bytes, size_t len, const char *from, c
 
 /* A mod whose binaries spell another namespace than its salt (a copy given a new salt; SPEC-distribution D12): every
  * file it serves, binary or text, has that namespace mapped to the salt, length for length, under cache\served\. */
-static void ms_respelled(ms_index *x)
+static void ms_respelled(ms_index *x, ms_batch *batch)
 {
-    int bi, i;
+    int bi;
     for (bi = 0; bi < x->nbundles; ++bi) {
         ms_bundle *b = &x->bundles[bi];
         if (b->prepared && b->prepared->reused) continue;
@@ -3327,19 +3328,7 @@ static void ms_respelled(ms_index *x)
         if (!b->admitted || !b->id || !b->spelled || !sh_salt_valid(b->spelled, strlen(b->spelled)) ||
             !_stricmp(b->spelled, b->id) || b->file_count <= 0)
             continue;
-        for (i = b->first_file; i < b->first_file + b->file_count && i < x->nfiles; ++i) {
-            ms_file *f = &x->files[i];
-            unsigned char *bytes;
-            size_t len = 0;
-            if (f->stock || !f->disk) continue;
-            bytes = ms_file_raw(f, &len);
-            if (!bytes) { b->prepared = NULL; continue; }
-            if (sh_modserve_respell(bytes, len, b->spelled, b->id)) {
-                if (ms_serve_rewritten(x, f, bytes, len, NULL)) changed++;
-                else { b->prepared = NULL; ms_log("bundle '%s': %s could not be written to the serving cache; it is served as written", b->id, f->request); }
-            }
-            HeapFree(GetProcessHeap(), 0, bytes);
-        }
+        (void)ms_transform_files(batch, x, b, NULL, NULL, &changed);
         if (changed) ms_log("bundle '%s': %d file(s) served with the namespace their bytes spell mapped to the mod's", b->id,
                             changed);
     }
@@ -3452,13 +3441,23 @@ static void ms_bank_stems(ms_index *x)
 
 static int ms_scan_inventory(ms_index *x)
 {
+    double start = ms_now_ms();
     x->cache = sh_mod_cache_dir(x->root);
     if (!x->cache) return 0;
     ms_scan_folder(x, x->root);
     ms_one_per_area(x);
-    int names_ready = ms_engine_names(x);
-    ms_respelled(x);
+    double scanned = ms_now_ms();
+    ms_batch batch = {0};
+    int names_ready = ms_engine_names(x, &batch);
+    double named = ms_now_ms();
+    ms_respelled(x, &batch);
+    ms_batch_close(&batch);
+    double copied = ms_now_ms();
     ms_bank_stems(x);
+    if (x->nfiles)
+        ms_log("inventory timings scan=%.2f names=%.2f respell=%.2f banks=%.2f read=%.2f emit=%.2f inputs=%d outputs=%d",
+               scanned-start, named-scanned, copied-named, ms_now_ms()-copied,
+               batch.read_ms, batch.emit_ms, batch.inputs, batch.outputs);
     return names_ready;
 }
 

@@ -194,7 +194,7 @@ static void make_bundle(const char *parent, const char *folder, const char *id, 
                         const char *shadows, const fx_file *files, int n, const char *state)
 {
     char dir[MAX_PATH], path[MAX_PATH], h[65];
-    static char json[32768];
+    static char json[131072]; /* includes a multi-batch declaration fixture */
     size_t at = 0;
     int i;
     const char *extra = g_bundle_extra ? g_bundle_extra : "";
@@ -601,6 +601,46 @@ static void prepared_generate(const char *salt, const char *mod_name, const char
         sh_modserve_gen_decl decl = { A_FIRE, prepared_generated_text };
         CHECK(add_decl(ctx, &decl));
     }
+}
+
+/* Cross a batch boundary with both shared and distinct derived paths. Check
+ * every name after cold publication, reuse, and a damaged output repair. */
+static void test_parallel_transforms(void)
+{
+    enum { N = 273 };
+    static fx_file files[N];
+    static char req[N][88], name[N][48], source[N][88];
+    char root[MAX_PATH], text[128], expected[128], shared[MAX_PATH] = {0};
+    strcpy_s(root, sizeof root, g_root);
+    *strrchr(root, '\\') = 0;
+    strcat_s(root, sizeof root, "\\batch\\mods");
+    for (int i = 0; i < N; i++) {
+        int key = i % 3 ? i : 0;
+        sprintf_s(name[i], sizeof name[i], "mods/alexpink/row_%03d", i);
+        sprintf_s(req[i], sizeof req[i], "generated/decls/entitydef/%s.decl", name[i]);
+        sprintf_s(source[i], sizeof source[i], "{ edit = { material = \"materials/body_%03d\"; } }", key);
+        files[i] = (fx_file){req[i], source[i], -1, "entityDef", name[i], NULL, '4'};
+    }
+    make_bundle(root, "batch", "alexpink", '5', NULL, files, N, NULL);
+    sh_modserve_scope_enable(0);
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass == 2 && strstr(shared, "\\served\\files\\")) write_file(shared, "bad", 3);
+        log_clear();
+        CHECK(sh_modserve_index_build(root) == 1);
+        CHECK(log_has("reused serving transforms for 1 of 1") == (pass == 1));
+        for (int i = 0; i < N; ++i) {
+            sh_modserve_hit hit;
+            sprintf_s(expected, sizeof expected, "{ edit = { material = \"mods/alexpink/body_%03d\"; } }", i % 3 ? i : 0);
+            CHECK(open_text(req[i], text, sizeof text) == 1 && !strcmp(text, expected));
+            if (!sh_modserve_lookup(req[i], &hit) || !hit.disk_path) { CHECK(0); continue; }
+            if (!i && !pass) {
+                CHECK(strstr(hit.disk_path, "\\served\\files\\") != NULL);
+                strcpy_s(shared, sizeof shared, hit.disk_path);
+            }
+            CHECK((!strcmp(shared, hit.disk_path)) == (i % 3 == 0));
+        }
+    }
+    CHECK(sh_modserve_served_prune() == 0);
 }
 
 static void test_prepared_index(void)
@@ -9675,6 +9715,7 @@ int main(void)
     test_early_defaults();
     test_callback_lock_cleanup();
     test_prepared_index();
+    test_parallel_transforms();
     test_product_hashed_served();
 
     test_index_and_isolation();
