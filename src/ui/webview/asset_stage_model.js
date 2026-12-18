@@ -153,6 +153,11 @@
     return out;
   }
   function camera(S, w, hgt) {
+    if (S.exView) {
+      var p = S.exView, target = p.eye.map(function (v, i) { return v + p.dir[i]; });
+      var range = Math.max(2048, S.radius * 8, p.distance ? p.distance * 3 : 0);
+      return {eye:p.eye, vp:mat4Mul(perspective(p.fov, w / Math.max(1, hgt), p.fly ? 1 : 0.25, range), lookAt(p.eye, target))};
+    }
     var c = S.cam, cp = Math.cos(c.pitch);
     var eye = [c.target[0] + Math.cos(c.yaw) * cp * c.distance, c.target[1] + Math.sin(c.yaw) * cp * c.distance,
                c.target[2] + Math.sin(c.pitch) * c.distance];
@@ -208,11 +213,13 @@
     'uniform float uPages; uniform float uPageGrid; uniform vec3 uPageTile; uniform vec2 uPageAtlas;',
     'uniform float uDash; uniform float uRound; uniform float uFade; uniform float uReach;',
     'uniform vec2 uPeriod; uniform vec2 uOffset; uniform vec3 uCenter;',
+    'uniform vec3 uEye; uniform float uDetailRadius; uniform float uExposure; uniform vec4 uSelection;',
     'uniform sampler2D uSampler; uniform sampler2D uPageTable;',
     'in vec3 vN; in vec2 vUv; in vec3 vP; out vec4 outColor;',
     'void main(){',
     ' if(uDash>0.5&&mod(floor((gl_FragCoord.x+gl_FragCoord.y)/5.0),2.0)<1.0) discard;',
     ' if(uRound>0.5){ vec2 c=gl_PointCoord-0.5; if(dot(c,c)>0.25) discard; }',
+    ' if(uDetailRadius>0.0&&distance(vP,uEye)<uDetailRadius) discard;',
     ' vec3 base=uColor; float a=uAlpha;',
     ' if(uTex>0.5){',
     '  if(uPages>0.5&&uTri<0.5){',
@@ -232,11 +239,12 @@
     ' }',
     ' if(uFade>0.5){ float r=length(vP.xy-uCenter.xy)/uReach; a*=r<=0.58?1.0:pow(max(0.0,(1.0-r)/0.42),1.25); }',
     ' float l=0.38+0.62*max(dot(normalize(vN),normalize(vec3(-0.45,0.35,0.82))),0.0);',
-    ' outColor=vec4(base*mix(pow(l,1.0/2.2),1.0,uUnlit),a);',
+    ' vec3 lit=base*mix(pow(l,1.0/2.2),1.0,uUnlit)*uExposure;',
+    ' outColor=vec4(mix(lit,uSelection.rgb,uSelection.a),a);',
     '}'].join('\n');
   var UNIFORMS = ['uVP', 'uPointSize', 'uColor', 'uAlpha', 'uUnlit', 'uTex', 'uTri', 'uPages', 'uPageGrid',
     'uPageTile', 'uPageAtlas', 'uDash', 'uRound', 'uFade', 'uReach', 'uPeriod', 'uOffset', 'uCenter',
-    'uSampler', 'uPageTable'];
+    'uSampler', 'uPageTable', 'uEye', 'uDetailRadius', 'uExposure', 'uSelection'];
 
   function glInit(canvas) {
     var gl = null;
@@ -285,7 +293,7 @@
     }
     return new Uint32Array(out);
   }
-  function glMesh(R, m) {
+  function glMesh(R, m, detail) {
     var gl = R.gl, o = {vao: gl.createVertexArray()}, usage = (m.skinned || (m.pieces && m.pieces.length > 1 && m.pieceIds)) ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW;
     gl.bindVertexArray(o.vao);
     o.pos = glBuffer(gl, gl.ARRAY_BUFFER, m.pos, usage);
@@ -296,7 +304,7 @@
     gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0);
     if (m.idx.length) o.ebo = glBuffer(gl, gl.ELEMENT_ARRAY_BUFFER, m.idx, gl.STATIC_DRAW);
     gl.bindVertexArray(null);
-    if (m.idx.length) {
+    if (m.idx.length && !detail) {
       var e = edgesOf(m.idx);
       o.wvao = gl.createVertexArray();
       gl.bindVertexArray(o.wvao);
@@ -420,14 +428,20 @@
     gl.clearColor(col.bg[0], col.bg[1], col.bg[2], 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(R.prog);
-    gl.uniformMatrix4fv(L.uVP, false, camera(S, w, hgt).vp);
+    var cam = camera(S, w, hgt), view = S.exView;
+    var radius = view && S.stream ? S.stream.frame(view, cam.vp, S.exHidden) : 0;
+    gl.uniformMatrix4fv(L.uVP, false, cam.vp);
+    gl.uniform3fv(L.uEye, cam.eye);
+    gl.uniform1f(L.uExposure, view && view.exposure || 1);
+    gl.uniform1f(L.uDetailRadius, 0);
+    gl.uniform4f(L.uSelection, 0, 0, 0, 0);
     ['uTex', 'uTri', 'uPages', 'uDash', 'uRound', 'uFade'].forEach(function (u) { gl.uniform1f(L[u], 0); });
     gl.uniform2f(L.uOffset, 0, 0); gl.uniform2f(L.uPeriod, 1, 1); gl.uniform1f(L.uPointSize, 1);
     gl.uniform1i(L.uSampler, 0); gl.uniform1i(L.uPageTable, 1);
     gl.vertexAttrib4f(1, 0.5, 0.5, 1, 1); gl.vertexAttrib2f(2, 0, 0);
     function paint(color, alpha, unlit) { gl.uniform3fv(L.uColor, color); gl.uniform1f(L.uAlpha, alpha); gl.uniform1f(L.uUnlit, unlit ? 1 : 0); }
 
-    if (R.grid) {
+    if (R.grid && !view) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.uniform1f(L.uFade, 1); gl.uniform3fv(L.uCenter, R.grid.center); gl.uniform1f(L.uReach, R.grid.reach);
       paint(col.grid, 1, true);
@@ -435,8 +449,47 @@
       gl.uniform1f(L.uFade, 0); gl.disable(gl.BLEND);
     }
 
+    var selected = false;
+    function drawSurfaces(mesh, surfaces, detail) {
+      gl.bindVertexArray(mesh.vao);
+      var ov = view ? null : S.override, tri = ov && ov.mode === 'vt';
+      for (var i = 0; i < surfaces.length; i++) {
+        var s = surfaces[i];
+        if (s.hidden || !s.count) continue;
+        var t = view ? S.textures[lower(explorerMaterial(view, s))] : (S.view.tex ? surfaceTexture(S, s) : null);
+        if (detail && s.selected !== selected) {
+          selected = s.selected;
+          gl.uniform4f(L.uSelection, col.sel[0], col.sel[1], col.sel[2], selected && !view.isolated ? 0.33 : 0);
+        }
+        if (t && t.tex) {
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.tex);
+          gl.uniform1f(L.uTex, 1);
+          gl.uniform1f(L.uTri, tri ? 1 : 0);
+          if (!tri && t.pages && t.pageTex) {
+            gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t.pageTex);
+            gl.uniform1f(L.uPages, 1);
+            gl.uniform1f(L.uPageGrid, t.pages.grid);
+            gl.uniform3f(L.uPageTile, t.pages.tile, t.pages.border, t.pages.core);
+            gl.uniform2f(L.uPageAtlas, t.pages.cols * t.pages.tile, t.pages.rows * t.pages.tile);
+          } else {
+            gl.uniform1f(L.uPages, 0);
+          }
+          var per = tri ? periods(ov) : {x: 1, y: 1};
+          gl.uniform2f(L.uPeriod, per.x, per.y);
+          gl.uniform2f(L.uOffset, ov ? ov.offset[0] : 0, ov ? ov.offset[1] : 0);
+          paint(col.solid, 1, false);
+        } else {
+          gl.uniform1f(L.uTex, 0); gl.uniform1f(L.uTri, 0); gl.uniform1f(L.uPages, 0); gl.uniform2f(L.uOffset, 0, 0);
+          paint(col.solid, 1, false);
+        }
+        gl.drawElements(gl.TRIANGLES, s.count, gl.UNSIGNED_INT, s.first * 4);
+      }
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.uniform1f(L.uTex, 0); gl.uniform1f(L.uTri, 0); gl.uniform1f(L.uPages, 0); gl.uniform2f(L.uOffset, 0, 0);
+    }
     var m = S.mesh, M = R.mesh;
-    if (m && M) {
+    if (m && M && !(view && (view.isolated || S.exHidden))) {
       gl.bindVertexArray(M.vao);
       if (m.points) {
         gl.uniform1f(L.uPointSize, 3 * dpr); gl.uniform1f(L.uRound, 1);
@@ -446,39 +499,11 @@
       } else if (M.ebo) {
         gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
         var surfaces = m.surfaces.length ? m.surfaces : [{first: 0, count: m.idx.length, material: ''}];
-        var ov = S.override, tri = ov && ov.mode === 'vt';
-        for (var i = 0; i < surfaces.length; i++) {
-          var s = surfaces[i];
-          if (s.hidden || !s.count) continue;
-          var t = S.view.tex ? surfaceTexture(S, s) : null;
-          if (t && t.tex) {
-            gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.tex);
-            gl.uniform1f(L.uTex, 1);
-            gl.uniform1f(L.uTri, tri ? 1 : 0);
-            if (!tri && t.pages && t.pageTex) {
-              gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, t.pageTex);
-              gl.uniform1f(L.uPages, 1);
-              gl.uniform1f(L.uPageGrid, t.pages.grid);
-              gl.uniform3f(L.uPageTile, t.pages.tile, t.pages.border, t.pages.core);
-              gl.uniform2f(L.uPageAtlas, t.pages.cols * t.pages.tile, t.pages.rows * t.pages.tile);
-            } else {
-              gl.uniform1f(L.uPages, 0);
-            }
-            var per = tri ? periods(ov) : {x: 1, y: 1};
-            gl.uniform2f(L.uPeriod, per.x, per.y);
-            gl.uniform2f(L.uOffset, ov ? ov.offset[0] : 0, ov ? ov.offset[1] : 0);
-            paint(col.solid, 1, false);
-          } else {
-            gl.uniform1f(L.uTex, 0); gl.uniform1f(L.uTri, 0); gl.uniform1f(L.uPages, 0); gl.uniform2f(L.uOffset, 0, 0);
-            paint(col.solid, 1, false);
-          }
-          gl.drawElements(gl.TRIANGLES, s.count, gl.UNSIGNED_INT, s.first * 4);
-        }
-        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, null);
-        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, null);
-        gl.uniform1f(L.uTex, 0); gl.uniform1f(L.uTri, 0); gl.uniform1f(L.uPages, 0); gl.uniform2f(L.uOffset, 0, 0);
+        gl.uniform1f(L.uDetailRadius, radius);
+        drawSurfaces(M, surfaces, false);
+        gl.uniform1f(L.uDetailRadius, 0);
         gl.disable(gl.POLYGON_OFFSET_FILL);
-        if (S.view.wire && M.wvao) {
+        if (!view && S.view.wire && M.wvao) {
           gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
           gl.bindVertexArray(M.wvao); gl.vertexAttrib4f(1, 0.5, 0.5, 1, 1);
           paint(col.text, 0.4, true);
@@ -487,7 +512,12 @@
         }
       }
     }
-    if (R.wire) {
+    if (view && S.stream) {
+      S.stream.draw(function (mesh, surfaces) { drawSurfaces(mesh, surfaces, true); });
+      gl.uniform4f(L.uSelection, 0, 0, 0, 0);
+      gl.uniform1f(L.uExposure, 1);
+    }
+    if (R.wire && !view) {
       if (R.wire.fvao && R.wire.fcount) {
         gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
@@ -501,7 +531,7 @@
       gl.drawElements(gl.LINES, R.wire.count, gl.UNSIGNED_INT, 0);
     }
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-    if (S.view.coll && R.coll) {
+    if (!view && S.view.coll && R.coll) {
       gl.disable(gl.DEPTH_TEST); gl.uniform1f(L.uDash, 1);
       gl.bindVertexArray(R.coll.vao); gl.vertexAttrib4f(1, 0.5, 0.5, 1, 1);
       paint(col.coll, 0.95, true);
@@ -514,6 +544,28 @@
       if (!arr.length) return;
       gl.bindBuffer(gl.ARRAY_BUFFER, R.lines.vbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.DYNAMIC_DRAW);
       paint(color, alpha, true); gl.drawArrays(gl.LINES, 0, arr.length / 3);
+    }
+    if (view && S.exHover) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -1);
+      gl.bindVertexArray(S.exHover.vao);
+      paint(col.sel, 0.24, true);
+      gl.drawArrays(gl.TRIANGLES, 0, S.exHover.vertices);
+      gl.bindVertexArray(R.lines.vao);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.disable(gl.DEPTH_TEST);
+    } else if (view && S.exHit && S.exHit.triangle) {
+      var tri = S.exHit.triangle;
+      gl.enable(gl.DEPTH_TEST);
+      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -1);
+      gl.bindBuffer(gl.ARRAY_BUFFER, R.lines.vbo);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tri), gl.DYNAMIC_DRAW);
+      paint(col.sel, 0.28, true);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      paint(col.sel, 0.95, true);
+      gl.drawArrays(gl.LINE_LOOP, 0, 3);
+      gl.disable(gl.DEPTH_TEST);
     }
     function dots(arr, color, size) {
       if (!arr.length) return;
@@ -925,11 +977,12 @@
     }
     names.forEach(function (n) { loadTexture(S, n); });
   }
-  function loadTexture(S, name) {
+  function loadTexture(S, name, transient) {
     var key = lower(name);
     if (S.textures[key]) return;
-    S.textures[key] = {name: name, state: 'loading'};
-    S.texQueue.push(key);
+    S.textures[key] = {name:name, state:'loading', transient:!!transient};
+    if (transient) S.texQueue.unshift(key);
+    else S.texQueue.push(key);
     pumpTextures(S);
   }
   function pumpTextures(S) {
@@ -940,30 +993,36 @@
       (function (entry) {
         var id = S.ctx.request('inspect', {action: 'material_tex', args: {material: entry.name, size: TEX_SIZE}}, function (res) {
           S.texInFlight--;
+          if (entry.disposed) { pumpTextures(S); return; }
           if (res.ok && res.data && res.data.uri) loadImage(S, entry, res.data.uri, res.data.pages || null);
           else if (!S.ctx.localFile && /virtual texture/i.test(res.error || '')) { S.previewQueue.push(entry); nextPreview(S); }
-          else { entry.state = 'none'; entry.why = res.error || ''; S.ctx.refreshInspector(); }
+          else { entry.state = 'none'; entry.why = res.error || ''; textureChanged(S, entry); }
           pumpTextures(S);
         });
         if (!id) S.texInFlight--;
       })(entry);
     }
   }
+  function textureChanged(S, entry) {
+    if (S.explorer && S.explorer.active()) S.explorer.refresh();
+    else if (!entry.transient) S.ctx.refreshInspector();
+  }
   function loadImage(S, entry, uri, pages) {
+    if (entry.disposed) return;
     entry.uri = uri;
     entry.pages = pages || null;
     if (typeof Image === 'undefined') { entry.state = 'ok'; S.ctx.refreshInspector(); return; }
     var img = new Image();
     img.onload = function () {
-      if (S.dead) return;
+      if (S.dead || entry.disposed) return;
       entry.img = img; entry.state = 'ok';
       if (S.gl) {
         entry.tex = glTexture(S.gl, img, !!entry.pages);
         entry.pageTex = entry.pages ? glPageTable(S.gl, entry.pages) : null;
       }
-      markDirty(S); S.ctx.refreshInspector();
+      markDirty(S); textureChanged(S, entry);
     };
-    img.onerror = function () { if (!S.dead) { entry.state = 'none'; S.ctx.refreshInspector(); } };
+    img.onerror = function () { if (!S.dead && !entry.disposed) { entry.state = 'none'; textureChanged(S, entry); } };
     img.src = uri;
   }
   /* Virtual-textured pixels: the page's preview pipeline, one material at a time. */
@@ -978,7 +1037,7 @@
     if (!p) return;
     S.preview = null;
     if (ok) loadImage(S, p.entry, uri);
-    else { p.entry.state = 'none'; p.entry.why = why || 'No preview for this material.'; S.ctx.refreshInspector(); }
+    else if (!p.entry.disposed) { p.entry.state = 'none'; p.entry.why = why || 'No preview for this material.'; textureChanged(S, p.entry); }
     nextPreview(S);
   }
   /* ------------------------------------------------------------------ skins and the Try sub-tool */
@@ -1140,6 +1199,8 @@
     c.addEventListener('webglcontextlost', function (e) {
       e.preventDefault();
       S.gl = null;
+      if (S.clearHover) S.clearHover();
+      if (S.stream) S.stream.reset();
       for (var k in S.textures) S.textures[k].tex = null;
     });
     c.addEventListener('webglcontextrestored', function () {
@@ -1388,6 +1449,7 @@
     if (S.view.coll && S.collisionPath && !S.collision) loadCollision(S);
     glUpload(S);
     frameCamera(S);
+    installExplorer(S);
     wantTextures(S);
     syncToolbar(S);
     if (S.ctx.localFile && d.anim && !S.rig)
@@ -1720,6 +1782,188 @@
       gl: null, raf: 0, observers: [], trCombos: [], inspCombos: []};
   }
 
+  function explorerMaterial(view, surface) {
+    var name = surface.material || '';
+    return view.overrides && Object.prototype.hasOwnProperty.call(view.overrides, name) ? view.overrides[name] : name;
+  }
+  function releaseExtras(S, keep) {
+    var gl = S.gl && S.gl.gl;
+    Object.keys(S.textures).forEach(function (key) {
+      var t = S.textures[key];
+      if (!t.transient || (keep && keep.has(key))) return;
+      t.disposed = true;
+      if (gl && t.tex) gl.deleteTexture(t.tex);
+      if (gl && t.pageTex) gl.deleteTexture(t.pageTex);
+      delete S.textures[key];
+    });
+    S.texQueue = S.texQueue.filter(function (k) { return !!S.textures[k]; });
+    S.previewQueue = S.previewQueue.filter(function (entry) { return !entry.disposed; });
+  }
+  function streamTextures(S, visible, resident) {
+    // Reuse inline textures and add a bounded working set ordered by proximity.
+    var keep = new Map(), view = S.exView;
+    function want(name) {
+      var key = lower(name), t = S.textures[key];
+      if (key && (!t || t.transient) && keep.size < 24) keep.set(key, name);
+    }
+    if (S.exHit) want(S.exHit.material);
+    for (var i = 0; i < visible.length && keep.size < 24; ++i) {
+      var item = resident.get(visible[i].id);
+      if (item) item.surfaces.forEach(function (s) { want(explorerMaterial(view, s)); });
+    }
+    releaseExtras(S, keep);
+    Array.from(keep.values()).reverse().forEach(function (name) { loadTexture(S, name, true); });
+  }
+
+  function installExplorer(S) {
+    var ctx = S.ctx;
+    if (typeof window === 'undefined' || !window.AssetExplorer || !ctx.explorerPlacement ||
+        !S.gl || (!S.mesh && !S.primaryWire && !S.rig)) return;
+    var world = ctx.type === 'bmodel' && ctx.source === 'campaign' && !!S.mesh &&
+      /\/_world\.bmodel$/i.test(ctx.path);
+    var session = 0, revision = 0, button, hoverTimer = 0, hoverSerial = 0, lookId = 0;
+    function invalidate() { markDirty(S); }
+    function clearHover() {
+      ++hoverSerial;
+      clearTimeout(hoverTimer);
+      if (S.gl && S.exHover) {
+        S.gl.gl.deleteVertexArray(S.exHover.vao);
+        S.gl.gl.deleteBuffer(S.exHover.buffer);
+      }
+      S.exHover = S.exHit = null;
+    }
+    S.clearHover = clearHover;
+    function highlight(hit, ray) {
+      if (hit && S.exHover && S.exHover.members.has(hit.draw + '/' + hit.face)) return;
+      if (hit && S.exHit && S.exHit.draw === hit.draw && S.exHit.face === hit.face) return;
+      if (S.stream && hit && (!S.exHit || S.exHit.material !== hit.material)) S.stream.texturesChanged();
+      clearHover();
+      S.exHit = hit;
+      invalidate();
+      if (!hit || !ray || !session) return;
+      // Resolve a whole object only after dwell. The exact face gives immediate feedback.
+      var token = hoverSerial;
+      hoverTimer = setTimeout(function () {
+        request(Object.assign({}, ray, {op:'preview', session:session}), function (d) {
+          if (!d || !S.gl || hoverSerial !== token || revision !== d.revision || !d.vertices) return;
+          var bytes = d.buffer || b64(d.encoded).buffer;
+          if (bytes.byteLength !== d.vertices * 12 || d.vertices % 3 || !Array.isArray(d.members)) return;
+          var gl = S.gl.gl, members = new Set(), vao = gl.createVertexArray();
+          for (var i = 0; i + 1 < d.members.length; i += 2) members.add(d.members[i] + '/' + d.members[i + 1]);
+          gl.bindVertexArray(vao);
+          var buffer = glBuffer(gl, gl.ARRAY_BUFFER, new Float32Array(bytes), gl.STATIC_DRAW);
+          gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+          gl.bindVertexArray(null);
+          S.exHover = {buffer:buffer, vao:vao, vertices:d.vertices, members:members};
+          invalidate();
+        });
+      }, 120);
+    }
+    function configure() {
+      if (S.stream) S.stream.configure(session, revision, !!(S.exView && S.exView.isolated));
+    }
+    function request(args, cb) {
+      if (args.op === 'open') session = args.session;
+      if (args.op === 'close' && args.session === session) {
+        session = revision = 0;
+        S.lookReply = null;
+        clearHover();
+        S.exView = null;
+        S.exHidden = false;
+        configure();
+        releaseExtras(S);
+        invalidate();
+      }
+      ctx.request('inspect', {action:'explore', args:args}, function (res) {
+        if (args.session !== session) return;
+        if (res.ok && (args.op === 'open' || args.op === 'select' || args.op === 'edit')) {
+          clearHover();
+          revision = res.data.revision;
+          S.exHidden = !!res.data.hidden;
+          configure();
+          invalidate();
+        }
+        if (cb) cb(res.ok ? res.data : null, res.error);
+      });
+    }
+    function output(args, cb) {
+      var placement = ctx.explorerPlacement, context = placement.context();
+      if (args.op === 'place' && placement.reason()) { cb(null, placement.reason()); return; }
+      ctx.request('inspect', {action:'exploreOutput', args:args}, function (res) {
+        if (args.session !== session) return;
+        if (res.ok && args.op === 'place') {
+          placement.begin(res.data, args, context, function (error) {
+            if (session === args.session) cb(error ? null : res.data, error);
+          });
+          return;
+        }
+        cb(res.ok ? res.data : null, res.error);
+      });
+    }
+    function makeStream() {
+      return window.AssetExplorerStream.create({
+        request:request, invalidate:invalidate, decode:function (s) { return b64(s).buffer; },
+        upload:function (m) { return glMesh(S.gl, m, true); },
+        release:function (m) {
+          if (!S.gl) return;
+          var gl = S.gl.gl;
+          gl.deleteVertexArray(m.vao);
+          [m.pos, m.nrm, m.uv, m.ebo].forEach(function (b) { gl.deleteBuffer(b); });
+        },
+        textures:function (visible, resident) { streamTextures(S, visible, resident); },
+        error:function (text) { S.explorer.error(text); },
+        progress:function (text) { S.explorer.progress(text); }
+      });
+    }
+    S.explorer = window.AssetExplorer.create({
+      canvas:S.ui.canvas, host:S.ui.view, world:world, title:world ? levelTitle(ctx.path) : leaf(ctx.path),
+      name:ctx.path, invalidate:invalidate, request:request, output:output, canPlace:ctx.explorerPlacement.reason,
+      relativeLook:function (start, cb) {
+        var id = ++lookId;
+        S.lookReply = function (m) {
+          if (m.id !== id || m.session !== session) return;
+          S.lookReply = null;
+          cb(m.ok, m.dx, m.dy);
+        };
+        ctx.post({cmd:'explorerLook', id:id, session:session, start:start ? 1 : 0});
+      },
+      materialStatus:function (path) {
+        var t = S.textures[lower(path)];
+        return !t || t.state === 'loading' ? 'Loading' : t.state === 'ok' ? '' : 'Unavailable';
+      },
+      getView:function () {
+        var eye = camera(S, 1, 1).eye;
+        return {eye:eye, dir:normalize(S.cam.target.map(function (x, i) { return x - eye[i]; })),
+          distance:S.cam.distance, fov:Math.PI / 4};
+      },
+      setView:function (pose) {
+        if (!pose && S.inlineCam) { S.cam = S.inlineCam; S.inlineCam = null; }
+        if (world && pose && !S.stream) S.stream = makeStream();
+        if (S.stream && pose && pose.isolated &&
+            JSON.stringify(pose.overrides) !== JSON.stringify(S.exView && S.exView.overrides)) S.stream.texturesChanged();
+        S.exView = world ? pose : null;
+        if (!pose) S.exHit = null;
+        configure();
+        invalidate();
+      },
+      highlight:highlight
+    });
+    S.exWorld = world;
+    button = h('button', {cls:'btn icon icon-button ae-expand', type:'button', title:'Expand viewer',
+      'aria-label':'Expand viewer', html:ctx.iconSvg('maximize-2'), onclick:function () {
+        if (!world) S.inlineCam = Object.assign({}, S.cam, {target:S.cam.target.slice()});
+        S.explorer.open(false);
+      }});
+    S.ui.view.appendChild(button);
+  }
+  function levelTitle(path) {
+    var parts = path.split('/'), i = parts.length - 2;
+    if (parts[i] === '_combo') --i;
+    return (parts[i] || leaf(path)).split('_').map(function (s) {
+      return /^(bfg|uac|mp|sp|dlc)$/i.test(s) ? s.toUpperCase() : s.charAt(0).toUpperCase() + s.slice(1);
+    }).join(' ');
+  }
+
   assetsWorkbench.registerStage('model', {
     types: TYPES,
     priority: 10,
@@ -1754,6 +1998,11 @@
       }
       ctx.request('inspect', {action: 'mesh'}, function (res) { onMesh(S, res); });
     },
+    beforeUnmount: function (ctx) {
+      var S = ctx.mdl;
+      if (S && S.explorer) S.explorer.destroy();
+      if (S && S.stream) S.stream.reset();
+    },
     unmount: function (ctx) {
       var S = ctx.mdl;
       if (!S) return;
@@ -1781,6 +2030,8 @@
       if (!S) return;
       clearCombos(S, 'inspCombos');
       function appendPlace() {
+        if (S.exWorld) el.appendChild(h('button', {type:'button', cls:'btn ae-explore', text:'Explore level',
+          title:'Open this level in the expanded viewer', onclick:function () { S.explorer.open(true); }}));
         var placeHtml = ctx.renderPlaceCard ? ctx.renderPlaceCard() : '';
         if (!placeHtml) return;
         var slot = h('div', {cls: 'ab-model-place-slot'});
@@ -1815,7 +2066,18 @@
     onBackendMessage: function (msg, ctx) {
       var S = ctx.mdl;
       if (!S || !msg) return;
-      if (msg.kind === 'abTabHidden') S.hidden = true;
+      if (msg.kind === 'explorerLook') { if (S.lookReply) S.lookReply(msg); return; }
+      if (S.explorer && S.explorer.active() && (msg.kind === 'editorMode' || msg.kind === 'selCount')) {
+        // The host updates editor state after delivering this message to the workbench.
+        var reason = S.ctx.explorerPlacement.reason();
+        queueMicrotask(function () {
+          if (!S.dead && S.explorer.active() && reason !== S.ctx.explorerPlacement.reason()) S.explorer.refresh();
+        });
+      }
+      if (msg.kind === 'abTabHidden') {
+        if (S.explorer && S.explorer.active()) S.explorer.close();
+        S.hidden = true;
+      }
       if (msg.kind === 'abTabShown') { S.hidden = false; S.lastTick = 0; markDirty(S); }
       if (msg.kind === 'previewRequested' && S.preview && msg.name === S.preview.entry.name) {
         if (!msg.ok) endPreview(S, false, null, 'No preview for this material.');

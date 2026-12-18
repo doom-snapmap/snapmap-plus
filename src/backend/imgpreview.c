@@ -1469,6 +1469,43 @@ int sh_imgpreview_lookup(int kind, const char *name, sh_imgpreview_record *rec)
     return ok;
 }
 
+int sh_imgpreview_read_snapshot(int kind, const char *name, size_t max_bytes, sh_imgpreview_record *rec,
+                                unsigned char **out_bytes, size_t *out_len, const volatile long *cancelled)
+{
+    if (!rec || !out_bytes || !out_len) return SH_IMGPREVIEW_READ_FAILED;
+    memset(rec, 0, sizeof *rec);
+    *out_bytes = NULL;
+    *out_len = 0;
+    if (!name || !*name || !imgpreview_valid_kind(kind)) return SH_IMGPREVIEW_READ_MISSING;
+
+    HANDLE file = NULL;
+    uint64_t offset = 0;
+    int result = SH_IMGPREVIEW_READ_MISSING;
+    AcquireSRWLockExclusive(&g_lock);
+    const rec_t *r = imgpreview_load() ? imgpreview_resolve(kind, name) : NULL;
+    if (r) {
+        /* No catalog pointers or shared handles escape the lock, even on shutdown. */
+        imgpreview_fill_record(r, rec);
+        rec->name = rec->type = NULL;
+        if (!r->usz) result = SH_IMGPREVIEW_READ_FAILED;
+        else if (r->usz > max_bytes || r->csz > max_bytes) result = SH_IMGPREVIEW_READ_TOO_LARGE;
+        else {
+            HANDLE h = r->patch ? g_box[r->box].patch : g_box[r->box].res;
+            if (!h) h = sh_archive_handle(r->box, r->patch);
+            offset = r->roff;
+            result = h && h != INVALID_HANDLE_VALUE &&
+                     DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &file, 0, FALSE, DUPLICATE_SAME_ACCESS)
+                   ? SH_IMGPREVIEW_READ_OK : SH_IMGPREVIEW_READ_FAILED;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_lock);
+    if (result != SH_IMGPREVIEW_READ_OK) return result;
+    if (!cancelled || !InterlockedCompareExchange((volatile LONG *)cancelled, 0, 0))
+        *out_bytes = sh_archive_read_handle(file, offset, rec->usz, rec->csz, 0, out_len);
+    CloseHandle(file);
+    return *out_bytes ? SH_IMGPREVIEW_READ_OK : SH_IMGPREVIEW_READ_FAILED;
+}
+
 int sh_imgpreview_read_record(int kind, const char *name, size_t max_bytes, sh_imgpreview_record *rec,
                               unsigned char **out_bytes, size_t *out_len)
 {

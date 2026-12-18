@@ -523,12 +523,12 @@ typedef int (*sh_settings_fn)(struct sh_iface *self, sh_settings_call *call);
 #define SH_ASSETS_DECL_TEXT 1   /* {"type","source","patched","bytes","binary","text"} of one record */
 #define SH_ASSETS_INSPECT   2   /* the value a registered stage action returns for (kind, name, args) */
 #define SH_ASSETS_STAGES    3   /* {"stages":[{"id","actions":[...]}]}: every registered stage */
-/* Export (backend/asset_export.h): the only ops that write files, and only under the path in `args`, which the
- * frontend takes from a Windows Save or Folder dialog the player answered. */
+/* Export targets come from the frontend's Windows Save or Folder dialog. */
 #define SH_ASSETS_EXPORT        4   /* one asset: action = format, args {"path","variant"?} */
 #define SH_ASSETS_EXPORT_FOLDER 5   /* a folder slice: name = prefix, action = "converted"|"raw", args {"dir","start","count"} */
 #define SH_ASSETS_EXPORT_TRACKED        6   /* same requests, with sh_assets_progress_call storage */
 #define SH_ASSETS_EXPORT_FOLDER_TRACKED 7
+#define SH_ASSETS_EXPLORER 8    /* sh_assets_explorer_call, scoped scene, selection and output */
 typedef struct sh_assets_call {
     int         op;      /* SH_ASSETS_* */
     int         kind;    /* DECL_TEXT, INSPECT, EXPORT*: the listed kind and source flag */
@@ -538,6 +538,14 @@ typedef struct sh_assets_call {
     const char *args;    /* INSPECT, EXPORT*: one JSON object, or NULL for {} */
     char       *out;     /* owned interface text, see above */
 } sh_assets_call;
+/* Only the Explorer opcode reads this tail. Both outputs use the normal free_text contract. */
+typedef struct sh_assets_explorer_call {
+    sh_assets_call base;
+    const char *export_dir;     /* optional native folder selection, never taken from page JSON */
+    const volatile long *cancelled;
+    void *binary;
+    size_t bytes;
+} sh_assets_explorer_call;
 enum sh_export_phase { SH_EXPORT_ASSETS, SH_EXPORT_MATERIALS, SH_EXPORT_WRITING };
 /* Optional synchronous notifications on the export worker. Only the tracked ops read this tail. */
 typedef void (*sh_export_progress_fn)(void *user, enum sh_export_phase phase, unsigned done, unsigned total);

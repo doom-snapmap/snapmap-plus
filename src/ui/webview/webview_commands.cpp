@@ -849,6 +849,7 @@ static const CmdRoute kCmdRoutes[] = {
     { L"materialRect",         cmd_material_rect },
     { L"listAssets",           cmd_list_assets },
     { L"assetRequest",         cmd_asset_request },
+    { L"explorerLook",         ui_explorer_look },
     { L"exportAsset",          cmd_export_asset },
     { L"exportAssetFolder",    cmd_export_asset_folder },
     { L"requestPreview",       cmd_request_preview },

@@ -199,8 +199,22 @@ materials as they are processed. Folder exports count assets, with material coun
 current model. The bar switches to an activity indicator for stages with no known total.
 Requests use
 `assetRequest {id, op, assetKind, name, stage, action, args}`; the host answers
-`assetResult {id, op, ok, data | error}` from one worker thread; a newer request replaces
-the oldest of 16 waiting. The kind carries 0x100 or 0x200 to read the SnapMap or the Campaign row.
+`assetResult {id, op, ok, data | error}`. The preview worker replaces the oldest of
+16 waiting requests on overflow. The kind carries 0x100 or 0x200 to read the SnapMap or the Campaign row.
+
+The expanded 3D viewer uses the Studio dialog stack. `asset_explorer.js` moves the
+existing canvas into the dialog and restores its anchor and focus on exit. Only
+campaign world models offer Fly and extraction. The ordinary Orbit controls stay
+with the model stage. Mouse capture, the pinned selection and the camera mode
+are independent. Loss of focus releases movement and pointer capture.
+
+`explore` and `exploreOutput` use a separate serial worker. `asset_explorer_stream.js`
+coalesces camera changes, requests visible batches and releases stale GPU objects.
+The shared-buffer handler dispatches by message kind and releases the buffer in
+`finally`. Never keep typed views into a delivered buffer after the callback.
+Use the small descriptors to retain draw ranges. The same bounded batches have a
+base64 fallback for older WebView2 hosts. Stage unmount closes the session while
+the workbench still accepts requests.
 
 Opening a category requests its catalog. Materials also requests atlas-only names, and
 Sounds requests the soundbank map. Replies and folder indexes are shared across mounts.

@@ -116,7 +116,7 @@ if ($Sources.Count -eq 1 -and $Sources[0] -match ",") { $Sources = $Sources[0].S
 # builds without a list edit, so stage work in parallel never touches this script. Sorted for a stable link.
 if ($Sources -contains "asset_inspect.c") {
     $stageSources = @(Get-ChildItem -Path $here -Filter "asset_stage_*.c" -File | Sort-Object Name | ForEach-Object { $_.Name })
-    $Sources = @($Sources | Where-Object { $_ -notlike "asset_stage_*.c" }) + $stageSources
+    $Sources = @($Sources | Where-Object { $_ -notlike "asset_stage_*.c" }) + $stageSources + @("asset_explorer_scene.c", "asset_explorer_output.c")
 }
 
 # Mod scripts' domain modules: every .c under script\api\<module>\ (src/sdk/api/README.md) builds without a list

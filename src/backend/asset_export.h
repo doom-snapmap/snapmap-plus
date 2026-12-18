@@ -148,6 +148,9 @@ typedef struct sh_export_model {
     const sh_export_tag *tags;
     void    *priv;
 } sh_export_model;
+/* An in-memory static selection. Writes into a new folder under the native picker destination. */
+int sh_asset_export_selection(const sh_export_model *model, int kind, int glb, const char *root,
+                              const char *stem, const volatile long *cancelled, char *why, size_t why_cap);
 /* Returns 1, 0 with a sentence when it cannot be read, or -1 with a sentence when the row holds nothing to export
  * (an empty placeholder, an occlusion or sky shell). */
 int  sh_asset_model_export(int kind, const char *name, sh_export_model *out, char *why, size_t why_cap);

@@ -473,13 +473,28 @@ itself), `settings` (the Settings modal's editor and map setting descriptors and
 commits, backed by `editor_settings.c` and `typed_inspector.js`), `assets` (the
 Asset Workbench dispatcher in `asset_inspect.c` across all stage backends
 `asset_stage_{core,material,model,audio,fx,env,media,gameplay}.c` plus
-single-asset and folder-batch export in `asset_export.c`), `sound_params`
+single-asset and folder-batch export in `asset_export.c` and the focused level
+viewer in `asset_explorer_scene.c` and `asset_explorer_output.c`), `sound_params`
 (live volume and pitch parameters for in-game audio audition) and `preview_event`
 (the borrowed completion event for an image request). The backend
 writes `SH_IFACE_VTBL_MARK` (`"SHV3"`) and the exact table size (`sizeof(sh_iface_vtbl)`)
 into the object's first reserved cell (`+0x08`). `SH_IFACE_HAS_SLOT` requires an
 exact size match under that marker, so a mismatched DLL pair refuses every call.
 Static assertions pin the layout; update both DLLs together when changing slots.
+
+The `SH_ASSETS_EXPLORER` opcode alone accepts the extended `sh_assets_explorer_call`.
+One serial Explorer worker owns a source session. It borrows a duplicate archive
+handle for a bounded read, then keeps one decoded source plus spatial indices
+and compact selection masks in memory. The session closes on viewer exit.
+The worker returns a JSON descriptor and optional binary ranges through the
+usual interface allocator. The page consumes a read-only shared buffer during
+the message callback. Detailed geometry is independent of the inline preview.
+
+Output resolves selected source corners under the scene lock. File creation and
+mod indexing happen after releasing it. Placement hands a short model alias to
+the existing editor queue with its original map context. The game retains
+ownership of native activation, pickup, undo and Play. No sidecar service,
+converter installation or extracted world directory is required.
 
 An Entity State edit is one call, `apply_entity_state` (`+0x0D8`), carrying the classname, inherit,
 declaration text and display name together. `entity_state.h` holds its order as plain C over a table of

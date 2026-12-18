@@ -1024,6 +1024,18 @@ static void ui_poll_new_entity_outcome()
 
 /* ---- Zero-copy shared-buffer prefab mesh completion -------------------------------------------- */
 
+bool ui_post_shared(const void *bytes, size_t count, const std::wstring &metadata)
+{
+    ComPtr<ICoreWebView2SharedBuffer> shared;
+    BYTE *dst = nullptr;
+    if (!bytes || !count || !g_webview_environment12 || !g_webview17 ||
+        FAILED(g_webview_environment12->CreateSharedBuffer((UINT64)count, shared.GetAddressOf())) || !shared ||
+        FAILED(shared->get_Buffer(&dst)) || !dst) return false;
+    memcpy(dst, bytes, count);
+    return SUCCEEDED(g_webview17->PostSharedBufferToScript(shared.Get(),
+                     COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY, metadata.c_str()));
+}
+
 static void ui_send_prefab_mesh_completion()
 {
     if (!g_iface || !g_iface->vtbl || !g_iface->vtbl->get_prefab_mesh) return;
@@ -1031,24 +1043,11 @@ static void ui_send_prefab_mesh_completion()
     int needed = g_iface->vtbl->get_prefab_mesh(g_iface, &blob);
     if (needed <= 0 || !blob) { ui_free_text(blob); return; }
 
-    ComPtr<ICoreWebView2SharedBuffer> shared;
-    BYTE *dst = nullptr;
-    if (!g_webview_environment12 || !g_webview17 ||
-        FAILED(g_webview_environment12->CreateSharedBuffer((UINT64)needed, shared.GetAddressOf())) || !shared ||
-        FAILED(shared->get_Buffer(&dst)) || !dst) {
-        ui_free_text(blob);
-        ui_post_json(L"{\"kind\":\"prefabMeshTransportUnavailable\"}");
-        return;
-    }
-    memcpy(dst, blob, (size_t)needed);
-    ui_free_text(blob);
-
     std::wstring meta = L"{\"kind\":\"prefabMesh\",\"bytes\":";
     meta += std::to_wstring(needed); meta += L"}";
-    if (FAILED(g_webview17->PostSharedBufferToScript(shared.Get(),
-                                                     COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
-                                                     meta.c_str())))
+    if (!ui_post_shared(blob, (size_t)needed, meta))
         ui_post_json(L"{\"kind\":\"prefabMeshTransportUnavailable\"}");
+    ui_free_text(blob);
 }
 
 /* ---- Config transport -------------------------------------------------------------------------- */

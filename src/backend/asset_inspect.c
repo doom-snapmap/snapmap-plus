@@ -71,6 +71,13 @@ static sh_asset_mod_fn mod_inspect;
 __declspec(thread) const sh_asset_local *sh_asset_source;
 void sh_asset_register_mod(sh_asset_mod_fn fn) { mod_inspect = fn; }
 
+static sh_asset_action_fn explore_scene, explore_output;
+void sh_asset_register_explorer(sh_asset_action_fn scene, sh_asset_action_fn output)
+{
+    explore_scene = scene;
+    explore_output = output;
+}
+
 int sh_asset_record(int kind, const char *name, size_t max, sh_imgpreview_record *rec, unsigned char **bytes, size_t *len)
 {
     if (sh_asset_source) {
@@ -289,7 +296,11 @@ static int inspect(sh_asset_request *req, const char *args, sh_text_buf *out, ch
     const sh_asset_stage *stage = find_stage(req->stage);
     sh_asset_action_fn fn = NULL;
     if (!stage) return sh_asset_fail(why, why_cap, "No Workbench stage is named \"%s\".", req->stage ? req->stage : "");
-    for (int a = 0; stage->actions[a].name; a++)
+    if (req->binary && stage == &sh_asset_stage_model && req->action) {
+        if (!strcmp(req->action, "explore")) fn = explore_scene;
+        if (!strcmp(req->action, "exploreOutput")) fn = explore_output;
+    }
+    for (int a = 0; !req->binary && stage->actions[a].name; a++)
         if (req->action && strcmp(stage->actions[a].name, req->action) == 0) { fn = stage->actions[a].fn; break; }
     if (!fn) return sh_asset_fail(why, why_cap, "The %s stage has no action named \"%s\".", stage->id,
                                   req->action ? req->action : "");
@@ -304,7 +315,9 @@ static int inspect(sh_asset_request *req, const char *args, sh_text_buf *out, ch
     size_t before = out->n;
     int ok = 0;
     __try {
-        if (sh_json_object_get(&parsed, "modPreview"))
+        if (req->binary && sh_json_object_get(&parsed, "modPreview"))
+            ok = sh_asset_fail(why, why_cap, "Choose an installed level to explore.");
+        else if (sh_json_object_get(&parsed, "modPreview"))
             ok = mod_inspect ? mod_inspect(req, fn, out, why, why_cap)
                              : sh_asset_fail(why, why_cap, "This build cannot preview local mod files.");
         else ok = fn(req, out, why, why_cap);
@@ -335,9 +348,18 @@ int sh_assets_slot(struct sh_iface *self, sh_assets_call *call)
     call->out = NULL;
     if (call->op == SH_ASSETS_STAGES) {
         ok = list_stages(&out);
-    } else if (call->op == SH_ASSETS_DECL_TEXT || call->op == SH_ASSETS_INSPECT) {
+    } else if (call->op == SH_ASSETS_DECL_TEXT || call->op == SH_ASSETS_INSPECT || call->op == SH_ASSETS_EXPLORER) {
         sh_asset_request req;
+        sh_text_buf data = {0};
+        sh_assets_explorer_call *explorer = call->op == SH_ASSETS_EXPLORER ? (sh_assets_explorer_call *)call : NULL;
         memset(&req, 0, sizeof req);
+        if (explorer) {
+            explorer->binary = NULL;
+            explorer->bytes = 0;
+            req.binary = &data;
+            req.export_dir = explorer->export_dir;
+            req.cancelled = explorer->cancelled;
+        }
         req.kind = call->kind;
         req.name = call->name;
         req.stage = call->stage;
@@ -348,6 +370,11 @@ int sh_assets_slot(struct sh_iface *self, sh_assets_call *call)
             ok = decl_text(&req, &out, why, sizeof why);
         else
             ok = inspect(&req, call->args, &out, why, sizeof why);
+        if (ok && explorer && (data.oom || data.n > 4u * 1024u * 1024u ||
+            (data.n && !(explorer->binary = sh_iface_textn(data.p, data.n)))))
+            ok = sh_asset_fail(why, sizeof why, "Could not transfer this part of the level.");
+        if (ok && explorer) explorer->bytes = data.n;
+        free(data.p);
     } else if (call->op == SH_ASSETS_EXPORT || call->op == SH_ASSETS_EXPORT_FOLDER ||
                call->op == SH_ASSETS_EXPORT_TRACKED || call->op == SH_ASSETS_EXPORT_FOLDER_TRACKED) {
         int folder = call->op == SH_ASSETS_EXPORT_FOLDER || call->op == SH_ASSETS_EXPORT_FOLDER_TRACKED;
