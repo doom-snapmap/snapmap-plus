@@ -6,6 +6,16 @@ void sh_vanilla_world_install(const sig_result *results, size_t count, const uin
 
 void sh_vanilla_widgets_install(const sig_result *results, size_t count);
 void sh_vanilla_files_install(const sig_result *results, size_t count);
+void sh_vanilla_audio_install(const sig_result *results, size_t count);
+void sh_vanilla_flares_install(const sig_result *results, size_t count);
+void sh_vanilla_hotbox_install(const sig_result *results, size_t count);
+void sh_vanilla_vt_install(const sig_result *results, size_t count);
+void sh_vanilla_suit_install(const sig_result *results, size_t count);
+void sh_vanilla_collision_install(const sig_result *results, size_t count);
+void sh_vanilla_spawn_install(const sig_result *results, size_t count);
+void sh_vanilla_ik_install(const sig_result *results, size_t count);
+void sh_vanilla_surface_install(const sig_result *results, size_t count);
+void sh_vanilla_collision_built(void *output, int status);
 
 /* Read the target of a verified constructor call or vtable reference in the
  * two hash-identified images. Never continue from an unexpected instruction. */

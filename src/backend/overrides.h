@@ -17,7 +17,7 @@ uint64_t sh_overrides_vt_serial(const void *stream);
 
 /* Slot indices of the 34-slot idFile layout, shared by native streams and this module's stream; the engine's
  * ReadFile (idFileSystemLocal vtable +0xF8) calls Read (slot 6) and GetLength (slot 13) on build 13954591. */
-#define SH_IDFILE_SLOT_CLOSE       0u    /* +0x00 destructor: close and free */
+#define SH_IDFILE_SLOT_CLOSE       0u    /* +0x00 scalar deleting destructor, pass (file, 1) */
 #define SH_IDFILE_SLOT_TRUE_FLAG   2u    /* +0x10 native constant true */
 #define SH_IDFILE_SLOT_READ        6u    /* +0x30 Read(self, buffer, length) */
 #define SH_IDFILE_SLOT_LENGTH      13u   /* +0x68 GetLength(self) */
@@ -69,6 +69,7 @@ const char *sh_overrides_check_sites(const uint8_t *module_base, const void *cto
                                      const uint8_t **helper_out, void **vtable_out);
 
 #ifdef SH_OVERRIDES_TESTING
+void *sh_overrides_test_vanilla_stream(const char *name, void **file);
 void *sh_overrides_test_open(const char *name, unsigned int mode);
 void *sh_overrides_test_memory_stream(const unsigned char *body, size_t length);
 size_t sh_overrides_test_stream_vtable_slots(void);

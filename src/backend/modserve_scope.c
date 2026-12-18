@@ -3616,6 +3616,23 @@ static int ms_same_strings(const ms_index *x, const ms_index *old)
     }
 }
 
+/* A different mod can publish a new table while an editor still owns these
+ * page files. Preserve only an identical local winner. The stream opener also
+ * rechecks the live file identity, length and timestamps on every transfer. */
+static void ms_match_vt(ms_file *f, const ms_bundle *bundle, const ms_index *old, int winner)
+{
+    const ms_file *prev = &old->files[winner];
+    const ms_bundle *prior = &old->bundles[prev->bundle];
+    if (!f->disk || !f->blob || !bundle->hash || bundle->workshop || prior->workshop ||
+        f->view_file || f->external || f->stock ||
+        f->product || f->is_shadow || !prev->served || prev->view_file || prev->external ||
+        prev->stock || prev->product || prev->is_shadow || f->size != prev->size ||
+        f->source_time != prev->source_time || !ms_equal_text(f->blob, prev->blob) ||
+        !ms_equal_text(f->request, prev->request) || !ms_equal_text(f->disk, prev->disk) ||
+        !ms_equal_text(bundle->id, prior->id) || !ms_equal_text(bundle->hash, prior->hash)) return;
+    f->vt_origin = ms_vt_origin(old, prev);
+}
+
 static int ms_match_files(sh_modserve_prepared *p, const ms_index *old, int force)
 {
     ms_index *x = p->index;
@@ -3630,6 +3647,9 @@ static int ms_match_files(sh_modserve_prepared *p, const ms_index *old, int forc
         if (f->is_decl && (f->served || f->alt_of >= 0))
             m->provider = ms_previous_provider(old, m->winner, &x->bundles[f->bundle]);
         else if (!f->is_decl && f->served) m->provider = m->winner;
+        if (!force && !f->is_decl && f->served && m->winner >= 0 &&
+            f->size >= SH_MODSERVE_CACHE_FILE && sh_mb_vt_member(f->request, NULL, NULL))
+            ms_match_vt(&x->files[i], &x->bundles[f->bundle], old, m->winner);
         /* The ledger asks about thousands of native decls at activation.
          * Reuse only an affirmative plain-file verdict for an unchanged
          * local transform. Refusals and compiled outputs remain lazy. */

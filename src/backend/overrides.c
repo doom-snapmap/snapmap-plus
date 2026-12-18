@@ -69,8 +69,10 @@ typedef struct ov_stream {
 
 static long long ov_zero(ov_stream *s) { (void)s; return 0; }
 static long long ov_one(ov_stream *s)  { (void)s; return 1; }
-static void  ov_dtor(ov_stream *s)                                   /* close + free(this) */
+static void *ov_dtor(void *file, unsigned flags)
 {
+    ov_stream *s = file;
+    (void)flags;   /* All provider streams are heap-owned and consumed at close. */
     if (s) {
         if (s->fp) { fclose(s->fp); s->fp = NULL; }
 #ifndef SH_OVERRIDES_TESTING
@@ -80,6 +82,7 @@ static void  ov_dtor(ov_stream *s)                                   /* close + 
         s->buf = NULL; s->length = 0; s->name = NULL; s->flag16 = 0;
         HeapFree(GetProcessHeap(), 0, s);
     }
+    return file;
 }
 static const char *ov_name(ov_stream *s)        { return s ? s->name : NULL; }           /* *(this+0x10) */
 static long long ov_read(ov_stream *s, void *buf, uint64_t n)          /* fread(buf,1,n,fp) */
@@ -524,15 +527,27 @@ const char *sh_overrides_include_request(const char *name, char *out, size_t cap
 /* The provider object captured from the first hook call, so original-resource reads can reuse its self pointer. */
 static void *volatile g_provider_self = NULL;
 
+typedef long long (*ov_len_fn)(void *self);
+typedef long long (*ov_read_fn)(void *self, void *buf, uint64_t n);
+
+/* Slot zero is the scalar deleting destructor. Bit zero releases the
+ * wrapper as well as its contents. Consume ownership before the call so
+ * even a fault cannot hand a partially destroyed file back to the engine. */
+static void ov_delete_file(void **owner, void **vt)
+{
+    typedef void *(*delete_fn)(void *, unsigned);
+    void *file = *owner;
+    *owner = NULL;
+    ((delete_fn)vt[SH_IDFILE_SLOT_CLOSE])(file, 1);
+}
+
 static unsigned char *read_installed_resource(const char *name, size_t *out_len)
 {
-    typedef long long (*ov_len_fn)(void *self);
-    typedef long long (*ov_read_fn)(void *self, void *buf, uint64_t n);
-    typedef void      (*ov_close_fn)(void *self);
     void *f = NULL;
     void **vt;
     unsigned char *buf = NULL;
-    long long len;
+    long long len = 0;
+    int complete = 0;
 
     if (out_len) *out_len = 0;
     if (!name || !g_orig_open || !g_provider_self) return NULL;
@@ -544,31 +559,24 @@ static unsigned char *read_installed_resource(const char *name, size_t *out_len)
         vt = *(void ***)f;
         if (!vt) return NULL;
 
-        /* Slot indices follow the 34-slot layout g_stream_vtable implements. */
-        len = ((ov_len_fn)vt[SH_IDFILE_SLOT_LENGTH])(f);
-        if (len <= 0 || (unsigned long long)len > SH_SMNAV_MAX_PAYLOAD) {
-            ((ov_close_fn)vt[SH_IDFILE_SLOT_CLOSE])(f);
-            return NULL;
+        __try {
+            len = ((ov_len_fn)vt[SH_IDFILE_SLOT_LENGTH])(f);
+            if (len > 0 && (uint64_t)len <= SH_SMNAV_MAX_PAYLOAD) {
+                buf = HeapAlloc(GetProcessHeap(), 0, (size_t)len);
+                complete = buf && ((ov_read_fn)vt[SH_IDFILE_SLOT_READ])(f, buf, (uint64_t)len) == len;
+            }
+        } __finally {
+            ov_delete_file(&f, vt);
         }
-        buf = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, (size_t)len);
-        if (!buf) {
-            ((ov_close_fn)vt[SH_IDFILE_SLOT_CLOSE])(f);
-            return NULL;
-        }
-        if (((ov_read_fn)vt[SH_IDFILE_SLOT_READ])(f, buf, (uint64_t)len) != len) {
-            HeapFree(GetProcessHeap(), 0, buf);
-            ((ov_close_fn)vt[SH_IDFILE_SLOT_CLOSE])(f);
-            return NULL;
-        }
-        ((ov_close_fn)vt[SH_IDFILE_SLOT_CLOSE])(f);      /* close + free */
-        if (out_len) *out_len = (size_t)len;
-        return buf;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
-        /* A fault in a native stream call frees the output buffer and reports failure. */
+        complete = 0;
+    }
+    if (!complete) {
         if (buf) HeapFree(GetProcessHeap(), 0, buf);
-        if (out_len) *out_len = 0;
         return NULL;
     }
+    if (out_len) *out_len = (size_t)len;
+    return buf;
 }
 
 #ifdef SH_OVERRIDES_TESTING
@@ -708,6 +716,48 @@ static ov_stream *scripted_graph_stream(const char *name, int graph)
     return stream;
 }
 
+/* Leave an unhandled native stream with the caller. A complete copy or a
+ * synthesized replacement consumes it. Keep temporary buffers local until
+ * make_mem_stream takes ownership, including on native exceptions. */
+static ov_stream *ov_vanilla_stream(const char *name, void **file)
+{
+    unsigned char *orig = NULL, *body = NULL;
+    size_t size = 0;
+    int owned = 0;
+    ov_stream *stream = NULL;
+    void **vt = *file ? *(void ***)*file : NULL;
+    long long len = 0;
+    if (*file) {
+        if (!vt || !g_vanilla_patch) return NULL;
+        len = ((ov_len_fn)vt[SH_IDFILE_SLOT_LENGTH])(*file);
+        if (len < 0 || (uint64_t)len > 8u * 1024u * 1024u) return NULL;
+    }
+    __try {
+        if (len) {
+            orig = HeapAlloc(GetProcessHeap(), 0, (size_t)len);
+            if (!orig || ((ov_read_fn)vt[SH_IDFILE_SLOT_READ])(*file, orig, (uint64_t)len) != len)
+                return NULL;
+            ov_delete_file(file, vt);
+            owned = 1;
+            if (!g_vanilla_patch(name, orig, (size_t)len, &body, &size) || !body || !size) {
+                if (body) HeapFree(GetProcessHeap(), 0, body);
+                body = orig;
+                orig = NULL;
+                size = (size_t)len;
+            }
+        } else {
+            if (!g_vanilla_synth || !g_vanilla_synth(name, &body, &size, &owned) || !body || !size)
+                return NULL;
+            if (*file) ov_delete_file(file, vt);
+        }
+        stream = make_mem_stream(body, (long long)size, name, owned);
+    } __finally {
+        if (orig) HeapFree(GetProcessHeap(), 0, orig);
+        if (body && owned && !stream) HeapFree(GetProcessHeap(), 0, body);
+    }
+    return stream;
+}
+
 static void *ov_open_body(void *self, const char *name, unsigned char b1, unsigned char b2, unsigned int mode)
 {
 #ifndef SH_OVERRIDES_TESTING
@@ -822,56 +872,9 @@ static void *ov_open_body(void *self, const char *name, unsigned char b1, unsign
         chained = g_orig_open ? g_orig_open(self, name, (unsigned char)(b1 & 0xff), (unsigned char)(b2 & 0xff), mode) : NULL;
         SH_PERF_END(SH_PERF_ENGINE_OPEN, t0);
         if (mode < 2 && name != NULL && g_vanilla_wants != NULL && g_vanilla_wants(name)) {
-            typedef long long (*ov_len_fn)(void *);
-            typedef long long (*ov_read_fn)(void *, void *, uint64_t);
-            typedef void      (*ov_close_fn)(void *);
             ov_stream *repaired = NULL;
             __try {
-                if (chained != NULL && g_vanilla_patch != NULL) {
-                    void **vt = *(void ***)chained;
-                    long long len = vt ? ((ov_len_fn)vt[SH_IDFILE_SLOT_LENGTH])(chained) : -1;
-                    if (len > 0 && (unsigned long long)len <= 8u * 1024u * 1024u) {
-                        unsigned char *orig = (unsigned char *)HeapAlloc(GetProcessHeap(), 0, (size_t)len);
-                        if (orig) {
-                            if (((ov_read_fn)vt[SH_IDFILE_SLOT_READ])(chained, orig, (uint64_t)len) == len) {
-                                unsigned char *patched = NULL;
-                                size_t patched_len = 0;
-                                ((ov_close_fn)vt[SH_IDFILE_SLOT_CLOSE])(chained);
-                                chained = NULL;
-                                if (g_vanilla_patch(name, orig, (size_t)len, &patched, &patched_len) &&
-                                    patched != NULL && patched_len > 0) {
-                                    HeapFree(GetProcessHeap(), 0, orig);
-                                    repaired = make_mem_stream(patched, (long long)patched_len, name, 1);
-                                    if (!repaired) HeapFree(GetProcessHeap(), 0, patched);
-                                } else {
-                                    if (patched) HeapFree(GetProcessHeap(), 0, patched);
-                                    repaired = make_mem_stream(orig, len, name, 1);
-                                    if (!repaired) HeapFree(GetProcessHeap(), 0, orig);
-                                }
-                            } else {
-                                HeapFree(GetProcessHeap(), 0, orig);
-                            }
-                        }
-                    } else if (len == 0 && g_vanilla_synth != NULL) {
-                        unsigned char *sbuf = NULL;
-                        size_t slen = 0;
-                        int owns = 0;
-                        if (g_vanilla_synth(name, &sbuf, &slen, &owns) && sbuf != NULL && slen > 0) {
-                            ((ov_close_fn)vt[SH_IDFILE_SLOT_CLOSE])(chained);
-                            chained = NULL;
-                            repaired = make_mem_stream(sbuf, (long long)slen, name, owns);
-                            if (!repaired && owns) HeapFree(GetProcessHeap(), 0, sbuf);
-                        }
-                    }
-                } else if (chained == NULL && g_vanilla_synth != NULL) {
-                    unsigned char *sbuf = NULL;
-                    size_t slen = 0;
-                    int owns = 0;
-                    if (g_vanilla_synth(name, &sbuf, &slen, &owns) && sbuf != NULL && slen > 0) {
-                        repaired = make_mem_stream(sbuf, (long long)slen, name, owns);
-                        if (!repaired && owns) HeapFree(GetProcessHeap(), 0, sbuf);
-                    }
-                }
+                repaired = ov_vanilla_stream(name, &chained);
             } __except (EXCEPTION_EXECUTE_HANDLER) {
                 repaired = NULL;
             }
@@ -891,6 +894,11 @@ static void *ov_open_hook(void *self, const char *name, unsigned char b1, unsign
 }
 
 #ifdef SH_OVERRIDES_TESTING
+void *sh_overrides_test_vanilla_stream(const char *name, void **file)
+{
+    return ov_vanilla_stream(name, file);
+}
+
 void *sh_overrides_test_open(const char *name, unsigned int mode)
 {
     return ov_open_hook(NULL, name, 0xff, 0xff, mode);

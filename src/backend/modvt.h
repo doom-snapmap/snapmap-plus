@@ -81,6 +81,9 @@ extern "C" {
 #define SH_MODVT_LAST_USED  30      /* the highest record a board takes */
 #define SH_MODVT_FLAVOR     2       /* the flavor SetSource is given (it allocates no cache) */
 
+/* Maximum bytes of already allocated editor buffers to keep during Play. */
+size_t sh_modvt_retention_budget(uint64_t total, uint64_t physical_free, uint64_t commit_free);
+
 /* Record fields (equal on both renderers, build 13954591). The record stride
  * differs (VK 0x458, GL 0x520), so records are only reached through the
  * pointer table. */

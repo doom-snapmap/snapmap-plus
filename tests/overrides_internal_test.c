@@ -315,19 +315,28 @@ static void test_builtin_defaults_without_user_files(void)
  * (+0x28 Read, +0x58 GetLength) hold a field getter and 0. */
 static const char g_native_body[] = "entityDef stock_module { }";
 static int g_native_closed;
+static long long g_native_length = sizeof g_native_body - 1;
+static int g_read_fault;
 typedef struct fake_native_stream { void **vtable; long long position; } fake_native_stream;
 static long long fake_stale_getter(fake_native_stream *s) { (void)s; return 0x1234; }
 static long long fake_stale_zero(fake_native_stream *s) { (void)s; return 0; }
 static long long fake_read(fake_native_stream *s, void *buffer, unsigned long long n)
 {
+    if (g_read_fault) RaiseException(0xe1234567, 0, 0, NULL);
     long long left = (long long)sizeof g_native_body - 1 - s->position;
     long long take = (long long)n < left ? (long long)n : left;
     memcpy(buffer, g_native_body + s->position, (size_t)take);
     s->position += take;
     return take;
 }
-static long long fake_length(fake_native_stream *s) { (void)s; return (long long)sizeof g_native_body - 1; }
-static void fake_close(fake_native_stream *s) { g_native_closed++; HeapFree(GetProcessHeap(), 0, s); }
+static long long fake_length(fake_native_stream *s) { (void)s; return g_native_length; }
+static void *fake_close(void *file, unsigned flags)
+{
+    CHECK(flags == 1);
+    g_native_closed++;
+    HeapFree(GetProcessHeap(), 0, file);
+    return file;
+}
 static void *g_fake_native_vtable[SH_OVERRIDES_STREAM_SLOTS];
 static void *g_open_provider;
 static unsigned int g_open_mode;
@@ -348,6 +357,72 @@ static void *own_stream_open(void *self, const char *name, unsigned char b1, uns
 {
     (void)self; (void)name; (void)b1; (void)b2; (void)mode;
     return sh_overrides_test_memory_stream(g_own_body, sizeof g_own_body - 1);
+}
+
+static int fake_patch(const char *name, const unsigned char *orig, size_t len,
+                      unsigned char **out, size_t *out_len)
+{
+    CHECK(len == sizeof g_native_body - 1 && !memcmp(orig, g_native_body, len));
+    if (strcmp(name, "replace")) return 0;
+    *out = HeapAlloc(GetProcessHeap(), 0, 1);
+    if (!*out) return 0;
+    **out = 'X';
+    *out_len = 1;
+    return 1;
+}
+
+static int fake_synth(const char *name, unsigned char **out, size_t *out_len, int *owns)
+{
+    if (strcmp(name, "supply")) return 0;
+    *out = (unsigned char *)"Y";
+    *out_len = 1;
+    *owns = 0;
+    return 1;
+}
+
+static void test_native_disposal(void)
+{
+    const char *path = "maps/modules/ind_dlc/ind_totally_blank_room_4x.decl";
+    const long long invalid[] = {0, -1, LLONG_MAX, sizeof g_native_body};
+    const char *cases[] = {"replace", "unchanged", "supply", "absent", "too large"};
+    int provider;
+    size_t len;
+    for (size_t i = 0; i < _countof(invalid); i++) {
+        g_native_closed = 0;
+        g_native_length = invalid[i];
+        len = 99;
+        CHECK(!sh_overrides_test_read_installed((void *)fake_native_open, &provider, path, &len));
+        CHECK(g_native_closed == 1 && len == 0);
+    }
+    g_native_length = sizeof g_native_body - 1;
+    g_native_closed = 0;
+    g_read_fault = 1;
+    CHECK(!sh_overrides_test_read_installed((void *)fake_native_open, &provider, path, &len));
+    CHECK(g_native_closed == 1 && len == 0);
+    g_read_fault = 0;
+
+    sh_overrides_set_vanilla_fallback(NULL, fake_patch, fake_synth);
+    for (size_t i = 0; i < _countof(cases); i++) {
+        void *file = fake_native_open(&provider, path, 0, 0, 0);
+        void *old = file;
+        unsigned char data[sizeof g_native_body] = {0};
+        g_native_length = i < 2 ? sizeof g_native_body - 1 : i == 4 ? LLONG_MAX : 0;
+        g_native_closed = 0;
+        void *replacement = sh_overrides_test_vanilla_stream(cases[i], &file);
+        if (i < 3) {
+            CHECK(!file && replacement && g_native_closed == 1);
+            if (!replacement) continue;
+            long long used = stream_read(replacement, data, sizeof data);
+            if (i == 1) CHECK(used == sizeof g_native_body - 1 && !memcmp(data, g_native_body, sizeof data));
+            else CHECK(used == 1 && data[0] == (i ? 'Y' : 'X'));
+            stream_close(replacement);
+        } else {
+            CHECK(!replacement && file == old && !g_native_closed);
+            if (file) fake_close(file, 1);
+        }
+    }
+    sh_overrides_set_vanilla_fallback(NULL, NULL, NULL);
+    g_native_length = sizeof g_native_body - 1;
 }
 
 static void test_native_stream_slots(void)
@@ -393,6 +468,7 @@ static int synthetic_main(void)
     test_file_stream_is_read_only();
     test_builtin_defaults_without_user_files();
     test_native_stream_slots();
+    test_native_disposal();
     if (g_failed) {
         fprintf(stderr, "%d overrides provider test(s) failed\n", g_failed);
         return 1;

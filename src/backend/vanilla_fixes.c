@@ -1723,6 +1723,15 @@ int sh_vanilla_fixes_install(const sig_result *results, size_t db, const uint8_t
     sh_vanilla_world_install(results, db, module_base);
     sh_vanilla_widgets_install(results, db);
     sh_vanilla_files_install(results, db);
+    sh_vanilla_audio_install(results, db);
+    sh_vanilla_flares_install(results, db);
+    sh_vanilla_hotbox_install(results, db);
+    sh_vanilla_vt_install(results, db);
+    sh_vanilla_suit_install(results, db);
+    sh_vanilla_collision_install(results, db);
+    sh_vanilla_spawn_install(results, db);
+    sh_vanilla_ik_install(results, db);
+    sh_vanilla_surface_install(results, db);
 
     /* Register lowest-priority resource and string fallback callbacks. */
     sh_overrides_set_vanilla_fallback(sh_vanilla_fixes_wants_resource,

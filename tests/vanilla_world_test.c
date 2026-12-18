@@ -4,6 +4,15 @@
 #include "../src/backend/vanilla_world.c"
 #include "../src/backend/vanilla_widgets.c"
 #include "../src/backend/vanilla_files.c"
+#include "../src/backend/vanilla_audio.c"
+#include "../src/backend/vanilla_flares.c"
+#include "../src/backend/vanilla_hotbox.c"
+#include "../src/backend/vanilla_vt.c"
+#include "../src/backend/vanilla_suit.c"
+#include "../src/backend/vanilla_collision.c"
+#include "../src/backend/vanilla_spawn.c"
+#include "../src/backend/vanilla_ik.c"
+#include "../src/backend/vanilla_surface.c"
 #include "../src/backend/host_image.h"
 #include "image_map.h"
 
@@ -403,12 +412,710 @@ static void test_animation(void)
     free(buffers);
 }
 
+static DWORD sound_worker;
+static int sound_ticks, sound_drops, still_held;
+static unsigned char emitter[0x2200];
+static void sound_finish(void *data)
+{
+    sound_ptr p = data;
+    unsigned head = *(unsigned *)(p + EM_HEAD);
+    sound_ptr *done = (sound_ptr *)(p + EM_DONE);
+    int second_list = *(int *)(p + EM_LIST_B + 8);
+    CHECK(data == emitter);
+    CHECK((*(unsigned *)(p + EM_TAIL) - head) % 64 == (second_list ? 2u : 1u));
+    CHECK(done[head] == p + EM_COOKIE_BASE);
+    if (second_list) CHECK(done[(head + 1) % 64] == p + EM_COOKIE_BASE + 63 * EM_COOKIE_SIZE);
+    *(unsigned *)(p + EM_HEAD) = *(unsigned *)(p + EM_TAIL);
+    *(int *)(p + EM_LIST_A + 8) = 0;
+    *(int *)(p + EM_LIST_B + 8) = 0;
+    ++sound_ticks;
+}
+static unsigned char sound_busy(void *p, unsigned char flag)
+{
+    CHECK(p == emitter && flag == 1);
+    return (unsigned char)still_held;
+}
+static void sound_destroy(void *p)
+{
+    CHECK(p == emitter && !still_held);
+    CHECK(!*(int *)(emitter + EM_LIST_A + 8));
+    CHECK(!*(int *)(emitter + EM_LIST_B + 8));
+    ++sound_drops;
+}
+static void sound_delete(void *p, size_t size)
+{
+    CHECK(p == emitter && size == sizeof emitter && sound_drops == 1);
+}
+
+static void test_sound(void)
+{
+    sound_ptr w = world, log = w + SW_LOG, slots[2] = {emitter, emitter};
+    sound_list *a = (sound_list *)(w + SW_ACTIVE), *b = (sound_list *)(w + SW_PENDING);
+    sound_list *l = (sound_list *)(emitter + EM_LIST_A), *r = (sound_list *)(emitter + EM_LIST_B);
+    sound_ptr *queue = (sound_ptr *)(emitter + EM_DONE);
+    sound_ptr cookie = emitter + EM_COOKIE_BASE;
+    memset(w, 0, 0x2100);
+    sounds.type = table;
+    sounds.caller = destroy;
+    sounds.worker = &sound_worker;
+    sounds.tick = sound_finish;
+    sounds.held = sound_busy;
+    sounds.destroy = sound_destroy;
+    sounds.release = sound_delete;
+    *(void **)w = table;
+    *(sound_ptr *)emitter = w;
+    *(sound_ptr *)(emitter + EM_OWNER) = emitter;
+    l->items = (sound_ptr *)((sound_ptr)l + 0x18);
+    r->items = (sound_ptr *)((sound_ptr)r + 0x18);
+    l->capacity = r->capacity = 64;
+    l->count = 1;
+    l->items[0] = cookie;
+    b->items = slots;
+    b->count = b->capacity = 2;
+    queue[63] = queue[0] = cookie;
+    *(unsigned *)(emitter + EM_HEAD) = 63;
+    *(unsigned *)(emitter + EM_TAIL) = 1;
+    CHECK(!vf_sound_world(log, destroy));
+    b->count = 1;
+    CHECK(!vf_sound_world(log, destroy + 1));
+    enabled = 0;
+    CHECK(!vf_sound_world(log, destroy));
+    enabled = 1;
+    a->items = slots + 1;
+    a->count = a->capacity = 1;
+    CHECK(!vf_sound_world(log, destroy));
+    a->count = 0;
+    sound_worker = GetCurrentThreadId();
+    CHECK(!vf_sound_world(log, destroy));
+    sound_worker = 0;
+    *(sound_ptr *)emitter = other;
+    CHECK(!vf_sound_world(log, destroy));
+    *(sound_ptr *)emitter = w;
+    *(unsigned short *)(emitter + 0x2142) = 2;
+    CHECK(!vf_sound_world(log, destroy));
+    *(unsigned short *)(emitter + 0x2142) = 0;
+    *(void **)(cookie + 0x30) = other;
+    CHECK(!vf_sound_world(log, destroy));
+    *(void **)(cookie + 0x30) = NULL;
+    queue[0] = cookie + EM_COOKIE_SIZE;
+    CHECK(!vf_sound_world(log, destroy));
+    queue[0] = cookie;
+    *(unsigned *)(emitter + EM_TAIL) = 63;
+    CHECK(!vf_sound_world(log, destroy));
+    *(unsigned *)(emitter + EM_TAIL) = 1;
+    CHECK(!sound_ticks && !sound_drops && slots[0] == emitter);
+    still_held = 1;
+    CHECK(!vf_sound_world(log, destroy));
+    CHECK(sound_ticks == 1 && !sound_drops && slots[0] == emitter);
+    still_held = 0;
+    CHECK(vf_sound_world(log, destroy) == 1);
+    CHECK(sound_ticks == 1 && sound_drops == 1 && !slots[0]);
+    CHECK(!vf_sound_world(log, destroy));
+
+    /* A second list can use the last cookie. Preserve delivery order when
+     * duplicates straddle the wrap and reject any work queued after stop. */
+    sound_ticks = sound_drops = 0;
+    slots[0] = emitter;
+    l->count = r->count = 1;
+    r->items[0] = cookie + 63 * EM_COOKIE_SIZE;
+    queue[62] = queue[0] = cookie;
+    queue[63] = r->items[0];
+    *(unsigned *)(emitter + EM_HEAD) = 62;
+    *(unsigned *)(emitter + 0x200) = 1;
+    CHECK(!vf_sound_world(log, destroy) && !sound_ticks);
+    *(unsigned *)(emitter + 0x200) = 0;
+    CHECK(vf_sound_world(log, destroy) == 1);
+    CHECK(sound_ticks == 1 && sound_drops == 1 && !slots[0]);
+}
+
+enum { MANY_FLARES = 177 }; /* Flare records in the stock foundry module. */
+static unsigned char flare_a[0xef0], flare_b[0xef0], combined[0xe90];
+static unsigned char geos[MANY_FLARES][8 + 3*0x120];
+static int elements, arrays, tearing, flare_mode;
+
+static void element_destroy(void *p)
+{
+    /* All borrower surfaces must already be gone. */
+    CHECK(!tearing && arrays < MANY_FLARES);
+    CHECK(p == geos[arrays] + 8 + (2 - elements % 3) * flares.stride);
+    ++elements;
+}
+
+static void array_release(void *p, size_t n)
+{
+    CHECK(!tearing && p == geos[arrays] && n == 8 + flares.stride*3);
+    CHECK(elements == 3*(arrays + 1));
+    ++arrays;
+}
+
+static void render_destroy(void *w, uintptr_t x, uintptr_t y, uintptr_t z)
+{
+    flare_models *models = (flare_models *)((flare_ptr)w + flares.list);
+    CHECK(x == 2 && y == 3 && z == 4);
+    tearing = 1;
+    vf_capture_flare(flare_a, 1, destroy);
+    vf_capture_flare(flare_b, flare_mode == 1 ? 0 : 1, flare_mode == 2 ? destroy + 1 : destroy);
+    CHECK(!elements && !arrays);
+    if (flare_mode != 3) *(void **)((flare_ptr)w + flares.borrower) = NULL;
+    if (flare_mode != 4) models->count = 0;
+    tearing = 0;
+}
+
+static size_t run_flares(int mode)
+{
+    flare_models *models = (flare_models *)(world + flares.list);
+    flare_ptr entries[] = { flare_a, NULL, combined, flare_b };
+    flare_mode = mode;
+    models->data = entries;
+    models->count = models->capacity = 4;
+    *(void **)(world + flares.borrower) = combined;
+    if (mode == 5) entries[2] = NULL;
+    elements = arrays = 0;
+    return vf_render_end(world, 2, 3, 4);
+}
+
+static void destroy_many(void *w, uintptr_t x, uintptr_t y, uintptr_t z)
+{
+    flare_models *models = (flare_models *)((flare_ptr)w + flares.list);
+    int i;
+    CHECK(x == 2 && y == 3 && z == 4);
+    tearing = 1;
+    for (i = 0; i < MANY_FLARES; ++i)
+        vf_capture_flare(models->data[i], 1, destroy);
+    CHECK(!elements && !arrays);
+    *(void **)((flare_ptr)w + flares.borrower) = NULL;
+    models->count = 0;
+    tearing = 0;
+}
+
+static void test_many_flares(void)
+{
+    static unsigned char owners[MANY_FLARES][sizeof flare_a];
+    flare_ptr entries[MANY_FLARES + 1];
+    flare_models *models = (flare_models *)(world + flares.list);
+    int i;
+    for (i = 0; i < MANY_FLARES; ++i) {
+        entries[i] = memcpy(owners[i], flare_a, sizeof flare_a);
+        *(size_t *)geos[i] = 3;
+        *(void **)(entries[i] + 0xea8) = geos[i] + 8;
+    }
+    entries[i] = combined;
+    models->data = entries;
+    models->count = models->capacity = MANY_FLARES + 1;
+    *(void **)(world + flares.borrower) = combined;
+    elements = arrays = 0;
+    flares.world = destroy_many;
+    CHECK(vf_render_end(world, 2, 3, 4) == MANY_FLARES);
+    CHECK(!closing_world && arrays == MANY_FLARES && elements == 3 * MANY_FLARES);
+    flares.world = render_destroy;
+}
+
+static void test_flares(void)
+{
+    int i;
+    void *type[20] = {0}, *base_type[20] = {0};
+    *(void **)world = table;
+    *(void **)flare_a = *(void **)flare_b = type;
+    *(void **)combined = base_type;
+    *(void **)(flare_a + 0xc0) = *(void **)(flare_b + 0xc0) = world;
+    *(void **)(flare_a + 0xea8) = geos[0] + 8;
+    *(void **)(flare_b + 0xea8) = geos[1] + 8;
+    *(size_t *)geos[0] = *(size_t *)geos[1] = 3;
+    flares.world_type = table;
+    flares.model_type = type;
+    flares.borrower_type = base_type;
+    flares.deleting = type[19] = destroy;
+    flares.clear = base_type[12] = destroy + 16;
+    flares.list = 0x9138;
+    flares.borrower = 0x9120;
+    flares.stride = 0x120;
+    flares.world = render_destroy;
+    flares.element = element_destroy;
+    flares.release = array_release;
+    flares.caller = destroy;
+    enabled = 0;
+    CHECK(!run_flares(0));
+    enabled = 1;
+    for (i = 1; i <= 5; ++i) CHECK(!run_flares(i) && !closing_world);
+    *(void **)(flare_b + 0xc0) = other;
+    CHECK(!run_flares(0));
+    *(void **)(flare_b + 0xc0) = world;
+    *(void **)(flare_b + 0xea8) = geos[0] + 8;
+    CHECK(!run_flares(0));
+    *(void **)(flare_b + 0xea8) = geos[1] + 8;
+    *(size_t *)geos[1] = SIZE_MAX;
+    CHECK(!run_flares(0));
+    *(size_t *)geos[1] = 3;
+    CHECK(run_flares(0) == 2 && arrays == 2 && elements == 6);
+    test_many_flares();
+    flares.list = 0x90f8;
+    flares.borrower = 0x90e0;
+    flares.stride = 0xe0;
+    CHECK(run_flares(0) == 2 && arrays == 2 && elements == 6);
+    test_many_flares();
+}
+
+static unsigned char cm_model[192], cm_clip[304];
+static int cm_releases, cm_ended, cm_hold, cm_reject;
+
+static void *cm_dispose(void *model, unsigned flags)
+{
+    CHECK(model == cm_model && flags == 1);
+    CHECK(cm_reject || (cm_ended && !cm_at(world, CM_CLIP)));
+    ++cm_releases;
+    return model;
+}
+
+static void cm_shutdown(void *game_ptr, uintptr_t a, uintptr_t b, uintptr_t c)
+{
+    CHECK(game_ptr == world && a == 1 && b == 2 && c == 3);
+    CHECK(!cm_ended && !cm_releases);
+    if (!cm_hold) *(cm_ptr *)(world + CM_CLIP) = NULL;
+    ++cm_ended;
+}
+
+static void test_collision(void)
+{
+    void *output[4] = {0};
+    cm_delete_fn vt[] = {cm_dispose};
+    int i;
+    collision.end = cm_shutdown;
+    collision.release = cm_dispose;
+    collision.model_type = vt;
+    collision.game_type = table;
+    *(void **)world = table;
+    *(void **)cm_model = vt;
+    *(cm_ptr *)(cm_model + CM_ROWS) = other;
+    *(cm_ptr *)(world + CM_FIRST) = *(cm_ptr *)(world + CM_INITIAL) = cm_model;
+    *(cm_ptr *)(cm_clip + CM_CLIP_OWNER) = world + CM_CLIP;
+    output[3] = cm_model;
+    for (i = 0; i < 10; ++i) {
+        cm_ended = cm_releases = 0;
+        cm_hold = i == 1;
+        *(cm_ptr *)(world + CM_CLIP) = i == 9 ? NULL : cm_clip;
+        *(cm_ptr *)(cm_clip + CM_BORROWED) = i == 2 ? other : cm_model;
+        *(cm_ptr *)(world + CM_NEXT) = i == 3 ? other : cm_model;
+        *(cm_ptr *)(cm_model + CM_MANAGER) = i == 4 ? other : NULL;
+        *(unsigned *)(cm_model + CM_LINK) = i == 5;
+        enabled = i != 6;
+        if (i) sh_vanilla_collision_built(output, 0);
+        if (i == 7) *(cm_ptr *)(cm_model + CM_ROWS) = NULL;
+        if (i == 8) sh_vanilla_collision_built(output, 0);
+        CHECK(cm_end(world, 1, 2, 3) == (i >= 8));
+        CHECK(cm_ended == 1 && cm_releases == (i >= 8) && !collision.builds);
+        *(cm_ptr *)(cm_model + CM_ROWS) = other;
+    }
+    cm_reject = 1;
+    cm_releases = 0;
+    sh_vanilla_collision_built(output, 7);
+    CHECK(!cm_releases && output[3] == cm_model);
+    sh_vanilla_collision_built(output, CM_REJECTED);
+    sh_vanilla_collision_built(output, CM_REJECTED);
+    CHECK(cm_releases == 1 && !output[3] && !collision.builds);
+}
+
+static uint8_t suit_bytes[0xb98];
+static suit_machine machine;
+static suit_callbacks callbacks[SUIT_STATES];
+static uint32_t suit_transitions[8];
+static int suit_resized, suit_destroyed, suit_freed, suit_replaced;
+
+static void suit_native_end(void *s, uintptr_t a, uintptr_t b, uintptr_t c)
+{
+    CHECK(s == suit_bytes && a == 1 && b == 2 && c == 3);
+    CHECK(!suit_resized && !suit_freed);
+    ++suit_destroyed;
+    if (suit_replaced) *(suit_machine **)(suit_bytes + SUIT_MACHINE) = NULL;
+}
+
+static unsigned char suit_native_resize(void *list, int n)
+{
+    CHECK(suit_destroyed == 1 && !suit_freed);
+    CHECK(list == &machine.transitions && n == 0);
+    machine.transitions = NULL;
+    machine.count = machine.capacity = 0;
+    ++suit_resized;
+    return 1;
+}
+
+static void suit_native_delete(void *ptr, size_t size)
+{
+    CHECK(suit_destroyed == 1 && suit_resized == 1);
+    CHECK(!*(suit_machine **)(suit_bytes + SUIT_MACHINE));
+    if (suit_freed < SUIT_STATES)
+        CHECK(ptr == callbacks + SUIT_STATES - 1 - suit_freed && size == 24);
+    else
+        CHECK(ptr == &machine && size == 96);
+    ++suit_freed;
+}
+
+static void test_suit(void)
+{
+    int i, variant;
+    suit_machine **slot = (suit_machine **)(suit_bytes + SUIT_MACHINE);
+    CHECK(sizeof(machine) == 96 && offsetof(suit_machine, owner) == 0x58);
+    suits.type = table;
+    suits.caller = destroy;
+    suits.destroy = suit_native_end;
+    suits.resize = suit_native_resize;
+    suits.release = suit_native_delete;
+    for (i = 0; i < SUIT_STATES; ++i)
+        suits.expected[i].enter = destroy + i;
+    for (variant = 0; variant <= 9; ++variant) {
+        const void *caller = destroy;
+        suit_resized = suit_destroyed = suit_freed = 0;
+        enabled = variant != 0;
+        *(void **)suit_bytes = variant == 1 ? different : table;
+        *slot = &machine;
+        machine.owner = variant == 2 ? other : suit_bytes;
+        machine.transitions = suit_transitions;
+        machine.count = 6;
+        machine.capacity = variant == 3 ? 2 : 8;
+        machine.flags = variant == 4 ? 0x2050000 : 0x50000;
+        suit_replaced = variant == 5;
+        for (i = 0; i < SUIT_STATES; ++i) {
+            callbacks[i] = suits.expected[i];
+            machine.callbacks[i] = callbacks + i;
+        }
+        if (variant == 6) machine.callbacks[4] = callbacks;
+        if (variant == 7) callbacks[3].update = other;
+        if (variant == 8) caller = other;
+        vf_suit_end(suit_bytes, 1, 2, 3, caller);
+        CHECK(suit_destroyed == 1);
+        if (variant == 9) CHECK(suit_freed == 6 && suit_resized == 1 && !*slot);
+        else CHECK(!suit_freed && !suit_resized);
+    }
+}
+
+static __declspec(align(16)) uint8_t job_blocks[2][112];
+static vf_page_queue page_queues[2];
+static int resets, released_jobs, keep_old, bad_replacement;
+
+static void page_reset(vf_page_queue *q, int capacity)
+{
+    CHECK(!released_jobs && capacity == 16);
+    CHECK(q->job == job_blocks[0] + 16);
+    ++resets;
+    q->mask = capacity - 1;
+    q->complete = 1;
+    if (!keep_old) q->job = bad_replacement ? NULL : job_blocks[1] + 16;
+}
+
+static void page_release(void *allocator, void *p, int alignment)
+{
+    CHECK(allocator == *vt_jobs.allocator);
+    CHECK(p == job_blocks[0] + 16 && alignment == 16);
+    CHECK(resets == 1 && !released_jobs);
+    ++released_jobs;
+}
+
+static void test_vt_jobs(void)
+{
+    static vf_vt_free_fn ops[3] = {NULL, NULL, page_release};
+    static vf_vt_free_fn *table_ptr = ops;
+    static void *allocator = &table_ptr;
+    int i, variant;
+    vt_jobs.init = page_reset;
+    vt_jobs.allocator = &allocator;
+    vt_jobs.caller[0] = destroy;
+    vt_jobs.caller[1] = destroy + 1;
+    CHECK(sizeof(vf_page_queue) == 0x28 && offsetof(vf_page_queue, job) == 0x20);
+    for (variant = 0; variant < 11; ++variant) {
+        vf_page_queue *q = &page_queues[variant & 1];
+        vf_page_queue *peer = &page_queues[(variant & 1) ^ 1];
+        const void *caller = vt_jobs.caller[variant & 1];
+        for (i = 0; i < 2; ++i) {
+            *(uint32_t *)job_blocks[i] = 0x00100027;
+            *(uint64_t *)(job_blocks[i] + 8) = 72;
+            *(uint32_t *)(job_blocks[i] + 4) = 0x12345;
+            *(uint32_t *)(job_blocks[i] + 88) = 0x12345;
+        }
+        released_jobs = resets = 0;
+        q->job = job_blocks[0] + 16;
+        q->pages = table;
+        q->complete = variant != 0;
+        enabled = variant != 1;
+        if (variant == 2) caller = other;
+        if (variant == 3) job_blocks[0][0] = 0;
+        if (variant == 4) job_blocks[0][8] = 71;
+        if (variant == 5) job_blocks[0][88] = 0;
+        peer->job = variant == 6 ? q->job : NULL;
+        keep_old = variant == 7;
+        bad_replacement = variant == 8;
+        vf_vt_reset(q, 16, caller);
+        CHECK(resets == 1 && released_jobs == (variant >= 9));
+        if (!keep_old && !bad_replacement) CHECK(q->job == job_blocks[1] + 16);
+    }
+}
+
+static unsigned char hot_model[0x1000], hot_geometry_a[0x120], hot_geometry_b[0x120];
+static unsigned char hot_row[0x60];
+static int hot_destroyed, hot_elements, hot_deleted, hot_replace;
+
+static void hot_mock_build(void *self)
+{
+    CHECK(self == hot_model);
+    if (hot_replace) *(hot_ptr *)(hot_row + 0x18) = hot_geometry_b;
+}
+
+static void hot_mock_end(void *self)
+{
+    CHECK(self == hot_model && !hot_deleted && !hot_elements);
+    *(int *)(hot_model + 0xae8) = 0;
+    ++hot_destroyed;
+}
+
+static void hot_mock_element(void *p)
+{
+    CHECK(hot_destroyed == 1 && !*(void **)((hot_ptr)p + 0x70));
+    CHECK(p == hot_geometry_b || p == hot_geometry_a);
+    ++hot_elements;
+}
+
+static void hot_mock_free(void *p, size_t bytes)
+{
+    CHECK(hot_elements == hot_deleted + 1 && bytes == hot.bytes);
+    CHECK(p == hot_geometry_b || p == hot_geometry_a);
+    ++hot_deleted;
+}
+
+static void test_hotbox(void)
+{
+    void *type[20] = {0};
+    int gl, i;
+    hot.type = type;
+    hot.clear = type[12] = other;
+    hot.destroy = hot_mock_end;
+    hot.build = hot_mock_build;
+    hot.element = hot_mock_element;
+    hot.release = hot_mock_free;
+    for (gl = 0; gl <= 1; ++gl) {
+        hot.width = gl ? 0x28 : 0x48;
+        hot.bytes = gl ? 0xe0 : 0x120;
+        hot.index = gl ? 0xf10 : 0xf70;
+        for (i = 0; i < 10; ++i) {
+            int k;
+            hot_ptr g = hot_geometry_a;
+            memset(hot_model, 0, sizeof hot_model);
+            memset(g, 0, hot.bytes);
+            *(void **)hot_model = type;
+            *(hot_ptr *)(hot_model + 0xae0) = hot_row;
+            *(int *)(hot_model + 0xae8) = *(int *)(hot_model + 0xaec) = 1;
+            *(hot_ptr *)(hot_row + 0x18) = g;
+            hot_row[0x20] = i == 1 ? 0 : 1;
+            *(unsigned *)(g + 0x20) = 36;
+            *(unsigned *)(g + 0x24) = 24;
+            *(void **)(g + 0x70) = other;
+            for (k = 0; k < 2; ++k) {
+                hot_ptr owner = hot_model + (k ? hot.index : 0xe90);
+                hot_ptr view = g + 0x88 + k * hot.width;
+                *(unsigned *)owner = *(unsigned *)view = k ? 72 : 1152;
+                *(unsigned *)(owner + 4) = 0x80000000u;
+                *(void **)(owner + 8) = *(void **)(view + 8) = destroy + k;
+            }
+            if (i == 2) *(int *)(hot_model + hot.index - 8) = 3;
+            if (i == 3) *(void **)(g + 0x78) = other;
+            if (i == 4) *(void **)(g + 0x90) = other;
+            if (i == 5) *(int *)(g + 0x8c) = -1;
+            if (i == 6) *(void **)(g + 0x70) = NULL;
+            enabled = i != 0;
+            hot_destroyed = hot_deleted = hot_elements = 0;
+            hot_replace = i == 9;
+            memcpy(hot_geometry_b, g, hot.bytes);
+            if (i >= 8) hot_refresh(hot_model);
+            CHECK(!hot_deleted && !hot_elements);
+            hot_end(hot_model);
+            CHECK(hot_destroyed == 1 && !hot.retired);
+            CHECK(hot_deleted == (i < 7 ? 0 : i == 9 ? 2 : 1));
+        }
+    }
+}
+
+static int spawn_removed, spawn_ended, spawn_stuck;
+static void fake_remove_source(void *command, unsigned id)
+{
+    spawn_sources *list = (spawn_sources *)((uint8_t *)command + 0x90);
+    CHECK(id == 100 + (unsigned)list->count);
+    ++spawn_removed;
+    if (!spawn_stuck) --list->count;
+}
+static void fake_spawn_end(void *command)
+{
+    CHECK(command != NULL);
+    ++spawn_ended;
+}
+
+static void test_spawn_sources(void)
+{
+    spawn_remove_fn methods[16] = {0};
+    uint8_t command[0xf8] = {0}, a[16] = {0}, b[16] = {0};
+    uint8_t *items[] = {a, b};
+    spawn_sources *list = (spawn_sources *)(command + 0x90);
+    *(unsigned *)(a + 8) = 101;
+    *(unsigned *)(b + 8) = 102;
+    *(void **)command = methods;
+    *(void **)(command + 0xa8) = a;
+    *(void **)(command + 0xb0) = b;
+    scoring.type = methods;
+    scoring.end = fake_spawn_end;
+    scoring.remove = methods[15] = fake_remove_source;
+    list->items = items;
+    list->capacity = list->count = 2;
+    enabled = 0;
+    vf_spawn_end(command);
+    enabled = 1;
+    methods[15] = NULL;
+    vf_spawn_end(command);
+    methods[15] = fake_remove_source;
+    list->capacity = 1;
+    vf_spawn_end(command);
+    CHECK(spawn_ended == 3 && !spawn_removed);
+    list->capacity = 2;
+    spawn_stuck = 1;
+    vf_spawn_end(command);
+    CHECK(spawn_removed == 1 && list->count == 2);
+    spawn_stuck = 0;
+    vf_spawn_end(command);
+    vf_spawn_end(command);
+    CHECK(spawn_ended == 6 && spawn_removed == 3 && list->count == 0);
+    memset(&scoring, 0, sizeof scoring);
+}
+
+static ik_table rig_tables[3];
+static int rig_count, rig_disposals, rig_removals, rig_drains;
+static ik_table *fake_rig_new(void *owner)
+{
+    ik_table *t = &rig_tables[rig_count++];
+    t->world = owner;
+    return t;
+}
+static void fake_rig_end(ik_table *t)
+{
+    ++rig_disposals;
+    t->world = NULL;
+}
+static void fake_rig_remove(ik_table *t, unsigned i)
+{
+    CHECK(i < 8 && t->slots[i].clip && *(void **)(t->slots[i].clip + 0x70) == t->world);
+    CHECK(rig_drains == 1);
+    t->slots[i].clip = NULL;
+    ++rig_removals;
+}
+static void fake_rig_shutdown(void *owner)
+{
+    CHECK(owner == world);
+    CHECK(rig_removals == (rig_drains ? 2 : 0));
+    ++rig_drains;
+}
+static void test_rig_slots(void)
+{
+    uint8_t clips[6][0x130] = {0};
+    ik.create = fake_rig_new;
+    ik.end = fake_rig_end;
+    ik.remove = fake_rig_remove;
+    ik.shutdown = fake_rig_shutdown;
+    ik_table *t = ik_create(world), *early = ik_create(world), *foreign = ik_create(other);
+    for (int i = 0; i < 6; ++i) *(void **)(clips[i] + 0x70) = world;
+    t->slots[0].clip = clips[0];
+    t->slots[7].clip = clips[1];
+    t->slots[1].clip = clips[2];
+    clips[2][9] = 1;
+    t->slots[2].clip = clips[3];
+    *(void **)(clips[3] + 0x70) = other;
+    early->slots[0].clip = clips[4];
+    foreign->slots[0].clip = clips[5];
+    ik_end(early);
+    enabled = 0;
+    ik_shutdown(world);
+    enabled = 1;
+    ik_shutdown(world);
+    ik_shutdown(world);
+    CHECK(!t->slots[0].clip && !t->slots[7].clip);
+    CHECK(t->slots[1].clip == clips[2] && t->slots[2].clip == clips[3]);
+    CHECK(early->slots[0].clip == clips[4] && foreign->slots[0].clip == clips[5]);
+    ik_end(t);
+    ik_end(foreign);
+    CHECK(!ik.tables && rig_drains == 3 && rig_disposals == 3 && rig_removals == 2);
+}
+
+static uint8_t surface_model[0xb00], surface_proxy[0xd10], surface_old[18][0x930];
+static int proxy_closed, surface_cleared, surface_freed, surface_keep;
+static void fake_commit(void *model)
+{
+    surface_list *src = (surface_list *)(surface_model + 0xae0);
+    surface_list *dst = (surface_list *)(surface_proxy + 0xa40);
+    CHECK(model == surface_model);
+    if (!surface_keep) memcpy(dst->rows, src->rows, src->count * sizeof(surface_row));
+}
+static void fake_proxy_end(void *proxy)
+{
+    CHECK(proxy == surface_proxy || proxy == other);
+    if (proxy == surface_proxy) proxy_closed++;
+}
+static void fake_parameter_clear(void *copy)
+{
+    CHECK(proxy_closed == 1 && copy && surface_inline(copy));
+    ++surface_cleared;
+}
+static void fake_parameter_free(void *copy, size_t bytes)
+{
+    CHECK(surface_cleared == surface_freed + 1 && bytes == 0x30);
+    CHECK(copy >= (void *)surface_old && copy < (void *)(surface_old + _countof(surface_old)));
+    ++surface_freed;
+}
+static void test_surface_transfer(void)
+{
+    uint8_t source[18][0x30] = {0};
+    surface_row rows[18] = {0}, committed[18] = {0};
+    surface_list *src = (surface_list *)(surface_model + 0xae0);
+    surface_list *dst = (surface_list *)(surface_proxy + 0xa40);
+    *(void **)(surface_model + 0x28) = surface_proxy;
+    src->rows = rows;
+    dst->rows = committed;
+    src->capacity = src->count = dst->capacity = dst->count = 18;
+    surface.commit = fake_commit;
+    surface.destroy = fake_proxy_end;
+    surface.clear = fake_parameter_clear;
+    surface.release = fake_parameter_free;
+    for (int i = 0; i < 18; ++i) {
+        uint8_t *p = surface_old[i];
+        *(void **)p = p + 0x30;
+        *(void **)(p + 0x18) = p + 0x330;
+        *(unsigned *)(p + 0xc) = *(unsigned *)(p + 0x24) = 96;
+        rows[i].parameters = source[i];
+        committed[i].parameters = p;
+    }
+    surface_keep = 1;
+    vf_surface_commit(surface_model);
+    CHECK(!surface.retired);
+    surface_keep = 0;
+    enabled = 0;
+    vf_surface_commit(surface_model);
+    CHECK(!surface.retired);
+    enabled = 1;
+    for (int i = 0; i < 18; ++i) committed[i].parameters = surface_old[i];
+    committed[1].parameters = surface_old[0];   /* duplicate destination */
+    rows[3].parameters = surface_old[2];        /* borrowed in another source row */
+    *(unsigned *)(surface_old[4] + 0xc) = 0;   /* foreign layout */
+    rows[5].parameters = NULL;
+    vf_surface_commit(surface_model);
+    CHECK(surface.retired && !surface_freed && !memcmp(committed, rows, sizeof rows));
+    vf_surface_commit(surface_model);
+    vf_surface_end(other);
+    CHECK(!surface_freed);
+    enabled = 0; /* an already displaced copy still needs to retire */
+    vf_surface_end(surface_proxy);
+    CHECK(surface_freed == 13 && surface_cleared == 13 && !surface.retired);
+    enabled = 1;
+}
+
 static void test_image(const char *path)
 {
     size_t size = 0, count = sig_db_count();
     static sig_result results[SIG_RESULTS_MAX];
     wchar_t wide[MAX_PATH];
-    uint8_t *base = test_image_read(path, &size, NULL);
+    uint64_t preferred = 0;
+    uint8_t *base = test_image_read(path, &size, &preferred);
     const uint8_t *dtor;
     int i;
     CHECK(base != NULL);
@@ -419,6 +1126,20 @@ static void test_image(const char *path)
     memset(&native, 0, sizeof(native));
     vf_gui_types(results, count);
     CHECK(vf_animation_bind(results, count));
+    CHECK(vf_sound_bind(results, count));
+    CHECK(vf_flare_bind(results, count));
+    CHECK(vf_hotbox_bind(results, count));
+    CHECK(vf_vt_bind(results, count));
+    CHECK(vf_suit_bind(results, count));
+    CHECK(cm_bind(results, count));
+    CHECK(vf_spawn_bind(results, count));
+    CHECK(vf_ik_bind(results, count));
+    CHECK(vf_surface_bind(results, count));
+    CHECK(((uint64_t *)scoring.type)[15] == preferred + ((const uint8_t *)scoring.remove - base));
+    CHECK(collision.model_type && *(uint64_t *)collision.model_type ==
+          preferred + ((const uint8_t *)collision.release - base));
+    CHECK(flares.stride == sh_host_image_rva(base, 0x120, 0xe0));
+    CHECK(flares.list == sh_host_image_rva(base, 0x9138, 0x90f8));
     CHECK(animation.width == sh_host_image_rva(base, 0x48, 0x28));
     CHECK(native.gui_type && native.delete_pages);
     for (i = 0; i < 7; ++i) CHECK(native.page_type[i] != NULL);
@@ -443,6 +1164,15 @@ int main(int argc, char **argv)
     test_widgets();
     test_views();
     test_animation();
+    test_sound();
+    test_flares();
+    test_hotbox();
+    test_vt_jobs();
+    test_suit();
+    test_collision();
+    test_spawn_sources();
+    test_rig_slots();
+    test_surface_transfer();
     for (i = 1; i < argc; ++i) test_image(argv[i]);
     printf("vanilla_world_test: %d of %d checks passed\n", checks - failed, checks);
     return failed ? 1 : 0;

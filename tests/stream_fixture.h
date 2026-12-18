@@ -5,7 +5,7 @@
 #include <stdint.h>
 #include "overrides.h"
 
-#define stream_close ((void (*)(void *))sh_overrides_test_stream_vtable_slot(0))
+#define stream_close(file) ((void *(*)(void *, unsigned))sh_overrides_test_stream_vtable_slot(0))((file), 1)
 #define stream_true_flag ((long long (*)(void *))sh_overrides_test_stream_vtable_slot(2))
 #define stream_read ((long long (*)(void *, void *, uint64_t))sh_overrides_test_stream_vtable_slot(6))
 #define stream_write ((long long (*)(void *, const void *, uint64_t))sh_overrides_test_stream_vtable_slot(7))

@@ -46,6 +46,21 @@
 #include "modbundle.h"
 #include "backend_log.h"
 
+/* The editor has already allocated these buffers. Keeping them does not
+ * consume the same bytes again. Taper retention over the last quarter of
+ * the cap above the reserve and release everything at the reserve. */
+size_t sh_modvt_retention_budget(uint64_t total, uint64_t physical_free, uint64_t commit_free)
+{
+    const uint64_t gib = 1ull << 30;
+    uint64_t available = physical_free < commit_free ? physical_free : commit_free;
+    uint64_t reserve = total / 8, cap = total / 8;
+    if (reserve < 2 * gib) reserve = 2 * gib;
+    if (available <= reserve) return 0;
+    if (cap > 3 * gib) cap = 3 * gib;
+    uint64_t margin = available - reserve;
+    return (size_t)(margin < cap / 4 ? margin * 4 : cap);
+}
+
 /* ------------------------------------------------------------------ log */
 
 static void (*g_echo)(const char *line);   /* the console, once commands exist */
@@ -2254,22 +2269,12 @@ static int mv_get_vec4(void *parms, void *handle, float *out4)
 /* ------------------------------------------------------------------ points */
 
 /* Reuse CPU buffers only. An inactive native record still occupies a slot
- * and locks material pages, even when it gets no feedback. The budget is
- * spare capacity during Play, capped at one eighth of RAM and 3 GiB. */
+ * and locks material pages, even when it gets no feedback. */
 static size_t mv_buffer_budget(void)
 {
     MEMORYSTATUSEX mem = { sizeof mem };
-    const ULONGLONG gib = 1ull << 30;
-    ULONGLONG available, reserve, budget;
     if (!GlobalMemoryStatusEx(&mem)) return 0;
-    available = mem.ullAvailPhys < mem.ullAvailPageFile ? mem.ullAvailPhys : mem.ullAvailPageFile;
-    reserve = mem.ullTotalPhys / 8;
-    if (reserve < 2 * gib) reserve = 2 * gib;
-    if (available <= reserve) return 0;
-    budget = mem.ullTotalPhys / 8;
-    if (budget > 3 * gib) budget = 3 * gib;
-    if (budget > available - reserve) budget = available - reserve;
-    return (size_t)budget;
+    return sh_modvt_retention_budget(mem.ullTotalPhys, mem.ullAvailPhys, mem.ullAvailPageFile);
 }
 
 static void mv_sync_now(const char *phase, int release_now)

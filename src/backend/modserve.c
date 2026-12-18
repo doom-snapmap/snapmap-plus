@@ -984,7 +984,7 @@ void sh_modserve_vt_end(void)
     t_vt.restoring = t_vt.saving = 0;
 }
 
-/* The source token identifies an exact file in one immutable serving index.
+/* A local member can retain its source token through an unrelated rescan.
  * Check the live file too, including same-size edits and path replacement.
  * Keep the no-writer handle through any read. A missing stamp is a cold open. */
 static unsigned char *ms_vt_open(const ms_index *x, const ms_file *f, size_t *length, sh_modserve_vt_file **snapshot)
@@ -995,7 +995,7 @@ static unsigned char *ms_vt_open(const ms_index *x, const ms_file *f, size_t *le
     wchar_t *path = sh_mb_wpath(f->disk);
     HANDLE h;
     unsigned char *buf = NULL;
-    uint64_t source = ((uint64_t)x->publication << 32) | (unsigned)(f - x->files);
+    uint64_t source = ms_vt_origin(x, f);
     if (!path) return NULL;
     h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, NULL);

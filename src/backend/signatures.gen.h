@@ -751,9 +751,16 @@ typedef enum sh_sig_id {
     SH_SIG_VfAnimationPurge,
     SH_SIG_VfArcadeDestroy,
     SH_SIG_VfArcadeInit,
+    SH_SIG_VfAudioDestroy,
+    SH_SIG_VfAudioLogCleanup,
+    SH_SIG_VfAudioRetire,
+    SH_SIG_VfAudioUpdate,
     SH_SIG_VfBaseWidget,
     SH_SIG_VfBecomeDemonSpawner,
     SH_SIG_VfChromaDllFound,
+    SH_SIG_VfChunkDelete,
+    SH_SIG_VfClipDrain,
+    SH_SIG_VfClipShutdown,
     SH_SIG_VfCmdExecToken,
     SH_SIG_VfDeleteGuiPages,
     SH_SIG_VfDupEntPalette,
@@ -764,13 +771,21 @@ typedef enum sh_sig_id {
     SH_SIG_VfEntityRemove,
     SH_SIG_VfEnvSuitNoHealth,
     SH_SIG_VfFileView,
+    SH_SIG_VfFlareBuild,
+    SH_SIG_VfFlareDestroy,
     SH_SIG_VfFlightLoad,
     SH_SIG_VfFoliageOpen,
     SH_SIG_VfFxClientAhead,
+    SH_SIG_VfGeometryDestroy,
     SH_SIG_VfGiveItemDup,
     SH_SIG_VfGuiCtor,
     SH_SIG_VfGuiModelDelete,
     SH_SIG_VfHandsResetNull,
+    SH_SIG_VfHotBoxBuild,
+    SH_SIG_VfHotBoxDestroy,
+    SH_SIG_VfIkCreate,
+    SH_SIG_VfIkDestroy,
+    SH_SIG_VfIkRemove,
     SH_SIG_VfInfluenceMissing,
     SH_SIG_VfInitStatsGui,
     SH_SIG_VfInitSyncGui,
@@ -780,14 +795,23 @@ typedef enum sh_sig_id {
     SH_SIG_VfPoolClear,
     SH_SIG_VfPvsOpenFailed,
     SH_SIG_VfQueueRemoval,
+    SH_SIG_VfRenderWorldDestroy,
     SH_SIG_VfRestartRenderUnsync,
     SH_SIG_VfSnapRenderSlotDecals,
     SH_SIG_VfSoundBuild,
     SH_SIG_VfSoundRead,
+    SH_SIG_VfSpawnCommandDestroy,
+    SH_SIG_VfSpawnRemoveSource,
     SH_SIG_VfStateClear,
     SH_SIG_VfStaticResDtor1,
     SH_SIG_VfStaticResDtor2,
+    SH_SIG_VfSuitBuild,
+    SH_SIG_VfSuitDelete,
+    SH_SIG_VfSuitDestroy,
+    SH_SIG_VfSurfaceAssign,
     SH_SIG_VfSurfaceClear,
+    SH_SIG_VfSurfaceCommit,
+    SH_SIG_VfSurfaceProxyDestroy,
     SH_SIG_VfSwfFileNotFound,
     SH_SIG_VfSwfFontLookup,
     SH_SIG_VfSwfNoSound1,
@@ -800,6 +824,8 @@ typedef enum sh_sig_id {
     SH_SIG_VfUpgradeTouch,
     SH_SIG_VfVkPipelineRead,
     SH_SIG_VfVmtrLoadLoop,
+    SH_SIG_VfVtPoolInit,
+    SH_SIG_VfVtQueueInit,
     SH_SIG_VfWidgetListCtor,
     SH_SIG_VfWidgetRelease,
     SH_SIG_VfWorldDestroy,
@@ -1020,17 +1046,31 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_VfAnimationPurge 15
 #define SH_SIG_STEAL_VfArcadeDestroy 15
 #define SH_SIG_STEAL_VfArcadeInit 19
+#define SH_SIG_STEAL_VfAudioLogCleanup 15
+#define SH_SIG_STEAL_VfClipShutdown 18
 #define SH_SIG_STEAL_VfEndLevelDestroy 15
 #define SH_SIG_STEAL_VfEndLevelInit 19
 #define SH_SIG_STEAL_VfFileView 15
+#define SH_SIG_STEAL_VfFlareDestroy 15
 #define SH_SIG_STEAL_VfFlightLoad 16
+#define SH_SIG_STEAL_VfHotBoxBuild 19
+#define SH_SIG_STEAL_VfHotBoxDestroy 15
+#define SH_SIG_STEAL_VfIkCreate 18
+#define SH_SIG_STEAL_VfIkDestroy 15
 #define SH_SIG_STEAL_VfLeaderboardDestroy 15
 #define SH_SIG_STEAL_VfLeaderboardRows 16
 #define SH_SIG_STEAL_VfPoolClear 16
 #define SH_SIG_STEAL_VfQueueRemoval 17
+#define SH_SIG_STEAL_VfRenderWorldDestroy 14
 #define SH_SIG_STEAL_VfSoundRead 15
+#define SH_SIG_STEAL_VfSpawnCommandDestroy 15
 #define SH_SIG_STEAL_VfStateClear 17
+#define SH_SIG_STEAL_VfSuitDestroy 15
+#define SH_SIG_STEAL_VfSurfaceCommit 15
+#define SH_SIG_STEAL_VfSurfaceProxyDestroy 15
 #define SH_SIG_STEAL_VfTomeLoad 15
+#define SH_SIG_STEAL_VfVtQueueInit 16
+#define SH_SIG_STEAL_VfWorldDestroy 14
 #define SH_SIG_STEAL_VmtrFindOrCreate 16
 #define SH_SIG_STEAL_VtForMaterial 18
 #define SH_SIG_STEAL_VtFrameCall 15

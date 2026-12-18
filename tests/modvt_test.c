@@ -1369,6 +1369,20 @@ static void families_follow_the_map(void)
     mt_remove_tree(root);
 }
 
+static void retention_pressure(void)
+{
+    const uint64_t gib = 1ull << 30;
+    CHECK(!sh_modvt_retention_budget(0, 0, 0));
+    CHECK(!sh_modvt_retention_budget(8*gib, 2*gib, 4*gib));
+    CHECK(!sh_modvt_retention_budget(32*gib, 6*gib, 4*gib));
+    CHECK(!sh_modvt_retention_budget(32*gib, 3*gib, 6*gib));
+    CHECK(sh_modvt_retention_budget(8*gib, 3*gib, 4*gib) == gib);
+    CHECK(sh_modvt_retention_budget(32*gib, 5*gib, 6*gib) == 3*gib);
+    CHECK(sh_modvt_retention_budget(32*gib, 4*gib + gib/4, 6*gib) == gib);
+    CHECK(sh_modvt_retention_budget(32*gib, 6*gib, 4*gib + gib/2) == 2*gib);
+    CHECK(sh_modvt_retention_budget(32*gib, 6*gib, 4*gib + 3*gib/4) == 3*gib);
+}
+
 static void editor_buffers(void)
 {
     char root[MAX_PATH], dir[MAX_PATH];
@@ -1414,6 +1428,39 @@ static void editor_buffers(void)
     CHECK(sh_modserve_vt_serial(next) == serial);
     CHECK(!sh_modserve_vt_idle_bytes());
     sh_modserve_vt_end();
+
+    /* An unrelated pack can appear, then disappear, changing file positions.
+     * Preserve this member's original identity through both publications. */
+    {
+        char adjacent[MAX_PATH];
+        int changed = 0;
+        _snprintf_s(adjacent, sizeof adjacent, _TRUNCATE, "%s\\adjacent", root);
+        put_mod(adjacent, "adjacent");
+        mt_write(adjacent, "images\\one.bimage", "one");
+        CHECK(build_folder(adjacent, NULL));
+        CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 2 && changed);
+        mt_remove_tree(adjacent);
+        CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 1 && changed);
+        sh_modserve_vt_begin(7, 1, n);
+        sh_modserve_vt_close(next);
+        sh_modserve_vt_end();
+        sh_modserve_vt_begin(7, 0, n);
+        CHECK(sh_modserve_open_stream(name, &bytes, &len, &next) == 1 && next == s);
+        CHECK(sh_modserve_vt_serial(next) == serial && bytes == first && !sh_modserve_vt_idle_bytes());
+        sh_modserve_vt_end();
+        /* A revision of the owning bundle must still start cold. */
+        mt_write(dir, "images\\one.bimage", "own revision");
+        CHECK(build_folder(dir, NULL));
+        CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 1 && changed);
+        sh_modserve_vt_begin(7, 1, n);
+        sh_modserve_vt_close(next);
+        sh_modserve_vt_end();
+        sh_modserve_vt_begin(7, 0, n);
+        CHECK(sh_modserve_open_stream(name, &bytes, &len, &next) == 1 && next && next != s);
+        CHECK(sh_modserve_vt_serial(next) != serial && sh_modserve_vt_idle_bytes() == n);
+        serial = sh_modserve_vt_serial(next);
+        sh_modserve_vt_end();
+    }
 
     /* Edit the member without changing the length. No old handle pins the path. */
     sh_modserve_vt_begin(7, 1, n);
@@ -1785,6 +1832,7 @@ int main(int argc, char **argv)
     member_rule();
     decode_helpers();
     plain_map();
+    retention_pressure();
     editor_buffers();
     families();
     shared_records();

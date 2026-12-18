@@ -3270,6 +3270,23 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "89 70 18 48 89 78 20 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 3F 48 8B D9 45 33 F6 4C 89 74 24 28 "
       "4C 89 74 24 20 45 33 C9 45 33 C0 48 8D 15 ?? ?? ?? ?? E8 ?? ?? ?? ?? B9 B0 01 00 00",
       0xC0E230u, 0xC0D930u },
+    /* Sound world teardown stops the live emitters before discarding the deferred list. */
+    { "VfAudioDestroy",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 6C 24 50 48 89 74 24 58 48 8B "
+      "D9 48 8D 05",
+      0x185C1C0u, 0x185D4B0u },
+    /* Final sound log release before the world discards its deferred emitters. */
+    { "VfAudioLogCleanup",
+      "40 53 48 83 EC 20 48 8B D9 48 8B 09 48 85 C9 74 0A",
+      0x1A68950u, 0x1935400u },
+    /* Stop an emitter and cancel its Wwise callbacks before deciding whether to defer it. */
+    { "VfAudioRetire",
+      "4C 89 74 24 20 41 57 48 83 EC 30 48 63 02 4C 8B FA",
+      0x185D040u, 0x185E330u },
+    /* Process deferred sounds and destroy them after their completions arrive. */
+    { "VfAudioUpdate",
+      "48 8B C4 57 41 54 41 55 41 56 41 57 48 81 EC A0 00 00 00 48 C7 40 B8 FE FF FF FF",
+      0x1860B20u, 0x1861CD0u },
     /* Identify the plain menu widget type. */
     { "VfBaseWidget",
       "48 89 4C 24 08 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 8B D9 48 8D 05 ?? ?? "
@@ -3285,6 +3302,19 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "4C 8B DC 57 48 83 EC 60 49 C7 43 B8 FE FF FF FF 49 89 5B 10 49 89 6B 18 49 89 73 20 48 8B 05 ?? "
       "?? ?? ?? 48 33 C4 48 89 44 24 58 48 8B E9 49 8D",
       0x6AE290u, 0x6AD4E0u },
+    /* Deleting destructor owns the private collision tree and its individual chunk buffers. */
+    { "VfChunkDelete",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 8B DA 48 8B F9 48 8D 05 ?? ?? ?? ?? "
+      "48 89 01 B2 01",
+      0x18E42C0u, 0x18DA520u },
+    /* Drain deferred clip deletes with a live trace cache. */
+    { "VfClipDrain",
+      "40 53 48 83 EC 20 48 8B D9 48 8B 89 E8 00 04 00",
+      0x162AEB0u, 0x162BF50u },
+    /* Return the last attached rig clips before the final drain shuts down the trace cache. */
+    { "VfClipShutdown",
+      "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 0B 48 85 C9 74 0A",
+      0x1632930u, 0x16337B0u },
     { "VfCmdExecToken",
       "40 55 56 57 41 56 41 57 B8 70 40 00 00 E8 ?? ?? ?? 01 48 2B",
       0x2985D0u, 0x298830u },
@@ -3330,6 +3360,14 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 8B F9 B9 80 01 00 00 E8 ?? ?? ?? "
       "?? 48 89 44 24 40 48 85 C0 74 11",
       0x172B330u, 0x172BFC0u },
+    /* Flare model vtable, geometry element destructor and renderer-specific stride. */
+    { "VfFlareBuild",
+      "48 8B C4 48 89 48 08 55 56 57 48 81 EC E0 00 00 00",
+      0x19319A0u, 0x1926320u },
+    /* The deleting destructor discards the model but omits its geometry array. */
+    { "VfFlareDestroy",
+      "48 89 5C 24 08 57 48 83 EC 20 8B DA 48 8B F9 E8 ?? ?? ?? ?? F6 C3 01 74 0D BA F0 0E 00 00",
+      0x1931C30u, 0x19265B0u },
     /* Read flight data from a resource. */
     { "VfFlightLoad",
       "48 8B C4 55 57 41 55 41 56 41 57 48 8D 6C 24 80",
@@ -3342,6 +3380,11 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfFxClientAhead",
       "44 88 4C 24 20 48 89 4C 24 08 53 56 57 41 56 41 57 48 83 EC",
       0x16EC5D0u, 0x16ECF50u },
+    /* Release one renderer geometry element before freeing the array. */
+    { "VfGeometryDestroy",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 89 74 24 48 48 8B F9 48 81 C1 88 "
+      "00 00 00",
+      0x17B9730u, 0x17BA7D0u },
     { "VfGiveItemDup",
       "48 8B C4 44 89 48 20 48 89 50 10 48 89 48 08 55 53 56 57 41",
       0xEEE720u, 0xEEDCD0u },
@@ -3358,6 +3401,33 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC B0 00 00 00 48 C7 44 24 40 FE FF FF FF 48 89 9C 24 "
       "00 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 A8 00 00 00 45 0F B6 F1 44 88 44 24 30 44",
       0xD65EB0u, 0xD655B0u },
+    /* Resizing the box replaces a borrowed surface with a new geometry wrapper. */
+    { "VfHotBoxBuild",
+      "48 8B C4 55 41 54 41 55 41 56 41 57 48 8D A8 58 FE FF FF 48 81 EC 80 02 00 00 48 C7 45 00 FE FF "
+      "FF FF 48 89 58 10 48 89 70 18 48 89 78 20 0F 29 70 C8 0F 29 78 B8 44 0F 29 40 A8 44 0F 29 48 98 "
+      "44 0F 29 50 88 44 0F 29 98 78 FF FF FF 44 0F 29 A0 68 FF FF FF 44 0F 29 A8 58 FF FF FF 44 0F 29 "
+      "B0 48 FF FF FF 44 0F 29 B8 38 FF FF FF 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 85 D0 00 00 00 48 8B "
+      "F1",
+      0x15DB740u, 0x15DC7F0u },
+    /* Retire geometry views after the model ends its three vertex buffers and index buffer. */
+    { "VfHotBoxDestroy",
+      "41 56 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 89 6C 24 48 48 89 74 24 50 48 89 "
+      "7C 24 58 4C 8B F1 48 8D 05 ?? ?? ?? ?? 48 89 01 48 8D B9 90 0E 00 00 48 8D 99 90 0E 00 00 BE 03 "
+      "00 00 00 83 3F 00 7D 09 48 8B CB E8 ?? ?? ?? ?? 90 48 8B CB E8 ?? ?? ?? ?? 90 48 83 C3 ?? 48 83 "
+      "C7 ?? 48 83 EE 01 75 DB 49 8D 8E ?? 0F 00 00 E8 ?? ?? ?? ?? 90 49 8D 8E ?? 0F 00 00",
+      0x15DB350u, 0x15DC400u },
+    /* Create the eight clip slots of a rig for one clip world. */
+    { "VfIkCreate",
+      "48 89 5C 24 10 57 48 83 EC 20 48 8B F9 B9 90 02 00 00 E8 ?? ?? ?? ?? 48 89 44 24 30",
+      0x1A1DEA0u, 0x1A39DD0u },
+    /* Retire the rig table before native destruction clears its clip slots. */
+    { "VfIkDestroy",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 20 BE 08 00 00 00",
+      0x1A1DDA0u, 0x1A39CD0u },
+    /* Remove one rig slot through the native deferred clip queue. */
+    { "VfIkRemove",
+      "48 83 EC 28 83 FA 07 77 2E 48 89 5C 24 20 48 63 C2 48 8D 1C 80 48 C1 E3 04 48 03 D9",
+      0x1A1DF50u, 0x1A39E80u },
     /* CAN'T FIND idInfluenceSpawnSettings warning on SnapMap / shell_map (preserves default spawn). */
     { "VfInfluenceMissing",
       "40 53 48 83 EC 30 83 3D ?? ?? ?? ?? 00 48 8B D9 74 7D 48 8B",
@@ -3401,6 +3471,11 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 55 48 8B EC 48 83 EC 50 48 C7 45 D0 FE FF FF FF 48 89 5C 24 60 48 89 74 24 70 48 89 7C 24 78 "
       "48 8B F9 8B 82 28 07 00 00 C1 E8 02",
       0x817F40u, 0x817070u },
+    /* Return from native world destruction after the renderer has retired the model list. */
+    { "VfRenderWorldDestroy",
+      "40 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 60 48 89 6C 24 "
+      "68 48 89 74 24 70 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 01 48 8B 0D",
+      0x1906EF0u, 0x18FC950u },
     /* RestartRenderThread early-return dev message: tail-jump E9 Printf at +0x22 -> RET. */
     { "VfRestartRenderUnsync",
       "40 55 56 48 83 EC 38 0F B6 41 0D 48 8B EA 48 8B F1 84 C0 75",
@@ -3419,6 +3494,15 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfSoundRead",
       "40 55 53 41 56 48 8B EC 48 83 EC 40 48 8B DA 4C 8B F1",
       0x189E4F0u, 0x18948A0u },
+    /* Dispose remaining spawn sources before the influence command drops its lookup tables. */
+    { "VfSpawnCommandDestroy",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 "
+      "01 48 81 C1 D8 00 00 00 E8 ?? ?? ?? ?? 90 48 8D 8B A8 00 00 00",
+      0xE83ED0u, 0xE83390u },
+    /* Native remove by source identifier, including children and entity links. */
+    { "VfSpawnRemoveSource",
+      "48 89 74 24 10 57 48 83 EC 20 8B B1 C4 00 00 00",
+      0xE861A0u, 0xE856C0u },
     /* Clear the state collection and its owned factories. */
     { "VfStateClear",
       "48 89 5C 24 18 55 48 83 EC 20 33 ED 48 89 74 24 30 48 8B D9 8B F5 39 69 10 7E 42",
@@ -3432,10 +3516,38 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 8B FA 48 8B D9 48 8D 05 ?? ?? ?? 01 "
       "48 89 01 83",
       0x16C5640u, 0x16C6330u },
+    /* The environment suit constructor defines its state callbacks and transition list. */
+    { "VfSuitBuild",
+      "48 89 4C 24 08 56 57 41 56 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 60 48 89 6C 24 68 "
+      "48 8B F1 E8",
+      0xB82BA0u, 0xB81D50u },
+    /* The wrapper calls the environment suit destructor and its native sized delete. */
+    { "VfSuitDelete",
+      "48 89 5C 24 08 57 48 83 EC 20 8B DA 48 8B F9 E8 ?? ?? ?? ?? F6 C3 01 74 0D BA 98 0B 00 00",
+      0xB83790u, 0xB82990u },
+    /* The environment suit destructor drops its private state machine before sized deletion. */
+    { "VfSuitDestroy",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 89 74 24 48 48 8B D9 48 8D 05 ?? "
+      "?? ?? ?? 48 89 01 48 8D 35",
+      0xB835C0u, 0xB82770u },
+    /* Copy material parameter keys and values into an existing native list. */
+    { "VfSurfaceAssign",
+      "48 89 5C 24 08 48 89 74 24 10 48 89 7C 24 18 41 56 48 83 EC 20 48 63 5A 08",
+      0x15B8260u, 0x15B9110u },
     /* Native release of the current vertex view supplies its destructor, size and delete operation. */
     { "VfSurfaceClear",
       "48 89 5C 24 18 48 89 6C 24 20 41 56 48 83 EC 20 45 33 F6 48 8B D9 41 8B EE 44 39 B1 E8 0A 00 00",
       0x15D85E0u, 0x15D9860u },
+    /* Preserve distinct destination material parameters on repeated model commits. */
+    { "VfSurfaceCommit",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 74 24 50 48 8B F9 48 63 B1 E8 "
+      "0A 00 00",
+      0x15D7ED0u, 0x15D9150u },
+    /* Release displaced material parameter copies once the proxy has left the renderer. */
+    { "VfSurfaceProxyDestroy",
+      "41 56 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 89 6C 24 48 48 89 74 24 50 48 89 "
+      "7C 24 58 48 8B D9 48 8B 49 08",
+      0x19A0360u, 0x1994B70u },
     { "VfSwfFileNotFound",
       "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 20 FF FF FF 48 81 EC E0 01 00 00 48 C7 45 98 FE "
       "FF FF FF 48",
@@ -3486,6 +3598,16 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 8B C4 57 41 56 41 57 48 83 EC 60 48 C7 40 A8 FE FF FF FF 48 89 58 10 48 89 70 18 48 8B 05 ?? "
       "?? ?? ?? 48",
       0x193FB80u, 0x1934540u },
+    /* Physical texture pool reset initializes both of its page queues. */
+    { "VfVtPoolInit",
+      "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 90 BF FF FF B8 70 41 00 00 E8 ?? ?? ?? ?? 48 2B "
+      "E0 48 C7 45 50 FE FF FF FF",
+      0x17DF700u, 0x17E0580u },
+    /* Queue reset replaces both page storage and its private feedback sort job. */
+    { "VfVtQueueInit",
+      "48 89 5C 24 08 57 48 83 EC 40 48 63 FA 48 8B D9 48 8B 51 10 48 85 D2 74 13 48 8B 0D ?? ?? ?? ?? "
+      "41 B8 80 00 00 00 48 8B 01",
+      0x17E1900u, 0x17E27B0u },
     /* Identify detached menu lists. */
     { "VfWidgetListCtor",
       "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 E8 ?? ?? ?? ?? 90 48 8D 05 ?? ?? ?? ?? 48 "
@@ -3720,11 +3842,12 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 25, 30, 30, 30, 19, 19, 19, 19, 19,
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
-    19, 19, 19, 19, 19, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 30, 30, 30, 30, 30,
-    9, 9, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 23, 23, 23, 23,
+    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
+    19, 19, 19, 19, 19, 19, 19, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 30, 30, 30,
+    30, 30, 9, 9, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 23, 23, 23, 23,
 };
 
-const sh_sig_check SH_SIGNATURE_CHECKS[19] = {
+const sh_sig_check SH_SIGNATURE_CHECKS[24] = {
     { SH_SIG_IsBranchMap, SH_SIG_CHECK_CALLEE_LEA_STRING, 0x10u, SH_SIG_NONE, "map:branch" },
     { SH_SIG_Md6EventsInWindow, SH_SIG_CHECK_CALL, 0xB3u, SH_SIG_Md6EventsQueryWindow, NULL },
     { SH_SIG_Md6EventsOfType, SH_SIG_CHECK_CALL, 0xC3u, SH_SIG_Md6EventsQueryType, NULL },
@@ -3734,20 +3857,25 @@ const sh_sig_check SH_SIGNATURE_CHECKS[19] = {
     { SH_SIG_VfAmbientShMissing, SH_SIG_CHECK_CALL, 0x108u, SH_SIG_VfAmbientRead, NULL },
     { SH_SIG_VfAnimationDestroy, SH_SIG_CHECK_CALL, 0x21u, SH_SIG_VfAnimationPurge, NULL },
     { SH_SIG_VfArcadeDestroy, SH_SIG_CHECK_CALL, 0x28u, SH_SIG_VfWidgetRelease, NULL },
+    { SH_SIG_VfAudioDestroy, SH_SIG_CHECK_CALL, 0xF8u, SH_SIG_VfAudioRetire, NULL },
+    { SH_SIG_VfAudioDestroy, SH_SIG_CHECK_CALL, 0x17Eu, SH_SIG_VfAudioLogCleanup, NULL },
+    { SH_SIG_VfAudioUpdate, SH_SIG_CHECK_CALL, 0x263u, SH_SIG_VfAudioRetire, NULL },
+    { SH_SIG_VfClipShutdown, SH_SIG_CHECK_CALL, 0xDu, SH_SIG_VfClipDrain, NULL },
     { SH_SIG_VfEndLevelDestroy, SH_SIG_CHECK_CALL, 0x2Fu, SH_SIG_VfWidgetRelease, NULL },
     { SH_SIG_VfFlightLoad, SH_SIG_CHECK_CALL, 0xEFu, SH_SIG_VfFileView, NULL },
     { SH_SIG_VfInitStatsGui, SH_SIG_CHECK_CALL, 0x17Bu, SH_SIG_VfGuiCtor, NULL },
     { SH_SIG_VfInitSyncGui, SH_SIG_CHECK_CALL, 0x133u, SH_SIG_VfGuiCtor, NULL },
     { SH_SIG_VfSoundBuild, SH_SIG_CHECK_CALL, 0x3BAu, SH_SIG_VfFileView, NULL },
     { SH_SIG_VfSoundBuild, SH_SIG_CHECK_CALL, 0x3C6u, SH_SIG_VfSoundRead, NULL },
+    { SH_SIG_VfSurfaceCommit, SH_SIG_CHECK_CALL, 0x121u, SH_SIG_VfSurfaceAssign, NULL },
     { SH_SIG_VfTomeLoad, SH_SIG_CHECK_CALL, 0x6Bu, SH_SIG_VfFileView, NULL },
     { SH_SIG_VfWorldDestroy, SH_SIG_CHECK_CALL, 0x265u, SH_SIG_VfPoolClear, NULL },
     { SH_SIG_VfWorldDestroy, SH_SIG_CHECK_CALL, 0x7D0u, SH_SIG_VfStateClear, NULL },
     { SH_SIG_VfWorldDestroy, SH_SIG_CHECK_CALL, 0x826u, SH_SIG_RenderEntityUpdate, NULL },
 };
-const size_t SH_SIGNATURE_CHECK_COUNT = 19;
+const size_t SH_SIGNATURE_CHECK_COUNT = 24;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[207] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[221] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
     { SH_SIG_AlgoCurveEval, 0x0u, -1, 0, SH_SIG_REPLAYS, 0x0u, "backend/algo.c" },
@@ -3928,17 +4056,31 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[207] = {
     { SH_SIG_VfAnimationPurge, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfArcadeDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfArcadeInit, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
+    { SH_SIG_VfAudioLogCleanup, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_audio.c" },
+    { SH_SIG_VfClipShutdown, 0x0u, -1, 18, SH_SIG_RELOCATES, 0xDu, "backend/vanilla_ik.c" },
     { SH_SIG_VfEndLevelDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfEndLevelInit, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfFileView, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfFlareDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_flares.c" },
     { SH_SIG_VfFlightLoad, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfHotBoxBuild, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_hotbox.c" },
+    { SH_SIG_VfHotBoxDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_hotbox.c" },
+    { SH_SIG_VfIkCreate, 0x0u, -1, 18, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_ik.c" },
+    { SH_SIG_VfIkDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_ik.c" },
     { SH_SIG_VfLeaderboardDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfLeaderboardRows, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfPoolClear, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfQueueRemoval, 0x0u, -1, 17, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
+    { SH_SIG_VfRenderWorldDestroy, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_flares.c" },
     { SH_SIG_VfSoundRead, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfSpawnCommandDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_spawn.c" },
     { SH_SIG_VfStateClear, 0x0u, -1, 17, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
+    { SH_SIG_VfSuitDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_suit.c" },
+    { SH_SIG_VfSurfaceCommit, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_surface.c" },
+    { SH_SIG_VfSurfaceProxyDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_surface.c" },
     { SH_SIG_VfTomeLoad, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfVtQueueInit, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_vt.c" },
+    { SH_SIG_VfWorldDestroy, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_collision.c" },
     { SH_SIG_VmtrFindOrCreate, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/modvt.c" },
     { SH_SIG_VtForMaterial, 0x0u, -1, 18, SH_SIG_RELOCATES, 0xBu, "backend/modvt.c" },
     { SH_SIG_VtFrameCall, 0x0u, 0x11u, 15, SH_SIG_REPLAYS, 0x0u, "backend/modvt.c" },
@@ -3956,4 +4098,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[207] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 207;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 221;

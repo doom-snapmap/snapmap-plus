@@ -124,6 +124,63 @@ current view. The model still owns all three backing buffers.
 from the menu tree, and `vanilla_files.c` closes the temporary memory-file
 views of four synchronous readers. The underlying resources retain their bytes.
 
+The provider also opens complete installed files for its own transforms.
+In `overrides.c`, a successful open gives the reader an owned idFile.
+Slot zero takes a second argument. Passing one destroys the contents and
+releases the wrapper. The installed reader does this on every exit after
+obtaining a valid stream. The fallback consumes a stream when replacing
+it, leaving an unhandled original with the engine.
+
+`vanilla_audio.c` runs after the sound world has stopped its emitters and
+cancelled their Wwise callbacks. It matches each deferred emitter's inline
+cookies to its queued completions, collapses duplicate notifications for
+the same cookie and runs the native update before consulting the original
+keep-alive check. It skips incomplete sets, external callbacks, virtual
+sounds and the Wwise worker thread. The engine controls the final release.
+
+`vanilla_flares.c` records the geometry arrays of flare models as the
+renderer deletes them during world destruction. Surfaces on another model
+can borrow those elements. The arrays survive until the native world
+destructor returns with the borrowing model and model list cleared.
+The renderer's element destructor runs in reverse order with the stride
+from its own constructor, then its sized delete releases the allocation.
+The records exist only on the thread tearing down that world.
+
+`vanilla_collision.c` follows the private model from the map build to the
+world that received it. A rejected collision build has no game yet.
+A successful build waits for the game destructor to release the clip and
+finish all three copies of the start record. Matching the original pointer,
+row storage and native type lets one deleting destructor release the tree
+once. Registered collision resources stay under engine management.
+
+`vanilla_suit.c` releases the environment suit's transition list, callback
+records and state machine after native inventory teardown. It checks the
+owner and all five callback triples against the constructor.
+
+`vanilla_vt.c` retires the replaced sort job of a physical texture queue
+only after the worker signalled completion and the engine supplied a new
+job. Feedback and page scheduling continue through the native queue.
+
+`vanilla_hotbox.c` keeps resized geometry views until the box retires.
+The model owns the GPU buffers. Its geometry wrappers point at mapped
+vertices, so the repair checks the views against the active buffer handles
+and detaches the borrowed vertex address before freeing each wrapper.
+
+`vanilla_ik.c` follows rig tables from creation through teardown. Some
+rigs retire after the world's last clip drain. At clip shutdown it returns
+their remaining slots through the native remover before the drain runs.
+This keeps the trace-model cache alive while the clips are destroyed.
+
+`vanilla_spawn.c` calls the spawn command's own remove-by-ID method while
+its source array and lookup table are still live. Removing the last entry
+leaves the source destructor to detach references and retire its influences.
+
+`vanilla_surface.c` watches the model commit that transfers per-surface
+material parameters to the renderer. It preserves that transfer. A prior
+private copy displaced from both row lists stays alive until the proxy
+leaves the renderer. Cleanup uses the same list destructor and sized
+delete as native proxy teardown.
+
 Every code write -- a detour's prologue, a call's operand, a single byte -- goes
 through `code_patch` (`patch.c`), which suspends the process's other threads,
 checks that none is executing inside the bytes being changed or about to return
@@ -4276,15 +4333,21 @@ its materials are parsed.
   During this release, local Mega2 streams of at least 1 MiB can transfer
   their existing buffers to a temporary list on the game thread. Each
   returning stream resolves its provider normally. Only a matching editor
-  session, serving index, file entry, volume and file ID, size, write time
-  and change time can reclaim a buffer. The check and any fresh read use
+  session, source token, volume and file ID, size, write time and change
+  time can reclaim a buffer. A background rescan can transfer a source token
+  across a new index only for the same local winning mod, build, member hash,
+  request, disk path, size and source timestamp. A forced rebuild or change
+  to the owning mod gets a new token. The check and any fresh read use
   the same handle. Pinned views, workshop files and stock references use
   their ordinary read and verification paths. No file or handle stays open
   for reuse. Remaining buffers are freed at the end of the return pass or
-  when the session changes. The limit is the smallest of 3 GiB, one eighth
-  of physical RAM and the available physical and commit headroom above a
-  reserve. The reserve is one eighth of RAM with a 2 GiB minimum. The frame
-  update checks pressure once per second while buffers are idle.
+  when the session changes. Retention is capped at the smaller of 3 GiB
+  and one eighth of RAM. Free physical memory and free commit already
+  account for the existing buffers. As either approaches the reserve,
+  retention falls linearly from the cap to zero over a margin of one
+  quarter of the cap. The reserve is one eighth of RAM with a 2 GiB
+  minimum. The frame update checks pressure once per second while idle
+  buffers exist.
 - A new local member buffer receives a unique serial. Only the existing
   validated buffer transfer preserves it. During a local editor restore,
   `modvt_header.h` matches the actual square and quarter members by serial

@@ -1057,6 +1057,7 @@ static void row_build(const char *key, char *out, size_t cap)
 int main(int argc, char **argv)
 {
     char fixture[MAX_PATH], payload[MAX_PATH], tmp[MAX_PATH], src[MAX_PATH], path[MAX_PATH * 2], saves[MAX_PATH * 2];
+    char other[MAX_PATH * 2];
     char salt1[16] = "", hash1[80] = "", salt_a[16] = "", salt_b[16] = "";
     char *doc;
     const char *dr;
@@ -1068,6 +1069,11 @@ int main(int argc, char **argv)
     _snprintf_s(g_root, sizeof g_root, _TRUNCATE, "%s\\store\\mods", tmp);
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\store", tmp);
     CreateDirectoryA(path, NULL);
+    /* The replacement root must already be quiet when its first worker
+     * registers the recursive watch. Only the second write tests an edit. */
+    _snprintf_s(other, sizeof other, _TRUNCATE, "%s\\store\\other", tmp);
+    CHECK(CreateDirectoryA(other, NULL));
+    mt_write(other, "nested\\single\\mod.json", "{\"name\":\"One\"}");
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\authoring", tmp);
     CreateDirectoryA(path, NULL);
     _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\authoring\\alex.r2-imp", tmp);
@@ -1368,11 +1374,7 @@ int main(int argc, char **argv)
     printf("-- installed catalog: warm reads, same-size external edits, and replacement roots\n");
     {
         int scans;
-        char other[MAX_PATH * 2];
-        _snprintf_s(other, sizeof other, _TRUNCATE, "%s\\store\\other", tmp);
-        CHECK(CreateDirectoryA(other, NULL));
         CHECK(sh_ms_set_root(other));
-        mt_write(other, "nested\\single\\mod.json", "{\"name\":\"One\"}");
         scans = sh_ms_test_enumerations();
         prepare_map(SH_MODS_ACT_MAP_ADD, "nested\\single");
         CHECK(sh_ms_test_enumerations() > scans);
@@ -1380,6 +1382,7 @@ int main(int argc, char **argv)
         doc = list_doc();
         CHECK(has(doc, "\"name\":\"One\"") && !has(doc, "\"key\":\"alex.r2-imp\""));
         free(doc);
+        CHECK(sh_ms_test_enumerations() == scans);
         sh_modui_note_changed();
         free(list_doc());
         CHECK(sh_ms_test_enumerations() == scans);

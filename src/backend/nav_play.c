@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "nav_play.h"
+#include "vanilla_world.h"
 #include "direct_actor_iter.h"
 #include "nav_bake.h"
 #include "hook.h"
@@ -315,7 +316,9 @@ static int nav_snapbuild_detour(void *a, void *b, void *c)
     sh_apply_engine_nav_build_end();
     g_build_map=(const unsigned char*)b;
     __try {
-        return g_orig(a, b, c);
+        int status = g_orig(a, b, c);
+        sh_vanilla_collision_built(c, status);
+        return status;
     } __finally {
         g_build_map=NULL;g_instance_resource[0]=0;
         sh_world_area_cell_build_end();

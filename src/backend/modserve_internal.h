@@ -63,6 +63,7 @@ typedef struct ms_file {
     const char *path;                     /* its path in the mod folder, as the author names it (modauthor.h) */
     uint64_t size;
     uint64_t source_time;                 /* original payload write time at the size check */
+    uint64_t vt_origin;                   /* carried only for an unchanged local texture member */
     const char *ptype, *pname, *reg;
     char *volatile disk_parent;           /* NULL until read, an empty string for no parent */
     int is_decl, is_shadow, is_sedef, rank;
@@ -303,6 +304,12 @@ typedef struct ms_index {
     int has_spawn_choices;
     int has_weapon_decls;                 /* at least one admitted bundle carries weapon/weapon-inspector decls */
 } ms_index;
+
+static __inline uint64_t ms_vt_origin(const ms_index *x, const ms_file *f)
+{
+    if (f->vt_origin) return f->vt_origin;
+    return ((uint64_t)x->publication << 32) | (unsigned)(f - x->files);
+}
 
 
 /* Additional shared internal types & constants */
