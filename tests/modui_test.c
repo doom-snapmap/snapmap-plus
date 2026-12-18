@@ -694,6 +694,19 @@ static void prepare_map(int action, const char *arg)
     g_main = 1;
 }
 
+/* A fixture write can signal more than one watch, even after the first
+ * worker has refreshed the catalog. Only repeat preparation for an actual
+ * notification. Start counting warm reads after a quiet watch and never
+ * retry a measured list or game-thread action. */
+static void prepare_warm_map(int action, const char *arg)
+{
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        prepare_map(action, arg);
+        if (!sh_modui_test_wait_for_change(50)) return;
+    }
+    CHECK(0 && "catalog watch did not settle");
+}
+
 static int has(const char *doc, const char *needle) { return doc && strstr(doc, needle) != NULL; }
 
 /* A string field of the row whose key is `key`, the JSON escapes undone. */
@@ -1376,7 +1389,7 @@ int main(int argc, char **argv)
         int scans;
         CHECK(sh_ms_set_root(other));
         scans = sh_ms_test_enumerations();
-        prepare_map(SH_MODS_ACT_MAP_ADD, "nested\\single");
+        prepare_warm_map(SH_MODS_ACT_MAP_ADD, "nested\\single");
         CHECK(sh_ms_test_enumerations() > scans);
         scans = sh_ms_test_enumerations();
         doc = list_doc();
@@ -1388,7 +1401,7 @@ int main(int argc, char **argv)
         CHECK(sh_ms_test_enumerations() == scans);
         mt_write(other, "nested\\single\\mod.json", "{\"name\":\"Two\"}");
         CHECK(sh_modui_test_wait_for_change(5000));
-        prepare_map(SH_MODS_ACT_MAP_UPDATE, "nested\\single");
+        prepare_warm_map(SH_MODS_ACT_MAP_UPDATE, "nested\\single");
         CHECK(sh_ms_test_enumerations() > scans);
         scans = sh_ms_test_enumerations();
         doc = list_doc();
@@ -1396,7 +1409,7 @@ int main(int argc, char **argv)
         free(doc);
         CHECK(sh_ms_test_enumerations() == scans);
         CHECK(sh_ms_set_root(g_root));
-        prepare_map(SH_MODS_ACT_MAP_ADD, "alex.r2-imp");
+        prepare_warm_map(SH_MODS_ACT_MAP_ADD, "alex.r2-imp");
         CHECK(sh_ms_test_enumerations() > scans);
         scans = sh_ms_test_enumerations();
         doc = list_doc();
@@ -2640,10 +2653,11 @@ int main(int argc, char **argv)
         CHECK(doc_prose_ok(doc));
         free(doc);
         _snprintf_s(arg, sizeof arg, _TRUNCATE, "hook/camera\t%s", sb);
-        prepare_map(SH_MODS_ACT_CHOOSE, arg);
+        prepare_warm_map(SH_MODS_ACT_CHOOSE, arg);
         CHECK(sh_ms_test_enumerations() > map_scans);
         map_scans = sh_ms_test_enumerations();
         doc = run_doc(SH_MODS_ACT_CHOOSE, arg);
+        CHECK(sh_ms_test_enumerations() == map_scans);
         CHECK(has(doc, "\"ok\":true,\"message\":\"Clash B now answers on.camera first in this map; save the map to keep it.\""));
         CHECK(doc_prose_ok(doc));
         free(doc);
