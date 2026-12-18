@@ -781,6 +781,7 @@ typedef enum sh_sig_id {
     SH_SIG_VtFrameFeedback,
     SH_SIG_VtMaterialBind,
     SH_SIG_VtMaterialRebind,
+    SH_SIG_VtMegaHeader,
     SH_SIG_VtSetSource,
     SH_SIG_VtViewFeedback,
     SH_SIG_VtViewPageTable,
@@ -991,6 +992,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_VtFrameCall 15
 #define SH_SIG_STEAL_VtFrameFeedback 21
 #define SH_SIG_STEAL_VtMaterialBind 17
+#define SH_SIG_STEAL_VtMegaHeader 15
 #define SH_SIG_STEAL_WaveblastSelectActor 14
 #define SH_SIG_STEAL_WaveblastShutdown 16
 #define SH_SIG_STEAL_WeaponHitscanBody 19

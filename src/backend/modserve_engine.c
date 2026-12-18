@@ -10,6 +10,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "modserve.h"
+#include "modmaterial.h"
 #include "decl_descendants.h"
 #include "render_reload.h"
 #include "modlibrary.h"
@@ -210,19 +211,8 @@ static void me_unlock(CRITICAL_SECTION *cs) { if (cs) LeaveCriticalSection(cs); 
 /* Raw resource names: case-insensitive, either slash, and '-' and '_' are
  * one (the engine's binary names spell every '-' of a source path as '_',
  * ms_sanitize in modserve.c). */
-static char me_fold(char c)
-{
-    if (c == '-') return '_';
-    if (c == '\\') return '/';
-    return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
-}
-
-static int me_name_eq(const char *a, const char *b)
-{
-    if (!a || !b) return 0;
-    for (; *a && *b; ++a, ++b) if (me_fold(*a) != me_fold(*b)) return 0;
-    return !*a && !*b;
-}
+#define me_fold sh_material_fold
+#define me_name_eq sh_material_equal
 
 /* `name` inside `body` under the same folding. */
 static int me_body_names(const unsigned char *body, size_t len, const char *name)
@@ -625,6 +615,83 @@ static int me_decl_held(const char *type, const char *name, int folded, void **o
         if (state) *state = s;
         if (lifetime) *lifetime = l;
     }
+    return held;
+}
+
+/* Resolve only the requested names. Never hold the engine lock across
+ * allocations, provider calls or material binding. */
+static int me_material_list(unsigned char *m, sh_material_query *queries, int n, sh_material_query **buckets)
+{
+    unsigned char *const *entries = *(unsigned char *const *const *)(m + ME_LIST_ENTRIES);
+    int count = *(const int *)(m + ME_LIST_COUNT);
+    if (count < 0 || count > (1 << 22) || (count && !entries)) return 0;
+    int remaining = sh_material_index(queries, n, m, entries, count, buckets);
+    for (int i = 0; i < count && remaining; ++i) {
+        unsigned char *r = entries[i];
+        if (!r || *(const unsigned char *const *)(r + ME_RES_LIST) != m) continue;
+        const char *name = *(const char *const *)(r + ME_RES_NAME);
+        if (name) remaining -= sh_material_match(buckets, n, i, r, name);
+    }
+    return 1;
+}
+
+int sh_modserve_material_batch(sh_material_query *queries, int n)
+{
+    unsigned char *manager[2] = { NULL, NULL };
+    const char *type[2] = { NULL, NULL };
+    int ok = 0, types = 0;
+    CRITICAL_SECTION *cs = NULL;
+    if (!g_bound || !queries || n < 2 || me_on_main() != 1) return 0;
+    sh_material_query **buckets = calloc((size_t)n, sizeof *buckets);
+    if (!buckets) return 0;
+    __try {
+        for (int i = 0; i < n; ++i) {
+            if (!queries[i].name) continue;
+            int j = 0;
+            while (j < types && strcmp(type[j], queries[i].type)) ++j;
+            if (j == types) {
+                if (types == 2) __leave;
+                type[j] = queries[i].type;
+                manager[j] = me_manager(type[j]);
+                ++types;
+            }
+            queries[i].manager = manager[j];
+        }
+        cs = me_lock();
+        if (!cs) __leave;
+        for (int j = 0; j < types; ++j)
+            if (manager[j] && (!j || manager[j] != manager[0]) &&
+                !me_material_list(manager[j], queries, n, buckets)) __leave;
+        ok = 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { ok = 0; }
+    me_unlock(cs);
+    free(buckets);
+    return ok;
+}
+
+int sh_modserve_material_result(const sh_material_query *q, void **out, unsigned *state, unsigned *lifetime)
+{
+    CRITICAL_SECTION *cs = NULL;
+    int held = -1;
+    __try {
+        unsigned char *m = me_manager(q->type);
+        if (!m || m != q->manager || !(cs = me_lock())) __leave;
+        unsigned char *const *entries = *(unsigned char *const *const *)(m + ME_LIST_ENTRIES);
+        int count = *(const int *)(m + ME_LIST_COUNT);
+        unsigned char *r = NULL;
+        const char *name = NULL;
+        if (q->row >= 0) {
+            if (!entries || q->row >= count || !(r = entries[q->row]) ||
+                *(const unsigned char *const *)(r + ME_RES_LIST) != m) __leave;
+            name = *(const char *const *)(r + ME_RES_NAME);
+        }
+        if (!sh_material_current(q, m, entries, count, r, name)) __leave;
+        *state = r ? r[RES_STATE_OFF] : 0;
+        *lifetime = r ? *(const unsigned *)(r + RES_LIFETIME_OFF) : 0;
+        *out = r;
+        held = r != NULL;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { held = -1; }
+    me_unlock(cs);
     return held;
 }
 

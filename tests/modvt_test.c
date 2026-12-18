@@ -27,6 +27,8 @@
 #include "../src/backend/modbundle.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/modvt.h"
+#include "../src/backend/modmaterial.h"
+#include "../src/backend/modvt_header.h"
 #include "../src/backend/modvt_resident.h"
 #include "../src/backend/signatures.h"
 #include "../src/backend/host_image.h"
@@ -806,6 +808,53 @@ static void reader_lifetime(uint8_t *mega)
     put_ptr(mega, NULL);
 }
 
+static uint64_t fake_serial(const void *stream)
+{
+    return stream == (const void *)(uintptr_t)1 ? 0 : (uint64_t)(uintptr_t)stream;
+}
+
+static void header_results(uint8_t *src)
+{
+    sh_vt_headers cache = {0};
+    sh_vt_layout key;
+    uint8_t reader[SH_VT_M2_SIZE], out[SH_VT_HEADER_BYTES];
+    uint8_t *square = reader + SH_VT_M2_SLOTS;
+    uint8_t *quarter = square + SH_VT_M2_COUNT + 3 * SH_VT_M2_SLOT;
+    memcpy(reader, src, sizeof reader);
+    memset(out, 23, sizeof out);
+    size_t a = sh_vt_layout_key(&key, reader, fake_serial);
+    CHECK(a && !sh_vt_headers_find(&cache, &key, a));
+    sh_vt_headers_put(&cache, &key, a, out);
+    const sh_vt_header *base = sh_vt_headers_find(&cache, &key, a);
+    CHECK(base && !memcmp(base->bytes, out, sizeof out));
+    memcpy(quarter, square, SH_VT_M2_SLOT);
+    size_t b = sh_vt_layout_key(&key, reader, fake_serial);
+    CHECK(b > a && !sh_vt_headers_find(&cache, &key, b));
+    out[24]++;
+    sh_vt_headers_put(&cache, &key, b, out);
+    const sh_vt_header *combined = sh_vt_headers_find(&cache, &key, b);
+    CHECK(combined && !memcmp(combined->bytes, out, sizeof out) && base->bytes[24] == 23);
+    quarter[SH_VT_M2_LEVELS + 11 * 24]++;
+    CHECK(sh_vt_layout_key(&key, reader, fake_serial) == b && !sh_vt_headers_find(&cache, &key, b));
+    quarter[SH_VT_M2_LEVELS + 11 * 24]--;
+    put_ptr(quarter + SH_VT_M2_READER, (void *)(uintptr_t)2);
+    CHECK(sh_vt_layout_key(&key, reader, fake_serial) == b && !sh_vt_headers_find(&cache, &key, b));
+    put_ptr(quarter + SH_VT_M2_READER, (void *)(uintptr_t)1);
+    CHECK(!sh_vt_layout_key(&key, reader, fake_serial));
+    memset(quarter, 0, SH_VT_M2_SLOT);
+    CHECK(sh_vt_layout_key(&key, reader, fake_serial) == a && sh_vt_headers_find(&cache, &key, a) == base);
+    put_ptr(square + SH_VT_M2_CELLS, NULL);
+    CHECK(!sh_vt_layout_key(&key, reader, fake_serial));
+    CHECK(sh_vt_layout_key(&key, src, fake_serial) == a);
+    for (int i = 0; i < SH_VT_HEADER_LIMIT; ++i) {
+        key.member[0] = 50000 + i;
+        sh_vt_headers_put(&cache, &key, a, out);
+    }
+    CHECK(sh_vt_layout_key(&key, src, fake_serial) == a && !sh_vt_headers_find(&cache, &key, a));
+    sh_vt_headers_clear(&cache);
+    CHECK(!cache.next && !cache.items[0]);
+}
+
 static void shared_helpers(void)
 {
     unsigned char to[16];
@@ -847,6 +896,7 @@ static void shared_helpers(void)
     put_ptr(ss + SH_VT_M2_PAGES, pages);
     put_ptr(ss + SH_VT_M2_CELLS, cells);
     put_ptr(ss + SH_VT_M2_READER, reader);
+    header_results(src);
     memset(to, 0, sizeof to);
     to[0] = 1;
     CHECK(sh_modvt_mega_move(dst, src, to) == -1);   /* square 1 is taken */
@@ -1341,6 +1391,8 @@ static void editor_buffers(void)
     sh_modserve_scope_enable(1);
     CHECK(sh_modserve_index_build(root) == 1);
     CHECK(sh_modserve_open_stream(name, &first, &len, &s) == 1 && s && len == n);
+    uint64_t serial = sh_modserve_vt_serial(s);
+    CHECK(serial && !sh_modserve_vt_serial(NULL));
     sh_modserve_vt_begin(7, 1, n);
     sh_modserve_vt_close(s);
     sh_modserve_vt_end();
@@ -1348,6 +1400,7 @@ static void editor_buffers(void)
     /* A spare buffer cannot be read by an ordinary stream, even from
      * another open of the same file while it is waiting for the editor. */
     CHECK(sh_modserve_open_stream(name, &bytes, &len, &next) == 1 && next && next != s && bytes != first);
+    CHECK(sh_modserve_vt_serial(next) != serial);
     sh_modserve_vt_close(next);
     CHECK(sh_modserve_vt_idle_bytes() == n);
     CHECK(sh_modserve_scope_set(NULL, 0, 1) >= 0);
@@ -1358,6 +1411,7 @@ static void editor_buffers(void)
     CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
     sh_modserve_vt_begin(7, 0, n);
     CHECK(sh_modserve_open_stream(name, &bytes, &len, &next) == 1 && next == s && bytes == first && len == n);
+    CHECK(sh_modserve_vt_serial(next) == serial);
     CHECK(!sh_modserve_vt_idle_bytes());
     sh_modserve_vt_end();
 
@@ -1369,6 +1423,7 @@ static void editor_buffers(void)
     mt_write(dir, rel, body);
     sh_modserve_vt_begin(7, 0, n);
     CHECK(sh_modserve_open_stream(name, &bytes, &len, &s) == 1 && s && len == n && bytes[n - 1] == 'B');
+    CHECK(sh_modserve_vt_serial(s) && sh_modserve_vt_serial(s) != serial);
     sh_modserve_vt_end();
     sh_modserve_vt_begin(7, 1, n - 1);
     sh_modserve_vt_close(s);
@@ -1569,11 +1624,55 @@ static int sm_pass(const sh_modvt_ops *ops, const char *phase)
     return result;
 }
 
+static void material_index(void)
+{
+    int one, two, a, b;
+    sh_material_query q[4] = {0}, *heads[4];
+    const char *names[] = { "Mods\\ONE/a-B", "mods/one/A_b", "other", "mods/one/a_b" };
+    for (int i = 0; i < 4; ++i) {
+        q[i].manager = i == 3 ? &two : &one;
+        q[i].name = names[i];
+        q[i].hash = sh_material_hash(names[i]);
+    }
+    q[2].hash = q[0].hash; /* Deliberate collision. */
+    CHECK(sh_material_index(q, 4, &one, &a, 4, heads) == 3);
+    CHECK(sh_material_match(heads, 4, 1, &a, "mods/one/a_b") == 2);
+    CHECK(sh_material_match(heads, 4, 2, &b, "mods/one/a-b") == 0);
+    CHECK(q[0].object == &a && q[1].object == &a && q[2].row == -1 && !q[3].object);
+    CHECK(sh_material_current(q, &one, &a, 4, &a, "MODS/ONE/A_B"));
+    CHECK(!sh_material_current(q, &two, &a, 4, &a, q->name));
+    CHECK(!sh_material_current(q, &one, &b, 4, &a, q->name));
+    CHECK(!sh_material_current(q, &one, &a, 4, &b, q->name));
+    CHECK(!sh_material_current(q, &one, &a, 4, &a, "new/name"));
+    CHECK(!sh_material_current(q + 2, &one, &a, 5, NULL, NULL));
+    CHECK(sh_material_index(q, 4, &two, &b, 1, heads) == 1);
+    CHECK(sh_material_match(heads, 4, 0, &b, names[0]) == 1 && q[3].object == &b);
+}
+
+static int g_batches;
+static int sm_batch(sh_material_query *q, int count)
+{
+    int n = 0;
+    for (int i = 0; i < count; ++i) {
+        if (!q[i].name) continue;
+        CHECK(q[i].hash == sh_material_hash(q[i].name) && !strcmp(q[i].type, "material"));
+        ++n;
+    }
+    ++g_batches;
+    return n == 2;
+}
+
+static int sm_result(const sh_material_query *q, void **out, unsigned *state, unsigned *life)
+{
+    if (strstr(q->name, "late")) return -1; /* List changed during replay. */
+    return sm_held(q->type, q->name, out, state, life);
+}
+
 static void incremental_guests(void)
 {
     static fake f;
     sh_modvt_ops ops = { &f, f_ready, f_find, f_is_free, f_set, f_adopt, f_release, f_record,
-                         sm_rebind, f_notice, f_join, NULL, sm_held };
+                         sm_rebind, f_notice, f_join, NULL, sm_held, sm_batch, sm_result };
     char root[MAX_PATH], mods[MAX_PATH], a[MAX_PATH], b[MAX_PATH], host[65];
     const char *list[] = { host };
     shared_material skin, late;
@@ -1603,6 +1702,7 @@ static void incremental_guests(void)
     sm_init(&skin, "mods/vttrackb/fam", 0.0625f, 0.0625f, 0.125f, 0.0f);
     CHECK(sm_pass(&ops, "editor") == 1 && sh_modvt_guest_count() == 1);
     CHECK(sh_modvt_bind_pending(&ops) == 1 && g_held_calls == 2);
+    CHECK(g_batches == 1);
     g_held_calls = 0;
     CHECK(sm_pass(&ops, "place in map") == 1 && sm_pass(&ops, "frame") == 1);
     sh_modvt_served("generated/decls/material/mods/vttracka/host.decl");
@@ -1690,6 +1790,7 @@ int main(int argc, char **argv)
     detours();
     families_follow_the_map();
     test_audit_107_vt();
+    material_index();
     incremental_guests();
     if (argc < 2) printf("[skip] the executables (pass DOOMx64vk.exe and DOOMx64.exe)\n");
     for (i = 1; i < argc; ++i) image(argv[i]);

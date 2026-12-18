@@ -908,12 +908,21 @@ int sh_modserve_preview_matches(const char *request, const void *object, int *mi
  * moves once in each direction. Nothing here holds an index or file open. */
 struct sh_modserve_vt_file {
     sh_modserve_vt_file *next;
-    uint64_t source;
+    uint64_t source, serial;
     size_t length;
     unsigned char *bytes;
     FILE_ID_INFO id;
     LARGE_INTEGER changed, written;
 };
+
+/* Each new allocation gets a fresh identity, including a reread of the
+ * same path. Only validated ownership transfers preserve it. */
+static volatile LONG64 g_vt_serial;
+
+uint64_t sh_modserve_vt_serial(const sh_modserve_vt_file *s)
+{
+    return s ? s->serial : 0;
+}
 
 /* Native board synchronization is serialized on the game thread. A close
  * or open on another thread always uses normal stream ownership. */
@@ -1018,6 +1027,7 @@ static unsigned char *ms_vt_open(const ms_index *x, const ms_file *f, size_t *le
             sh_modserve_vt_file *s = calloc(1, sizeof *s);
             if (s) {
                 s->source = source;
+                s->serial = (uint64_t)InterlockedIncrement64(&g_vt_serial);
                 s->length = *length;
                 s->bytes = buf;
                 s->id = id;

@@ -12,6 +12,9 @@
 #define SH_OVERRIDES_STREAM_SLOTS 34u
 #define SH_OVERRIDES_OPEN_SLOT    0x148u
 
+/* Zero for every stream except an immutable serving snapshot. */
+uint64_t sh_overrides_vt_serial(const void *stream);
+
 /* Slot indices of the 34-slot idFile layout, shared by native streams and this module's stream; the engine's
  * ReadFile (idFileSystemLocal vtable +0xF8) calls Read (slot 6) and GetLength (slot 13) on build 13954591. */
 #define SH_IDFILE_SLOT_CLOSE       0u    /* +0x00 destructor: close and free */

@@ -131,6 +131,7 @@ void sh_modvt_families_free(sh_modvt_family *f, int n);
 
 /* The engine operations a sync uses. Production binds them to the VT system
  * (modvt.c engine half); tests supply a fake. */
+struct sh_material_query;
 typedef struct sh_modvt_ops {
     void *context;
     int (*ready)(void *context);                         /* 1 when record 1 is built */
@@ -151,6 +152,8 @@ typedef struct sh_modvt_ops {
     int (*pool_conflict)(void *context, int record);       /* another record owns the same physical cache key */
     int (*held)(const char *type, const char *name, void **out, unsigned *state, unsigned *lifetime);
                                                          /* find only, at the frame boundary */
+    int (*batch)(struct sh_material_query *queries, int n);
+    int (*result)(const struct sh_material_query *query, void **out, unsigned *state, unsigned *lifetime);
 } sh_modvt_ops;
 
 typedef struct sh_modvt_result {

@@ -4266,6 +4266,23 @@ its materials are parsed.
   of physical RAM and the available physical and commit headroom above a
   reserve. The reserve is one eighth of RAM with a 2 GiB minimum. The frame
   update checks pressure once per second while buffers are idle.
+- A new local member buffer receives a unique serial. Only the existing
+  validated buffer transfer preserves it. During a local editor restore,
+  `modvt_header.h` matches the actual square and quarter members by serial
+  and compares their complete level descriptors after remapping. It keeps
+  bounded copies of the raw 80-byte Mega2 header after each successful
+  composition. The optional `VtMegaHeader` callback handles only a product
+  registration's exact reader and destination inside SetSource. Unrecognized
+  calls, missing identities, changed layouts and cold reads use DOOM's own
+  computation. Both paths keep native registration, residency and release.
+- For a bulk material pass, the path catalog supplies logical names and
+  folded hashes. `modserve_engine.c` walks each relevant manager in list
+  order under the resource lock, resolving all requested names together.
+  The first matching entry wins even when still parsing. The main thread
+  checks membership, name and current state before use and releases the
+  resource lock before binding. An invalidated result uses the original
+  lookup. No batch result survives the frame. Provider reads and placement
+  generations still determine when to check a material again.
 - How many: the record table has 32 slots and the feedback word a 5-bit source,
   so the engine has records 1 to 31. Record 1 is the game's own board, record 31
   is reused by the engine on every lookup miss, and each map's own unique
@@ -4293,8 +4310,8 @@ its materials are parsed.
   members through the provider into a temporary page source; each member moves
   into the lowest free slot of the record's (its header's level table rewritten
   for that square, its page table stored last), the temporary one is deleted
-  with nothing left in it, and the record's header is filled again by the page
-  source, as SetSource fills it. The material parser binds a material only to
+  with nothing left in it, and the record receives the combined header
+  for its current composition. The material parser binds a material only to
   a record of its landpagefile's name, so a placed board's materials parse
   unbound; at the next frame (after the placement, and after every decl pass
   while boards are placed) each parsed one is bound with the engine's rebind,

@@ -3402,6 +3402,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "8B DC 00 00 00 83 3D ?? ?? ?? ?? 00 75 19 48 8D 4B 70 48 8B D0 E8 16 00 00 00 48 8B CB 48 83 C4 "
       "20 5B E9",
       0x16CCC80u, 0x16CD930u },
+    /* Optional idMegaTexture2 header builder used while registering a product-owned source. Only the reader and output of the active SetSource are eligible. */
+    { "VtMegaHeader",
+      "48 89 5C 24 08 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 EC 40",
+      0x185A3F0u, 0x185B450u },
     /* Mod virtual-texture boards (modvt.c) and the sh_vt diagnostic. idVirtualTexture::SetSource(rec, name, path, flavor, type, direct, reader) -> bool. Its head calls the VT-system flush with LEA RCX,[sys] and then Release(rec). */
     { "VtSetSource",
       "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 ?? BE FF FF B8 ?? 42 00 00 E8 ?? ?? ?? ?? 48 "
@@ -3580,8 +3584,8 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     9, 4, 28, 28, 28, 28, 9, 9, 9, 9, 9, 9, 9, 21, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29,
     29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 25, 30, 30, 30, 19, 19, 19, 19, 19,
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 30, 30, 30, 30, 30, 9, 9, 30, 30, 30, 30,
-    30, 30, 30, 30, 30, 30, 9, 9, 9, 23, 23, 23, 23,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 30, 30, 30, 30, 30, 9, 9, 30, 30, 30,
+    30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 23, 23, 23, 23,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[5] = {
@@ -3593,7 +3597,7 @@ const sh_sig_check SH_SIGNATURE_CHECKS[5] = {
 };
 const size_t SH_SIGNATURE_CHECK_COUNT = 5;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[191] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[192] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
     { SH_SIG_AlgoCurveEval, 0x0u, -1, 0, SH_SIG_REPLAYS, 0x0u, "backend/algo.c" },
@@ -3775,6 +3779,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[191] = {
     { SH_SIG_VtFrameCall, 0x0u, 0x11u, 15, SH_SIG_REPLAYS, 0x0u, "backend/modvt.c" },
     { SH_SIG_VtFrameFeedback, 0x0u, 0x1Cu, 21, SH_SIG_REPLAYS, 0x0u, "backend/modvt_resident.c" },
     { SH_SIG_VtMaterialBind, 0x0u, -1, 17, SH_SIG_RELOCATES, 0xAu, "backend/modvt.c" },
+    { SH_SIG_VtMegaHeader, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/modvt.c" },
     { SH_SIG_WaveblastSelectActor, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/actor_cleanup.c" },
     { SH_SIG_WaveblastShutdown, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/actor_cleanup.c" },
     { SH_SIG_WeaponHitscanBody, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/script/script_hook_sites.c" },
@@ -3786,4 +3791,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[191] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 191;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 192;

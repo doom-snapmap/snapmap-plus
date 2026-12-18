@@ -41,6 +41,7 @@
 #include <string.h>
 #include "../common/text.h"
 #include "modvt.h"
+#include "modmaterial.h"
 #include "modserve.h"
 #include "modbundle.h"
 #include "backend_log.h"
@@ -125,11 +126,14 @@ int sh_modvt_collect(sh_modvt_family **out)
 }
 
 /* Index publications replace the set of request paths. A scope change can
- * change their providers without publishing another index. Cache only paths,
+ * change their providers without publishing another index. Cache names and paths,
  * in index order for members (first board wins), sorted for material reads.
  * No pointer into a serving table or a native decl lives in this cache. */
 typedef struct mv_key {
     char *request;
+    char *logical;
+    const char *type;
+    uint32_t hash;
     volatile LONG dirty;
     LONG read;
     unsigned generation;
@@ -144,7 +148,10 @@ static int g_check_scope, g_check_all, g_last_scope = -1;
 
 static void mv_paths_free(mv_paths *p)
 {
-    for (int i = 0; i < p->count; ++i) free(p->keys[i].request);
+    for (int i = 0; i < p->count; ++i) {
+        free(p->keys[i].request);
+        free(p->keys[i].logical);
+    }
     free(p->keys);
     memset(p, 0, sizeof *p);
 }
@@ -174,6 +181,15 @@ static void mv_index_file(void *ctx, const char *request, uint64_t size, const c
     }
     memset(&p->keys[p->count], 0, sizeof *p->keys);
     if (!(p->keys[p->count].request = sh_text(request))) { c->failed = 1; return; }
+    if (p == &c->materials) {
+        char type[SH_MB_TYPE_CAP];
+        mv_key *key = &p->keys[p->count];
+        if (sh_mb_logical_name(request, type, &key->logical) && key->logical) {
+            if (!strcmp(type, "material")) key->type = "material";
+            if (!strcmp(type, "material2")) key->type = "material2";
+            key->hash = sh_material_hash(key->logical);
+        }
+    }
     ++p->count;
 }
 
@@ -1380,6 +1396,7 @@ int sh_modvt_skip_stock_vmtr(const char *mat_name, const char *land)
  * its current group, including boards moved within the very same record. */
 typedef struct mv_scan {
     const sh_modvt_ops *ops;
+    int indexed, fallback, compared, mismatch;
     int guests[SH_MODVT_SLOTS * 16];
     int n, all, scope, seen, bound;
 } mv_scan;
@@ -1411,7 +1428,33 @@ static int mv_matches_land(const void *obj, const char *name)
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
-static void mv_scan_one(mv_scan *s, mv_key *key, const char *hash, LONG dirty)
+/* Only bulk passes benefit from a reverse lookup. Use the original path
+ * for a sparse retry, a catalog race or any failure to build the batch.
+ * Recheck the serving decision on replay in ordinary catalog order. */
+static sh_material_query *mv_queries(const mv_scan *s)
+{
+    int n = g_paths.materials.count, eligible = 0;
+    if (n < 2 || (!s->all && !s->scope) || !s->ops->batch || !s->ops->result) return NULL;
+    sh_material_query *q = calloc((size_t)n, sizeof *q);
+    if (!q) return NULL;
+    for (int i = 0; i < n; ++i) {
+        mv_key *key = &g_paths.materials.keys[i];
+        sh_modserve_hit hit;
+        if (!key->type || !sh_modserve_lookup(key->request, &hit)) continue;
+        int first = mv_guest_first(s, hit.bundle_hash);
+        if (first < 0 || (!s->all && !key->dirty && !key->retry &&
+                          key->generation == g_guests[s->guests[first]].gen)) continue;
+        q[i].type = key->type;
+        q[i].name = key->logical;
+        q[i].hash = key->hash;
+        ++eligible;
+    }
+    if (eligible > 1 && s->ops->batch(q, n)) return q;
+    free(q);
+    return NULL;
+}
+
+static void mv_scan_one(mv_scan *s, mv_key *key, const char *hash, LONG dirty, const sh_material_query *q)
 {
     char type[SH_MB_TYPE_CAP], *name = NULL;
     unsigned state = 0, life = 0;
@@ -1421,12 +1464,28 @@ static void mv_scan_one(mv_scan *s, mv_key *key, const char *hash, LONG dirty)
     if (dirty) { key->retry = 3; key->read = dirty; }
     if (first < 0) { key->generation = 0; key->retry = 0; key->read = 0; return; }
     if (!s->all && !dirty && !key->retry && key->generation == generation) return;
-    if (!sh_mb_logical_name(key->request, type, &name) || !name) {
+    if (!key->type && (!sh_mb_logical_name(key->request, type, &name) || !name)) {
         free(name);
         key->generation = 0;
         return;
     }
-    held = s->ops->held(type, name, &obj, &state, &life);
+    held = q && q->name ? s->ops->result(q, &obj, &state, &life) : -1;
+    if (held < 0) {
+        ++s->fallback;
+        held = s->ops->held(key->type ? key->type : type, key->type ? key->logical : name, &obj, &state, &life);
+    } else {
+        ++s->indexed;
+#if defined(SH_DIAG) && defined(SH_VT_VERIFY)
+        void *original = NULL;
+        unsigned st = 0, lifetime = 0;
+        int found = s->ops->held(q->type, q->name, &original, &st, &lifetime);
+        ++s->compared;
+        if (found != held || obj != original || st != state || lifetime != life) {
+            ++s->mismatch;
+            held = found; obj = original; state = st; life = lifetime;
+        }
+#endif
+    }
     free(name);
     key->generation = generation;
     if (held != 1 || !obj || (state & 3)) {
@@ -1465,7 +1524,7 @@ static void mv_scan_file(void *ctx, const char *request, uint64_t size, const ch
     (void)size; (void)id;
     if (!mv_material_path(request)) return;
     key.request = (char *)request;
-    mv_scan_one((mv_scan *)ctx, &key, hash, 0);
+    mv_scan_one((mv_scan *)ctx, &key, hash, 0, NULL);
 }
 
 int sh_modvt_bind_pending(const sh_modvt_ops *ops)
@@ -1499,15 +1558,23 @@ int sh_modvt_bind_pending(const sh_modvt_ops *ops)
         sh_modserve_each_served_here(mv_scan_file, &s);
     } else {
         sh_modserve_read_begin();
+        sh_material_query *queries = mv_queries(&s);
         for (int i = 0; i < g_paths.materials.count; ++i) {
             mv_key *key = &g_paths.materials.keys[i];
             sh_modserve_hit hit;
             LONG dirty = key->dirty ? InterlockedExchange(&key->dirty, 0) : 0;
             if (!dirty && !key->retry && !s.scope && !s.all) continue;
-            mv_scan_one(&s, key, sh_modserve_lookup(key->request, &hit) ? hit.bundle_hash : NULL, dirty);
+            mv_scan_one(&s, key, sh_modserve_lookup(key->request, &hit) ? hit.bundle_hash : NULL, dirty,
+                        queries ? &queries[i] : NULL);
         }
+        free(queries);
         sh_modserve_read_end();
     }
+#ifdef SH_DIAG
+    if (s.indexed || s.fallback)
+        mv_log("VTLOOK indexed=%d fallback=%d compared=%d mismatch=%d bound=%d",
+               s.indexed, s.fallback, s.compared, s.mismatch, s.bound);
+#endif
     if (s.bound)
         mv_log("frame: %d material%s of boards in shared records bound to their records (%d parsed)", s.bound,
                s.bound == 1 ? "" : "s", s.seen);
@@ -1525,6 +1592,8 @@ int sh_modvt_bind_pending(const sh_modvt_ops *ops)
 #include "modpublished.h"
 #include "process_heap_scope.h"
 #include "modvt_resident.h"
+#include "modvt_header.h"
+#include "overrides.h"
 
 /* idResource fields (images are resources): +0x28 the lifetime a map purge
  * compares; 4 lives for the session (modserve_engine.c keeps its own the same way). */
@@ -1550,6 +1619,120 @@ typedef int (*mv_vheader_fn)(void *self, void *header);
 static mv_setsource_fn g_setsource;
 static mv_loader_fn g_loader;        /* the mega2 loader SetSource calls (NULL: no sharing) */
 static sh_modvt_reader g_mega[SH_MODVT_SLOTS];
+static mv_vheader_fn g_header_tramp;
+static mv_vheader_fn g_header_entry;
+static sh_vt_headers g_headers;
+static int g_remember, g_reuse;
+typedef struct mv_source_call {
+    uint8_t *record;
+    int seen;
+    void *reader;
+    size_t length;
+    unsigned char raw[SH_VT_HEADER_BYTES];
+    sh_vt_layout key;
+} mv_source_call;
+static __declspec(thread) mv_source_call *t_source;
+
+#ifdef SH_DIAG
+static struct {
+    int host, guest, hits, checked, mismatches;
+    double host_ms, guest_ms;
+} g_header_stats;
+
+static double mv_clock_ms(void)
+{
+    LARGE_INTEGER f, t;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t);
+    return 1000.0 * (double)t.QuadPart / (double)f.QuadPart;
+}
+#endif
+
+static int mv_native_header(mv_vheader_fn build, void *reader, void *out, int host)
+{
+#ifdef SH_DIAG
+    double t = mv_clock_ms();
+    int ok = build(reader, out);
+    if (host) { ++g_header_stats.host; g_header_stats.host_ms += mv_clock_ms() - t; }
+    else { ++g_header_stats.guest; g_header_stats.guest_ms += mv_clock_ms() - t; }
+    return ok;
+#else
+    (void)host;
+    return build(reader, out);
+#endif
+}
+
+/* The callback sees a live reader in the game's synchronized VT pass.
+ * An unreadable or foreign stream is never evidence of a match. */
+static size_t mv_layout(sh_vt_layout *key, const uint8_t *reader)
+{
+    __try { return sh_vt_layout_key(key, reader, sh_overrides_vt_serial); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+static int mv_header_hit(const sh_vt_layout *key, size_t length, void *out, void *reader, int host, int *result)
+{
+    const sh_vt_header *h = g_reuse ? sh_vt_headers_find(&g_headers, key, length) : NULL;
+    if (!h) return 0;
+#ifdef SH_DIAG
+    ++g_header_stats.hits;
+#endif
+#if defined(SH_DIAG) && defined(SH_VT_VERIFY)
+    ++g_header_stats.checked;
+    int ok = mv_native_header(g_header_tramp, reader, out, host);
+    if (ok != 1 || memcmp(h->bytes, out, sizeof h->bytes)) {
+        ++g_header_stats.mismatches;
+        sh_vt_headers_clear(&g_headers);
+        g_reuse = g_remember = 0;
+    }
+    *result = ok;
+#else
+    (void)reader;
+    (void)host;
+    memcpy(out, h->bytes, sizeof h->bytes);
+    *result = 1;
+#endif
+    return 1;
+}
+
+static void mv_guest_header(int k, uint8_t *r, uint8_t *reader)
+{
+    mv_vheader_fn build = (mv_vheader_fn)(*(void ***)reader)[1];
+    void *out = r + SH_VT_REC_MAGIC;
+    sh_vt_layout layout;
+    size_t length = 0;
+    if (g_remember && build == g_header_entry && g_header_tramp &&
+        g_mega[k].record == r && g_mega[k].reader == reader &&
+        *(void **)(r + SH_VT_REC_READER) == reader)
+        length = mv_layout(&layout, reader);
+    int result;
+    if (length && mv_header_hit(&layout, length, out, reader, 0, &result)) return;
+    if (mv_native_header(build, reader, out, 0) == 1 && length)
+        sh_vt_headers_put(&g_headers, &layout, length, out);
+}
+
+/* A foreign or recursive request never participates in our registration. */
+static int mv_header_detour(void *reader, void *out)
+{
+    mv_source_call *source = t_source;
+    if (!source || source->seen || out != source->record + SH_VT_REC_MAGIC ||
+        reader != *(void **)(source->record + SH_VT_REC_READER) ||
+        reader != *(void **)(source->record + SH_VT_REC_MEGA2))
+        return g_header_tramp(reader, out);
+    source->seen = 1;
+    size_t length = g_remember ? mv_layout(&source->key, reader) : 0;
+    int ok;
+    if (length && mv_header_hit(&source->key, length, out, reader, 1, &ok)) return ok;
+    ok = mv_native_header(g_header_tramp, reader, out, 1);
+    /* SetSource may adjust the header after this call. Remember only the
+     * raw output and publish it when registration has actually succeeded. */
+    if (ok == 1 && length) {
+        source->reader = reader;
+        source->length = length;
+        memcpy(source->raw, out, sizeof source->raw);
+    }
+    return ok;
+}
 static mv_str_ctor_fn g_str_ctor;
 static mv_str_dtor_fn g_str_dtor;
 static mv_record_fn g_release;
@@ -1894,7 +2077,18 @@ static int op_set_source(void *c, int k, const char *name, const char *path)
     int result = 0;
     double ms = 0;
     unsigned fault = 0;
-    int r = sh_modvt_engine_set_source(k, name, path, SH_MODVT_FLAVOR, &result, &ms, &fault);
+    mv_source_call call = { sh_modvt_engine_record(k), 0 };
+    mv_source_call *outer = t_source;
+    int r;
+    t_source = !outer && call.record ? &call : NULL;
+    __try {
+        r = sh_modvt_engine_set_source(k, name, path, SH_MODVT_FLAVOR, &result, &ms, &fault);
+    } __finally {
+        t_source = outer;
+    }
+    if (r == 1 && result && call.length && g_remember && g_mega[k].record == call.record &&
+        g_mega[k].reader == call.reader)
+        sh_vt_headers_put(&g_headers, &call.key, call.length, call.raw);
     (void)c;
     if (r < 0) { mv_log("SetSource(record %d, '%s') FAULTED (exception 0x%08X)", k, name, fault); return -1; }
     if (r == 0) { mv_log("SetSource(record %d, '%s') not called (heap scope or main thread)", k, name); return 0; }
@@ -2021,7 +2215,7 @@ static int op_join(void *c, int k, const char *path, const unsigned char to[16])
                 if (*(void **)t == *(void **)mega && sh_modvt_mega_ok(t)) moved = sh_modvt_mega_move(mega, t, to);
                 /* What it still holds (nothing once moved) is freed by its own destructor. */
                 ((mv_vdelete_fn)(*(void ***)t)[0])(t, 1);
-                if (moved > 0) ((mv_vheader_fn)(*(void ***)mega)[1])(mega, r + SH_VT_REC_MAGIC);
+                if (moved > 0) mv_guest_header(k, r, mega);
             }
             ok = 1;
         } __except (mv_filter(GetExceptionCode())) { ok = 0; }
@@ -2034,7 +2228,7 @@ static int op_join(void *c, int k, const char *path, const unsigned char to[16])
 
 static const sh_modvt_ops g_ops = { NULL, op_ready, op_find, op_is_free, op_set_source, op_adopt_cache, op_release,
                                     op_record, op_rebind, op_notice, op_join, op_pool_conflict,
-                                    sh_modserve_engine_decl_held };
+                                    sh_modserve_engine_decl_held, sh_modserve_material_batch, sh_modserve_material_result };
 
 /* The material's vec4 for a renderParm handle (its parm index at +0x68, as the setter reads it). */
 static int mv_get_vec4(void *parms, void *handle, float *out4)
@@ -2069,7 +2263,13 @@ static size_t mv_buffer_budget(void)
 static void mv_sync_now(const char *phase, int release_now)
 {
     static unsigned last_session;
+    static LONG revision;
     unsigned session = sh_modscope_map_session();
+    LONG current = InterlockedCompareExchange(&g_revision, 0, 0);
+    if (revision != current || (g_headers.session && g_headers.session != session)) {
+        sh_vt_headers_clear(&g_headers);
+        revision = current;
+    }
     sh_modvt_family *fams = NULL;
     sh_modvt_result res;
     int n;
@@ -2093,13 +2293,28 @@ static void mv_sync_now(const char *phase, int release_now)
     }
     unsigned editor = sh_modscope_editor_session();
     int play = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_PLAY;
+    /* Populate during initial registration too. The local editor can
+     * inherit those snapshots, but only its validated restore can reuse. */
+    if (editor) g_headers.session = editor;
+    g_remember = !play && !sh_modscope_launch_active();
+    g_reuse = g_remember && editor && sh_modserve_vt_idle_bytes();
     sh_modserve_vt_begin(editor, play, editor && (play || sh_modserve_vt_idle_bytes()) ? mv_buffer_budget() : 0);
+#ifdef SH_DIAG
+    memset(&g_header_stats, 0, sizeof g_header_stats);
+#endif
     __try {
         if (sh_modvt_sync(fams, n, &g_ops, phase, release_now, &res) < 0 || res.pending)
             InterlockedExchange(&g_pending, 1);
     } __finally {
+        g_reuse = g_remember = 0;
         sh_modserve_vt_end();
     }
+#ifdef SH_DIAG
+    if (g_header_stats.host || g_header_stats.guest || g_header_stats.hits)
+        mv_log("VTWARM play=%d host=%d guest=%d hostms=%.3f guestms=%.3f hits=%d checked=%d mismatch=%d",
+               play, g_header_stats.host, g_header_stats.guest, g_header_stats.host_ms, g_header_stats.guest_ms,
+               g_header_stats.hits, g_header_stats.checked, g_header_stats.mismatches);
+#endif
     sh_modvt_families_free(fams, n);
 }
 
@@ -2261,6 +2476,18 @@ int sh_modvt_install(const sig_result *results, size_t count, const uint8_t *mod
         return 0;
     }
     g_bound = 1;
+    if (g_loader) {
+        const sig_result *header = sig_ok(results, count, "VtMegaHeader");
+        if (header) {
+            g_header_entry = (mv_vheader_fn)header->addr;
+            g_header_tramp = (mv_vheader_fn)hook_prepare((void *)header->addr, (void *)mv_header_detour, 15);
+            if (g_header_tramp && hook_commit((void *)g_header_tramp) != B2_PATCH_OK) {
+                (void)hook_unpatch((void *)g_header_tramp);
+                g_header_tramp = NULL;
+            }
+        }
+        if (!g_header_tramp) mv_log("header reuse unavailable; using native texture headers");
+    }
     /* Guard stock _vmtr.vmtr lookup for mods/ materials so the engine does not emit false
      * "Cannot create new vmtr for mods/... on the console, operation unsupported" warnings. */
     {

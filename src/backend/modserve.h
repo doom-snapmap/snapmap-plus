@@ -204,6 +204,7 @@ int sh_modserve_open(const char *request, unsigned char **bytes, size_t *length)
 typedef struct sh_modserve_vt_file sh_modserve_vt_file;
 int sh_modserve_open_stream(const char *request, unsigned char **bytes, size_t *length, sh_modserve_vt_file **snapshot);
 void sh_modserve_vt_close(sh_modserve_vt_file *snapshot);
+uint64_t sh_modserve_vt_serial(const sh_modserve_vt_file *snapshot);
 void sh_modserve_vt_begin(unsigned editor_session, int play, size_t budget);
 void sh_modserve_vt_end(void);
 size_t sh_modserve_vt_idle_bytes(void);
@@ -1259,6 +1260,13 @@ int sh_modserve_engine_set_cvar(const char *cvar, const char *value);
 
 /* 1 on DOOM's main thread, 0 on another, -1 unknown. */
 int sh_modserve_engine_on_main(void);
+struct sh_material_query;
+/* Resolve one main-thread VT pass. The second operation rechecks the row
+ * before use. -1 asks the caller to use the ordinary per-name search. */
+int sh_modserve_material_batch(struct sh_material_query *queries, int n);
+int sh_modserve_material_result(const struct sh_material_query *query, void **out,
+                                unsigned *state, unsigned *lifetime);
+
 /* The decl of `type` named `name` as the engine's own lookups find it (DeclFind without makeDefault): answers from
  * the resource lists and loads on demand a name the serving layer admits, at the engine's level. NULL when there is
  * none, the load failed or ended in a default, or off the main thread. */

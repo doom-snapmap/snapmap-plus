@@ -252,6 +252,15 @@ static void *g_stream_vtable[SH_OVERRIDES_STREAM_SLOTS] = {
     NULL,                     /* 33 +0x108 native WriteString helper, published after clean SIG_OK */
 };
 
+#ifndef SH_OVERRIDES_TESTING
+uint64_t sh_overrides_vt_serial(const void *stream)
+{
+    const ov_stream *s = (const ov_stream *)stream;
+    if (!s || s->vtable != g_stream_vtable || !s->buf || s->fp || s->owns_buf) return 0;
+    return sh_modserve_vt_serial(s->snapshot);
+}
+#endif
+
 enum {
     OV_STREAM_HELPERS_NEW = 0,
     OV_STREAM_HELPERS_INSTALLING = 1,

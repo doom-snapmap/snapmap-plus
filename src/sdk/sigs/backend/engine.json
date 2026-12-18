@@ -1214,6 +1214,19 @@
       "rva_gl": "0x185BC90"
     },
     {
+      "name": "VtMegaHeader",
+      "doc": "Optional idMegaTexture2 header builder used while registering a product-owned source. Only the reader and output of the active SetSource are eligible.",
+      "pattern": [
+        "48 89 5C 24 08 48 89 54 24 10 55 56 57 41 54 41 55 41 56 41 57 48 83 EC",
+        "40"
+      ],
+      "rva_vk": "0x185A3F0",
+      "rva_gl": "0x185B450",
+      "detours": [
+        { "in": "backend/modvt.c", "steal": 15 }
+      ]
+    },
+    {
       "name": "VtForMaterial",
       "doc": "idVirtualTextureSystem::VirtualTextureForMaterial(sys, material) -> record. MOV RAX,[R13+table+8] returns record 1 for \"_vmtr\".",
       "pattern": [
