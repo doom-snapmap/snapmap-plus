@@ -19,7 +19,7 @@ SnapMap pauses less when you place modded objects or refresh your mods. Repeated
 - Repeatedly testing a map leaves much less unused data in memory, including after combat.
 - Snapmap+ stops an uninstall if it detects that the mod folder changed after you reviewed what would be removed.
 
-_Plus 3 smaller fixes and internal changes._
+_Plus 4 smaller fixes and internal changes._
 
 ## v1.0.0-beta.19 -- 2026-12-17 (beta)
 
