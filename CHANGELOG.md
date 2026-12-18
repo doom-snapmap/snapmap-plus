@@ -3,6 +3,24 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.20 -- 2026-12-18 (beta)
+
+**Smoother editing and faster returns from Play**
+
+SnapMap pauses less when you place modded objects or refresh your mods. Repeated trips between Play and the editor also use less memory.
+
+### Improved
+- Placing your first modded object or picking up a prefab with modded objects causes a shorter pause.
+- You can keep editing while Refresh checks your installed mods in the background.
+- Returning from Play is faster when the editor can reuse unchanged mod textures and Toybox items.
+- If a map opens with missing mods, a blue notice explains why some objects appear as stand-ins.
+
+### Fixed
+- Repeatedly testing a map leaves much less unused data in memory, including after combat.
+- Snapmap+ stops an uninstall if it detects that the mod folder changed after you reviewed what would be removed.
+
+_Plus 4 smaller fixes and internal changes._
+
 ## v1.0.0-beta.19 -- 2026-12-17 (beta)
 
 **Try effects and preview mod files in Studio**
