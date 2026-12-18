@@ -184,7 +184,7 @@ int sh_timeline_tile_rebuild_busy(void) { return fe_holding; }
 int sh_timeline_tile_rebuild_palette(int *before, int *after)
 {
     if (!fe_has_palette) return 0;
-    if (fe_native_palette_callbacks) sh_modserve_palette_before_build();
+    if (fe_native_palette_callbacks) sh_modserve_palette_before_build(NULL);
     *before = *(int *)(fe_palette + PAL_COUNT_OFF);
     *(void **)(fe_palette_rows + PAL_STRIDE) = fe_new_sedef;
     *(void **)(fe_palette_rows + PAL_STRIDE + 0x150) = fe_record;
@@ -194,6 +194,9 @@ int sh_timeline_tile_rebuild_palette(int *before, int *after)
     return SH_TL_REBUILD_OK;
 }
 void *sh_timeline_tile_palette(void) { return fe_has_palette ? fe_palette : NULL; }
+int sh_timeline_tile_sync_palette(int *before, int *after) { return sh_timeline_tile_rebuild_palette(before, after); }
+int sh_timeline_tile_extend_rows(sh_tl_rows *rows, void *palette, void *const *decls, int count, sh_tl_admit_fn check)
+{ (void)rows; (void)palette; (void)decls; (void)count; (void)check; return 0; }
 /* The fake palette has no native constructor or owned slots. Exercise
  * the rebuild fallback here. timeline_tile_test covers the incremental path. */
 sh_tl_rows *sh_tl_rows_capture(void *palette, sh_tl_parent_fn parent)
@@ -388,6 +391,8 @@ static void fe_reset(void)
     g_pure_decl = fe_pure_decl;
     g_generic_load = (generic_load_fn)fe_load_entry;
     g_load_orig = (generic_load_fn)fe_load_body;
+    /* Most fixtures drive registration directly, after serving starts. */
+    g_resource_tracking = sh_modserve_tracking_needed(1, 0, 0);
     g_main_id = GetCurrentThreadId();
     g_main_thread_at = (const uint8_t *)&g_main_id;
     fe_render_table[16] = fe_render_sync;
@@ -404,6 +409,23 @@ static void fe_reset(void)
 }
 
 /* ------------------------------------------------------------------ the keepability rule */
+
+static void test_resource_tracking_startup(void)
+{
+    fe_reset();
+    g_resource_tracking = 0;
+    me_enable_resource_tracking();
+    CHECK(!me_tracks_content() && !me_tracks_loads());
+    fe_res *stock = fe_add("stock/plain", 1, 2);
+    me_load_hook(stock);
+    CHECK(stock->loads == 1 && stock->lifetime == 1 && !sh_modserve_kept_has(stock));
+    g_editor_pass_done = 1;
+    me_enable_resource_tracking();
+    CHECK(me_tracks_loads() && !me_tracks_content());
+    g_editor_pass_done = 0;
+    me_enable_resource_tracking();
+    CHECK(me_tracks_loads() && !me_tracks_content());
+}
 
 /* A map pass's step (persist 0) returns to the engine's level and joins no kept set, nor does what its load
  * loads; a kept step's decl and its load's children are kept. */
@@ -757,9 +779,9 @@ static void test_palette_repairs_early_default_without_mods(void)
     CHECK(!sh_modserve_active());
     unknown = fe_add("unknown/unknown", 4, 0);
     fe_pending_default = "generated/decls/snapeditorentitydef/unknown/unknown.decl";
-    sh_modserve_palette_before_build();
+    sh_modserve_palette_before_build(NULL);
     CHECK(unknown->loads == 1 && unknown->lifetime == 4 && !fe_pending_default);
-    sh_modserve_palette_before_build();
+    sh_modserve_palette_before_build(NULL);
     CHECK(unknown->loads == 1);
     {
         fe_res *graph = fe_add("states/behaviors", 4, 0);
@@ -1073,7 +1095,7 @@ static void test_cold_boot_defers_weapon_inspector_until_editor_rows(void)
 
     /* First editor entry: registers gun.decl BEFORE weapon_inspector re-parses. */
     fe_heap_push(g_memlocal, 0);
-    sh_modserve_palette_before_build();
+    sh_modserve_palette_before_build(NULL);
     fe_heap_pop(g_memlocal);
     CHECK(fe_gun_registered == 1);
     CHECK(insp->loads == 1);
@@ -1105,7 +1127,7 @@ static void test_boot_refreshes_an_existing_palette(void)
     *(const char **)(fe_new_sedef + SEDEF_NAME_OFF) = "mods/abcdefgh/placed";
     g_source = fe_source;
     /* The background publication finishes during an older native palette build. */
-    sh_modserve_palette_before_build();
+    sh_modserve_palette_before_build(NULL);
     snprintf(mod, sizeof mod, "%s\\pack", root);
     mt_write(mod, "mod.json", "{\"name\":\"Test\",\"snapmap-plus\":{\"format\":2,\"salt\":\"abcdefgh\"}}");
     mt_write(mod, "entities\\placed.decl", "{ edit = { } }");
@@ -1182,7 +1204,9 @@ static void test_reparse_of_palette_referenced_entitydef_rebuilds_palette(void)
     previous = fe_rebuilds;
     memset(&r, 0, sizeof r);
     CHECK(sh_modserve_refresh_owed());
+    g_resource_tracking = 0;
     CHECK(sh_modserve_refresh_after_rescan(&r) == 1);
+    CHECK(me_tracks_content() && me_tracks_loads());
     CHECK(ent->loads == 1 && r.reparsed == 1 && r.palette == 1 && fe_rebuilds == previous + 1);
     CHECK(!me_palette_pending());
     /* A previous diff is retained on a no-op, but all live marks are settled. */
@@ -1258,6 +1282,7 @@ int main(void)
     }
     test_raw_names_grow();
     test_raw_refresh_waits_for_renderer();
+    test_resource_tracking_startup();
     test_op_load_levels();
     test_editor_closure_load();
     test_keep_parsed_targets();

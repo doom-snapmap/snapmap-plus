@@ -61,6 +61,8 @@ typedef struct sh_tl_row_ops {
     void *(*construct)(void *row, const void *sedef);
     void *(*assign)(void *dst, void *src);
     void (*destroy)(void *row);
+    void *(*insert)(void *list, int index, void *row);
+    void (*headings)(void *palette, unsigned char, unsigned char, void *context);
 } sh_tl_row_ops;
 int sh_tl_row_targets(const unsigned char *build, sh_tl_row_ops *ops);
 
@@ -76,6 +78,11 @@ int sh_tl_rows_mark(sh_tl_rows *rows, void *palette, const void *decl, int edito
 int sh_tl_rows_mark_model(sh_tl_rows *rows, void *palette, const void *model, const char *name, const char *request);
 /* Count of reconstructed rows, or 0 to use the full builder. */
 int sh_tl_rows_apply(sh_tl_rows *rows, void *palette, const sh_tl_row_ops *ops, sh_tl_admit_fn admit);
+/* Compare the complete admitted roster against a clean palette. Zero requests
+ * the original builder. The caller owns the process heap and publication. */
+int sh_tl_rows_extend(sh_tl_rows *rows, void *palette, const sh_tl_row_ops *ops,
+                      void *const *decls, int count, unsigned char (*admit)(void *),
+                      sh_tl_admit_fn check, void (*sort)(void *));
 
 #ifndef SH_TIMELINE_TILE_PURE
 #include "signatures.h"
@@ -100,8 +107,10 @@ enum {
     SH_TL_REBUILD_HEAP_LEAVE = -5     /* the scope did not balance; later rebuilds refuse */
 };
 int sh_timeline_tile_rebuild_palette(int *rows_before, int *rows_after);
+int sh_timeline_tile_sync_palette(int *rows_before, int *rows_after);
 int sh_timeline_tile_rebuild_busy(void);
 int sh_timeline_tile_refresh_rows(sh_tl_rows *rows, sh_tl_admit_fn check);
+int sh_timeline_tile_extend_rows(sh_tl_rows *rows, void *palette, void *const *decls, int count, sh_tl_admit_fn check);
 
 /* The editor palette (editor+0x20660) once the builder has completed at least
  * once this process, else NULL. */

@@ -479,6 +479,10 @@ void sh_modserve_kept_add(const void *resource);
 int  sh_modserve_kept_has(const void *resource);
 int  sh_modserve_attrib_note(const void *parent, const void *child);
 int  sh_modserve_attrib_keep(void *resource);
+/* The load observer can be needed after editor entry even without mod content.
+ * Once enabled, tracking survives an empty rescan for already held resources. */
+enum { SH_MODSERVE_TRACK_LOAD = 1, SH_MODSERVE_TRACK_CONTENT = 2 };
+int sh_modserve_tracking_needed(int files, int actor_rows, int editor_pass);
 /* Load nesting reported by the engine side's detour, main thread only. `enter` before a load notes the pair with
  * the innermost open load (*kept: the parent was kept) and returns the depth to hand to `leave`; `found` notes a
  * resource the lookup returned inside it and keeps it when that load is kept. The engine stops at 32 nested loads
@@ -1221,15 +1225,17 @@ int sh_modserve_scope_hashes(char (*out)[SH_MODSERVE_HASH_HEX + 1], int cap);
 #ifndef SH_MODSERVE_PURE
 #include "signatures.h"
 
-/* Bind the decl registry, the process-heap scope and the main-thread identity (as timeline_tile.c does) and detour
- * the decl existence probe (DeclResourceProbe, vtable +0x78, seven arguments forwarded) when the index holds decls.
+/* Bind the decl registry, process-heap scope, main-thread identity and resource observers at startup.
+ * Resource observers pass through until a serving pass needs them, including direct actor rows.
  * Call after the override provider is installed. Returns 1 when registration is available. */
 int sh_modserve_install(const sig_result *results, size_t count, const uint8_t *module_base);
 
 /* Called by the Timeline tile's SnapPaletteBuild detour before the original builder runs, on the main thread:
  * registers the editor plan's steps not registered yet and logs "MODS: editor rows registered in N ms (R rows)". Like
  * every pass here, it first applies the admitted bundles' requirements through idCVar::Set (immediate, no drain). */
-void sh_modserve_palette_before_build(void);
+/* Only an idle placement may supply a live palette. Return the added row
+ * count when complete, or zero to run the original builder after registration. */
+int sh_modserve_palette_before_build(void *extend);
 
 /* Called after the original builder: logs the row count and how many rows
  * hold mod sedefs. */

@@ -1106,8 +1106,12 @@ These backend files share the work:
   resolved once per table, through the same request paths the builder uses.
   Lookups allocate nothing.
 - `modserve_engine.c` registers editor rows inside the palette build (Timeline
-  tile detour), answers the decl existence probe for served decls (the probe, lookup and load hooks only when the table holds a decl), activates a map's gameplay decls at
+  tile detour), answers the decl existence probe for served decls, activates a map's gameplay decls at
   the engine's own level 1, and rebuilds the live palette inside process heap 0.
+  The startup worker binds the resource observers once. They pass through
+  while idle, including when the library starts empty. A serving pass with
+  files or direct actor rows enables content and load tracking for the session.
+  An editor pass can enable load tracking alone to preserve resource lifetimes.
   It applies a refresh in place (re-parse, reload, the anims of a map pass) and
   arms the companions detour at its main-thread gates.
   An in-place refresh checks for an existing, parsed resource with the
@@ -4743,12 +4747,17 @@ map, and activates the builds that serve them.
 The editor palette is built once per process, and the map validator
 (`RepairAndMigrate`) looks every placed entity up in it, so after activation
 the same step checks the named bundles' editor rows against the built palette.
-When at least one row is absent and was never registered (a package converted
-mid-session, or a bundle installed after the build), it runs the heap-scoped
-palette rebuild once (the same path as `sh_mods palette rebuild`: main thread,
-verified process heap 0, pending rows registered first, the builder with a
-NULL progress through the detour, product palette caches reset) before the
-buffer returns to the engine, and logs one line:
+When a required row is absent, even if a launch registered its declaration,
+the main thread registers pending rows in process heap 0 before validation.
+During placement in an idle editor it can extend a clean palette with up to
+16 independent mod rows. It compares the complete admitted registry against
+the captured dependencies, constructs and validates every addition before
+insertion, then uses the game's list, sort and heading operations once.
+Existing row changes, shared targets, missing bindings and other uncertain
+cases use the original builder. Map loads, Play, explicit rebuilds and initial
+entry keep that full path. Both paths republish the dependency index, type
+information and picker caches before the engine receives the buffer.
+An insertion logs its row count separately. The summary has the form
 `MODS: map rows: M of R editor row(s) missing from the palette; K registered,
 A now in the palette; palette rebuilt in N ms (B -> C rows)`. It is refused,
 with the reason on the same line, while the editor holds an entity or a wire;

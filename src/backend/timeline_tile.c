@@ -662,19 +662,26 @@ static unsigned char tl_actor_admit(void *declaration)
     return g_actor_admit(declaration);
 }
 
-static void tl_palette_build(void *palette, void *progress)
+static void tl_build(void *palette, void *progress, int extend)
 {
     /* The palette enumerates the decl manager, so register before it runs. */
     if (!InterlockedCompareExchange(&g_faulted, 0, 0)) tl_register();
-    sh_modserve_palette_before_build();   /* installed mods' editor rows */
-    ++g_building_palette;
-    __try { g_build_orig(palette, progress); }
-    __finally { --g_building_palette; }
+    int added = sh_modserve_palette_before_build(extend ? palette : NULL);
+    if (!added) {
+        ++g_building_palette;
+        __try { g_build_orig(palette, progress); }
+        __finally { --g_building_palette; }
+    } else tl_logf("palette: inserted %d new row(s) in the open editor", added);
     g_built_palette = palette;
     sh_modserve_palette_after_build(palette);
     g_pal_entries = NULL;   /* force a rescan and a fresh patch on the next tick */
     g_patch_failed_entries = NULL;
     sh_budget_table_palette_rebuilt();
+}
+
+static void tl_palette_build(void *palette, void *progress)
+{
+    tl_build(palette, progress, 0);
 }
 
 /* The mod rows that share their entityDef with a stock row, and that row
@@ -1018,7 +1025,19 @@ int sh_timeline_tile_refresh_rows(sh_tl_rows *rows, sh_tl_admit_fn check)
     return done;
 }
 
-int sh_timeline_tile_rebuild_palette(int *rows_before, int *rows_after)
+int sh_timeline_tile_extend_rows(sh_tl_rows *rows, void *palette, void *const *decls, int count, sh_tl_admit_fn check)
+{
+    int added = 0;
+    if (palette != g_built_palette || !g_actor_admit || !g_sort_orig || g_sorts_unscoped ||
+        g_building_palette || g_faulted || sh_timeline_tile_rebuild_busy()) return 0;
+    ++g_building_palette;
+    __try {
+        added = sh_tl_rows_extend(rows, palette, &g_row_ops, decls, count, tl_actor_admit, check, tl_palette_sort);
+    } __finally { --g_building_palette; }
+    return added;
+}
+
+static int tl_rebuild(int *rows_before, int *rows_after, int extend)
 {
     /* A map opened from the browser can parse before the editor's first frame
      * tick; the builder's only call site passes editor+0x20660, so the last
@@ -1032,10 +1051,12 @@ int sh_timeline_tile_rebuild_palette(int *rows_before, int *rows_after)
     if (!ed || !g_build_orig || !g_heap_ok) return SH_TL_REBUILD_UNAVAILABLE;
     if (InterlockedCompareExchange(&g_rebuild_disabled, 0, 0)) return SH_TL_REBUILD_DISABLED;
     if (rows_before) (void)sh_read_i32(ed + ED_PALETTE_OFF + PAL_COUNT_OFF, rows_before);
-    if (sh_timeline_tile_rebuild_busy()) return SH_TL_REBUILD_BUSY;
+    int state;
+    if (!sh_read_i32(ed + ED_ENTITY_MODE_OFF + MODE_SUBSTATE_OFF, &state)) return SH_TL_REBUILD_UNAVAILABLE;
+    if (sh_tl_substate_blocks_rebind(state)) return SH_TL_REBUILD_BUSY;
     if (!sh_process_heap_enter(&g_heap, &heap)) return SH_TL_REBUILD_HEAP;
     __try {
-        __try { tl_palette_build(ed + ED_PALETTE_OFF, NULL); }
+        __try { tl_build(ed + ED_PALETTE_OFF, NULL, extend); }
         __except (EXCEPTION_EXECUTE_HANDLER) { result = SH_TL_REBUILD_FAULTED; }
     } __finally {
         if (!sh_process_heap_leave(&heap)) {
@@ -1045,6 +1066,16 @@ int sh_timeline_tile_rebuild_palette(int *rows_before, int *rows_after)
     }
     if (rows_after) (void)sh_read_i32(ed + ED_PALETTE_OFF + PAL_COUNT_OFF, rows_after);
     return result;
+}
+
+int sh_timeline_tile_rebuild_palette(int *rows_before, int *rows_after)
+{
+    return tl_rebuild(rows_before, rows_after, 0);
+}
+
+int sh_timeline_tile_sync_palette(int *rows_before, int *rows_after)
+{
+    return tl_rebuild(rows_before, rows_after, 1);
 }
 
 #endif

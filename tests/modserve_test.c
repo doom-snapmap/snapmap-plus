@@ -8198,6 +8198,11 @@ static void test_load_attribution(void)
         CHECK(!sh_modserve_keepable(&gore) && sh_modserve_keep(&gore) == 0 && gore.level == 1);
         CHECK(sh_modserve_left_to_map(left, sizeof left) == 2 && strstr(left, "right_bloody.md6skl"));
         {
+            CHECK(sh_modserve_tracking_needed(0, 0, 0) == 0);
+            CHECK(sh_modserve_tracking_needed(0, 0, 1) == SH_MODSERVE_TRACK_LOAD);
+            CHECK(sh_modserve_tracking_needed(1, 0, 0) == (SH_MODSERVE_TRACK_LOAD | SH_MODSERVE_TRACK_CONTENT));
+            CHECK(sh_modserve_tracking_needed(0, 1, 0) == (SH_MODSERVE_TRACK_LOAD | SH_MODSERVE_TRACK_CONTENT));
+            CHECK(sh_modserve_tracking_needed(2, 0, 1) == (SH_MODSERVE_TRACK_LOAD | SH_MODSERVE_TRACK_CONTENT));
             static kh_res preloaded;
             kh_list source_list = {0};
             preloaded.list = &source_list;

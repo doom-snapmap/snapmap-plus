@@ -285,7 +285,7 @@ static void destroy_row(void *entry)
 
 static void test_palette_rows(void)
 {
-    sh_tl_row_ops ops = {make_row, assign_row, destroy_row};
+    sh_tl_row_ops ops = {make_row, assign_row, destroy_row, NULL, NULL};
     unsigned char palette[0x60] = {0}, entries[3][SH_TL_PALETTE_STRIDE] = {0};
     const char *names[] = {"first", "second", "third"};
     *(int *)(palette + 8) = 2;
@@ -351,6 +351,73 @@ static void test_palette_rows(void)
     CHECK(made == released && assigned == 6);
 }
 
+static int inserted, sorted, grouped;
+static unsigned char admit_decl(void *d) { return d != NULL; }
+static void *insert_row(void *list, int index, void *row)
+{
+    int *count = (int *)((unsigned char *)list + 8);
+    CHECK(index == *count);
+    unsigned char *dest = *(unsigned char **)list + index * SH_TL_PALETTE_STRIDE;
+    memcpy(dest, row, SH_TL_PALETTE_STRIDE);
+    *(void **)((unsigned char *)row + 0x150) = NULL; /* transferred */
+    (*count)++;
+    ++inserted;
+    return dest;
+}
+static void sort_rows(void *p)
+{
+    unsigned char *palette = p;
+    CHECK(*(int *)(palette + 8) == 0 && *(int *)(palette + 0x18) == 3);
+    CHECK(*(unsigned char **)(palette + 0x28) == *(unsigned char **)(palette + 0x10) + 3 * SH_TL_PALETTE_STRIDE);
+    CHECK(inserted == 2);
+    ++sorted;
+}
+static void group_rows(void *palette, unsigned char a, unsigned char b, void *context)
+{
+    CHECK(palette && !a && !b && context && sorted == 1);
+    ++grouped;
+}
+static void test_palette_extension(void)
+{
+    unsigned char palette[0x60] = {0}, entries[3][SH_TL_PALETTE_STRIDE] = {0};
+    sh_tl_row_ops ops = {make_row, assign_row, destroy_row, insert_row, group_rows};
+    void *roster[] = {sedef[1], sedef[0], sedef[2]};
+    *(void **)(palette + 0x10) = entries;
+    *(int *)(palette + 0x18) = 1;
+    *(int *)(palette + 8) = 7;
+    *(const char **)(sedef[1] + 8) = "mods/demo/a";
+    *(const char **)(sedef[2] + 8) = "mods/demo/b";
+    make_row(entries[0], sedef[0]);
+    void *first = *(void **)(entries[0] + 0x150);
+    sh_tl_rows *rows = sh_tl_rows_capture(palette, test_parent);
+    CHECK(rows != NULL);
+#define EXTEND() sh_tl_rows_extend(rows, palette, &ops, roster, 3, admit_decl, admit_row, sort_rows)
+    CHECK(!EXTEND()); /* new row shares an existing target */
+    *(void **)(sedef[1] + 0x1c8) = actor + 3;
+    roster[1] = sedef[2];
+    CHECK(!EXTEND()); /* missing old row, duplicate input */
+    roster[1] = sedef[0];
+    sedef[0][0x94]++;
+    CHECK(!EXTEND()); /* existing category changed */
+    sedef[0][0x94]--;
+    refuse = 1;
+    CHECK(!EXTEND()); /* failed retention check after construction */
+    refuse = 0;
+    CHECK(!inserted && !sorted && !grouped && *(int *)(palette + 8) == 7);
+    CHECK(sh_tl_rows_mark(rows, palette, sedef[0], 1) == 1 && !EXTEND());
+    sh_tl_rows_free(rows);
+    rows = sh_tl_rows_capture(palette, test_parent);
+    CHECK(EXTEND() == 2);
+    CHECK(inserted == 2 && sorted == 1 && grouped == 1);
+    CHECK(*(void **)(entries[0] + 0x150) == first);
+    CHECK(*(void **)entries[1] == sedef[1] && *(void **)entries[2] == sedef[2]);
+    CHECK(!EXTEND()); /* stale count */
+#undef EXTEND
+    sh_tl_rows_free(rows);
+    for (int i = 0; i < 3; i++) destroy_row(entries[i]);
+    CHECK(made + inserted == released);
+}
+
 static int synthetic_main(void)
 {
     test_table();
@@ -363,6 +430,7 @@ static int synthetic_main(void)
     test_equal_category_captions();
     test_custom_category_first();
     test_palette_rows();
+    test_palette_extension();
     if (g_fail) { printf("timeline_tile_test: FAILED\n"); return 1; }
     printf("timeline_tile_test: all passed\n");
     return 0;
@@ -395,6 +463,8 @@ static void check_image(const char *path)
     IMG_CHECK((uintptr_t)rows.construct - lo == (identity->vulkan ? 0x119bd20u : 0x119af50u));
     IMG_CHECK((uintptr_t)rows.assign - lo == (identity->vulkan ? 0x119e370u : 0x119d5a0u));
     IMG_CHECK((uintptr_t)rows.destroy - lo == (identity->vulkan ? 0x360330u : 0x35fd00u));
+    IMG_CHECK((uintptr_t)rows.insert - lo == (identity->vulkan ? 0x11a61d0u : 0x11a53f0u));
+    IMG_CHECK((uintptr_t)rows.headings - lo == (identity->vulkan ? 0x11a6020u : 0x11a5240u));
     const uint8_t *site = image_site(base, results, n, "SnapPaletteSortCall", identity->vulkan);
     if (site) {
         const unsigned char *target = sh_timeline_tile_sort_target(site + SH_TIMELINE_SORT_CALL_OFF);

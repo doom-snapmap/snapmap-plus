@@ -1334,6 +1334,12 @@ int sh_modserve_temporary_load_moves(const void *resource, int heap, int editor)
     return editor && (!_strnicmp(cls, "idDecl", 6) || !_stricmp(cls, "idMD6Model") || !_stricmp(cls, "idMD6Skel"));
 }
 
+int sh_modserve_tracking_needed(int files, int actor_rows, int editor_pass)
+{
+    if (files || actor_rows) return SH_MODSERVE_TRACK_LOAD | SH_MODSERVE_TRACK_CONTENT;
+    return editor_pass ? SH_MODSERVE_TRACK_LOAD : 0;
+}
+
 int sh_modserve_kept_load_moves(const void *resource, int heap)
 {
     const unsigned char *r = (const unsigned char *)resource;
