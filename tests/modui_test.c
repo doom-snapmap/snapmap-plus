@@ -1276,6 +1276,10 @@ int main(int argc, char **argv)
         sh_modmanifest_reset();
         _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\late", g_root);
         CHECK(CreateDirectoryA(path, NULL));
+        /* This case times out the second callback, after removal. Observe the
+         * new folder and prepare the action just as the WebView does. */
+        CHECK(sh_modui_test_wait_for_change(5000));
+        prepare_warm_map(SH_MODS_ACT_UNINSTALL, "late");
         doc = worker_doc(SH_MODS_ACT_UNINSTALL, "late", 2, 0, 2);
         if (!has(doc, "\"ok\":true")) fprintf(stderr, "late uninstall: %s\n", doc ? doc : "(no response)");
         CHECK(has(doc, "\"ok\":true") && !mt_exists(path) && !has(doc, "\"refresh\"") && g_sweeps_async == 2);
@@ -1592,6 +1596,7 @@ int main(int argc, char **argv)
             _snprintf_s(deep, sizeof deep, _TRUNCATE, "%s\\inner", empty);
             CreateDirectoryA(empty, NULL);
             CreateDirectoryA(deep, NULL);
+            CHECK(sh_modui_test_wait_for_change(5000));
             free(doc);
             doc = list_doc();
             CHECK(row_str(doc, "leftover", "cause", cause, sizeof cause) && !strcmp(cause, "This folder is empty."));
