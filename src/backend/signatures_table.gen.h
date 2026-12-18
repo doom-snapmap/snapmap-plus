@@ -3250,6 +3250,15 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 57 B8 A0 40 00 00 E8 ?? ?? ?? 00 48 2B E0 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 C0 40 00 00 "
       "48 8B 05 ??",
       0x18A1F20u, 0x18983E0u },
+    /* Identify the exact discrete-animation vtable and its call to purge. */
+    { "VfAnimationDestroy",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 "
+      "01 E8 ?? ?? ?? ?? 90 0F B6 83 ?? 0F 00 00",
+      0x15E10B0u, 0x15E2060u },
+    /* Release discrete-animation surfaces before their three backing buffers. */
+    { "VfAnimationPurge",
+      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 01 48 8B D9 FF 50 60",
+      0x15E19E0u, 0x15E2A80u },
     /* Arcade start menu teardown. */
     { "VfArcadeDestroy",
       "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 01 48 8B 89 B8 "
@@ -3423,6 +3432,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 8B FA 48 8B D9 48 8D 05 ?? ?? ?? 01 "
       "48 89 01 83",
       0x16C5640u, 0x16C6330u },
+    /* Native release of the current vertex view supplies its destructor, size and delete operation. */
+    { "VfSurfaceClear",
+      "48 89 5C 24 18 48 89 6C 24 20 41 56 48 83 EC 20 45 33 F6 48 8B D9 41 8B EE 44 39 B1 E8 0A 00 00",
+      0x15D85E0u, 0x15D9860u },
     { "VfSwfFileNotFound",
       "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 20 FF FF FF 48 81 EC E0 01 00 00 48 C7 45 98 FE "
       "FF FF FF 48",
@@ -3707,11 +3720,11 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 25, 30, 30, 30, 19, 19, 19, 19, 19,
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
-    19, 19, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 30, 30, 30, 30, 30, 9, 9, 30,
-    30, 30, 30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 23, 23, 23, 23,
+    19, 19, 19, 19, 19, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 30, 30, 30, 30, 30,
+    9, 9, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 23, 23, 23, 23,
 };
 
-const sh_sig_check SH_SIGNATURE_CHECKS[18] = {
+const sh_sig_check SH_SIGNATURE_CHECKS[19] = {
     { SH_SIG_IsBranchMap, SH_SIG_CHECK_CALLEE_LEA_STRING, 0x10u, SH_SIG_NONE, "map:branch" },
     { SH_SIG_Md6EventsInWindow, SH_SIG_CHECK_CALL, 0xB3u, SH_SIG_Md6EventsQueryWindow, NULL },
     { SH_SIG_Md6EventsOfType, SH_SIG_CHECK_CALL, 0xC3u, SH_SIG_Md6EventsQueryType, NULL },
@@ -3719,6 +3732,7 @@ const sh_sig_check SH_SIGNATURE_CHECKS[18] = {
     { SH_SIG_ScriptOnAnimNotify, SH_SIG_CHECK_LEA_STRING, 0x4Cu, SH_SIG_NONE, "OnAnimNotify" },
     { SH_SIG_VfAmbientShMissing, SH_SIG_CHECK_CALL, 0xFDu, SH_SIG_VfFileView, NULL },
     { SH_SIG_VfAmbientShMissing, SH_SIG_CHECK_CALL, 0x108u, SH_SIG_VfAmbientRead, NULL },
+    { SH_SIG_VfAnimationDestroy, SH_SIG_CHECK_CALL, 0x21u, SH_SIG_VfAnimationPurge, NULL },
     { SH_SIG_VfArcadeDestroy, SH_SIG_CHECK_CALL, 0x28u, SH_SIG_VfWidgetRelease, NULL },
     { SH_SIG_VfEndLevelDestroy, SH_SIG_CHECK_CALL, 0x2Fu, SH_SIG_VfWidgetRelease, NULL },
     { SH_SIG_VfFlightLoad, SH_SIG_CHECK_CALL, 0xEFu, SH_SIG_VfFileView, NULL },
@@ -3731,9 +3745,9 @@ const sh_sig_check SH_SIGNATURE_CHECKS[18] = {
     { SH_SIG_VfWorldDestroy, SH_SIG_CHECK_CALL, 0x7D0u, SH_SIG_VfStateClear, NULL },
     { SH_SIG_VfWorldDestroy, SH_SIG_CHECK_CALL, 0x826u, SH_SIG_RenderEntityUpdate, NULL },
 };
-const size_t SH_SIGNATURE_CHECK_COUNT = 18;
+const size_t SH_SIGNATURE_CHECK_COUNT = 19;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[206] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[207] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
     { SH_SIG_AlgoCurveEval, 0x0u, -1, 0, SH_SIG_REPLAYS, 0x0u, "backend/algo.c" },
@@ -3911,6 +3925,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[206] = {
     { SH_SIG_TagInfoLookup, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/attach_tags.c" },
     { SH_SIG_UpdatePlayerWeaponSpread, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/script/api/weapon/script_weapon_hooks.c" },
     { SH_SIG_VfAmbientRead, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfAnimationPurge, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfArcadeDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfArcadeInit, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfEndLevelDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
@@ -3941,4 +3956,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[206] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 206;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 207;

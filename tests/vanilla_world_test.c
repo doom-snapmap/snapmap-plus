@@ -325,6 +325,84 @@ static void test_views(void)
     CHECK(closed == 1);
 }
 
+static int view_drops, model_purges;
+static void *destroyed;
+static void view_destroy(void *p)
+{
+    CHECK(p && !destroyed);
+    destroyed = p;
+}
+static void view_release(void *p, size_t width)
+{
+    CHECK(p == destroyed && width == animation.width);
+    destroyed = NULL;
+    ++view_drops;
+}
+static void model_purge(void *model)
+{
+    CHECK(model != NULL);
+    ++model_purges;
+}
+
+static void test_animation(void)
+{
+    unsigned char model[0xfc0] = {0};
+    unsigned char *buffers = calloc(66, 0x48);
+    vf_surface surfaces[33] = {0};
+    vf_surface_list *list = (vf_surface_list *)(model + 0xae0);
+    void *methods[20] = {0};
+    int i;
+    if (!buffers) { CHECK(0); return; }
+    list->capacity = list->count = 33;
+    list->data = surfaces;
+    animation.type = methods;
+    animation.clear = methods[12] = model_purge;
+    animation.purge = model_purge;
+    animation.destroy = view_destroy;
+    animation.release = view_release;
+    animation.width = 0x48;
+    for (i = 0; i < 33; ++i) {
+        surfaces[i].current = buffers + 2*i*0x48;
+        surfaces[i].previous = surfaces[i].current + 0x48;
+        surfaces[i].borrowed = 1;
+    }
+    CHECK(!vf_animation_views(model));
+    *(void **)model = methods;
+    enabled = 0;
+    vf_animation_hook(model);
+    CHECK(model_purges == 1 && !view_drops);
+    enabled = 1;
+    methods[12] = NULL;
+    CHECK(!vf_animation_views(model));
+    methods[12] = model_purge;
+    list->capacity--;
+    CHECK(!vf_animation_views(model));
+    list->capacity++;
+    surfaces[32].previous = surfaces[1].current;
+    CHECK(!vf_animation_views(model));
+    surfaces[32].previous = surfaces[0].previous;
+    CHECK(!vf_animation_views(model));
+    surfaces[32].previous = model + 0xea8;
+    CHECK(!vf_animation_views(model));
+    surfaces[32].previous = surfaces[32].current + 0x48;
+    *(uint32_t *)(surfaces[0].previous + 4) = 0x80000000u;
+    *(void **)(surfaces[0].previous + 8) = buffers;
+    CHECK(!vf_animation_views(model));
+    *(void **)(surfaces[0].previous + 8) = NULL;
+    *(void **)(surfaces[1].previous + 8) = buffers;
+    CHECK(!view_drops);
+    vf_animation_hook(model);
+    CHECK(view_drops == 33 && model_purges == 2);
+    for (i = 0; i < 33; ++i)
+        CHECK(!surfaces[i].previous && surfaces[i].current == buffers + 2*i*0x48);
+    CHECK(!vf_animation_views(model));
+    list->count = 1;
+    animation.width = 0x28;
+    surfaces[0].previous = buffers + 0x48;
+    CHECK(vf_animation_views(model) == 1 && view_drops == 34);
+    free(buffers);
+}
+
 static void test_image(const char *path)
 {
     size_t size = 0, count = sig_db_count();
@@ -340,6 +418,8 @@ static void test_image(const char *path)
     sig_resolve_all(base, results, SIG_RESULTS_MAX);
     memset(&native, 0, sizeof(native));
     vf_gui_types(results, count);
+    CHECK(vf_animation_bind(results, count));
+    CHECK(animation.width == sh_host_image_rva(base, 0x48, 0x28));
     CHECK(native.gui_type && native.delete_pages);
     for (i = 0; i < 7; ++i) CHECK(native.page_type[i] != NULL);
     dtor = sig_pointer(results, count, "VfWorldDestroy");
@@ -362,6 +442,7 @@ int main(int argc, char **argv)
     test_world();
     test_widgets();
     test_views();
+    test_animation();
     for (i = 1; i < argc; ++i) test_image(argv[i]);
     printf("vanilla_world_test: %d of %d checks passed\n", checks - failed, checks);
     return failed ? 1 : 0;

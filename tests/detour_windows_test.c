@@ -161,7 +161,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\vanilla_fixes.c", 2 },
     { "backend\\vanilla_files.c", 5 },
     { "backend\\vanilla_widgets.c", 4 },
-    { "backend\\vanilla_world.c", 3 },
+    { "backend\\vanilla_world.c", 4 },
     { "backend\\wiring_cleandirect.c", 2 }, { "fault_shield\\mapload_guards.c", 2 },
     { "fault_shield\\static_model_guard.c", 2 },
     { "fault_shield\\recovery.c", 1 }, { "backend\\settings_tab.c", 3 }, { "backend\\entity_properties.c", 4 },

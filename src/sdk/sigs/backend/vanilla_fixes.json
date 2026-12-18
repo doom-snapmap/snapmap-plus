@@ -261,6 +261,39 @@
       ]
     },
     {
+      "name": "VfAnimationPurge",
+      "doc": "Release discrete-animation surfaces before their three backing buffers.",
+      "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 01 48 8B D9 FF 50 60",
+      "rva_vk": "0x15E19E0",
+      "rva_gl": "0x15E2A80",
+      "detours": [
+        { "in": "backend/vanilla_world.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "VfAnimationDestroy",
+      "doc": "Identify the exact discrete-animation vtable and its call to purge.",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48",
+        "8D 05 ?? ?? ?? ?? 48 89 01 E8 ?? ?? ?? ?? 90 0F B6 83 ?? 0F 00 00"
+      ],
+      "rva_vk": "0x15E10B0",
+      "rva_gl": "0x15E2060",
+      "checks": [
+        { "call_at": "0x21", "target": "VfAnimationPurge" }
+      ]
+    },
+    {
+      "name": "VfSurfaceClear",
+      "doc": "Native release of the current vertex view supplies its destructor, size and delete operation.",
+      "pattern": [
+        "48 89 5C 24 18 48 89 6C 24 20 41 56 48 83 EC 20 45 33 F6 48 8B D9 41 8B",
+        "EE 44 39 B1 E8 0A 00 00"
+      ],
+      "rva_vk": "0x15D85E0",
+      "rva_gl": "0x15D9860"
+    },
+    {
       "name": "VfPoolClear",
       "doc": "Release entity pools before draining a discarded world's removal queue.",
       "pattern": "48 89 5C 24 20 41 56 48 83 EC 20 48 89 6C 24 30 45 33 F6 48 63 69 20",

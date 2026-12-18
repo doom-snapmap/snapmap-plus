@@ -747,6 +747,8 @@ typedef enum sh_sig_id {
     SH_SIG_UseableWeaponComponentVtable,
     SH_SIG_VfAmbientRead,
     SH_SIG_VfAmbientShMissing,
+    SH_SIG_VfAnimationDestroy,
+    SH_SIG_VfAnimationPurge,
     SH_SIG_VfArcadeDestroy,
     SH_SIG_VfArcadeInit,
     SH_SIG_VfBaseWidget,
@@ -785,6 +787,7 @@ typedef enum sh_sig_id {
     SH_SIG_VfStateClear,
     SH_SIG_VfStaticResDtor1,
     SH_SIG_VfStaticResDtor2,
+    SH_SIG_VfSurfaceClear,
     SH_SIG_VfSwfFileNotFound,
     SH_SIG_VfSwfFontLookup,
     SH_SIG_VfSwfNoSound1,
@@ -1014,6 +1017,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_TagInfoLookup 15
 #define SH_SIG_STEAL_UpdatePlayerWeaponSpread 14
 #define SH_SIG_STEAL_VfAmbientRead 15
+#define SH_SIG_STEAL_VfAnimationPurge 15
 #define SH_SIG_STEAL_VfArcadeDestroy 15
 #define SH_SIG_STEAL_VfArcadeInit 19
 #define SH_SIG_STEAL_VfEndLevelDestroy 15

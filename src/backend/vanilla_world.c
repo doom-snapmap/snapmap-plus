@@ -350,6 +350,103 @@ static int vf_retire_models(vf_object game)
     return 2;
 }
 
+/* Discrete animation owns a current and previous vertex view per surface.
+ * Its ordinary clear releases only +0x30. The +0x38 view has the same
+ * constructor, but may still be in use until this model starts its purge. */
+typedef struct vf_surface {
+    void *material, *flags, *aux, *geometry;
+    unsigned char borrowed, pad[15];
+    vf_object current, previous, indices, other;
+    void *reserved[2];
+} vf_surface;
+typedef struct vf_surface_list {
+    vf_surface *data;
+    int count, capacity;
+} vf_surface_list;
+typedef void (*vf_sized_free_fn)(void *, size_t);
+static struct {
+    const void *type, *clear;
+    vf_clear_fn purge, destroy;
+    vf_sized_free_fn release;
+    unsigned width;
+} animation;
+C_ASSERT(sizeof(vf_surface) == 0x60);
+C_ASSERT(offsetof(vf_surface, previous) == 0x38);
+
+static int vf_pointer_compare(const void *a, const void *b)
+{
+    uintptr_t l = (uintptr_t)*(const vf_object *)a, r = (uintptr_t)*(const vf_object *)b;
+    return (l > r) - (l < r);
+}
+
+static int vf_animation_views(vf_object model)
+{
+    vf_surface_list *list;
+    vf_object local[64], *views = local;
+    size_t i, n;
+    int cleaned = 0;
+    if (!model || !animation.type || *(void **)model != animation.type ||
+        vf_method(model, 0x60) != animation.clear ||
+        !sh_vanilla_fixes_enabled()) return 0;
+    list = (vf_surface_list *)(model + 0xae0);
+    if (!list->data || list->count <= 0 || list->count > list->capacity) return 0;
+    n = (size_t)list->count;
+    if (n > 32) {
+        views = HeapAlloc(GetProcessHeap(), 0, 2 * n * sizeof(*views));
+        if (!views) return 0;
+    }
+    /* Only this constructor's paired views. A negative offset marks an
+     * owning buffer, except for the empty sentinel before the first update. */
+    for (i = 0; i < n; ++i) {
+        vf_surface *s = list->data + i;
+        vf_object p = s->previous;
+        if (s->borrowed != 1 || !s->current || !p || s->indices || s->other ||
+            (uintptr_t)p - (uintptr_t)model < (animation.width == 0x48 ? 0xfc0u : 0xf60u) ||
+            (*(int *)(p + 4) < 0 && (*(unsigned *)(p + 4) != 0x80000000u ||
+                                    *(unsigned *)p || *(void **)(p + 8)))) goto done;
+        views[2*i] = s->current;
+        views[2*i+1] = p;
+    }
+    qsort(views, 2*n, sizeof(*views), vf_pointer_compare);
+    for (i = 1; i < 2*n; ++i) if (views[i] == views[i-1]) goto done;
+    for (i = 0; i < n; ++i) {
+        vf_object p = list->data[i].previous;
+        list->data[i].previous = NULL;
+        animation.destroy(p);
+        animation.release(p, animation.width);
+        ++cleaned;
+    }
+done:
+    if (views != local) HeapFree(GetProcessHeap(), 0, views);
+    return cleaned;
+}
+
+static int vf_animation_bind(const sig_result *results, size_t count)
+{
+    const uint8_t *clear = sig_pointer(results, count, "VfSurfaceClear");
+    const uint8_t *dtor = sig_pointer(results, count, "VfAnimationDestroy");
+    const uint8_t *purge = sig_pointer(results, count, "VfAnimationPurge");
+    const void *type = vf_vtable(dtor, 0x17, 0);
+    unsigned width;
+    if (!clear || !type || !purge || vf_call(dtor, 0x21) != purge ||
+        clear[0xc4] != 0xba || !vf_call(clear, 0xbf) || !vf_call(clear, 0xcc) ||
+        vf_call(clear, 0xcc) != vf_call(clear, 0x9a)) return 0;
+    memcpy(&width, clear + 0xc5, sizeof width);
+    if (width != 0x28 && width != 0x48) return 0;
+    animation.type = type;
+    animation.clear = clear;
+    animation.destroy = (vf_clear_fn)vf_call(clear, 0xbf);
+    animation.release = (vf_sized_free_fn)vf_call(clear, 0xcc);
+    animation.width = width;
+    return 1;
+}
+
+static void vf_animation_hook(void *self)
+{
+    vf_animation_views(self);
+    animation.purge(self);
+}
+
 #ifndef SH_VANILLA_WORLD_TEST
 static void vf_pool_hook(void *self)
 {
@@ -393,6 +490,12 @@ void sh_vanilla_world_install(const sig_result *results, size_t count, const uin
     native.retire = (vf_clear_fn)sig_pointer(results, count, "RenderEntityUpdate");
     native.gui_delete = sig_pointer(results, count, "VfGuiModelDelete");
     vf_gui_types(results, count);
+    if (vf_animation_bind(results, count)) {
+        void *purge = sig_pointer(results, count, "VfAnimationPurge");
+        animation.purge = (vf_clear_fn)hook_prepare(purge, vf_animation_hook, 15);
+        if (!animation.purge || hook_commit(animation.purge) != B2_PATCH_OK)
+            backend_log("VANILLA_FIXES: animation view cleanup unavailable");
+    }
     if (native.current && native.destroy) {
         /* The enqueue observer is inert without the scoped pool callback. */
         if (native.assign && native.remove && pools && enqueue) {

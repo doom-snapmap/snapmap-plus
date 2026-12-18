@@ -117,7 +117,10 @@ membership, the native removal method, and the queued target before letting
 the game's reverse drain destroy them. The same rules apply to modded
 definitions. State-machine transitions and diagnostic pages use the engine's
 own collection cleanup. GUI models retire through the renderer's deferred
-update queue. `vanilla_widgets.c` balances references for controls detached
+update queue. When a discrete animation purges its surfaces, the previous
+frame's vertex view follows the same destructor and sized delete as the
+current view. The model still owns all three backing buffers.
+`vanilla_widgets.c` balances references for controls detached
 from the menu tree, and `vanilla_files.c` closes the temporary memory-file
 views of four synchronous readers. The underlying resources retain their bytes.
 
