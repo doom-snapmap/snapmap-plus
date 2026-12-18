@@ -275,6 +275,7 @@ var assetsWorkbench = (function () {
         if (!p) return;
         delete pending[msg.id];
         if (!active || p.generation !== active.generation || typeof p.cb !== 'function') return;
+        if (msg.op === 'explore' && msg.encoded && msg.data) msg.data.encoded = msg.encoded;
         try { p.cb({ok: !!msg.ok, op: msg.op, data: msg.data, error: msg.error || ''}); }
         catch (e) { report('request callback', e); }
         return;

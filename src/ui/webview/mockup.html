@@ -6,6 +6,7 @@
 <meta charset="UTF-8">
 <title>Snapmap+</title>
 <link rel="stylesheet" href="studio.css">
+<link rel="stylesheet" href="asset_explorer.css">
 </head>
 <body>
 <!--
@@ -797,6 +798,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 <script src="timeline_canvas.js"></script>
 <script src="assets_workbench.js"></script>
 <script src="asset_stage_material.js"></script>
+<script src="asset_explorer.js"></script>
+<script src="asset_explorer_stream.js"></script>
 <script src="asset_stage_model.js"></script>
 <script src="asset_stage_audio.js"></script>
 <script src="asset_stage_fx.js"></script>
@@ -2673,7 +2676,13 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   window.chrome.webview.addEventListener('message', function(e){ onMessage(e.data); });
   window.chrome.webview.addEventListener('sharedbufferreceived', function(e){
     var buffer=e.getBuffer();
-    try { prefabViewport.receiveMeshBuffer(buffer); }
+    try {
+      var m=e.additionalData;
+      if (m && m.kind==='assetResult' && m.op==='explore') {
+        m.data.buffer=buffer;
+        onMessage(m);
+      } else prefabViewport.receiveMeshBuffer(buffer);
+    }
     finally { window.chrome.webview.releaseBuffer(buffer); }
   });
   (function(){

@@ -568,6 +568,33 @@ You do not need Lua to add new world objects or wire them into SnapMap.
   exclusive script hook (`camera`, `player_anim`, `player_move`, `weapon_fire`), **Map > Installed Mods -> Choices
   between mods** lists every conflict with its kind badge so the map author pins the winner once.
 
+### Extract a prop from a level
+
+Start in **Assets > Brush models** with a campaign `_world.bmodel`. Open
+**Explore level**, select the object and use **Isolate**. A material may cover
+several copies of the same prop. Check the selection from more than one angle
+and add or subtract parts before saving. Use the name, pivot, rotation, scale
+and collision controls to prepare a static prop.
+
+| Action | Result |
+|---|---|
+| Place in map | Reuses or creates a mesh in Extracted Assets. Switch to Object mode and release any current selection first. |
+| Save to mod | Writes the mesh into `meshes/` in the chosen local mod. An identical mesh can be reused. |
+| Create Toybox entry | Adds the mesh, entity definition, tile and editor strings. You can supply an installed icon path or keep the crate icon. Use Refresh in Mods to load the new entry. |
+| Export BMODEL | Writes the selected cooked mesh into the folder you choose. |
+| Export OBJ or GLB | Exports the selection into a new folder. Keep any companion files beside the model. |
+
+The mesh preserves the original material names and surface coordinates unless
+you supply overrides. For a stock material such as `models/mapobjects/prop/arcademachine`,
+the installed game provides the texture. Do not copy the stock declaration into
+the mod. Level-specific virtual texture pages or lighting can look different
+outside the original scene. Verify the result in Object mode and Play and assign
+a suitable material if needed. A mesh carries no scripts, actors or animations.
+
+Exploration leaves the mod library untouched. Saving or placing an extraction
+creates mod content. Keep the mod with your project and use the normal map
+sharing workflow for its dependencies.
+
 ### Watching a volume
 
 This script gives each player a brief glow on entering a box. Its floor is at z = 0 and its ceiling at z = 64.

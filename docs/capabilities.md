@@ -876,6 +876,26 @@ and falls back to already loaded catalogs. Results are grouped by category, with
 more than 400 entries match. The tree is windowed (virtualized), so folders of any size scroll
 as one flat list without pagination.
 
+**Explore a campaign level.** In **Assets > Brush models**, choose a Campaign
+`_world.bmodel`. **Explore level** opens the expanded viewer at a clear starting
+point when one can be found. The expand icon opens the same viewer in Orbit.
+The scene contains the installed static geometry. Actors, scripts and campaign
+lighting can differ from Play. The regular preview and Apply asset picker keep
+their usual input behavior.
+
+Use **WASD** to move, **Q/E** to descend or climb, **Shift** to speed up and
+**Ctrl** to slow down. The wheel adjusts speed. Escape releases the mouse.
+Use **Home** for an overview. An object under the reticle is a suggestion.
+Click to pin it, then check the highlighted pieces. Refine a selection with
+connected, material, surface, face or box tools. **Isolate** lets you orbit
+the prop, choose its pivot and check its materials. **Back to level** returns
+to the same camera.
+
+**Place in map** saves a reusable static mesh in the local **Extracted Assets**
+mod and starts native placement in Object mode. Confirm the position in SnapMap.
+Undo removes the placement. The saved mesh remains available for other maps.
+See [authoring a prop](authoring.md#extract-a-prop-from-a-level) for other destinations.
+
 **Seven interactive Workbench stages** sit between the explorer and the resizable inspector drawer
 (falling back to a syntax-highlighted declaration / hex stage when no specialized stage claims the
 row; per-stage view preferences persist in `assets.stage_prefs`):

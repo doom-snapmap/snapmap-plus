@@ -59,6 +59,9 @@ const wchar_t *ui_fs_reason();
 
 bool ui_on_main(sh_main_call_fn fn, void *ctx, int timeout_ms);
 void ui_post_json(const wchar_t *json);
+bool ui_post_shared(const void *bytes, size_t count, const std::wstring &metadata);
+bool ui_explorer_folder(std::string &path, std::string &error);
+std::string ui_base64_encode(const unsigned char *data, size_t len);
 void ui_post_window_state(HWND hwnd);
 int  ui_config_get_json(const std::string &key, std::string &value, unsigned int *out_flags);
 
@@ -139,6 +142,7 @@ void ui_request_preview(const char *name, int asset_kind);
 void ui_cancel_preview();
 void ui_send_asset_list(int kind);
 void ui_asset_request(const std::wstring &json);
+void ui_explorer_look(const std::wstring &json);
 void ui_deliver_assets();
 void ui_exec_sound_session(int on);
 void ui_exec_sound_params(bool has_vol, float vol, bool has_spd, float spd);

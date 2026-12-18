@@ -1487,6 +1487,57 @@ static int write_obj(xctx *c, const sh_export_model *m, const char *stem, int fl
     return ok;
 }
 
+/* Only used for a newly created, private export staging directory. Skip junctions. */
+static void discard_selection_export(const wchar_t *dir)
+{
+    wchar_t path[EXPORT_PATH_MAX * 2];
+    DWORD attrs = GetFileAttributesW(dir);
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT) ||
+        _snwprintf_s(path, _countof(path), _TRUNCATE, L"%ls\\*", dir) < 0) return;
+    WIN32_FIND_DATAW row;
+    HANDLE h = FindFirstFileW(path, &row);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (row.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT ||
+                !wcscmp(row.cFileName, L".") || !wcscmp(row.cFileName, L"..")) continue;
+            if (_snwprintf_s(path, _countof(path), _TRUNCATE, L"%ls\\%ls", dir, row.cFileName) < 0) continue;
+            if (row.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) discard_selection_export(path);
+            else DeleteFileW(path);
+        } while (FindNextFileW(h, &row));
+        FindClose(h);
+    }
+    RemoveDirectoryW(dir);
+}
+
+int sh_asset_export_selection(const sh_export_model *model, int kind, int glb, const char *root,
+                              const char *stem, const volatile long *cancelled, char *why, size_t why_cap)
+{
+    static volatile LONG serial;
+    xctx c = {0};
+    wchar_t dir[EXPORT_PATH_MAX], dest[EXPORT_PATH_MAX];
+    char temp[96], leaf[EXPORT_NAME_MAX], filename[EXPORT_NAME_MAX];
+    c.why = why;
+    c.why_cap = why_cap;
+    sprintf_s(temp, sizeof temp, ".snapmap-selection-%lu-%ld", GetCurrentProcessId(), InterlockedIncrement(&serial));
+    if (!root_path(root, dir, _countof(dir)) ||
+        !sh_asset_export_safe_relpath(stem, leaf, sizeof leaf) || strchr(leaf, '\\') || strcmp(leaf, stem) ||
+        !join_path(dir, leaf, dest, _countof(dest)) || !join_path(dir, temp, c.root, _countof(c.root)) ||
+        _snprintf_s(filename, sizeof filename, _TRUNCATE, "%s%s", leaf, glb ? ".glb" : "") < 0)
+        return sh_asset_fail(why, why_cap, "Choose a shorter export name or folder.");
+    if (GetFileAttributesW(dest) != INVALID_FILE_ATTRIBUTES)
+        return sh_asset_fail(why, why_cap, "This export already exists. Choose another folder or name.");
+    if (!CreateDirectoryW(c.root, NULL))
+        return sh_asset_fail(why, why_cap, "Windows could not create the export folder. Choose another location.");
+    int ok = glb ? write_glb(&c, model, kind_flags(kind), filename) : write_obj(&c, model, filename, kind_flags(kind));
+    if (ok && cancelled && InterlockedCompareExchange((volatile LONG *)cancelled, 0, 0))
+        ok = sh_asset_fail(why, why_cap, "Export cancelled.");
+    if (ok && !MoveFileExW(c.root, dest, MOVEFILE_WRITE_THROUGH))
+        ok = sh_asset_fail(why, why_cap, "Windows could not save this export. Choose another folder or name.");
+    if (!ok) discard_selection_export(c.root);
+    free(c.files.p);
+    return ok;
+}
+
 /* ===================================================================================== the formats */
 
 static int fmt_is(const char *f, const char *x) { return f && !strcmp(f, x); }

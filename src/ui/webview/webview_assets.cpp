@@ -3,6 +3,7 @@
 
 #include <cstdio>
 #include <map>
+#include <memory>
 #include <utility>
 
 #include "../sh_entity_asset_lists.h"
@@ -123,14 +124,51 @@ struct UiAssetJob {
     std::string name, stage, action, args;
     bool ok = false;
     std::string out;
+    std::string operation;
+    std::shared_ptr<LONG> cancelled;
+    std::shared_ptr<unsigned char> binary;
+    size_t bytes = 0;
 };
 #define ASSET_QUEUE_MAX 16
 static SRWLOCK g_asset_lock = SRWLOCK_INIT;
-static std::vector<UiAssetJob> g_asset_queue, g_asset_done;   /* guarded by g_asset_lock */
-static bool g_asset_worker = false;                            /* guarded by g_asset_lock */
+struct UiAssetLane {
+    std::vector<UiAssetJob> queue;
+    bool running = false;
+    CONDITION_VARIABLE work = CONDITION_VARIABLE_INIT;
+};
+/* Long world reads and folder dialogs never hold up ordinary previews. Each lane is serial. */
+static UiAssetLane g_previews, g_explorer;
+static std::shared_ptr<LONG> g_explorer_cancel;  /* issued on the UI thread */
+static int g_explorer_session;
+
+/* Some WebView2 hosts deny DOM pointer lock. One foreground viewport gesture
+ * requests one relative delta. Nothing runs on a timer or captures the desktop. */
+void ui_explorer_look(const std::wstring &json)
+{
+    int session = 0, id = 0, start = 0;
+    sh_webview_json::get_int(json, L"session", &session);
+    sh_webview_json::get_int(json, L"id", &id);
+    sh_webview_json::get_int(json, L"start", &start);
+    RECT client = {};
+    POINT cursor = {};
+    bool ok = session && session == g_explorer_session && g_hwnd && g_hwnd == GetForegroundWindow()
+           && !IsIconic(g_hwnd) && GetClientRect(g_hwnd, &client) && GetCursorPos(&cursor)
+           && ScreenToClient(g_hwnd, &cursor) && PtInRect(&client, cursor);
+    POINT center = {client.right / 2, client.bottom / 2};
+    LONG dx = cursor.x - center.x, dy = cursor.y - center.y;
+    if (ok && (dx || dy))
+        ok = ClientToScreen(g_hwnd, &center) && g_hwnd == GetForegroundWindow() && SetCursorPos(center.x, center.y);
+    std::wstring reply = L"{\"kind\":\"explorerLook\",\"session\":" + std::to_wstring(session)
+        + L",\"id\":" + std::to_wstring(id) + L",\"ok\":" + (ok ? L"true" : L"false")
+        + L",\"dx\":" + std::to_wstring(start || !ok ? 0 : dx)
+        + L",\"dy\":" + std::to_wstring(start || !ok ? 0 : dy) + L"}";
+    ui_post_json(reply.c_str());
+}
+static std::vector<UiAssetJob> g_asset_done;  /* both lanes and completions use g_asset_lock */
 
 static const wchar_t *ui_asset_op_name(int op)
 {
+    if (op == SH_ASSETS_EXPLORER) return L"explore";
     return op == SH_ASSETS_DECL_TEXT ? L"declText" : op == SH_ASSETS_INSPECT ? L"inspect" : L"stages";
 }
 
@@ -161,6 +199,14 @@ static void ui_post_asset_result(const UiAssetJob &job)
         m += L"\",\"ok\":true,\"data\":";
         m += ui_widen(job.out.c_str());
         m += L"}";
+        if (job.binary && job.bytes) {
+            if (ui_post_shared(job.binary.get(), job.bytes, m)) return;
+            /* Older WebView2 versions accept the same bounded batch as base64. */
+            m.pop_back();
+            m += L",\"encoded\":\"";
+            m += ui_widen(ui_base64_encode(job.binary.get(), job.bytes).c_str());
+            m += L"\"}";
+        }
     } else {
         m += L"\",\"ok\":false,\"error\":\"";
         m += sh_webview_json::escape_wide(job.out.empty() ? "The request failed." : job.out.c_str());
@@ -169,30 +215,57 @@ static void ui_post_asset_result(const UiAssetJob &job)
     ui_post_json(m.c_str());
 }
 
-static DWORD WINAPI asset_thread(LPVOID)
+static void ui_read_asset(UiAssetJob &job)
 {
+    sh_assets_explorer_call ex = {};
+    sh_assets_call &call = ex.base;
+    if (job.cancelled && InterlockedCompareExchange(job.cancelled.get(), 0, 0)) {
+        job.out = "The viewer was closed.";
+        return;
+    }
+    ex.cancelled = job.cancelled.get();
+    std::string dir;
+    if (job.op == SH_ASSETS_EXPLORER && job.action == "exploreOutput" &&
+        (job.operation == "bmodel" || job.operation == "obj" || job.operation == "glb")) {
+        if (!ui_explorer_folder(dir, job.out)) return;
+        ex.export_dir = dir.c_str();
+    }
+    call.op = job.op;
+    call.kind = job.kind;
+    call.name = job.name.c_str();
+    call.stage = job.stage.c_str();
+    call.action = job.action.c_str();
+    call.args = job.args.empty() ? nullptr : job.args.c_str();
+    job.ok = g_iface->vtbl->assets(g_iface, &call) != 0;
+    job.out = call.out ? call.out : "";
+    ui_free_text(call.out);
+    if (ex.binary) {
+        job.binary.reset(static_cast<unsigned char *>(ex.binary), ui_free_text);
+        job.bytes = ex.bytes;
+    }
+}
+
+static DWORD WINAPI asset_thread(LPVOID arg)
+{
+    UiAssetLane &lane = *static_cast<UiAssetLane *>(arg);
+    bool streaming = false;
+    if (&lane == &g_explorer) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
     for (;;) {
         UiAssetJob job;
         AcquireSRWLockExclusive(&g_asset_lock);
-        if (g_asset_queue.empty()) {
-            g_asset_worker = false;
+        /* Reuse the worker between camera updates without a polling timer. */
+        if (streaming && lane.queue.empty())
+            SleepConditionVariableSRW(&lane.work, &g_asset_lock, 1500, 0);
+        if (lane.queue.empty()) {
+            lane.running = false;
             ReleaseSRWLockExclusive(&g_asset_lock);
             return 0;
         }
-        job = std::move(g_asset_queue.front());
-        g_asset_queue.erase(g_asset_queue.begin());
+        job = std::move(lane.queue.front());
+        lane.queue.erase(lane.queue.begin());
         ReleaseSRWLockExclusive(&g_asset_lock);
-
-        sh_assets_call call = {};
-        call.op = job.op;
-        call.kind = job.kind;
-        call.name = job.name.c_str();
-        call.stage = job.stage.c_str();
-        call.action = job.action.c_str();
-        call.args = job.args.empty() ? nullptr : job.args.c_str();
-        job.ok = g_iface->vtbl->assets(g_iface, &call) != 0;
-        job.out = call.out ? call.out : "";
-        ui_free_text(call.out);
+        streaming = &lane == &g_explorer && job.operation != "close";
+        ui_read_asset(job);
 
         AcquireSRWLockExclusive(&g_asset_lock);
         g_asset_done.push_back(std::move(job));
@@ -211,14 +284,28 @@ static void ui_enqueue_asset_job(UiAssetJob job)
     }
     UiAssetJob dropped;
     bool drop = false, start = false;
+    UiAssetLane &lane = job.op == SH_ASSETS_EXPLORER ? g_explorer : g_previews;
     AcquireSRWLockExclusive(&g_asset_lock);
-    if (g_asset_queue.size() >= ASSET_QUEUE_MAX) {
-        dropped = std::move(g_asset_queue.front());
-        g_asset_queue.erase(g_asset_queue.begin());
+    if (lane.queue.size() >= ASSET_QUEUE_MAX) {
+        auto it = lane.queue.begin();
+        if (&lane == &g_explorer) {
+            while (it != lane.queue.end() && it->operation != "view" && it->operation != "chunk"
+                   && it->operation != "hit") ++it;
+        }
+        if (it == lane.queue.end() && job.operation != "close") {
+            ReleaseSRWLockExclusive(&g_asset_lock);
+            job.out = "Wait for the previous edit to finish.";
+            ui_post_asset_result(job);
+            return;
+        }
+        if (it == lane.queue.end()) it = lane.queue.begin();
+        dropped = std::move(*it);
+        lane.queue.erase(it);
         drop = true;
     }
-    g_asset_queue.push_back(std::move(job));
-    if (!g_asset_worker) start = g_asset_worker = true;
+    lane.queue.push_back(std::move(job));
+    if (!lane.running) start = lane.running = true;
+    else WakeConditionVariable(&lane.work);
     ReleaseSRWLockExclusive(&g_asset_lock);
     if (drop) {
         dropped.ok = false;
@@ -226,13 +313,13 @@ static void ui_enqueue_asset_job(UiAssetJob job)
         ui_post_asset_result(dropped);
     }
     if (start) {
-        HANDLE h = CreateThread(nullptr, 0, asset_thread, nullptr, 0, nullptr);
+        HANDLE h = CreateThread(nullptr, 0, asset_thread, &lane, 0, nullptr);
         if (h) { CloseHandle(h); return; }
         /* No worker: answer everything waiting so the page never waits on it. */
         std::vector<UiAssetJob> waiting;
         AcquireSRWLockExclusive(&g_asset_lock);
-        waiting.swap(g_asset_queue);
-        g_asset_worker = false;
+        waiting.swap(lane.queue);
+        lane.running = false;
         ReleaseSRWLockExclusive(&g_asset_lock);
         for (UiAssetJob &w : waiting) { w.ok = false; w.out = "Snapmap+ could not start reading this asset."; ui_post_asset_result(w); }
     }
@@ -255,6 +342,25 @@ void ui_asset_request(const std::wstring &json)
     job.stage = sh_webview_json::to_utf8(stage);
     job.action = sh_webview_json::to_utf8(action);
     job.args = sh_webview_json::to_utf8(args);
+    if (job.op == SH_ASSETS_INSPECT && stage == L"model" && (action == L"explore" || action == L"exploreOutput")) {
+        std::wstring operation;
+        sh_webview_json::get_string(args, L"op", operation);
+        job.operation = sh_webview_json::to_utf8(operation);
+        job.op = SH_ASSETS_EXPLORER;
+        int session = 0;
+        sh_webview_json::get_int(args, L"session", &session);
+        if (action == L"explore" && (operation == L"open" ||
+            (operation == L"close" && session == g_explorer_session))) {
+            if (g_explorer_cancel) InterlockedExchange(g_explorer_cancel.get(), 1);
+            g_explorer_cancel.reset();
+            g_explorer_session = 0;
+            if (operation == L"open") {
+                g_explorer_session = session;
+                g_explorer_cancel = std::make_shared<LONG>(0);
+            }
+        }
+        if (session == g_explorer_session && operation != L"close") job.cancelled = g_explorer_cancel;
+    }
     ui_enqueue_asset_job(std::move(job));
 }
 

@@ -64,6 +64,11 @@ int sh_imgpreview_lookup(int kind, const char *name, sh_imgpreview_record *rec);
 int sh_imgpreview_read_record(int kind, const char *name, size_t max_bytes, sh_imgpreview_record *rec,
                               unsigned char **out_bytes, size_t *out_len);
 
+/* Read a large installed payload without holding the preview lock during I/O or
+ * inflation. Only numeric record fields are returned. The caller frees the bytes. */
+int sh_imgpreview_read_snapshot(int kind, const char *name, size_t max_bytes, sh_imgpreview_record *rec,
+                                unsigned char **out_bytes, size_t *out_len, const volatile long *cancelled);
+
 /* The absolute path of a listed loose file (SH_ASSET_VIDEO only). Names not in the catalog are refused,
  * so a caller can never be led outside base/video. Returns 1 with out filled. */
 #include <wchar.h>

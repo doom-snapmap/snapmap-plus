@@ -48,6 +48,8 @@
 #include "config_json.h"
 #include "map_settings.h"
 #include "asset_inspect.h"
+#include "asset_explorer_scene.h"
+#include "asset_explorer_output.h"
 #include "map_render.h"
 #include "map_bounds.h"
 #include "editor_settings.h"
@@ -1918,6 +1920,7 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
     slots.preview_failure         = slot_preview_failure;
     slots.sound_refusal           = slot_sound_refusal;
     slots.settings                = slot_settings;
+    sh_asset_register_explorer(sh_explorer_scene, sh_explorer_output);
     slots.assets                  = sh_assets_slot;
     slots.sound_params            = slot_sound_params;
     slots.request_prefab_mesh     = slot_request_prefab_mesh;

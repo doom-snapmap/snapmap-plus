@@ -1689,6 +1689,21 @@
         }
       },
       extendContext: function(ctx){
+        ctx.explorerPlacement = {
+          context:function () { return abEdMode().context || 0; },
+          reason:function () {
+            if (abExtractPending || abPreparingAsset) return 'Wait for the current placement to finish.';
+            if (!abEdMode().context) return 'Open a SnapMap in Object mode first.';
+            if (editorSelCount > 0) return 'Deselect the current object in SnapMap first.';
+            return abPlaceReason(m) || '';
+          },
+          begin:function (data, props, context, done) {
+            var reason = this.reason();
+            if (context !== this.context()) reason = 'The map changed. Choose Place again in the open map.';
+            if (reason) { done('The mesh was saved. ' + reason); return; }
+            abPlaceExtracted(data, props, context, done);
+          }
+        };
         ctx.readEditorSheets = function(done) {
           if (abIdsPending) { done({message:'Another tile is loading.'}); return; }
           abIdsPending = {mount:m, tile:m.sel, done:done};
@@ -3396,6 +3411,9 @@
     }
     if (type === 'bmodel') {
       var bmGeo = neModelInfo(name, extra && extra.look, I);
+      if (extra && extra.box) {
+        return bmGeo + ',\n' + I + '"clipModelInfo" : ' + JSON.stringify(extra.box) + ',\n' + pos;
+      }
       if (variant === 'solid' || carrier === 'solid') {
         var bmp = (extra && extra.placement) || abModelPlacementOf(name);
         if (bmp && bmp.hasClip && bmp.clipModel && !bmp.sameNameClip) {
@@ -3608,11 +3626,35 @@
   /* Wait for host acceptance before feedback or closing; hover can still refuse the request. */
   var abNewFromModal = false;
   var abPreparingAsset = false;
+  var abExtractPending = null;
+  function abPlaceExtracted(data, props, context, done) {
+    var solid = props.collision === 'box' || props.collision === 'auto';
+    var opt = AB_NEW.bmodel[solid ? 1 : 0];
+    var extra = {variant:opt.id, placement:{hasBounds:true, bounds:data.min.concat(data.max)}};
+    if (props.collision === 'box') {
+      extra.box = {type:'CLIPMODEL_BOX', size:{}, offset:{}};
+      ['x','y','z'].forEach(function (axis, i) {
+        extra.box.size[axis] = Math.max(1, data.max[i] - data.min[i]);
+        extra.box.offset[axis] = (data.max[i] + data.min[i]) / 2;
+      });
+    }
+    var body = neEditBody('bmodel', 'm', data.model, null, neCam(), extra);
+    abNewFromModal = false;
+    abExtractPending = {label:'Prop: ' + data.label, done:done};
+    post({cmd:'newEntity', asset:data.model, label:abExtractPending.label, context:context,
+      json:neePrefab(opt, body, data.label)});
+  }
   function abCancelPlacement(e) {
     if (abPreparingAsset && e.key === 'Escape' && !e.repeat)
       post({cmd:'newEntity', cancel:1});
   }
   function onNewEntityResult(d) {
+    if (abExtractPending && d.label === abExtractPending.label && d.result !== 3) {
+      var pending = abExtractPending;
+      abExtractPending = null;
+      var accepted = d.result === 1 || d.result === 2;
+      pending.done(accepted ? '' : 'The mesh was saved. ' + (d.reason || 'Check the editor and try placement again.'));
+    }
     if (d.result === -5) { toast(d.reason || 'Another placement is in progress. Try again when it finishes.', 'warn'); return; }
     abPreparingAsset = d.result === 3;
     if (abPreparingAsset) { toast('Preparing the selected asset. Press Esc to cancel placement.', 'info'); return; }

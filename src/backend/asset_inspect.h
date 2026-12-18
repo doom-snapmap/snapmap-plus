@@ -1,7 +1,4 @@
-/* Asset Workbench backend: decl text and registered stage actions over the installed archives, behind the
- * ext 41 `assets` interface slot. Every read is bounded and read-only; the two export ops (asset_export.h) are
- * the slot's only writers. A Workbench stage adds its actions in its own asset_stage_<id>.c (see
- * STAGE_CONTRACT.md); this header and asset_inspect.c stay unchanged. */
+/* Read-only Workbench stages use the assets slot. Exports and Explorer actions have separate opcodes. */
 #ifndef BACKEND_ASSET_INSPECT_H
 #define BACKEND_ASSET_INSPECT_H
 
@@ -30,6 +27,9 @@ typedef struct sh_asset_request {
     const sh_json_object *args;
     const wchar_t        *bank;       /* selected local bank, or NULL for installed audio */
     unsigned              event_id;   /* bank event, including events without a named decl */
+    sh_text_buf          *binary;     /* Explorer geometry, separate from its JSON descriptor */
+    const char           *export_dir; /* native folder selection, UTF-8 */
+    const volatile long  *cancelled;  /* valid through this synchronous scene call */
 } sh_asset_request;
 
 /* Appends exactly one JSON value to `out` and returns 1, or writes one plain sentence into `why` and
@@ -45,6 +45,7 @@ typedef struct sh_asset_local {
 } sh_asset_local;
 typedef int (*sh_asset_mod_fn)(sh_asset_request *, sh_asset_action_fn, sh_text_buf *, char *, size_t);
 void sh_asset_register_mod(sh_asset_mod_fn fn);
+void sh_asset_register_explorer(sh_asset_action_fn scene, sh_asset_action_fn output);
 extern __declspec(thread) const sh_asset_local *sh_asset_source;
 int sh_asset_lookup(int kind, const char *name, sh_imgpreview_record *rec);
 int sh_asset_has(int kind, const char *name);

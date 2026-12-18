@@ -508,7 +508,7 @@ bool ui_pick_mods(std::wstring &out)
 
 /* ---- Workshop screenshots multi-image picker with WIC thumbnail previews ----------------------- */
 
-static std::string ui_base64_encode(const unsigned char *data, size_t len)
+std::string ui_base64_encode(const unsigned char *data, size_t len)
 {
     static const char kTab[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string out;
@@ -909,6 +909,27 @@ static bool ui_export_pick(bool folder, const std::wstring &title, const std::ws
     }
     dlg->Release();
     return !out_path.empty();
+}
+
+/* The Explorer worker owns the native dialog. No destination path crosses from JavaScript. */
+bool ui_explorer_folder(std::string &path, std::string &error)
+{
+    UiFileDialogGuard dialog;
+    if (!dialog.try_acquire()) {
+        error = "Finish the other file dialog first.";
+        return false;
+    }
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(hr)) {
+        error = "Could not open the export folder picker.";
+        return false;
+    }
+    std::wstring dir;
+    bool chosen = ui_export_pick(true, L"Export the selected geometry into a folder", L"", L"", dir);
+    CoUninitialize();
+    if (!chosen) { error = "Export cancelled."; return false; }
+    path = sh_webview_json::to_utf8(dir);
+    return !path.empty();
 }
 
 struct UiExportProgress {

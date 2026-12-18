@@ -1,0 +1,175 @@
+/* The writer takes clockwise, big-endian corners from the live selection.
+ * Small artificial draws exercise the same code without installing any content. */
+#define SH_EXPLORER_GEOMETRY_TEST
+#include "../src/backend/asset_explorer_output.c"
+#include <assert.h>
+
+static int exported;
+int sh_asset_fail(char *why, size_t cap, const char *fmt, ...)
+{
+    (void)why; (void)cap; (void)fmt;
+    return 0;
+}
+
+int sh_asset_export_selection(const sh_export_model *m, int kind, int glb, const char *root, const char *stem,
+                              const volatile long *cancelled, char *why, size_t cap)
+{
+    (void)cancelled;
+    (void)kind; (void)glb; (void)root; (void)stem; (void)why; (void)cap;
+    assert(m->prim == 4 && m->nv == 4 && m->ni == 6 && m->ns == 1);
+    assert(m->idx[0] == 0 && m->idx[1] == 2 && m->idx[2] == 1);
+    assert(m->idx[3] == 0 && m->idx[4] == 3 && m->idx[5] == 2);
+    assert(m->uv[0] == -3 && m->uv[1] == 2);
+    assert(m->nrm[0] == 127 && m->nrm[1] == 255);
+    assert(!strcmp(m->surf[0].material, "props/paint"));
+    ++exported;
+    return 1;
+}
+
+static void vertex(unsigned char v[48], float x, float y, float z)
+{
+    memset(v, 0, 48);
+    xo_put_float(v, x); xo_put_float(v + 4, y); xo_put_float(v + 8, z);
+    xo_put_float(v + 12, .25f); xo_put_float(v + 16, .75f);
+    xo_put_float(v + 32, -3); xo_put_float(v + 36, 2);
+    v[20] = 255; v[21] = 128; v[22] = 128;
+    v[24] = 128; v[25] = 255; v[27] = 237;
+    v[40] = 2; v[41] = 3;
+}
+
+static uint32_t u32(const char *p)
+{
+    uint32_t n;
+    memcpy(&n, p, 4);
+    return _byteswap_ulong(n);
+}
+
+static int options(xo_mesh *m, const char *json)
+{
+    sh_json_object args;
+    assert(sh_json_parse_object(json, strlen(json), 8, &args));
+    sh_asset_request req = {0};
+    req.args = &args;
+    int ok = xo_options(m, &req);
+    sh_json_object_free(&args);
+    return ok;
+}
+
+static void round_trip(void)
+{
+    xo_mesh m = {0};
+    unsigned char a[48], b[48], c[48], d[48];
+    vertex(a, 10, 20, 3); vertex(b, 12, 20, 3);
+    vertex(c, 12, 20, 8); vertex(d, 10, 20, 8);
+    assert(options(&m, "{\"overrides\":{\"wall\":\"props/paint\"},\"scale\":2,\"yaw\":90}"));
+    assert(xo_face(&m, "wall", a, b, c, 32));
+    assert(xo_face(&m, "wall", a, c, d, 32));
+    assert(xo_transform(&m));
+    assert(m.nv == 4 && m.ni == 6 && m.nd == 1);
+    assert(m.bounds.lo[1] == -2 && m.bounds.hi[1] == 2);
+    assert(m.bounds.lo[2] == 0 && m.bounds.hi[2] == 10);
+    sh_text_buf bytes = {0}, second = {0};
+    assert(xo_encode(&m, &bytes) && xo_encode(&m, &second));
+    assert(bytes.n == second.n && !memcmp(bytes.p, second.p, bytes.n));
+    const char *p = bytes.p;
+    assert(!memcmp(p, "\x1bLMB\x50\xe5\xbc\x05", 8) && u32(p + 8) == 1);
+    p += 12;
+    assert(!memcmp(p, "\x0b\0\0\0props/paint", 15));
+    p += 15;
+    assert(xo_crc32("123456789") == 0xcbf43926u);
+    assert(u32(p) == xo_crc32("props/paint") && u32(p + 12) == 0);
+    assert(u32(p + 16) == 4 && u32(p + 20) == 6 && u32(p + 24) == 0x1801f);
+    p += 68;
+    const unsigned char *v = (const unsigned char *)p;
+    assert(xo_float(v + 4) == -2 && xo_float(v + 8) == 0);
+    assert(xo_float(v + 12) == -3 && xo_float(v + 16) == 2);
+    assert(v[20] == 127 && v[21] == 255 && v[24] == 0 && v[27] == 237);
+    assert(u32(p + 28) == 0 && u32(p + 32) == 0 && u32(p + 40) == 0xffff0000u);
+    p += 4 * 48;
+    assert(!memcmp(p, "\0\0\0\1\0\2\0\0\0\2\0\3", 12));
+    p += 12;
+    assert(xo_float((const unsigned char *)p + 20) == 10 && !memcmp(p + 28, "\x1bLMB", 4));
+    p += 32;
+    assert(u32(p) == 1 && !memcmp(p + 4, "\x0b\0\0\0props/paint", 15));
+    p += 19;
+    assert(u32(p) == 0 && u32(p + 4) == 0 && u32(p + 8) == 3 && p + 12 == bytes.p + bytes.n);
+    assert(xo_interchange(&m, 0, 1, "folder", "name", NULL, 0) && exported == 1);
+    free(bytes.p); free(second.p);
+    xo_free(&m);
+}
+
+static void split_and_seams(void)
+{
+    xo_mesh m = {0};
+    unsigned char a[48], b[48], c[48];
+    assert(options(&m, "{\"pivot\":\"picked\",\"point\":[0,2,3]}"));
+    for (unsigned i = 0; i < 65538; i += 3) {
+        vertex(a, (float)i, 1, 3); vertex(b, (float)i + 1, 3, 4); vertex(c, (float)i + 2, 2, 5);
+        assert(xo_face(&m, "a", a, b, c, 12));
+    }
+    assert(m.nd == 2 && m.first->nv == 65535 && m.last->nv == 3);
+    xo_put_float(a + 12, .5f);
+    assert(xo_face(&m, "a", a, b, c, 12) && m.last->nv == 4);
+    assert(xo_face(&m, "b", a, b, c, 12) && m.nd == 3);
+    assert(xo_transform(&m));
+    assert(m.bounds.lo[0] == 0 && m.bounds.hi[0] == 65537 && m.bounds.lo[1] == -1 && m.bounds.lo[2] == 0);
+    assert(xo_float(m.first->verts[0].data + 12) == .25f);
+    xo_free(&m);
+}
+
+/* Optional cabinet=<path> checks an actual default-pivot extraction without storing game data.
+ * In BFG Division aim from (130,2880,-490) along +Y and select the nearest object. */
+static void check_cabinet(const char *path)
+{
+    static const char material[] = "models/mapobjects/prop/arcademachine";
+    const size_t len = sizeof material - 1;
+    FILE *f = NULL;
+    assert(!fopen_s(&f, path, "rb"));
+    char *data = malloc(97204);
+    assert(data && fread(data, 1, 97204, f) == 97204 && fgetc(f) == EOF);
+    fclose(f);
+    assert(!memcmp(data, "\x1bLMB", 4) && u32(data + 8) == 1);
+    assert((unsigned char)data[12] == len && !memcmp(data + 16, material, len));
+    const char *p = data + 16 + len;
+    assert(u32(p) == xo_crc32(material) && !u32(p + 12));
+    assert(u32(p + 16) == 1693 && u32(p + 20) == 2622 * 3 && u32(p + 24) == 0x1801f);
+    const unsigned char *v = (const unsigned char *)p + 68;
+    const unsigned char *ix = v + 1693 * 48;
+    xo_mesh mesh = {0};
+    assert(options(&mesh, "{\"pivot\":\"origin\"}"));
+    for (unsigned t = 0; t < 2622; ++t) {
+        unsigned tri[3];
+        for (int k = 0; k < 3; ++k) {
+            tri[k] = ix[0] * 256u + ix[1];
+            assert(tri[k] < 1693);
+            ix += 2;
+        }
+        assert(xo_face(&mesh, material, v + tri[0] * 48, v + tri[1] * 48, v + tri[2] * 48, 12));
+    }
+    assert(xo_transform(&mesh));
+    assert(mesh.bounds.lo[2] == 0 && fabs(mesh.bounds.hi[2] - 127.552) < 0.001);
+    sh_text_buf bytes = {0};
+    assert(xo_encode(&mesh, &bytes) && bytes.n == 97204 && !memcmp(data, bytes.p, bytes.n));
+    free(bytes.p);
+    free(data);
+    xo_free(&mesh);
+    puts("Cabinet round trip passed.");
+}
+
+int main(int argc, char **argv)
+{
+    round_trip();
+    split_and_seams();
+    xo_mesh m = {0};
+    assert(!options(&m, "{\"pivot\":\"picked\",\"point\":[1,2]}"));
+    assert(!options(&m, "{\"scale\":0}"));
+    assert(!options(&m, "{\"scale\":1e100}"));
+    assert(!options(&m, "{\"label\":\"abc\\u0000x\"}"));
+    assert(!xo_face(&m, "../other", NULL, NULL, NULL, 12));
+    assert(!xo_face(&m, "wall", NULL, NULL, NULL, 20));
+    xo_free(&m);
+    for (int i = 1; i < argc; ++i)
+        if (!strncmp(argv[i], "cabinet=", 8)) check_cabinet(argv[i] + 8);
+    puts("Asset Explorer output tests passed.");
+    return 0;
+}
