@@ -885,16 +885,30 @@ their usual input behavior.
 
 Use **WASD** to move, **Q/E** to descend or climb, **Shift** to speed up and
 **Ctrl** to slow down. The wheel adjusts speed. Escape releases the mouse.
-Use **Home** for an overview. Teal previews one prop. Click to
-select those exact triangles. A new click replaces the prop. If the target has
-changed, aim again. The picker crosses material seams, groups nearby details
-and ignores broad floors and walls. It can miss pieces or include adjacent
-geometry because compiled worlds do not provide a reliable prop hierarchy.
+Use **Home** for an overview. Teal previews the geometry under your cursor.
+Click to select it. Shift-click adds the highlight and Alt-click removes it
+in both Orbit and Fly. A plain click replaces the selection. Broad floors
+and walls are selectable. In Orbit you can still double-click a floor to enter
+flight. If the target changes before your click lands, aim again.
 
-Use **Refine selection** to add or remove nearby parts. Shift-click adds and
-Alt-click removes only while refining. The original prop sets the working area.
-**Include world geometry** allows nearby structural parts within that area.
-**Isolate** lets you orbit the prop, choose its pivot and check its materials.
+A prop can include several materials. Aim at a step's tread or its front
+to pick the step. On a platform, a light and its panel can highlight with
+the surrounding frame. The picker follows the shape across changes in
+finish and can stop at the corner where a wall meets a step. A shared strip
+or a crowded junction can still highlight separately. Check the highlight
+and add or remove pieces as needed.
+
+Use **Refine selection** to add or remove a connected area of one material
+anywhere in the level. **Pick individual triangles** gives finer control.
+If a surface is too large to preview in full, clicking it leaves your current
+selection intact.
+
+**Isolate** frames everything selected as one static mesh, including the
+space between pieces. When you click, Studio can close narrow gaps and
+small corner openings along a curved surface. The selected piece shows the
+same repairs in the level, in Isolate and on output. Clearing the selection
+restores the original view. Open backs and wider gaps can remain.
+Check its dimensions, choose a pivot and review the materials.
 **Back to level** returns to the same camera.
 
 Choose an existing local mod, **Extracted Assets** or **Create new mod...**.

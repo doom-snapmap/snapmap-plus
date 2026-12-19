@@ -4,7 +4,7 @@
   'use strict';
 
   // pm_normalViewHeight is in game units. Metres are a convenience for readouts.
-  const METRE = 52.4934, EYE = 83, RANGE = 5 * METRE, PACE = 180;
+  const METRE = 52.4934, EYE = 83, PACE = 180;
   const UP = [0, 0, 1], DEG = Math.PI / 180, SVG = 'http://www.w3.org/2000/svg';
   const lastFlights = new Map();
   // A chosen local mod survives closing the viewer for placement, but never a Studio restart.
@@ -171,12 +171,12 @@
     let drag, time = 0, frame = 0, speed = 1, invert = false, sensitivity = 1, exposure = 1;
     let floorMark, guideFrame = 0, highlighted = false, hintMode, scaleGuides = false;
     let markerVisible = false, probeId = 0;
-    let hoverFrame = 0, hoverReq = false, latestAim, hoverId = 0, near = false, clickTimer = 0;
+    let hoverFrame = 0, hoverReq = false, latestAim, hoverId = 0, clickTimer = 0;
     let lastPropClick = false, pairHasProp = false;
     let aimEpoch = 0, pendingPick = 0;
-    let largeTarget, confirmed;
+    let surfaceToken = 0;
     let generation = 0, noteTimer = 0, menu, refine = false, pickingPivot = false;
-    let combine = 'add', includeWorld = false;
+    let combine = 'add', triangles = false;
     let props, destinations, outputKind = 'place', menuInvoker;
     let destination = lastDestination, newModName = '';
 
@@ -304,8 +304,10 @@
       speedLabel.textContent = Number(speed.toFixed(2)) + 'x speed';
       prompt.hidden = !seeking && !pickingPivot;
       prompt.textContent = pickingPivot ? 'Pick a point on the prop' : 'Choose a starting point on a clear floor';
-      const click = !refine ? 'Click|Select prop' : combine === 'add' ? 'Click|Add part;Alt+click|Remove part' :
-        'Click|Remove part;Shift+click|Add part';
+      const unit = triangles ? 'triangle' : 'part';
+      const click = !refine ? 'Click|Select' + (has ? ';Shift+click|Add;Alt+click|Remove' : '') :
+        combine === 'add' ? 'Click|Add ' + unit + ';Alt+click|Remove ' + unit :
+        'Click|Remove ' + unit + ';Shift+click|Add ' + unit;
       const keys = !ready ? 'Level overview' : pickingPivot ? 'Click|Set pivot;Esc|Cancel' :
         navigating ? (locked || lockPending ? 'WASD|Move;Q/E|Down/up;Shift|Fast;Ctrl|Slow;Wheel|Speed;' :
         'Right drag|Look;WASD|Move;') + click + ';Esc|Cursor' :
@@ -523,7 +525,7 @@
       ++aimEpoch;
       latestAim = null;
       hoverId++;
-      near = false;
+      surfaceToken = 0;
       reticle.classList.remove('ae-on-target');
       target.hidden = true;
       if (highlighted) a.highlight(null);
@@ -534,22 +536,15 @@
       }
     }
     function shot(dir) {
-      const args = {origin: pose.eye, dir, isolate: !!previous};
-      if (flying) args.distance = RANGE * (near ? 1.06 : 1);
-      return args;
+      return {origin: pose.eye, dir, isolate: !!previous};
     }
     function selectionArgs(args) {
       const revision = selection ? selection.revision : scene.revision;
-      return refine ? {...args, revision, mode:'connected', refine:true, includeWorld} :
-        {...args, revision, mode:'object'};
+      return {...args, revision, mode: !refine ? 'object' : triangles ? 'triangle' : 'connected'};
     }
     function missReason(hit) {
-      if (hit?.limited || hit?.blocked === 'large') return 'This area is too large. Aim at a smaller part.';
-      if (hit?.blocked === 'distant') return 'Choose a part closer to the original prop.';
-      if (hit?.blocked === 'anchor') return 'Select a prop before refining it.';
-      if (hit?.blocked === 'world') return refine && !includeWorld ?
-        'Turn on Include world geometry to add nearby structures.' : 'Aim at a prop. This is level geometry.';
-      return flying ? 'Move closer and aim at a visible prop.' : 'No visible prop here.';
+      return hit?.oversized ? 'This surface is too large to preview as one piece. Aim at a smaller detail.' :
+        'Aim at visible geometry.';
     }
     function aim(dir, x, y) {
       if (!ready || busy || end || (previous && !pickingPivot)) return;
@@ -574,7 +569,7 @@
           if (!latestAim || dot(test.args.dir, latestAim.args.dir) < 0.9998 ||
               Math.hypot(...plus(test.args.origin, latestAim.args.origin, -1)) > 5) return;
         }
-        near = !!(hit && hit.hit);
+        let near = !!(hit && hit.hit);
         if (picking && near && (!hit.token || a.highlight(hit) === false)) near = false;
         if ((!near || !picking) && highlighted) a.highlight(null);
         highlighted = picking && near;
@@ -585,14 +580,12 @@
         }
         target.hidden = !near;
         if (!near) return;
-        const label = !picking ? 'Pivot' : refine ? 'Part' : hit.label || 'Prop';
+        if (picking) surfaceToken = hit.surface ? hit.token : 0;
+        const label = !picking ? 'Pivot' : refine && triangles ? 'Triangle' :
+          refine || hit.surface ? 'Part' : hit.label || 'Prop';
         const details = [label, (hit.distance / METRE).toFixed(1) + ' m'];
         if (picking && !refine && hit.parts > 1) details.push(hit.parts + ' parts');
         if (picking && hit.uncertain) details.push('Nearby pieces excluded');
-        if (picking && hit.summary) {
-          largeTarget = {token:hit.token, count:hit.count};
-          details.push(hit.count.toLocaleString() + ' triangles');
-        }
         target.textContent = seeking ? (isFloor(hit) ? 'Enter here' : 'Look for a floor') : details.join('  \u00b7  ');
         if (test.x == null) {
           target.style.left = '50%';
@@ -734,11 +727,11 @@
         if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
         if (done.moved || done.button !== 0 || e.type !== 'pointerup') return;
         const args = shot(direction(e));
-        // A painted prop can commit immediately. Only an unmarked floor needs
-        // to wait for a second click, and neither click may be on a prop.
-        pairHasProp = lastPropClick || !!done.token;
-        lastPropClick = !!done.token;
-        if (flying || seeking || previous || refine || done.token) { pick(args, e, done.token); return; }
+        // Leave a plain floor click pending in Orbit so double-click can enter flight.
+        const immediate = refine || e.shiftKey || e.altKey || (!!done.token && done.token !== surfaceToken);
+        pairHasProp = lastPropClick || immediate;
+        lastPropClick = immediate;
+        if (flying || seeking || previous || immediate) { pick(args, e, done.token); return; }
         const at = generation;
         clickTimer = setTimeout(() => { if (at === generation && current()) pick(args, e, done.token); }, 230);
       }
@@ -813,21 +806,12 @@
       }
       if (previous) return;
       release();
-      // Shift also changes flight speed. It only modifies a selection while refining.
-      const action = !refine ? 'replace' : e.altKey ? 'remove' : e.shiftKey ? 'add' : combine;
+      // Modifiers change how we apply the painted target, never which faces it contains.
+      if (!selection?.count && e.altKey) { notice('Select something before removing it.'); return; }
+      const action = !selection?.count ? 'replace' : e.altKey ? 'remove' : e.shiftKey ? 'add' :
+        refine ? combine : 'replace';
       const cmd = {...selectionArgs(args), op:'select', combine:action};
-      function commit(id) {
-        if (largeTarget?.token === id &&
-            !(confirmed?.token === id && confirmed.action === action && performance.now() < confirmed.until)) {
-          confirmed = {token:id, action, until:performance.now() + 6000};
-          const verb = action === 'remove' ? 'remove' : action === 'add' ? 'add' : 'select';
-          notice('Too large to highlight. Click again to ' + verb + ' ' +
-            largeTarget.count.toLocaleString() + ' triangles.', true, false, 6000);
-          return;
-        }
-        confirmed = null;
-        mutate({...cmd, token:id});
-      }
+      function commit(id) { mutate({...cmd, token:id}); }
       if (token) { commit(token); return; }
 
       // A click before the first hover reply must resolve its own snapshot.
@@ -851,7 +835,6 @@
           return;
         }
         if (a.highlight(hit) === false) { finish('Could not display this target. Try again.'); return; }
-        if (hit.summary) largeTarget = {token:hit.token, count:hit.count};
         highlighted = true;
         requestAnimationFrame(() => {
           if (ticket !== pendingPick || end) return;
@@ -886,7 +869,7 @@
         if (data.notice) notice(data.notice, true);
         if (!selection.count) {
           props = null;
-          refine = false;
+          refine = triangles = false;
         } else if (reset) {
           const label = data.label || (data.materials.length === 1 ? readable(data.materials[0]) : a.title + ' prop');
           props = {label: label.slice(0, 80), pivot: 'bottom', yaw: 0, scale: 1,
@@ -935,12 +918,12 @@
       summary.append(node('span', 'ae-meta', parts + selection.count.toLocaleString() +
         (selection.count === 1 ? ' triangle' : ' triangles') + '  \u00b7  ' +
         count.toLocaleString() + (count === 1 ? ' material' : ' materials')));
+      summary.append(node('span', 'ae-meta ae-size', dimensions()));
       if (!previous) {
         actions.append(tool('Clear selection', 'x', () => edit('clear')));
         summary.append(row('ae-row ae-spread', button('Isolate', isolate, 'box'), actions));
         body.append(summary, refinement());
       } else {
-        summary.append(node('span', 'ae-meta ae-size', dimensions()));
         body.append(summary, properties());
       }
       body.append(materials());
@@ -957,10 +940,9 @@
       clearTimeout(clickTimer);
       clearAim();
       clearNote();
-      confirmed = null;
       refine = !refine;
       combine = 'add';
-      includeWorld = false;
+      triangles = false;
       showDrawer();
     }
     function refinement() {
@@ -973,8 +955,9 @@
 
       const actions = row('ae-controls');
       actions.setAttribute('role', 'group');
-      actions.setAttribute('aria-label', 'Refine nearby parts');
-      for (const [id, label] of [['add', 'Add part'], ['remove', 'Remove part']]) {
+      actions.setAttribute('aria-label', 'Refine selection');
+      const unit = triangles ? 'triangle' : 'part';
+      for (const [id, label] of [['add', 'Add ' + unit], ['remove', 'Remove ' + unit]]) {
         const item = button(label, () => {
           if (busy) return;
           combine = id;
@@ -985,12 +968,13 @@
         actions.append(item);
       }
       el.append(actions,
-        node('span', 'ae-muted', 'Click a nearby part. Shift-click adds and Alt-click removes. Press Esc to finish.'),
-        checkbox('Include world geometry', includeWorld, value => {
+        node('span', 'ae-muted', 'Shift-click to add. Alt-click to remove. Press Esc to finish.'),
+        checkbox('Pick individual triangles', triangles, value => {
+          if (busy) return;
           clearAim();
           clearNote();
-          confirmed = null;
-          includeWorld = value;
+          triangles = value;
+          showDrawer();
         }),
         row('ae-row', button('Hide selected', () => edit('hide')), button('Hide others', () => edit('hideOthers'))));
       return el;
@@ -1104,7 +1088,7 @@
         checkbox('Show grid and standing eye height', scaleGuides, on => { scaleGuides = on; queueGuides(); }));
     }
     function dimensions() {
-      return sizeOf(selection).map(v => (v * props.scale / METRE).toFixed(2)).join(' \u00d7 ') + ' m';
+      return 'One mesh \u00b7 ' + sizeOf(selection).map(v => (v * props.scale / METRE).toFixed(2)).join(' \u00d7 ') + ' m';
     }
     function materials() {
       const list = node('div', 'ae-material-list');
@@ -1373,8 +1357,9 @@
         ['Fly', 'Double-click a floor to enter. Resume to capture the mouse.'],
         ['WASD', 'Move with your view. Q descends and E climbs.'],
         ['Shift / Ctrl', 'Fly faster or slower. Scroll to adjust speed.'],
-        ['Left click', 'Select one prop. Click another to replace it.'],
-        ['Refine selection', 'Shift-click to add a nearby part. Alt-click to remove one.'],
+        ['Left click', 'Select a prop or surface. Click another to replace it.'],
+        ['Shift / Alt + click', 'Add or remove the highlight. All selected pieces keep their spacing in one mesh.'],
+        ['Refine selection', 'Pick a connected area of one material or individual triangles.'],
         ['Ctrl+Z / Y', 'Undo or redo a selection change.'],
         ['Home', 'See the level. Fly returns to your last viewpoint.'],
         ['Esc', 'Release the cursor, finish refining, go back or close.']

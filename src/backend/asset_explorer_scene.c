@@ -1,8 +1,9 @@
 /* A single expanded viewer owns the installed record and its spatial index. Camera
- * requests never reinflate a model. Selection, preview and output share the same
- * source triangles, preserving UV seams, winding and material patch identity. */
+ * requests never reinflate a model. Selection, Isolate and output share reconstructed
+ * faces. Picking, edits and history always address original triangles. */
 
 #include <windows.h>
+#include <intrin.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <math.h>
@@ -17,9 +18,10 @@
 #define EX_BATCH       24u
 #define EX_HISTORY     12u
 #define EX_AIM_MAX     65536u
-#define EX_HOVER_FACES 32768u
+#define EX_SURFACE_MAX 131072u
 #define EX_TARGETS     3u
 #define EX_MATERIALS   65536u
+#define EX_FILL_MAX    256u
 
 typedef unsigned char byte_t;
 typedef struct { float lo[3], hi[3]; } box3;
@@ -34,7 +36,7 @@ typedef struct {
  * Slots remain stable throughout the session, including after hiding or eviction. */
 typedef struct {
     unsigned source, first, count, selected, visible, pinned, block, blocks;
-    unsigned lod, reduced[2];
+    unsigned lod, reduced[2], fill_first, fill_count, fill_visible;
     box3 bounds;
 } leaf;
 typedef struct { unsigned id, count; float priority, distance; } visible;
@@ -44,23 +46,43 @@ typedef struct {
     unsigned first, count, left, right, axis;
 } branch;
 typedef struct {
-    unsigned slot, src, parent, size, first, next, owner;
-    unsigned material, palette[6], colors;
+    unsigned slot, src, parent, size, first, next, owner, island;
+    union { unsigned face_hash, frame; };
+    unsigned material, colors;
+    // Temporary edge links are dead before assembling the material palette.
+    union {
+        unsigned palette[6];
+        unsigned pair[3];
+    };
+    unsigned adjacent[3];  /* one-based, unambiguous edge partners */
     box3 box;
 } part;
 typedef struct {
+    box3 bounds;
+    float normal[3], perimeter, contact;
+    unsigned parent, size, regions, host;
+    unsigned char contested, neighboring;
+} sheet;
+typedef struct {
     part *parts;
+    sheet *sheets;
+    unsigned sheet_capacity;
     unsigned *roots;
-    unsigned used, capacity, count, revision;
-    int isolated;
+    unsigned used, capacity, count, revision, finish;
+    int isolated, automatic;
     box3 bounds;
 } neighborhood;
 typedef struct {
-    unsigned token, revision, count, parts;
-    int isolated, refine, include_world, uncertain;
+    unsigned token, revision, count, parts, first, last;
+    int isolated, surface, uncertain;
     char mode[16];
     byte_t *mask;
 } target;
+typedef struct {
+    unsigned short index[3], anchor;
+    unsigned owner, island;
+    byte_t hidden;
+} fill_face;
 typedef struct {
     unsigned char *raw;
     int kind;
@@ -79,10 +101,11 @@ typedef struct {
     size_t mask_bytes;
     byte_t *past[EX_HISTORY], *hidden;
     unsigned step, states, count, hidden_count;
-    box3 anchor[EX_HISTORY];
     neighborhood nearby;
     target targets[EX_TARGETS];
     unsigned serial;
+    unsigned fill_revision;
+    fill_face fill[EX_FILL_MAX];
 } world;
 
 static world scene;
@@ -146,7 +169,7 @@ static void release(world *w)
     free(w->names); free(w->intern); free(w->name); free(w->raw);
     free(w->draws); free(w->order); free(w->leaves); free(w->queue); free(w->hidden); free(w->blocks);
     free(w->tree); free(w->draw_order);
-    free(w->nearby.parts); free(w->nearby.roots);
+    free(w->nearby.parts); free(w->nearby.roots); free(w->nearby.sheets);
     memset(w, 0, sizeof *w);
 }
 void sh_explorer_shutdown(void)
@@ -498,7 +521,7 @@ static int view(world *w, const sh_asset_request *req, sh_text_buf *out)
     unsigned n = 0;
     for (unsigned i = 0; i < w->nleaf; ++i) {
         leaf *l = w->leaves + i;
-        unsigned count = isolate ? l->selected : l->visible;
+        unsigned count = isolate ? l->selected + l->fill_count : l->visible + l->fill_visible;
         if (!count) continue;
         /* Keep a full turn around the eye resident beyond the five-metre pick
          * range. These leaves still count against the same triangle budget. */
@@ -530,9 +553,9 @@ static int view(world *w, const sh_asset_request *req, sh_text_buf *out)
 }
 
 typedef struct {
-    unsigned source[EX_LEAF * 3], remap[65536], rows[EX_LEAF];
+    unsigned source[(EX_LEAF + EX_FILL_MAX) * 3], remap[65536], rows[EX_LEAF + EX_FILL_MAX];
     unsigned count[20000], next[20000];
-    unsigned short tri[EX_LEAF][3];
+    unsigned short tri[EX_LEAF + EX_FILL_MAX][3];
 } scratch;
 
 #include "asset_explorer_lod.inc"
@@ -560,11 +583,20 @@ static int pack(world *w, unsigned id, scratch *s, lod_work *work, int isolate, 
         if (!faces) return 0;
         l->reduced[level - 1] = faces;
     }
+    // Repairs have no source slot. Their supporting selection pins this
+    // leaf to full resolution, so they never enter the simplifier.
+    unsigned originals = faces;
+    if (!level) for (unsigned j = 0; j < l->fill_count; ++j) {
+        const fill_face *f = w->fill + l->fill_first + j;
+        if (!isolate && f->hidden) continue;
+        memcpy(s->tri[faces], f->index, sizeof s->tri[faces]);
+        ++faces;
+    }
     unsigned ni = faces * 3;
     memset(s->remap, 0xff, d->nv * sizeof *s->remap);
     memset(s->count, 0, rows * sizeof *s->count);
     for (unsigned i = 0; i < faces; ++i) {
-        unsigned group = 2 * patch(d, d->v + s->tri[i][0] * 48) + has(pins(w), s->rows[i]);
+        unsigned group = 2 * patch(d, d->v + s->tri[i][0] * 48) + (i >= originals || has(pins(w), s->rows[i]));
         s->count[group] += 3;
         for (unsigned k = 0; k < 3; ++k) {
             unsigned src = s->tri[i][k];
@@ -608,8 +640,7 @@ static int pack(world *w, unsigned id, scratch *s, lod_work *work, int isolate, 
         memcpy(norm + k * 4, v + 20, 3); norm[k * 4 + 3] = 0;
     }
     for (unsigned j = 0; j < ni / 3; ++j) {
-        unsigned i = s->rows[j];
-        unsigned group = 2 * patch(d, d->v + s->tri[j][0] * 48) + has(pins(w), i);
+        unsigned group = 2 * patch(d, d->v + s->tri[j][0] * 48) + (j >= originals || has(pins(w), s->rows[j]));
         for (unsigned k = 0; k < 3; ++k) indices[s->next[group]++] = s->remap[s->tri[j][k]];
     }
     bin->n += bytes;
@@ -642,7 +673,8 @@ static int chunk(world *w, const sh_asset_request *req, sh_text_buf *out)
     fmt(out, "{\"revision\":%u,\"chunks\":[", w->revision);
     int ok = 1;
     for (unsigned i = 0; i < n && ok; ++i) {
-        if (bin->n + w->leaves[ids[i] % EX_KEY_STEP].count * 84u > 4u * 1024u * 1024u) break;
+        const leaf *l = w->leaves + ids[i] % EX_KEY_STEP;
+        if (bin->n + (isolate ? l->selected + l->fill_count : l->visible + l->fill_visible) * 84u > 4u * 1024u * 1024u) break;
         if (i) sh_text_append_str(out, ",");
         ok = !cancelled(req) && pack(w, ids[i], s, work, isolate, bin, out);
     }
@@ -765,11 +797,20 @@ static int hit(const world *w, const sh_asset_request *req, sh_text_buf *out)
 /* Work on a single spatial neighborhood, never a whole-world face graph.
  * A source slot stays stable across camera, texture and display LOD changes. */
 typedef struct {
-    int found, uncertain, limited;
-    unsigned parts;
+    int found, uncertain, surface, oversized;
+    unsigned parts, count, first, last;
     const ray *aim;
-    const char *blocked;
 } proposal;
+
+/* Remember the source range while walking the parts. Small picks should
+ * not need a full scan of the world's mask just to upload their preview. */
+static void propose_face(proposal *p, byte_t *mask, unsigned slot)
+{
+    if (!p->count || slot < p->first) p->first = slot;
+    if (!p->count || slot > p->last) p->last = slot;
+    ++p->count;
+    set(mask, slot);
+}
 static unsigned root(part *a, unsigned i)
 {
     while (a[i].parent != i) {
@@ -793,44 +834,45 @@ static int enclosed(const box3 *item, const box3 *area, float slack)
 }
 
 #include "asset_explorer_parts.inc"
+#include "asset_explorer_repair.inc"
 #include "asset_explorer_ownership.inc"
+#include "asset_explorer_surfaces.inc"
 
-static int blocked(proposal *result, const char *reason)
-{
-    result->found = 0;
-    result->blocked = reason;
-    return 1;
-}
-
-/* Grow only faces of the query box that cut through the proposed object.
- * Never offer a partial component when the work limit is reached. */
-static int group(world *w, const ray *r, int object, int isolate, byte_t *mask,
-                 const sh_asset_request *req, proposal *result)
+/* Return 1 for a complete group or 0 for failure. A negative result asks
+ * for a material rescan, with -2 preserving an unconfirmed prop's folds.
+ * The surface pass returns 2 to grow the search before committing a mask. */
+static int resolve_group(world *w, const ray *r, unsigned finish, int automatic, int isolate, byte_t *mask,
+                         const sh_asset_request *req, proposal *result)
 {
     neighborhood *local = &w->nearby;
-    int refine = yes(req, "refine");
-    box3 area, *anchor = w->anchor + w->step;
-    float padding = fminf(128, fmaxf(24, 0.35f * span(anchor)));
-    if (refine && !w->count) return blocked(result, "anchor");
-    int reuse = local->revision == w->revision && local->isolated == isolate;
+    int object = finish == UINT_MAX, confirmed_structure = 0;
+    int check_frame = 0, retry_frame = 0;
+    box3 area, previous = {0};
+    int reuse = local->revision == w->revision && local->isolated == isolate && local->finish == finish &&
+                local->automatic == automatic;
     for (int k = 0; k < 3; ++k) {
         float p = r->origin[k] + r->dir[k] * r->travel;
-        if (refine && (p < anchor->lo[k] - padding || p > anchor->hi[k] + padding))
-            return blocked(result, "distant");
         area.lo[k] = p - 144;
         area.hi[k] = p + 144;
         if (p < local->bounds.lo[k] + 24 || p > local->bounds.hi[k] - 24) reuse = 0;
     }
     for (int pass = 0; pass < 9; ++pass) {
         if (!reuse) {
-            int ok = scan_parts(w, &area, isolate, req);
+            int ok = scan_parts(w, &area, isolate, req, finish, automatic);
             if (ok < 0) {
                 if (!pass) {
                     for (int k = 0; k < 3; ++k) { area.lo[k] += 72; area.hi[k] -= 72; }
                     continue;
                 }
-                result->limited = 1;
-                return blocked(result, "large");
+                // A dense expansion can run over budget before proving that
+                // a compact frame is welded to the building. Check the last
+                // bounded neighborhood once for a complete frame.
+                if (check_frame && !retry_frame) {
+                    area = previous;
+                    retry_frame = 1;
+                    continue;
+                }
+                return object && !confirmed_structure ? -2 : -1;
             }
             if (!ok) return 0;
         } else area = local->bounds;
@@ -844,40 +886,97 @@ static int group(world *w, const ray *r, int object, int isolate, byte_t *mask,
         }
         if (lo == local->used || a[lo].slot != r->slot) return 0;
         unsigned seed = root(a, lo);
-        int clipped = !enclosed(&a[seed].box, &area, -0.01f);
-        if (span(&a[seed].box) > 1024) return blocked(result, "large");
-        if (!clipped && structural(&a[seed]) && !(refine && yes(req, "includeWorld")))
-            return blocked(result, "world");
+        result->surface = structural(&a[seed]);
+        if (retry_frame) {
+            box3 bounds;
+            int status = structural_pick(w, seed, lo, 1, &area, &bounds, mask, req, result);
+            return status == 0 || status == 1 ? status : -2;
+        }
+        check_frame = object && automatic && !result->surface && a[lo].frame != UINT_MAX;
+        if (check_frame) previous = area;
+        // A clipped panel can still belong to a compact prop. Classify the
+        // complete component unless it already exceeds the structural span.
+        if (object && result->surface && (span(&a[seed].box) > 1024 ||
+            (a[seed].colors > 1 && enclosed(&a[seed].box, &area, -0.01f)))) {
+            if (!automatic) return -1;
+            confirmed_structure = 1;
+            box3 bounds;
+            int status = structural_pick(w, seed, lo, 0, &area, &bounds, mask, req, result);
+            if (status != 2) return status;
+            for (int k = 0; k < 3; ++k) {
+                if (bounds.lo[k] <= area.lo[k] + 0.01f) area.lo[k] = bounds.lo[k] - 184;
+                if (bounds.hi[k] >= area.hi[k] - 0.01f) area.hi[k] = bounds.hi[k] + 184;
+            }
+            continue;
+        }
         result->uncertain = 0;
-        unsigned body = object ? assign_parts(w, local, seed, &result->uncertain) : seed;
+        int assemble = object && !result->surface;
+        unsigned body = assemble ? assign_parts(w, local, seed, &result->uncertain) : seed;
         unsigned count = 0;
         box3 complete = a[seed].box;
         for (unsigned k = 0; k < local->count; ++k) {
             unsigned i = local->roots[k];
-            if (object ? a[i].owner != body : i != seed) continue;
+            if (assemble ? a[i].owner != body : i != seed) continue;
             merge(&complete, &a[i].box);
             ++count;
         }
-        if (span(&complete) > 1024) return blocked(result, "large");
-        if (refine && !enclosed(&complete, anchor, padding)) return blocked(result, "distant");
-        float margin = object ? 24 : 0.01f;
+        float margin = assemble ? 24 : 0.01f;
         if (!enclosed(&complete, &area, -margin)) {
+            float growth = object ? 184 : fmaxf(184, span(&complete) * 0.5f);
             for (int k = 0; k < 3; ++k) {
-                if (complete.lo[k] <= area.lo[k] + margin) area.lo[k] = complete.lo[k] - 184;
-                if (complete.hi[k] >= area.hi[k] - margin) area.hi[k] = complete.hi[k] + 184;
+                if (complete.lo[k] <= area.lo[k] + margin) area.lo[k] = complete.lo[k] - growth;
+                if (complete.hi[k] >= area.hi[k] - margin) area.hi[k] = complete.hi[k] + growth;
             }
             continue;
         }
+        // When a world-sized surface requires a filtered rescan, still
+        // stop at hard turns. Explicit refinement retains all connected paint.
+        if (!object && automatic && a[seed].size > 2) {
+            box3 bounds;
+            int status = structural_pick(w, seed, lo, 0, &area, &bounds, mask, req, result);
+            if (status == 0 || status == 1) return status;
+        }
+        // Give completely isolated world triangles a second chance only
+        // after ruling out ownership by an existing compact prop.
+        if (object && automatic && count == 1 && a[body].size == 1) return -1;
         result->parts = count;
         for (unsigned k = 0; k < local->count; ++k) {
             unsigned i = local->roots[k];
-            if (object ? a[i].owner != body : i != seed) continue;
-            for (unsigned j = a[i].first; j != UINT_MAX; j = a[j].next) set(mask, a[j].slot);
+            if (assemble ? a[i].owner != body : i != seed) continue;
+            for (unsigned j = a[i].first; j != UINT_MAX; j = a[j].next) propose_face(result, mask, a[j].slot);
         }
         return 1;
     }
-    result->limited = 1;
-    return blocked(result, "large");
+    return -1;
+}
+
+/* Keep multi-material props intact. For a welded structure or an explicit
+ * part pick, follow the hit material across draws, never a rendering leaf. */
+static int group(world *w, const ray *r, int object, int isolate, byte_t *mask,
+                 const sh_asset_request *req, proposal *result)
+{
+    const draw *d = w->draws + w->leaves[r->leaf_id].source;
+    const byte_t *p[3];
+    corners(d, w->order[r->slot], p);
+    unsigned finish = material(d, p[0]);
+    // A large placed model (tree, rock or spire) can exceed the structural
+    // span. Its folded surfaces still belong together.
+    int geometry = object && !sh_path_after_prefix(w->names[finish], "models/");
+    if (object) {
+        int ok = resolve_group(w, r, UINT_MAX, geometry, isolate, mask, req, result);
+        if (ok >= 0) return ok;
+        // Running out of room while inspecting a compact prop is not
+        // evidence of a wall. Preserve its complete connected finish.
+        if (ok == -2) geometry = 0;
+    }
+    int ok = resolve_group(w, r, finish, geometry, isolate, mask, req, result);
+    if (ok >= 0) {
+        if (object) result->surface = 1;
+        return ok;
+    }
+    result->oversized = 1;
+    result->found = 0;
+    return 1;
 }
 
 static int candidates(world *w, const sh_asset_request *req, byte_t *mask, proposal *result)
@@ -885,12 +984,18 @@ static int candidates(world *w, const sh_asset_request *req, byte_t *mask, propo
     char mode[16] = "object";
     if (arg(req, "mode")[0] && !sh_asset_arg_string(req, "mode", mode, sizeof mode)) return 0;
     int object = !strcmp(mode, "object");
-    if ((!object && strcmp(mode, "connected")) || (object && yes(req, "refine"))) return 0;
+    int triangle = !strcmp(mode, "triangle");
+    if (!object && !triangle && strcmp(mode, "connected")) return 0;
     ray r = { 0 };
     if (result->aim) r = *result->aim;
     else if (!shoot(w, req, &r)) return 0;
     if (!r.found) return 1;
     result->found = 1;
+    if (triangle) {
+        propose_face(result, mask, r.slot);
+        result->parts = 1;
+        return 1;
+    }
     return group(w, &r, object, yes(req, "isolate"), mask, req, result);
 }
 
@@ -902,9 +1007,7 @@ static void remember(world *w, byte_t *mask)
     if (w->states == EX_HISTORY) {
         free(w->past[0]);
         memmove(w->past, w->past + 1, (--w->states) * sizeof *w->past);
-        memmove(w->anchor, w->anchor + 1, w->states * sizeof *w->anchor);
     }
-    w->anchor[w->states] = w->anchor[w->step];
     w->step = w->states;
     w->past[w->states++] = mask;
 }
@@ -913,7 +1016,6 @@ static int modify(world *w, const sh_asset_request *req, int select_mode, propos
     char cmd[24];
     if (!select_mode && !sh_asset_arg_string(req, "cmd", cmd, sizeof cmd)) return 0;
     const byte_t *old = pins(w);
-    if (select_mode && yes(req, "refine") && (!arg(req, "combine")[0] || !w->count)) return 0;
     if (select_mode || !strcmp(cmd, "clear")) {
         byte_t *mask = (byte_t *)calloc(w->mask_bytes, 1);
         if (!mask) return 0;
@@ -924,7 +1026,6 @@ static int modify(world *w, const sh_asset_request *req, int select_mode, propos
             if (!result->found) { free(mask); return 1; }
             if (arg(req, "combine")[0]) {
                 if (!sh_asset_arg_string(req, "combine", cmd, sizeof cmd)) { free(mask); return 0; }
-                if ((strcmp(cmd, "replace") != 0) != yes(req, "refine")) { free(mask); return 0; }
                 if (strcmp(cmd, "replace")) result->parts = 0;
                 if (!strcmp(cmd, "add")) {
                     for (size_t i = 0; i < w->mask_bytes; ++i) mask[i] |= old[i];
@@ -984,15 +1085,14 @@ static int selection(world *w, const sh_asset_request *req, sh_text_buf *out, in
         }
     }
     if (!w->count) memset(&b, 0, sizeof b);
-    if (select_mode && result.found && !yes(req, "refine")) w->anchor[w->step] = b;
-    if (result.blocked) result.found = 0;
+    prepare_fill(w, req);
     fmt(out, "{\"revision\":%u,\"hit\":%s,\"count\":%u,\"hidden\":%u,\"undo\":%s,\"redo\":%s",
         w->revision, result.found ? "true" : "false", w->count, w->hidden_count, w->step ? "true" : "false",
         w->step + 1 < w->states ? "true" : "false");
-    if (result.blocked) fmt(out, ",\"blocked\":\"%s\"", result.blocked);
+    if (result.oversized) sh_text_append_str(out, ",\"oversized\":true");
     if (result.parts) fmt(out, ",\"parts\":%u", result.parts);
     if (result.uncertain)
-        sh_text_append_str(out, ",\"notice\":\"Some nearby pieces were left separate. Use Refine selection to add them.\"");
+        sh_text_append_str(out, ",\"notice\":\"Some pieces were left separate. Shift-click to add them.\"");
     bounds_json(out, &b);
     sh_text_append_str(out, ",\"materials\":[");
     int comma = 0;
@@ -1212,6 +1312,11 @@ static int visit_faces(const sh_asset_request *req, sh_explorer_face_fn fn, void
                 const byte_t *v[3];
                 corners(d, w->order[i], v);
                 if (!fn(ctx, w->names[material(d, v[0])], v[0], v[1], v[2], d->uv)) { ok = 0; break; }
+            }
+            for (unsigned i = 0; i < l->fill_count && ok; ++i) {
+                const unsigned short *ix = w->fill[l->fill_first + i].index;
+                const byte_t *a = d->v + 48 * ix[0];
+                ok = fn(ctx, w->names[material(d, a)], a, d->v + 48 * ix[1], d->v + 48 * ix[2], d->uv);
             }
         }
     }

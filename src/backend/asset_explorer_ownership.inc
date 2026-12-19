@@ -62,8 +62,8 @@ static float part_gap2(const world *w, const part *a, unsigned detail, unsigned 
     return gap[EX_SAMPLES / 2];
 }
 
-/* The ray hits architecture before anything behind it. Suppress room-sized
- * spans and broad thin sheets here, never by making them transparent to rays. */
+/* Broad panels and room surfaces stay independent during automatic grouping.
+ * They remain valid targets for the same clicks as any other component. */
 static int structural(const part *a)
 {
     const box3 *b = &a->box;

@@ -14,8 +14,7 @@ static int target_matches(const world *w, const target *t, const char *mode,
 {
     if (!t || t->revision != w->revision || strcmp(t->mode, mode) ||
         t->isolated != yes(req, "isolate")) return 0;
-    return t->refine == yes(req, "refine") && t->include_world == yes(req, "includeWorld") &&
-           r->found && has(t->mask, r->slot);
+    return r->found && has(t->mask, r->slot);
 }
 
 /* A fresh ray may veto an outdated preview. It can never replace the
@@ -34,19 +33,22 @@ static int take_target(world *w, const sh_asset_request *req, byte_t *mask, prop
     return 1;
 }
 
-/* Stream one complete overlay. For very large selections return the exact
- * count instead of showing a clipped subset or silently selecting one face. */
+/* Even a dense selection sends every preview vertex. Cached targets
+ * reuse the existing GPU buffer when the cursor stays on the same part. */
 static int target_geometry(const world *w, const sh_asset_request *req, const target *t,
                            sh_text_buf *out, int reuse)
 {
     unsigned vertices = 0;
     int members = !arg(req, "mode")[0];
     if (members) sh_text_append_str(out, ",\"members\":[");
-    if (!reuse && t->count <= EX_HOVER_FACES) {
+    if (!reuse) {
         for (unsigned j = 0; j < w->ndraw; ++j) {
             const draw *d = w->draws + j;
+            if (d->first > t->last) break;
+            if (d->first + d->count <= t->first) continue;
             if (cancelled(req)) return 0;
-            for (unsigned i = d->first; i < d->first + d->count; ++i) {
+            unsigned start = d->first < t->first ? t->first : d->first;
+            for (unsigned i = start; i < d->first + d->count && i <= t->last; ++i) {
                 if (!t->mask[i >> 3]) { i |= 7; continue; }
                 if (!has(t->mask, i)) continue;
                 const byte_t *p[3];
@@ -60,7 +62,7 @@ static int target_geometry(const world *w, const sh_asset_request *req, const ta
         }
     }
     if (members) sh_text_append_str(out, "]");
-    if (t->count > EX_HOVER_FACES) sh_text_append_str(out, ",\"summary\":true");
+    if (t->surface) sh_text_append_str(out, ",\"surface\":true");
     fmt(out, ",\"token\":%u,\"count\":%u,\"parts\":%u,\"uncertain\":%s,\"reuse\":%s,\"vertices\":%u}",
         t->token, t->count, t->parts, t->uncertain ? "true" : "false", reuse ? "true" : "false", vertices);
     return !req->binary->oom;
@@ -112,16 +114,16 @@ static int preview(world *w, const sh_asset_request *req, sh_text_buf *out)
         result.aim = &r;
         if (!candidates(w, req, mask, &result)) return 0;
         if (!result.found) {
-            if (result.blocked) fmt(out, ",\"blocked\":\"%s\"", result.blocked);
-            fmt(out, ",\"hit\":false,\"limited\":%s,\"vertices\":0}", result.limited ? "true" : "false");
+            if (result.oversized) sh_text_append_str(out, ",\"oversized\":true");
+            sh_text_append_str(out, ",\"hit\":false,\"vertices\":0}");
             return 1;
         }
-        for (size_t i = 0; i < w->mask_bytes; ++i)
-            for (unsigned b = mask[i]; b; b &= b - 1) ++t->count;
-        if (!t->count) return 0;
+        if (!result.count || result.count > EX_SURFACE_MAX) return 0;
+        t->count = result.count;
+        t->first = result.first;
+        t->last = result.last;
         strcpy_s(t->mode, sizeof t->mode, mode);
-        t->refine = yes(req, "refine");
-        t->include_world = yes(req, "includeWorld");
+        t->surface = result.surface;
         t->isolated = yes(req, "isolate");
         t->parts = result.parts;
         t->uncertain = result.uncertain;

@@ -191,7 +191,8 @@ const firstTarget = requests.at(-1);
 tick(frames);
 assert.equal(requests.at(-1).token, token);
 assert.equal(firstTarget.mode, 'object');
-assert.equal(requests.at(-1).combine, 'replace', 'flying fast must not add an unrelated prop');
+assert.equal(requests.at(-1).combine, 'replace', 'the first selection starts a mesh');
+assert.equal(firstTarget.distance, undefined, 'flight has no artificial reach limit');
 assert.equal(requests.at(-1).op, 'select');
 assert.equal(requests.at(-1).session, session);
 assert.equal(requests.at(-1).revision, 1);
@@ -213,14 +214,13 @@ canvas.fire('pointermove');
 tick(frames);
 assert.equal(requests.at(-1).op, 'preview');
 assert.equal(requests.at(-1).mode, 'connected');
-assert.equal(requests.at(-1).refine, true);
-assert.equal(requests.at(-1).includeWorld, false);
+assert.ok(!doc.all().some(n => n.textContent === 'Include world geometry'));
+assert.match(doc.querySelector('.ae-size').textContent, /One mesh/);
 const partTarget = painted;
 click();
 assert.equal(requests.at(-1).token, partTarget);
 assert.equal(requests.at(-1).mode, 'connected');
 assert.equal(requests.at(-1).combine, 'add');
-assert.equal(requests.at(-1).refine, true);
 press('Remove part');
 click();
 tick(frames);
@@ -233,29 +233,36 @@ click({altKey:true});
 tick(frames);
 assert.equal(requests.at(-1).combine, 'remove');
 
-// Changing the world-geometry option invalidates the old hover token.
+// Precision picking is opt-in and invalidates the painted component.
 canvas.fire('pointermove');
 tick(frames);
 assert.ok(painted);
-const worldCheck = () => doc.all().find(n => n.textContent === 'Include world geometry').firstChild;
-worldCheck().checked = true;
-worldCheck().onchange();
+const triangleCheck = () => doc.all().find(n => n.textContent === 'Pick individual triangles').firstChild;
+triangleCheck().checked = true;
+triangleCheck().onchange();
 assert.equal(painted, 0);
 click();
-assert.equal(requests.at(-1).includeWorld, true);
+assert.equal(requests.at(-1).mode, 'triangle');
 tick(frames);
-assert.equal(requests.at(-1).includeWorld, true);
 assert.equal(requests.at(-1).op, 'select');
+assert.equal(requests.at(-1).mode, 'triangle');
+assert.equal(requests.at(-1).combine, 'add');
+press('Remove triangle');
+click();
+tick(frames);
+assert.equal(requests.at(-1).combine, 'remove');
 key('Escape');
 assert.equal(doc.querySelector('.ae-toggle').getAttribute('aria-expanded'), 'false');
 press('Refine selection');
-assert.equal(worldCheck().checked, false);
+assert.equal(triangleCheck().checked, false);
 press('Refine selection');
 click({altKey:true});
 tick(frames);
 assert.equal(requests.at(-1).mode, 'object');
-assert.equal(requests.at(-1).combine, 'replace');
-assert.equal(requests.at(-1).includeWorld, undefined);
+assert.equal(requests.at(-1).combine, 'remove');
+click({shiftKey:true});
+tick(frames);
+assert.equal(requests.at(-1).combine, 'add');
 key('z', canvas, {ctrlKey: true});
 assert.equal(requests.at(-1).cmd, 'undo');
 
@@ -378,7 +385,7 @@ click({shiftKey:true});
 tick(timers);
 tick(frames);
 assert.equal(requests.at(-1).mode, 'object');
-assert.equal(requests.at(-1).combine, 'replace');
+assert.equal(requests.at(-1).combine, 'add');
 canvas.fire('pointermove');
 tick(frames);
 const orbitTarget = painted;
@@ -503,63 +510,51 @@ assert.equal(requests.length, mark + 1, 'losing focus cancels quick picks');
 assert.equal(painted, 0);
 quick.destroy();
 
-// Structural geometry blocks the ray without erasing an existing prop. The
-// reason appears on click, and the floor can still be used to enter flight.
+// A floor can start a selection. A double-click still enters flight without committing it.
 deferPreview = false;
-let reject = 'world';
-const guarded = win.AssetExplorer.create({...adapter, request(cmd, cb) {
-  if (cmd.op !== 'preview' || !reject) { adapter.request(cmd, cb); return; }
+let oversized = false;
+const surfaces = win.AssetExplorer.create({...adapter, request(cmd, cb) {
+  if (cmd.op !== 'preview') { adapter.request(cmd, cb); return; }
   requests.push(cmd);
-  cb({hit:false, blocked:reject, revision});
+  if (oversized) { cb({hit:false, oversized:true, revision}); return; }
+  cb({hit:true, surface:true, token:++token, revision, count:40000, vertices:120000, distance:500});
 }});
-source = 'guarded';
+source = 'surfaces';
 floor = true;
-guarded.open(false);
-click();
-tick(timers);
-assert.match(doc.querySelector('.ae-message').textContent, /level geometry/);
-assert.equal(painted, 0);
-reject = null;
+surfaces.open(false);
 canvas.fire('pointermove');
 tick(frames);
+assert.match(doc.querySelector('.ae-target').textContent, /^Part/);
+assert.doesNotMatch(doc.querySelector('.ae-target').textContent, /patch|triangles/i);
+const floorToken = painted;
 click();
-press('Refine selection');
+tick(timers);
+assert.equal(requests.at(-1).op, 'select');
+assert.equal(requests.at(-1).token, floorToken);
+assert.equal(requests.at(-1).combine, 'replace');
+canvas.fire('pointermove');
+tick(frames);
+click({shiftKey:true});
+assert.equal(requests.at(-1).combine, 'add');
+canvas.fire('pointermove');
+tick(frames);
 const startingRevision = revision;
-for (const [reason, message] of [['world', /Include world geometry/], ['distant', /closer/],
-  ['anchor', /Select a prop/], ['large', /too large/]]) {
-  reject = reason;
-  click();
-  assert.match(doc.querySelector('.ae-message').textContent, message);
-  assert.equal(revision, startingRevision);
-  assert.equal(doc.querySelector('.ae-drawer').hidden, false);
-}
-key('Escape');
 click();
 click();
 canvas.fire('dblclick');
-assert.equal(state.fly, true, 'double-click on an unmarked floor still enters flight');
-guarded.destroy();
+tick(timers);
+tick(frames);
+assert.equal(revision, startingRevision);
+assert.equal(state.fly, true, 'a highlighted floor can still be used for flight');
+oversized = true;
+canvas.fire('pointermove');
+tick(frames);
+assert.equal(painted, 0);
+click();
+tick(frames);
+assert.match(doc.querySelector('.ae-message').textContent, /too large to preview/);
+assert.equal(revision, startingRevision);
+surfaces.destroy();
 assert.equal(frames.size, 0);
 assert.equal(timers.size, 0);
-
-// A selection larger than the complete overlay limit cannot be committed
-// silently. Two clicks on the same count and action are required.
-const large = win.AssetExplorer.create({...adapter, request(cmd, cb) {
-  if (cmd.op !== 'preview') { adapter.request(cmd, cb); return; }
-  requests.push(cmd);
-  cb({hit:true, token:900, count:40000, summary:true, vertices:0, distance:4, material:'floor', revision});
-}});
-large.open(true);
-canvas.fire('pointermove');
-tick(frames);
-const firstClick = requests.length;
-click();
-assert.equal(requests.length, firstClick);
-assert.match(doc.querySelector('.ae-message').textContent, /Too large to highlight/);
-canvas.fire('pointermove');
-tick(frames);
-click();
-assert.equal(requests.at(-1).op, 'select');
-assert.equal(requests.at(-1).token, 900);
-large.destroy();
 console.log('Asset Explorer controls passed');

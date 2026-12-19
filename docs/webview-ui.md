@@ -229,10 +229,59 @@ preview snapshots retain at most three face masks in the current world.
 The renderer distinguishes the uploaded preview from the last one it drew.
 Selection references the drawn ID and revision. A new ray can reject that
 selection but cannot regroup it. The current neighborhood caches shared-edge
-connections in source space. The selection history retains each original
-prop's bounds so repeated refinement cannot reach a distant prop. Changing
-Refine or Include world geometry invalidates an earlier aim. Large sets
-above 32,768 faces use a count and explicit confirmation.
+connections in source space. The same highlight supports replacement,
+addition and subtraction. The click modifier changes only the operation.
+Switching between automatic grouping, connected parts and individual
+triangles clears the preview. The worker never filters a pick by distance
+from the camera or an earlier selection.
+
+When building adjacency, coincident triangles with the same material, corner
+positions and winding contribute one set of edges. Their vertex IDs can
+differ and the starting corner can rotate. The pick retains every original
+source triangle, including its UVs and other per-vertex data.
+Exact matches take precedence. A second pass pairs only open edges with one
+reciprocal, oppositely directed match at both endpoints within 1/512 game
+unit per axis. The match never moves vertices or changes UVs. Ambiguous
+joins, back-to-back sheets and model-to-world contacts remain separate.
+The renderer depth-tests the hover tint once per coincident surface.
+
+Automatic grouping considers up to 65,536 nearby source triangles and can
+cross material seams on props. Before joining finishes, the worker records
+which connected regions have every boundary edge paired with one larger
+surrounding region. Compact props retain their original grouping, including
+right-angle folds. The picker also preserves large placed models such as trees.
+
+For welded structures the worker follows smooth faces across a finish change.
+Unit normals must have a dot product above 0.97 across finishes or 0.90 within
+one finish. A proven frame can claim an entire panel within its bounds when
+more than half its perimeter touches that frame and no other frame competes.
+The worker verifies the contributing regions independently. Dense or incomplete
+queries can fall back to the finish under the cursor.
+
+A filtered search can examine up to 131,072 triangles. Automatic picking can
+reconnect an isolated face to a longer collinear edge in the same draw and
+finish. A disputed edge with coincident endpoints needs shared source indices.
+The optional pass has a linear comparison limit and applies no partial result
+when exhausted. Refine keeps the original connected finish across folds.
+An incomplete material search produces no highlight or edit.
+Each preview sends the entire set or reuses its uploaded positions.
+Orbit delays a plain surface click so a second click can enter flight.
+An explicit add or remove commits immediately.
+
+Clicking or editing a selection computes repairs once on the asset worker.
+The level, Isolate and output share the result. Picking and undo use source
+IDs. Only two unambiguous open edges on the same connected, textured bend
+qualify. The worker checks curvature, UV continuity, winding and the original
+world, including faces omitted from the selection. The new triangles reuse
+the original corners. A missing strip or half strip up to about 3 mm wide
+can also have small holes at its ends. The worker follows closed borders
+of up to eight edges there and checks the triangulation against the original
+texture coordinates. The worker leaves broad closed rims alone and accepts
+each connected patch only if it reduces the number of open edges without
+introducing a winding conflict or a third face along an edge.
+No vertices move. The worker skips repair above 65,536
+selected faces and keeps the original mesh if the checks exceed their
+work limit or require more than 256 new triangles.
 
 The destination picker opens on demand. It remembers the chosen local mod
 by identity during the Studio session. Creating a mod is deferred until

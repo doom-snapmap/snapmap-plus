@@ -558,9 +558,13 @@
     if (view && S.exHover && S.exHover.vao) {
       gl.enable(gl.DEPTH_TEST);
       gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -1);
+      // Some draws repeat an indexed triangle. Blend the tinted overlay just
+      // once at each depth, even when the source contains coincident copies.
+      gl.depthFunc(gl.LESS);
       gl.bindVertexArray(S.exHover.vao);
       paint(col.points, 0.42, true);
       gl.drawArrays(gl.TRIANGLES, 0, S.exHover.vertices);
+      gl.depthFunc(gl.LEQUAL);
       gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.bindVertexArray(R.lines.vao);
       gl.disable(gl.DEPTH_TEST);

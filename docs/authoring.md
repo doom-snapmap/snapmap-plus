@@ -577,11 +577,23 @@ or variations of the same object. A matching material name alone cannot prove
 that the mesh, orientation or UVs are identical.
 
 For a cutout, open a campaign `_world.bmodel` in **Assets > Brush models** and
-choose **Explore level**. Aim at one prop and click its highlight. Clicking
-another prop replaces the selection. **Refine selection** lets you add or
-remove nearby parts. The adjustment area stays anchored to the first pick.
-Check the result from several angles with **Isolate** before choosing the
-name, pivot, rotation, scale and collision.
+choose **Explore level**. Click the highlighted prop or surface to start a
+selection. **Shift-click** adds another highlight. **Alt-click** removes one.
+A plain click replaces the selection. **Refine selection** follows connected
+faces up to a material change. Turn on **Pick individual triangles** for
+finer edits.
+
+Everything selected in this level becomes **one static mesh**. Pieces keep
+their original spacing, even if they are far apart. Check the dimensions
+in the drawer and use **Isolate** to see the entire result and adjust its
+pivot, rotation, scale and collision. For props you want to move independently
+in SnapMap, place each selection separately.
+
+Clicking a piece automatically closes narrow gaps and small openings at
+their corners when the shape and texture line up. You see the repair in the
+level as soon as you select the piece. **Isolate**, placement, saving and
+export use that same result. Clearing the selection reveals the original
+level again. Open backs and larger holes can remain.
 
 **Save to mod** shows the destination for placement, saving and Toybox creation.
 Choose a local mod or **Create new mod...** to keep a collection separate.
