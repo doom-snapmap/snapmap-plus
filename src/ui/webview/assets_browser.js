@@ -1699,8 +1699,9 @@
           },
           begin:function (data, props, context, done) {
             var reason = this.reason();
+            if (data.activationFailed) reason = 'Refresh Mods before trying to place it again.';
             if (context !== this.context()) reason = 'The map changed. Choose Place again in the open map.';
-            if (reason) { done('The mesh was saved. ' + reason); return; }
+            if (reason) { done(abExtractNotice(data) + reason); return; }
             abPlaceExtracted(data, props, context, done);
           }
         };
@@ -3627,6 +3628,11 @@
   var abNewFromModal = false;
   var abPreparingAsset = false;
   var abExtractPending = null;
+  function abExtractNotice(data) {
+    if (!data.modName) return '';
+    if (data.createdMod) return 'Created ' + data.modName + ' in Mods and saved the prop. ';
+    return (data.reused ? 'Reused the prop in ' : 'Saved the prop to ') + data.modName + '. ';
+  }
   function abPlaceExtracted(data, props, context, done) {
     var solid = props.collision === 'box' || props.collision === 'auto';
     var opt = AB_NEW.bmodel[solid ? 1 : 0];
@@ -3640,7 +3646,7 @@
     }
     var body = neEditBody('bmodel', 'm', data.model, null, neCam(), extra);
     abNewFromModal = false;
-    abExtractPending = {label:'Prop: ' + data.label, done:done};
+    abExtractPending = {label:'Prop: ' + data.label, done:done, notice:abExtractNotice(data)};
     post({cmd:'newEntity', asset:data.model, label:abExtractPending.label, context:context,
       json:neePrefab(opt, body, data.label)});
   }
@@ -3648,30 +3654,42 @@
     if (abPreparingAsset && e.key === 'Escape' && !e.repeat)
       post({cmd:'newEntity', cancel:1});
   }
+  // The expanded viewer covers the normal toast. Give it the same recovery steps as the editor.
+  function abPlacementProblem(d) {
+    if (d.reason) return d.reason;
+    if (d.placed === 'unknown') return 'Check the 3D view before trying again. The editor has not confirmed placement.';
+    if (d.result === -2) return 'Aim at empty space in SnapMap, then try placing again.';
+    if (d.result === -3) return 'Deselect the current object in SnapMap first.';
+    if (d.result === -4) return 'Switch to Object mode in SnapMap first.';
+    if (d.result === -5) return 'Another placement is in progress. Try again when it finishes.';
+    if (d.result === -6) return 'Placement cancelled.';
+    if (d.result === -7) return 'The map changed. Place the asset again in the open map.';
+    if (d.result === -8) return 'The editor is busy. Try placing the asset again.';
+    return 'Check the editor and try placement again.';
+  }
   function onNewEntityResult(d) {
+    var saved = '';
     if (abExtractPending && d.label === abExtractPending.label && d.result !== 3) {
       var pending = abExtractPending;
       abExtractPending = null;
-      var accepted = d.result === 1 || d.result === 2;
-      pending.done(accepted ? '' : 'The mesh was saved. ' + (d.reason || 'Check the editor and try placement again.'));
+      saved = pending.notice;
+      var accepted = (d.result === 1 || d.result === 2) && d.placed !== 'failed' && d.placed !== 'unknown';
+      pending.done(accepted ? '' : saved + abPlacementProblem(d));
     }
-    if (d.result === -5) { toast(d.reason || 'Another placement is in progress. Try again when it finishes.', 'warn'); return; }
+    if (d.result === -5) { toast(abPlacementProblem(d), 'warn'); return; }
     abPreparingAsset = d.result === 3;
     if (abPreparingAsset) { toast('Preparing the selected asset. Press Esc to cancel placement.', 'info'); return; }
-    if (d.result === -8) { toast(d.reason || 'The editor is busy. Try placing the asset again.', 'warn'); return; }
-    if (d.result === -6) { toast('Placement cancelled.', 'info'); return; }
-    if (d.result === -7) { toast('The map changed. Place the asset again in the open map.', 'warn'); return; }
-    if (d.placed === 'unknown') { toast('The editor has not confirmed placement. Check the 3D view before trying again.', 'warn'); return; }
     if (d.placed === 'failed' && d.reason) { toast('Could not place the asset. ' + d.reason, 'warn'); return; }
-    if (d.result === -4) { toast('Switch to Object mode (Tab in the editor) to place this entity', 'warn'); return; }
-    if (d.result === -2) { toast('Move the mouse off that entity first -- the editor will not paste while hovering one', 'warn'); return; }
-    if (d.result === -3) { toast('Deselect in the 3D view first -- a new entity cannot be pasted over a selection', 'warn'); return; }
+    if ((d.result <= -2 && d.result >= -8) || d.placed === 'unknown') {
+      toast(abPlacementProblem(d), d.result === -6 ? 'info' : 'warn');
+      return;
+    }
     if (d.result === 2 || d.placed === 'staged') {
-      toast('Copied to editor clipboard (press Ctrl+V in Object mode): ' + (d.reason || d.label || 'editor could not pick it up'), 'warn');
+      toast(saved + 'Copied to editor clipboard (press Ctrl+V in Object mode): ' + (d.reason || d.label || 'editor could not pick it up'), 'warn');
       return;
     }
     if (d.result !== 1)  { toast('Could not start the new entity. ' + EDITOR_NOT_ANSWERED, 'err'); return; }
-    toast('Ready to place: ' + d.label + ' (Space/click to place, Esc to cancel)', 'ok');
+    toast(saved + 'Ready to place: ' + d.label + ' (Space/click to place, Esc to cancel)', 'ok');
     if (abNewFromModal) abCloseModal();
   }
   function onPlaceModuleAssetResult(d) {

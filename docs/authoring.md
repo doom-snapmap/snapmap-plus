@@ -571,19 +571,39 @@ You do not need Lua to add new world objects or wire them into SnapMap.
 
 ### Extract a prop from a level
 
-Start in **Assets > Brush models** with a campaign `_world.bmodel`. Open
-**Explore level**, select the object and use **Isolate**. A material may cover
-several copies of the same prop. Check the selection from more than one angle
-and add or subtract parts before saving. Use the name, pivot, rotation, scale
-and collision controls to prepare a static prop.
+If the asset already has a standalone model in **Assets**, place that model
+directly to keep the game reference. A campaign world may contain baked copies
+or variations of the same object. A matching material name alone cannot prove
+that the mesh, orientation or UVs are identical.
+
+For a cutout, open a campaign `_world.bmodel` in **Assets > Brush models** and
+choose **Explore level**. Aim at one prop and click its highlight. Clicking
+another prop replaces the selection. **Refine selection** lets you add or
+remove nearby parts. The adjustment area stays anchored to the first pick.
+Check the result from several angles with **Isolate** before choosing the
+name, pivot, rotation, scale and collision.
+
+**Save to mod** shows the destination for placement, saving and Toybox creation.
+Choose a local mod or **Create new mod...** to keep a collection separate.
+The default **Extracted Assets** mod is created on first use. Studio remembers
+your choice for the session. Browsing and selecting do not write mesh files.
 
 | Action | Result |
 |---|---|
-| Place in map | Reuses or creates a mesh in Extracted Assets. Switch to Object mode and release any current selection first. |
-| Save to mod | Writes the mesh into `meshes/` in the chosen local mod. An identical mesh can be reused. |
+| Place in map | Saves or reuses the mesh in the selected mod, then starts placement. Switch to Object mode and deselect any current map object first. |
+| Save to mod | Writes the mesh into `meshes/` in the chosen local mod. An identical mesh can be reused. **Place in map** loads the mod automatically. To load it without placing a prop, click **Refresh** in Mods. |
 | Create Toybox entry | Adds the mesh, entity definition, tile and editor strings. You can supply an installed icon path or keep the crate icon. Use Refresh in Mods to load the new entry. |
 | Export BMODEL | Writes the selected cooked mesh into the folder you choose. |
 | Export OBJ or GLB | Exports the selection into a new folder. Keep any companion files beside the model. |
+
+Cancelling or undoing placement leaves the mesh in the mod. To review it,
+open **Mods > Files**, select the generated file in `meshes/` and choose
+**Check usage**. This checks the current mod, open map, local saves, rawmaps
+and library prefabs. A reference to the mod in a prefab can block archiving
+when its exact use is unclear. Check any external copies and dynamic script
+references yourself. **Archive mesh** rechecks and moves the file to
+`.archived-meshes/` inside the mod, outside the build. Archiving keeps the
+file on disk. Choose **Restore** there to put it back.
 
 The mesh preserves the original material names and surface coordinates unless
 you supply overrides. For a stock material such as `models/mapobjects/prop/arcademachine`,

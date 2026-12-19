@@ -2572,6 +2572,7 @@ static const char *mu_action_name(int action)
     case SH_MODS_ACT_CHOOSE: return "chooseRegistry";
     case SH_MODS_ACT_TILE: return "modTile";
     case SH_MODS_ACT_FILES: return "modFiles";
+    case SH_MODS_ACT_MESH: return "modMesh";
     case SH_MODS_ACT_FILE_TEXT: return "modFileText";
     case SH_MODS_ACT_EDITOR_IDS: return "editorIds";
     case SH_MODS_ACT_NEW_MOD: return "newMod";
@@ -4903,7 +4904,7 @@ static int mu_choose(const char *slot, const char *key, const mu_out *o, const m
     return rc;
 }
 
-/* ---- the Files view (read-only) and New mod */
+/* ---- the Files view and New mod */
 
 
 /* The kinds the view shows as text; every other file is binary. */
@@ -5084,6 +5085,8 @@ static void mu_match_files(mu_disk *d, const sh_mb_bundle *bd)
     }
 }
 
+#include "modui_mesh.inc"
+
 static void mu_put_file(mu_buf *b, int first, const mu_disk_file *entry, const char *cause)
 {
     const char *path = entry->path;
@@ -5092,6 +5095,10 @@ static void mu_put_file(mu_buf *b, int first, const mu_disk_file *entry, const c
     if (!first) mu_putn(b, ",", 1);
     mu_putn(b, "{", 1);
     mu_kstr(b, "path", path, 1);
+    const char *mesh = mu_mesh_digest(path, 0);
+    if (mesh && f && !f->stock && f->cls == SH_MB_CLASS_ADD && !strncmp(f->blob, mesh, 24) && sh_ma_static_model_alias(f->request))
+        mu_kbool(b, "extracted", 1, 0);
+    if (mu_mesh_digest(path, 1)) mu_kbool(b, "archived", 1, 0);
     if (f && sh_ma_static_model_alias(f->request))
         mu_kstr(b, "modelName", f->request, 0);
     mu_knum(b, "size", entry->size, 0);
@@ -5730,6 +5737,8 @@ static int mu_run(sh_mods_call *call, int action, const char *arg)
         return mu_tile_picture(arg);
     case SH_MODS_ACT_FILES:
         return mu_files(arg);
+    case SH_MODS_ACT_MESH:
+        return mu_mesh(call, arg);
     case SH_MODS_ACT_FILE_TEXT:
         return mu_file_text(arg);
     case SH_MODS_ACT_EDITOR_IDS:

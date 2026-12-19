@@ -885,15 +885,23 @@ their usual input behavior.
 
 Use **WASD** to move, **Q/E** to descend or climb, **Shift** to speed up and
 **Ctrl** to slow down. The wheel adjusts speed. Escape releases the mouse.
-Use **Home** for an overview. An object under the reticle is a suggestion.
-Click to pin it, then check the highlighted pieces. Refine a selection with
-connected, material, surface, face or box tools. **Isolate** lets you orbit
-the prop, choose its pivot and check its materials. **Back to level** returns
-to the same camera.
+Use **Home** for an overview. Teal previews one prop. Click to
+select those exact triangles. A new click replaces the prop. If the target has
+changed, aim again. The picker crosses material seams, groups nearby details
+and ignores broad floors and walls. It can miss pieces or include adjacent
+geometry because compiled worlds do not provide a reliable prop hierarchy.
 
-**Place in map** saves a reusable static mesh in the local **Extracted Assets**
-mod and starts native placement in Object mode. Confirm the position in SnapMap.
-Undo removes the placement. The saved mesh remains available for other maps.
+Use **Refine selection** to add or remove nearby parts. Shift-click adds and
+Alt-click removes only while refining. The original prop sets the working area.
+**Include world geometry** allows nearby structural parts within that area.
+**Isolate** lets you orbit the prop, choose its pivot and check its materials.
+**Back to level** returns to the same camera.
+
+Choose an existing local mod, **Extracted Assets** or **Create new mod...**.
+**Place in map** saves or reuses the static mesh in that destination, then starts
+native placement in Object mode. Confirm the position in SnapMap. Cancelling
+placement or undoing it keeps the saved mesh. In **Mods > Files**, select an
+extracted mesh to check usage and archive it. Archived files can be restored.
 See [authoring a prop](authoring.md#extract-a-prop-from-a-level) for other destinations.
 
 **Seven interactive Workbench stages** sit between the explorer and the resizable inspector drawer

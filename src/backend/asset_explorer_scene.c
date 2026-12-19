@@ -16,9 +16,9 @@
 #define EX_RAY_BLOCK   128u
 #define EX_BATCH       24u
 #define EX_HISTORY     12u
-#define EX_GROUP_MAX   524288u
-#define EX_HOVER_MAX   32768u
-#define EX_HOVER_FACES 12000u
+#define EX_AIM_MAX     65536u
+#define EX_HOVER_FACES 32768u
+#define EX_TARGETS     3u
 #define EX_MATERIALS   65536u
 
 typedef unsigned char byte_t;
@@ -34,6 +34,7 @@ typedef struct {
  * Slots remain stable throughout the session, including after hiding or eviction. */
 typedef struct {
     unsigned source, first, count, selected, visible, pinned, block, blocks;
+    unsigned lod, reduced[2];
     box3 bounds;
 } leaf;
 typedef struct { unsigned id, count; float priority, distance; } visible;
@@ -42,6 +43,24 @@ typedef struct {
     box3 bounds;
     unsigned first, count, left, right, axis;
 } branch;
+typedef struct {
+    unsigned slot, src, parent, size, first, next, owner;
+    unsigned material, palette[6], colors;
+    box3 box;
+} part;
+typedef struct {
+    part *parts;
+    unsigned *roots;
+    unsigned used, capacity, count, revision;
+    int isolated;
+    box3 bounds;
+} neighborhood;
+typedef struct {
+    unsigned token, revision, count, parts;
+    int isolated, refine, include_world, uncertain;
+    char mode[16];
+    byte_t *mask;
+} target;
 typedef struct {
     unsigned char *raw;
     int kind;
@@ -60,6 +79,10 @@ typedef struct {
     size_t mask_bytes;
     byte_t *past[EX_HISTORY], *hidden;
     unsigned step, states, count, hidden_count;
+    box3 anchor[EX_HISTORY];
+    neighborhood nearby;
+    target targets[EX_TARGETS];
+    unsigned serial;
 } world;
 
 static world scene;
@@ -116,12 +139,14 @@ static int shown(const world *w, unsigned i, int isolate)
 
 static void release(world *w)
 {
+    for (unsigned i = 0; i < EX_TARGETS; ++i) free(w->targets[i].mask);
     for (unsigned i = 0; i < w->states; ++i) free(w->past[i]);
     if (w->draws) for (unsigned i = 0; i < w->ndraw; ++i) free(w->draws[i].mat);
     for (unsigned i = 0; i < w->nmat; ++i) free(w->names[i]);
     free(w->names); free(w->intern); free(w->name); free(w->raw);
     free(w->draws); free(w->order); free(w->leaves); free(w->queue); free(w->hidden); free(w->blocks);
     free(w->tree); free(w->draw_order);
+    free(w->nearby.parts); free(w->nearby.roots);
     memset(w, 0, sizeof *w);
 }
 void sh_explorer_shutdown(void)
@@ -442,24 +467,48 @@ static int compare_visible(const void *a, const void *b)
     if (x->priority != y->priority) return x->priority < y->priority ? -1 : 1;
     return (int)x->id - (int)y->id;
 }
+/* A packet key names a spatial leaf and one display resolution. Ray hits,
+ * edits and exports only use the original source identifiers. */
+#define EX_KEY_STEP (1u << 24)
+static unsigned display_level(const leaf *l, float distance, unsigned focal)
+{
+    if (!focal || l->pinned || l->visible != l->count || distance <= 384 || l->count < 4) return 0;
+    /* At this distance a unit of world space covers roughly focal/distance
+     * pixels. Delay demotion across each boundary to avoid oscillation. */
+    float scale = distance / (float)focal;
+    if (scale >= (l->lod == 2 ? 2.75f : 3.25f)) return 2;
+    if (scale >= (l->lod ? 0.85f : 1.0f)) return 1;
+    return 0;
+}
 static int view(world *w, const sh_asset_request *req, sh_text_buf *out)
 {
     float eye[3], vp[16], plane[6][4];
     unsigned budget = integer(req, "budget");
     int isolate = yes(req, "isolate");
+    int flight = !isolate && yes(req, "flight");
+    unsigned focal = flight ? integer(req, "focal") : 0;
     if (!array(req, "origin", eye, 3) || !array(req, "vp", vp, 16)) return 0;
     if (!budget) budget = 400000;
+    /* In flight, stream a margin beyond the viewport so a turn can expose a
+     * surface before the next view reply. Do not move the near or far plane. */
     for (int j = 0; j < 6; ++j)
         for (int k = 0; k < 4; ++k)
-            plane[j][k] = vp[k * 4 + 3] + (j & 1 ? -1 : 1) * vp[k * 4 + j / 2];
+            plane[j][k] = vp[k * 4 + 3] * (flight && j < 4 ? 1.25f : 1.0f)
+                        + (j & 1 ? -1 : 1) * vp[k * 4 + j / 2];
     unsigned n = 0;
     for (unsigned i = 0; i < w->nleaf; ++i) {
-        const leaf *l = w->leaves + i;
+        leaf *l = w->leaves + i;
         unsigned count = isolate ? l->selected : l->visible;
-        if (!count || !on_screen(&l->bounds, plane)) continue;
+        if (!count) continue;
+        /* Keep a full turn around the eye resident beyond the five-metre pick
+         * range. These leaves still count against the same triangle budget. */
+        float distance = dist(&l->bounds, eye);
+        if ((!flight || distance > 384.0f) && !on_screen(&l->bounds, plane)) continue;
         visible *v = w->queue + n++;
-        v->id = i; v->count = count;
-        v->distance = dist(&l->bounds, eye);
+        l->lod = display_level(l, distance, focal);
+        if (l->lod && l->reduced[l->lod - 1]) count = l->reduced[l->lod - 1];
+        v->id = i + EX_KEY_STEP * l->lod; v->count = count;
+        v->distance = distance;
         v->priority = v->distance - (l->pinned ? 1e9f : 0);
     }
     qsort(w->queue, n, sizeof *w->queue, compare_visible);
@@ -472,7 +521,8 @@ static int view(world *w, const sh_asset_request *req, sh_text_buf *out)
             if (v->distance < radius) radius = v->distance;
             continue;
         }
-        fmt(out, "%s{\"id\":%u,\"count\":%u,\"distance\":%.9g}", sent++ ? "," : "", v->id, v->count, v->distance);
+        fmt(out, "%s{\"id\":%u,\"count\":%u,\"distance\":%.9g,\"leaf\":%u,\"lod\":%u}",
+            sent++ ? "," : "", v->id, v->count, v->distance, v->id % EX_KEY_STEP, v->id / EX_KEY_STEP);
         count += v->count;
     }
     fmt(out, "],\"radius\":%.9g}", radius);
@@ -482,34 +532,51 @@ static int view(world *w, const sh_asset_request *req, sh_text_buf *out)
 typedef struct {
     unsigned source[EX_LEAF * 3], remap[65536], rows[EX_LEAF];
     unsigned count[20000], next[20000];
+    unsigned short tri[EX_LEAF][3];
 } scratch;
+
+#include "asset_explorer_lod.inc"
 
 /* Group only within a spatial leaf. The source draw owns its patch table and
  * each original vertex index, so a UV seam is never welded during upload. */
-static int pack(const world *w, unsigned id, scratch *s, int isolate, sh_text_buf *bin, sh_text_buf *out)
+static int pack(world *w, unsigned id, scratch *s, lod_work *work, int isolate, sh_text_buf *bin, sh_text_buf *out)
 {
-    const leaf *l = &w->leaves[id];
+    unsigned level = id / EX_KEY_STEP;
+    leaf *l = &w->leaves[id % EX_KEY_STEP];
     const draw *d = &w->draws[l->source];
-    unsigned rows = 2 * d->nmat, nv = 0, ni = 0;
-    memset(s->remap, 0xff, d->nv * sizeof *s->remap);
-    memset(s->count, 0, rows * sizeof *s->count);
+    unsigned rows = 2 * d->nmat, nv = 0, faces = 0;
     for (unsigned j = 0; j < l->count; ++j) {
         unsigned i = l->first + j;
         if (!shown(w, i, isolate)) continue;
         const byte_t *idx = d->indices + w->order[i] * 6;
-        unsigned group = 2 * patch(d, d->v + be16(idx) * 48) + has(pins(w), i);
+        for (unsigned k = 0; k < 3; ++k) s->tri[faces][k] = (unsigned short)be16(idx + 2 * k);
+        s->rows[faces++] = i;
+    }
+    // The first view reserves full cost. Later views use measured counts,
+    // without keeping a second decoded mesh on the CPU.
+    if (level) {
+        faces = lod_pass(d, s, work, faces, 1.5f);
+        if (level == 2) faces = lod_pass(d, s, work, faces, 4.0f);
+        if (!faces) return 0;
+        l->reduced[level - 1] = faces;
+    }
+    unsigned ni = faces * 3;
+    memset(s->remap, 0xff, d->nv * sizeof *s->remap);
+    memset(s->count, 0, rows * sizeof *s->count);
+    for (unsigned i = 0; i < faces; ++i) {
+        unsigned group = 2 * patch(d, d->v + s->tri[i][0] * 48) + has(pins(w), s->rows[i]);
         s->count[group] += 3;
-        s->rows[ni / 3] = i;
-        ni += 3;
         for (unsigned k = 0; k < 3; ++k) {
-            unsigned src = be16(idx + 2 * k);
+            unsigned src = s->tri[i][k];
             if (s->remap[src] == UINT_MAX) {
                 s->source[nv] = src;
                 s->remap[src] = nv++;
             }
         }
     }
-    fmt(out, "{\"id\":%u,\"offset\":%zu,\"vertices\":%u,\"indices\":%u,\"surfaces\":[", id, bin->n, nv, ni);
+    fmt(out, "{\"id\":%u,\"offset\":%zu,\"vertices\":%u,\"indices\":%u,", id, bin->n, nv, ni);
+    fmt(out, "\"bounds\":[%.9g,%.9g,%.9g,%.9g,%.9g,%.9g],\"surfaces\":[",
+        l->bounds.lo[0], l->bounds.lo[1], l->bounds.lo[2], l->bounds.hi[0], l->bounds.hi[1], l->bounds.hi[2]);
     unsigned base = 0;
     for (unsigned j = 0; j < rows; ++j) if (s->count[j]) {
         fmt(out, "%s{\"first\":%u,\"count\":%u,\"selected\":%s,\"material\":",
@@ -542,37 +609,44 @@ static int pack(const world *w, unsigned id, scratch *s, int isolate, sh_text_bu
     }
     for (unsigned j = 0; j < ni / 3; ++j) {
         unsigned i = s->rows[j];
-        const byte_t *idx = d->indices + w->order[i] * 6;
-        unsigned group = 2 * patch(d, d->v + be16(idx) * 48) + has(pins(w), i);
-        for (unsigned k = 0; k < 3; ++k) indices[s->next[group]++] = s->remap[be16(idx + k * 2)];
+        unsigned group = 2 * patch(d, d->v + s->tri[j][0] * 48) + has(pins(w), i);
+        for (unsigned k = 0; k < 3; ++k) indices[s->next[group]++] = s->remap[s->tri[j][k]];
     }
     bin->n += bytes;
     return 1;
 }
-static int chunk(const world *w, const sh_asset_request *req, sh_text_buf *out)
+static int chunk(world *w, const sh_asset_request *req, sh_text_buf *out)
 {
     sh_text_buf *bin = req->binary;
     const char *p = arg(req, "ids");
     unsigned ids[EX_BATCH], n = 0;
+    int isolate = yes(req, "isolate"), reduce = 0;
     if (!bin || bin->n || integer(req, "revision") != w->revision || *p++ != '[') return 0;
     for (;;) {
         char *end;
         unsigned long id = strtoul(p, &end, 10);
-        if (n == EX_BATCH || end == p || id >= w->nleaf) return 0;
+        if (n == EX_BATCH || end == p || id / EX_KEY_STEP > 2 || id % EX_KEY_STEP >= w->nleaf) return 0;
+        if (id >= EX_KEY_STEP) {
+            const leaf *l = &w->leaves[id % EX_KEY_STEP];
+            if (isolate || l->pinned || l->visible != l->count) return 0;
+            reduce = 1;
+        }
         ids[n++] = id;
         p = end + strspn(end, " \n\r\t");
         if (*p == ']') break;
         if (*p++ != ',') return 0;
     }
     scratch *s = (scratch *)malloc(sizeof *s);
-    if (!s) return 0;
+    lod_work *work = reduce ? (lod_work *)malloc(sizeof *work) : NULL;
+    if (!s || (reduce && !work)) { free(s); free(work); return 0; }
     fmt(out, "{\"revision\":%u,\"chunks\":[", w->revision);
     int ok = 1;
     for (unsigned i = 0; i < n && ok; ++i) {
-        if (bin->n + w->leaves[ids[i]].count * 84u > 4u * 1024u * 1024u) break;
+        if (bin->n + w->leaves[ids[i] % EX_KEY_STEP].count * 84u > 4u * 1024u * 1024u) break;
         if (i) sh_text_append_str(out, ",");
-        ok = !cancelled(req) && pack(w, ids[i], s, yes(req, "isolate"), bin, out);
+        ok = !cancelled(req) && pack(w, ids[i], s, work, isolate, bin, out);
     }
+    free(work);
     free(s);
     sh_text_append_str(out, "]}");
     return ok;
@@ -688,11 +762,14 @@ static int hit(const world *w, const sh_asset_request *req, sh_text_buf *out)
     return 1;
 }
 
-/* Reconstruct adjacency on demand. Shared positions bridge split vertices and
- * draw boundaries. The weld exists only in this temporary grouping workspace. */
-typedef struct { unsigned slot, src, parent, size; box3 box; } part;
-typedef struct { unsigned key[3], member; } weld;
-typedef struct { int found, single_face; unsigned parts, vertices; sh_text_buf *hover; } proposal;
+/* Work on a single spatial neighborhood, never a whole-world face graph.
+ * A source slot stays stable across camera, texture and display LOD changes. */
+typedef struct {
+    int found, uncertain, limited;
+    unsigned parts;
+    const ray *aim;
+    const char *blocked;
+} proposal;
 static unsigned root(part *a, unsigned i)
 {
     while (a[i].parent != i) {
@@ -701,33 +778,6 @@ static unsigned root(part *a, unsigned i)
     }
     return i;
 }
-static void join_position(part *a, unsigned i, weld *grid, unsigned mask, const float p[3])
-{
-    unsigned key[3];
-    unsigned h = 2166136261u;
-    for (int k = 0; k < 3; ++k) {
-        float q = (float)(round((double)p[k] * 10000.0) * 0.0001);
-        memcpy(&key[k], &q, 4);
-        if (!q) key[k] = 0;
-        h ^= key[k]; h *= 16777619u;
-    }
-    h = (h ^ (h >> 16)) & mask;
-    while (grid[h].member) {
-        if (!memcmp(grid[h].key, key, sizeof key)) {
-            unsigned j = root(a, grid[h].member - 1);
-            i = root(a, i);
-            if (i == j) return;
-            if (a[i].size > a[j].size) { unsigned tmp = i; i = j; j = tmp; }
-            a[i].parent = j;
-            a[j].size += a[i].size;
-            merge(&a[j].box, &a[i].box);
-            return;
-        }
-        h = (h + 1) & mask;
-    }
-    memcpy(grid[h].key, key, sizeof key);
-    grid[h].member = i + 1;
-}
 static float span(const box3 *b)
 {
     float max_span = 0;
@@ -735,236 +785,116 @@ static float span(const box3 *b)
         if (b->hi[k] - b->lo[k] > max_span) max_span = b->hi[k] - b->lo[k];
     return max_span;
 }
-
-/* Include subordinate details whose centers belong to this body. Two adjacent
- * bodies of similar extent stay separate even when their bounds intersect. */
-static int fits(const part *body, const part *detail)
+static int enclosed(const box3 *item, const box3 *area, float slack)
 {
-    float scale = span(&body->box);
-    if (detail->size * 2 >= body->size || span(&detail->box) > scale * 0.65f) return 0;
-    float padding = fminf(4.0f, scale * 0.04f);
-    for (int k = 0; k < 3; ++k) {
-        float center = (detail->box.lo[k] + detail->box.hi[k]) * 0.5f;
-        if (center < body->box.lo[k] - padding || center > body->box.hi[k] + padding) return 0;
-    }
+    for (int k = 0; k < 3; ++k)
+        if (item->lo[k] < area->lo[k] - slack || item->hi[k] > area->hi[k] + slack) return 0;
     return 1;
 }
-static int contains_material(const draw *d, unsigned m)
+
+#include "asset_explorer_parts.inc"
+#include "asset_explorer_ownership.inc"
+
+static int blocked(proposal *result, const char *reason)
 {
-    for (unsigned j = 0; j < d->nmat; ++j) if (d->mat[j] == m) return 1;
-    return 0;
+    result->found = 0;
+    result->blocked = reason;
+    return 1;
 }
-/* Search near the ray first. If the connected body touches an unsearched
- * boundary, expand and retry instead of emitting a clipped component. */
-static int group(const world *w, const ray *r, unsigned m, int object, int isolate, byte_t *mask,
-                 const sh_asset_request *req, proposal *result, float radius)
+
+/* Grow only faces of the query box that cut through the proposed object.
+ * Never offer a partial component when the work limit is reached. */
+static int group(world *w, const ray *r, int object, int isolate, byte_t *mask,
+                 const sh_asset_request *req, proposal *result)
 {
-    unsigned n = 0, reserved = 0, seed = UINT_MAX;
-    part *a = NULL;
-    box3 search;
+    neighborhood *local = &w->nearby;
+    int refine = yes(req, "refine");
+    box3 area, *anchor = w->anchor + w->step;
+    float padding = fminf(128, fmaxf(24, 0.35f * span(anchor)));
+    if (refine && !w->count) return blocked(result, "anchor");
+    int reuse = local->revision == w->revision && local->isolated == isolate;
     for (int k = 0; k < 3; ++k) {
         float p = r->origin[k] + r->dir[k] * r->travel;
-        search.lo[k] = p - radius; search.hi[k] = p + radius;
+        if (refine && (p < anchor->lo[k] - padding || p > anchor->hi[k] + padding))
+            return blocked(result, "distant");
+        area.lo[k] = p - 144;
+        area.hi[k] = p + 144;
+        if (p < local->bounds.lo[k] + 24 || p > local->bounds.hi[k] - 24) reuse = 0;
     }
-    for (unsigned j = 0; j < w->ndraw; ++j) {
-        const draw *d = w->draws + j;
-        if (cancelled(req)) { free(a); return 0; }
-        if (!overlap(&d->bounds, &search) || !contains_material(d, m)) continue;
-        const leaf *last = w->leaves + d->leaf + d->leaves - 1;
-        for (unsigned b = w->leaves[d->leaf].block; b < last->block + last->blocks; ++b) {
-            const ray_block *block = w->blocks + b;
-            if (!overlap(&block->bounds, &search)) continue;
-            for (unsigned i = block->first; i < block->first + block->count; ++i) {
-                if (!shown(w, i, isolate)) continue;
-                const byte_t *p[3];
-                corners(d, w->order[i], p);
-                if (material(d, p[0]) != m) continue;
-                if (n == (result->hover ? EX_HOVER_MAX : EX_GROUP_MAX)) {
-                    free(a);
-                    result->single_face = 1;
-                    if (mask) set(mask, r->slot);
-                    return 1;
+    for (int pass = 0; pass < 9; ++pass) {
+        if (!reuse) {
+            int ok = scan_parts(w, &area, isolate, req);
+            if (ok < 0) {
+                if (!pass) {
+                    for (int k = 0; k < 3; ++k) { area.lo[k] += 72; area.hi[k] -= 72; }
+                    continue;
                 }
-                if (n == reserved) {
-                    reserved = reserved ? reserved * 2 : 512;
-                    part *next = (part *)realloc(a, reserved * sizeof *a);
-                    if (!next) { free(a); return 0; }
-                    a = next;
-                }
-                if (i == r->slot) seed = n;
-                a[n].slot = i; a[n].src = j;
-                a[n].parent = n; a[n].size = 1;
-                ++n;
+                result->limited = 1;
+                return blocked(result, "large");
             }
+            if (!ok) return 0;
+        } else area = local->bounds;
+        reuse = 0;
+        part *a = local->parts;
+        unsigned lo = 0, hi = local->used;
+        while (lo < hi) {
+            unsigned mid = lo + (hi - lo) / 2;
+            if (a[mid].slot < r->slot) lo = mid + 1;
+            else hi = mid;
         }
-    }
-    if (seed == UINT_MAX) { free(a); return 0; }
-    unsigned buckets = 16;
-    while (buckets < 4 * n) buckets *= 2;
-    weld *grid = (weld *)calloc(buckets, sizeof *grid);
-    if (!grid) { free(a); return 0; }
-    for (unsigned i = 0; i < n; ++i) {
-        if (!(i % 2048) && cancelled(req)) { free(grid); free(a); return 0; }
-        const byte_t *p[3];
-        float tri[3][3];
-        corners(&w->draws[a[i].src], w->order[a[i].slot], p);
-        empty(&a[i].box);
-        for (int k = 0; k < 3; ++k) { xyz(p[k], tri[k]); include_point(&a[i].box, tri[k]); }
-        for (int k = 0; k < 3; ++k) join_position(a, i, grid, buckets - 1, tri[k]);
-    }
-    free(grid);
-    seed = root(a, seed);
-    unsigned body = seed;
-    if (object) {
-        for (unsigned i = 0; i < n; ++i)
-            if (a[i].parent == i && a[i].size > a[body].size && fits(&a[i], &a[seed])) body = i;
-    }
-    unsigned count = 0, faces = 0;
-    for (unsigned i = 0; i < n; ++i) {
-        if (i != a[i].parent || (i != body && !(object && fits(&a[body], &a[i])))) continue;
-        ++count;
-        faces += a[i].size;
-        for (int k = 0; k < 3; ++k) {
-            if (a[i].box.lo[k] > search.lo[k] && a[i].box.hi[k] < search.hi[k]) continue;
-            free(a);
-            if (result->hover) return 1;
-            return group(w, r, m, object, isolate, mask, req, result, radius * 4);
+        if (lo == local->used || a[lo].slot != r->slot) return 0;
+        unsigned seed = root(a, lo);
+        int clipped = !enclosed(&a[seed].box, &area, -0.01f);
+        if (span(&a[seed].box) > 1024) return blocked(result, "large");
+        if (!clipped && structural(&a[seed]) && !(refine && yes(req, "includeWorld")))
+            return blocked(result, "world");
+        result->uncertain = 0;
+        unsigned body = object ? assign_parts(w, local, seed, &result->uncertain) : seed;
+        unsigned count = 0;
+        box3 complete = a[seed].box;
+        for (unsigned k = 0; k < local->count; ++k) {
+            unsigned i = local->roots[k];
+            if (object ? a[i].owner != body : i != seed) continue;
+            merge(&complete, &a[i].box);
+            ++count;
         }
+        if (span(&complete) > 1024) return blocked(result, "large");
+        if (refine && !enclosed(&complete, anchor, padding)) return blocked(result, "distant");
+        float margin = object ? 24 : 0.01f;
+        if (!enclosed(&complete, &area, -margin)) {
+            for (int k = 0; k < 3; ++k) {
+                if (complete.lo[k] <= area.lo[k] + margin) area.lo[k] = complete.lo[k] - 184;
+                if (complete.hi[k] >= area.hi[k] - margin) area.hi[k] = complete.hi[k] + 184;
+            }
+            continue;
+        }
+        result->parts = count;
+        for (unsigned k = 0; k < local->count; ++k) {
+            unsigned i = local->roots[k];
+            if (object ? a[i].owner != body : i != seed) continue;
+            for (unsigned j = a[i].first; j != UINT_MAX; j = a[j].next) set(mask, a[j].slot);
+        }
+        return 1;
     }
-    result->parts = count;
-    if (result->hover && faces > EX_HOVER_FACES) { free(a); return 1; }
-    for (unsigned i = 0; i < n; ++i) {
-        unsigned part_id = root(a, i);
-        if (part_id != body && !(object && fits(&a[body], &a[part_id]))) continue;
-        if (result->hover) {
-            unsigned face = w->order[a[i].slot];
-            const byte_t *p[3];
-            float tri[3][3];
-            corners(&w->draws[a[i].src], face, p);
-            for (int k = 0; k < 3; ++k) xyz(p[k], tri[k]);
-            sh_text_append(req->binary, (const char *)tri, sizeof tri);
-            fmt(result->hover, "%s%u,%u", result->vertices ? "," : "", a[i].src, face);
-            result->vertices += 3;
-        } else set(mask, a[i].slot);
-    }
-    free(a);
-    return 1;
+    result->limited = 1;
+    return blocked(result, "large");
 }
 
-/* Hover is read-only and bounded. Returning zero vertices lets the viewer keep
- * the exact hit highlight on a wall instead of building a level-sized overlay. */
-static int preview(const world *w, const sh_asset_request *req, sh_text_buf *out)
+static int candidates(world *w, const sh_asset_request *req, byte_t *mask, proposal *result)
 {
-    char mode[24] = "object";
+    char mode[16] = "object";
     if (arg(req, "mode")[0] && !sh_asset_arg_string(req, "mode", mode, sizeof mode)) return 0;
+    int object = !strcmp(mode, "object");
+    if ((!object && strcmp(mode, "connected")) || (object && yes(req, "refine"))) return 0;
     ray r = { 0 };
-    if (!req->binary || !shoot(w, req, &r)) return 0;
-    fmt(out, "{\"revision\":%u,\"hit\":%s,\"members\":[", w->revision, r.found ? "true" : "false");
-    proposal result = { 0 };
-    result.hover = out;
-    if (r.found && (!strcmp(mode, "object") || !strcmp(mode, "connected"))) {
-        const draw *d = &w->draws[w->leaves[r.leaf_id].source];
-        const byte_t *v[3];
-        corners(d, w->order[r.slot], v);
-        if (!group(w, &r, material(d, v[0]), !strcmp(mode, "object"), yes(req, "isolate"), NULL, req, &result, 256))
-            return 0;
-    }
-    fmt(out, "],\"vertices\":%u}", result.vertices);
-    return !req->binary->oom;
+    if (result->aim) r = *result->aim;
+    else if (!shoot(w, req, &r)) return 0;
+    if (!r.found) return 1;
+    result->found = 1;
+    return group(w, &r, object, yes(req, "isolate"), mask, req, result);
 }
 
-typedef struct {
-    box3 area;
-    float center[3], half[3], c, s, eye[3];
-    int check_visible;
-} volume;
-static int volume_init(volume *b, const sh_asset_request *req, int box)
-{
-    if (!array(req, "mins", b->area.lo, 3) || !array(req, "maxs", b->area.hi, 3)) return 0;
-    for (int k = 0; k < 3; ++k) {
-        if (b->area.lo[k] > b->area.hi[k]) return 0;
-        b->center[k] = (b->area.lo[k] + b->area.hi[k]) * 0.5f;
-        b->half[k] = (b->area.hi[k] - b->area.lo[k]) * 0.5f;
-    }
-    const char *yaw = arg(req, "yaw");
-    float angle = 0;
-    if (*yaw && !parse_number(&yaw, &angle)) return 0;
-    b->c = cosf(angle * 0.01745329252f);
-    b->s = sinf(angle * 0.01745329252f);
-    for (int k = 0; k < 2; ++k) {
-        float h = fabsf(b->c) * b->half[k] + fabsf(b->s) * b->half[1 - k];
-        b->area.lo[k] = b->center[k] - h;
-        b->area.hi[k] = b->center[k] + h;
-    }
-    b->check_visible = box && !strcmp(arg(req, "through"), "false");
-    return !b->check_visible || array(req, "origin", b->eye, 3);
-}
-
-/* The centroid decides membership without clipping a triangle at the box.
- * Visible-only selection rejects a nearer hit along that same line of sight. */
-static int inside(const world *w, const volume *b, const byte_t *v[3], int isolate)
-{
-    float p[3];
-    for (int k = 0; k < 3; ++k)
-        p[k] = (bef(v[0] + 4 * k) + bef(v[1] + 4 * k) + bef(v[2] + 4 * k)) / 3;
-    float x = p[0] - b->center[0], y = p[1] - b->center[1];
-    if (fabsf(x * b->c + y * b->s) > b->half[0] || fabsf(y * b->c - x * b->s) > b->half[1] ||
-        fabsf(p[2] - b->center[2]) > b->half[2]) return 0;
-    if (!b->check_visible) return 1;
-    ray r = { 0 };
-    memcpy(r.origin, b->eye, sizeof r.origin);
-    for (int k = 0; k < 3; ++k) r.dir[k] = p[k] - b->eye[k];
-    r.travel = sqrtf(dot3(r.dir, r.dir)) - 0.005f;
-    if (r.travel <= 0 || !normalize(r.dir)) return 1;
-    trace(w, &r, isolate, 0, 1);
-    return !r.found;
-}
-static int candidates(const world *w, const sh_asset_request *req, byte_t *mask, proposal *result)
-{
-    char mode[24];
-    if (!sh_asset_arg_string(req, "mode", mode, sizeof mode)) return 0;
-    int isolate = yes(req, "isolate"), box = !strcmp(mode, "box"), surface = !strcmp(mode, "surface");
-    int bounded = box || arg(req, "mins")[0] || arg(req, "maxs")[0];
-    volume region;
-    if (bounded && !volume_init(&region, req, box)) return 0;
-    unsigned src = 0, pid = 0, m = 0;
-    if (!box) {
-        ray r = { 0 };
-        if (!shoot(w, req, &r)) return 0;
-        if (!r.found) return 1;
-        src = w->leaves[r.leaf_id].source;
-        const draw *d = &w->draws[src];
-        const byte_t *v[3];
-        corners(d, w->order[r.slot], v);
-        pid = patch(d, v[0]); m = d->mat[pid];
-        result->found = 1;
-        if (!strcmp(mode, "face")) { set(mask, r.slot); return 1; }
-        if (!strcmp(mode, "connected") || !strcmp(mode, "object"))
-            return group(w, &r, m, !strcmp(mode, "object"), isolate, mask, req, result, 256);
-        if (!surface && strcmp(mode, "material")) return 0;
-        result->found = 0;
-    }
-    for (unsigned j = 0; j < w->ndraw; ++j) {
-        const draw *d = &w->draws[j];
-        if ((surface && j != src) || (!box && !contains_material(d, m))) continue;
-        if (bounded && !overlap(&region.area, &d->bounds)) continue;
-        for (unsigned k = d->leaf; k < d->leaf + d->leaves; ++k) {
-            const leaf *l = &w->leaves[k];
-            if (bounded && !overlap(&region.area, &l->bounds)) continue;
-            for (unsigned i = l->first; i < l->first + l->count; ++i) {
-                if (!(i % 128) && cancelled(req)) return 0;
-                if (!shown(w, i, isolate)) continue;
-                const byte_t *v[3];
-                corners(d, w->order[i], v);
-                if (!box && (material(d, v[0]) != m || (surface && patch(d, v[0]) != pid))) continue;
-                if (bounded && !inside(w, &region, v, isolate)) continue;
-                set(mask, i);
-                result->found = 1;
-            }
-        }
-    }
-    return 1;
-}
+#include "asset_explorer_target.inc"
 
 static void remember(world *w, byte_t *mask)
 {
@@ -972,7 +902,9 @@ static void remember(world *w, byte_t *mask)
     if (w->states == EX_HISTORY) {
         free(w->past[0]);
         memmove(w->past, w->past + 1, (--w->states) * sizeof *w->past);
+        memmove(w->anchor, w->anchor + 1, w->states * sizeof *w->anchor);
     }
+    w->anchor[w->states] = w->anchor[w->step];
     w->step = w->states;
     w->past[w->states++] = mask;
 }
@@ -981,15 +913,18 @@ static int modify(world *w, const sh_asset_request *req, int select_mode, propos
     char cmd[24];
     if (!select_mode && !sh_asset_arg_string(req, "cmd", cmd, sizeof cmd)) return 0;
     const byte_t *old = pins(w);
+    if (select_mode && yes(req, "refine") && (!arg(req, "combine")[0] || !w->count)) return 0;
     if (select_mode || !strcmp(cmd, "clear")) {
         byte_t *mask = (byte_t *)calloc(w->mask_bytes, 1);
         if (!mask) return 0;
         if (select_mode) {
             result->found = 0;
-            if (!candidates(w, req, mask, result) || cancelled(req)) { free(mask); return 0; }
+            int ok = arg(req, "token")[0] ? take_target(w, req, mask, result) : candidates(w, req, mask, result);
+            if (!ok || cancelled(req)) { free(mask); return 0; }
             if (!result->found) { free(mask); return 1; }
             if (arg(req, "combine")[0]) {
                 if (!sh_asset_arg_string(req, "combine", cmd, sizeof cmd)) { free(mask); return 0; }
+                if ((strcmp(cmd, "replace") != 0) != yes(req, "refine")) { free(mask); return 0; }
                 if (strcmp(cmd, "replace")) result->parts = 0;
                 if (!strcmp(cmd, "add")) {
                     for (size_t i = 0; i < w->mask_bytes; ++i) mask[i] |= old[i];
@@ -1049,12 +984,15 @@ static int selection(world *w, const sh_asset_request *req, sh_text_buf *out, in
         }
     }
     if (!w->count) memset(&b, 0, sizeof b);
+    if (select_mode && result.found && !yes(req, "refine")) w->anchor[w->step] = b;
+    if (result.blocked) result.found = 0;
     fmt(out, "{\"revision\":%u,\"hit\":%s,\"count\":%u,\"hidden\":%u,\"undo\":%s,\"redo\":%s",
         w->revision, result.found ? "true" : "false", w->count, w->hidden_count, w->step ? "true" : "false",
         w->step + 1 < w->states ? "true" : "false");
+    if (result.blocked) fmt(out, ",\"blocked\":\"%s\"", result.blocked);
     if (result.parts) fmt(out, ",\"parts\":%u", result.parts);
-    if (result.single_face)
-        sh_text_append_str(out, ",\"notice\":\"This material covers a large area. Selected one face. Use Box to refine it.\"");
+    if (result.uncertain)
+        sh_text_append_str(out, ",\"notice\":\"Some nearby pieces were left separate. Use Refine selection to add them.\"");
     bounds_json(out, &b);
     sh_text_append_str(out, ",\"materials\":[");
     int comma = 0;
@@ -1235,7 +1173,10 @@ static int dispatch(world *w, const sh_asset_request *req, sh_text_buf *out, cha
     if (!strcmp(op, "select") || !strcmp(op, "edit")) {
         if (arg(req, "revision")[0] && integer(req, "revision") != w->revision)
             return sh_asset_fail(why, cap, "The selection changed. Try the action again.");
-        return selection(w, req, out, !strcmp(op, "select"));
+        int ok = selection(w, req, out, !strcmp(op, "select"));
+        if (!ok && arg(req, "token")[0])
+            return sh_asset_fail(why, cap, "The target changed. Aim at it again to select it.");
+        return ok;
     }
     return 0;
 }

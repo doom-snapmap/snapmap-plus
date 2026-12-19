@@ -2361,6 +2361,69 @@ int main(int argc, char **argv)
                  "\"modelName\":\"cooked/model/mods/%s/props/crate.bmodel\"", s);
         CHECK(has(doc, model_row));
         free(doc);
+        /* A local extraction is recognizable from its flat leaf and SHA prefix.
+         * Preview and execution each inspect usage. Nothing can overwrite a copy. */
+        #define MESH_LEAF "panel_d30ca7a7a32bf5772dc5eb2a.bmodel"
+        #define MESH_OP(cmd) cmd "\tnoname\tmeshes/" MESH_LEAF
+        #define MESH_RESTORE "restore\tnoname\t.archived-meshes/" MESH_LEAF
+        char mesh_saves[MAX_PATH * 2], mesh_save[MAX_PATH * 2];
+        _snprintf_s(mesh_saves, sizeof mesh_saves, _TRUNCATE, "%s\\mesh-saves", tmp);
+        _snprintf_s(mesh_save, sizeof mesh_save, _TRUNCATE, "%s\\76561198000000000\\SNAPMAPS00001", mesh_saves);
+        mt_write(mesh_save, "game.details", "checksum=1\r\n");
+        sh_saved_maps_set_root(mesh_saves);
+        mt_write(nn, "meshes\\" MESH_LEAF, "mesh");
+        free(run_doc(SH_MODS_ACT_RESCAN, NULL));
+        doc = run_doc(SH_MODS_ACT_FILES, "noname");
+        CHECK(has(doc, "\"extracted\":true"));
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_MESH, "archive\tnoname\tmeshes/props/crate.bmodel");
+        CHECK(has(doc, "\"ok\":false") && mt_has(nn, "meshes\\props\\crate.bmodel"));
+        free(doc);
+        doc = run_doc(SH_MODS_ACT_MESH, "archive\tnoname\tmeshes/../" MESH_LEAF);
+        CHECK(has(doc, "\"ok\":false")); free(doc);
+        doc = worker_doc(SH_MODS_ACT_MESH, MESH_OP("check"), 0, 0, 1);
+        CHECK(has(doc, "\"canArchive\":true")); free(doc);
+        g_map_on = 1;
+        g_ent_n = 1;
+        g_ents[0] = (fake_ent){0, "mods/fixture/" MESH_LEAF, "idProp_Coop", "", 1};
+        doc = run_doc(SH_MODS_ACT_MESH, MESH_OP("archive"));
+        CHECK(has(doc, "open map uses") && mt_has(nn, "meshes\\" MESH_LEAF)); free(doc);
+        g_map_on = g_ent_n = 0;
+        g_raw_fixture = "{\"asset\":\"" MESH_LEAF "\"}";
+        doc = run_doc(SH_MODS_ACT_MESH, MESH_OP("archive"));
+        CHECK(has(doc, "local rawmap uses") && mt_has(nn, "meshes\\" MESH_LEAF)); free(doc);
+        put_saved_decl(mesh_save, g_raw_fixture, strlen(g_raw_fixture));
+        g_raw_fixture = NULL;
+        doc = run_doc(SH_MODS_ACT_MESH, MESH_OP("archive"));
+        CHECK(has(doc, "saved map uses") && mt_has(nn, "meshes\\" MESH_LEAF)); free(doc);
+        mt_delete(mesh_save, "map.decl");
+        mt_write(nn, "entities\\uses_panel.decl",
+                 "{ class = \"idProp_Coop\"; edit = { renderModelInfo = { model = \"meshes/" MESH_LEAF "\"; } } }");
+        free(run_doc(SH_MODS_ACT_RESCAN, NULL));
+        doc = run_doc(SH_MODS_ACT_MESH, MESH_OP("check"));
+        CHECK(has(doc, "entities/uses_panel.decl") && !has(doc, "\"canArchive\":true")); free(doc);
+        mt_delete(nn, "entities\\uses_panel.decl");
+        mt_delete(nn, "entities\\nn.decl");
+        mt_delete(nn, "meshes\\props\\crate.bmodel");
+        free(run_doc(SH_MODS_ACT_RESCAN, NULL));
+        doc = worker_doc(SH_MODS_ACT_MESH, MESH_OP("archive"), 0, 0, 2);
+        CHECK(has(doc, "\"ok\":true") && mt_has(nn, ".archived-meshes\\" MESH_LEAF) &&
+              !mt_has(nn, "meshes\\" MESH_LEAF)); free(doc);
+        doc = run_doc(SH_MODS_ACT_FILES, "noname");
+        CHECK(has(doc, "\"archived\":true") && !has(doc, "\"extracted\":true")); free(doc);
+        mt_write(nn, "meshes\\" MESH_LEAF, "edited");
+        doc = run_doc(SH_MODS_ACT_MESH, MESH_RESTORE);
+        CHECK(has(doc, "\"ok\":false") && mt_has(nn, ".archived-meshes\\" MESH_LEAF)); free(doc);
+        mt_delete(nn, "meshes\\" MESH_LEAF);
+        doc = run_doc(SH_MODS_ACT_MESH, MESH_RESTORE);
+        CHECK(has(doc, "\"ok\":true") && mt_has(nn, "meshes\\" MESH_LEAF)); free(doc);
+        mt_write(nn, "meshes\\" MESH_LEAF, "edit");
+        doc = run_doc(SH_MODS_ACT_MESH, MESH_OP("archive"));
+        CHECK(has(doc, "\"ok\":false") && mt_has(nn, "meshes\\" MESH_LEAF)); free(doc);
+        sh_saved_maps_set_root(NULL);
+        #undef MESH_LEAF
+        #undef MESH_OP
+        #undef MESH_RESTORE
         mt_remove_tree(nn);
         free(run_doc(SH_MODS_ACT_RESCAN, NULL));
     }

@@ -214,6 +214,7 @@
     'uniform float uDash; uniform float uRound; uniform float uFade; uniform float uReach;',
     'uniform vec2 uPeriod; uniform vec2 uOffset; uniform vec3 uCenter;',
     'uniform vec3 uEye; uniform float uDetailRadius; uniform float uExposure; uniform vec4 uSelection;',
+    'uniform float uMipBias;',
     'uniform sampler2D uSampler; uniform sampler2D uPageTable;',
     'in vec3 vN; in vec2 vUv; in vec3 vP; out vec4 outColor;',
     'void main(){',
@@ -234,7 +235,7 @@
     '  }else{',
     '   vec2 uv=vUv+uOffset;',
     '   if(uTri>0.5){ vec3 m=abs(vN); vec2 p=(m.z>=m.x&&m.z>=m.y)?vP.xy:((m.x>=m.y)?vP.yz:vP.xz); uv=vec2(p.x,-p.y)/uPeriod+uOffset; }',
-    '   base=texture(uSampler,uv).rgb;',
+    '   base=texture(uSampler,uv,uMipBias).rgb;',
     '  }',
     ' }',
     ' if(uFade>0.5){ float r=length(vP.xy-uCenter.xy)/uReach; a*=r<=0.58?1.0:pow(max(0.0,(1.0-r)/0.42),1.25); }',
@@ -244,7 +245,7 @@
     '}'].join('\n');
   var UNIFORMS = ['uVP', 'uPointSize', 'uColor', 'uAlpha', 'uUnlit', 'uTex', 'uTri', 'uPages', 'uPageGrid',
     'uPageTile', 'uPageAtlas', 'uDash', 'uRound', 'uFade', 'uReach', 'uPeriod', 'uOffset', 'uCenter',
-    'uSampler', 'uPageTable', 'uEye', 'uDetailRadius', 'uExposure', 'uSelection'];
+    'uSampler', 'uPageTable', 'uEye', 'uDetailRadius', 'uExposure', 'uSelection', 'uMipBias'];
 
   function glInit(canvas) {
     var gl = null;
@@ -429,7 +430,8 @@
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(R.prog);
     var cam = camera(S, w, hgt), view = S.exView;
-    var radius = view && S.stream ? S.stream.frame(view, cam.vp, S.exHidden) : 0;
+    var radius = view && S.stream ? S.stream.frame(view, cam.vp, S.exHidden, hgt) : 0;
+    gl.uniform1f(L.uMipBias, 0);
     gl.uniformMatrix4fv(L.uVP, false, cam.vp);
     gl.uniform3fv(L.uEye, cam.eye);
     gl.uniform1f(L.uExposure, view && view.exposure || 1);
@@ -489,7 +491,9 @@
       gl.uniform1f(L.uTex, 0); gl.uniform1f(L.uTri, 0); gl.uniform1f(L.uPages, 0); gl.uniform2f(L.uOffset, 0, 0);
     }
     var m = S.mesh, M = R.mesh;
-    if (m && M && !(view && (view.isolated || S.exHidden))) {
+    // A world overview welds vertices to fit a distant view. Drawing it over
+    // the original triangles in flight can drag UVs across nearby surfaces.
+    if (m && M && !(view && (view.fly || view.isolated || S.exHidden))) {
       gl.bindVertexArray(M.vao);
       if (m.points) {
         gl.uniform1f(L.uPointSize, 3 * dpr); gl.uniform1f(L.uRound, 1);
@@ -513,7 +517,13 @@
       }
     }
     if (view && S.stream) {
-      S.stream.draw(function (mesh, surfaces) { drawSurfaces(mesh, surfaces, true); });
+      // Keep full-resolution sampling nearby. Atlas pages have their own
+      // borders and never sample across tiles through a shared mip chain.
+      var level = 0;
+      S.stream.draw(function (mesh, surfaces, lod) {
+        if (level !== lod) { level = lod || 0; gl.uniform1f(L.uMipBias, level * 0.5); }
+        drawSurfaces(mesh, surfaces, true);
+      });
       gl.uniform4f(L.uSelection, 0, 0, 0, 0);
       gl.uniform1f(L.uExposure, 1);
     }
@@ -545,28 +555,17 @@
       gl.bindBuffer(gl.ARRAY_BUFFER, R.lines.vbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.DYNAMIC_DRAW);
       paint(color, alpha, true); gl.drawArrays(gl.LINES, 0, arr.length / 3);
     }
-    if (view && S.exHover) {
+    if (view && S.exHover && S.exHover.vao) {
       gl.enable(gl.DEPTH_TEST);
       gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -1);
       gl.bindVertexArray(S.exHover.vao);
-      paint(col.sel, 0.24, true);
+      paint(col.points, 0.42, true);
       gl.drawArrays(gl.TRIANGLES, 0, S.exHover.vertices);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.bindVertexArray(R.lines.vao);
-      gl.disable(gl.POLYGON_OFFSET_FILL);
-      gl.disable(gl.DEPTH_TEST);
-    } else if (view && S.exHit && S.exHit.triangle) {
-      var tri = S.exHit.triangle;
-      gl.enable(gl.DEPTH_TEST);
-      gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -1);
-      gl.bindBuffer(gl.ARRAY_BUFFER, R.lines.vbo);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tri), gl.DYNAMIC_DRAW);
-      paint(col.sel, 0.28, true);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      gl.disable(gl.POLYGON_OFFSET_FILL);
-      paint(col.sel, 0.95, true);
-      gl.drawArrays(gl.LINE_LOOP, 0, 3);
       gl.disable(gl.DEPTH_TEST);
     }
+    S.exPainted = view && S.exHover ? S.exHover.token : 0;
     function dots(arr, color, size) {
       if (!arr.length) return;
       gl.bindBuffer(gl.ARRAY_BUFFER, R.lines.vbo); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.DYNAMIC_DRAW);
@@ -1799,18 +1798,34 @@
     S.texQueue = S.texQueue.filter(function (k) { return !!S.textures[k]; });
     S.previewQueue = S.previewQueue.filter(function (entry) { return !entry.disposed; });
   }
-  function streamTextures(S, visible, resident) {
-    // Reuse inline textures and add a bounded working set ordered by proximity.
-    var keep = new Map(), view = S.exView;
-    function want(name) {
+  function detailTextures(S, visible, resident) {
+    var candidates = new Map(), keep = new Map();
+    function want(name, distance) {
       var key = lower(name), t = S.textures[key];
-      if (key && (!t || t.transient) && keep.size < 24) keep.set(key, name);
+      if (!key || (t && !t.transient)) return;
+      // Retain a material through small changes in distance rank, including
+      // while its image is decoding. A clearly closer surface still wins.
+      var rank = distance - (t && t.state !== 'none' ? 96 : 0);
+      var prev = candidates.get(key);
+      if (!prev || rank < prev.rank) candidates.set(key, {key:key, name:name, rank:rank});
     }
-    if (S.exHit) want(S.exHit.material);
-    for (var i = 0; i < visible.length && keep.size < 24; ++i) {
+    if (S.exHit) want(S.exHit.material, -Infinity);
+    for (var i = 0; i < visible.length; ++i) {
       var item = resident.get(visible[i].id);
-      if (item) item.surfaces.forEach(function (s) { want(explorerMaterial(view, s)); });
+      if (!item) continue;
+      for (var j = 0; j < item.surfaces.length; ++j) {
+        var s = item.surfaces[j];
+        want(explorerMaterial(S.exView, s), s.selected ? -1e9 : visible[i].distance);
+      }
     }
+    // Let recent textures use spare slots so looking away and back is free.
+    for (var key in S.textures) if (S.textures[key].transient) want(S.textures[key].name, Infinity);
+    Array.from(candidates.values()).sort(function (a, b) { return a.rank - b.rank; })
+      .slice(0, 24).forEach(function (t) { keep.set(t.key, t.name); });
+    return keep;
+  }
+  function streamTextures(S, visible, resident) {
+    var keep = detailTextures(S, visible, resident);
     releaseExtras(S, keep);
     Array.from(keep.values()).reverse().forEach(function (name) { loadTexture(S, name, true); });
   }
@@ -1821,43 +1836,39 @@
         !S.gl || (!S.mesh && !S.primaryWire && !S.rig)) return;
     var world = ctx.type === 'bmodel' && ctx.source === 'campaign' && !!S.mesh &&
       /\/_world\.bmodel$/i.test(ctx.path);
-    var session = 0, revision = 0, button, hoverTimer = 0, hoverSerial = 0, lookId = 0;
+    var session = 0, revision = 0, button, lookId = 0;
     function invalidate() { markDirty(S); }
     function clearHover() {
-      ++hoverSerial;
-      clearTimeout(hoverTimer);
-      if (S.gl && S.exHover) {
+      if (S.gl && S.exHover && S.exHover.vao) {
         S.gl.gl.deleteVertexArray(S.exHover.vao);
         S.gl.gl.deleteBuffer(S.exHover.buffer);
       }
       S.exHover = S.exHit = null;
     }
-    S.clearHover = clearHover;
-    function highlight(hit, ray) {
-      if (hit && S.exHover && S.exHover.members.has(hit.draw + '/' + hit.face)) return;
-      if (hit && S.exHit && S.exHit.draw === hit.draw && S.exHit.face === hit.face) return;
+    S.clearHover = function () { clearHover(); S.exPainted = 0; };
+    function highlight(hit) {
+      if (hit && hit.reuse) return !!S.exHover && S.exHover.token === hit.token;
       if (S.stream && hit && (!S.exHit || S.exHit.material !== hit.material)) S.stream.texturesChanged();
       clearHover();
-      S.exHit = hit;
       invalidate();
-      if (!hit || !ray || !session) return;
-      // Resolve a whole object only after dwell. The exact face gives immediate feedback.
-      var token = hoverSerial;
-      hoverTimer = setTimeout(function () {
-        request(Object.assign({}, ray, {op:'preview', session:session}), function (d) {
-          if (!d || !S.gl || hoverSerial !== token || revision !== d.revision || !d.vertices) return;
-          var bytes = d.buffer || b64(d.encoded).buffer;
-          if (bytes.byteLength !== d.vertices * 12 || d.vertices % 3 || !Array.isArray(d.members)) return;
-          var gl = S.gl.gl, members = new Set(), vao = gl.createVertexArray();
-          for (var i = 0; i + 1 < d.members.length; i += 2) members.add(d.members[i] + '/' + d.members[i + 1]);
-          gl.bindVertexArray(vao);
-          var buffer = glBuffer(gl, gl.ARRAY_BUFFER, new Float32Array(bytes), gl.STATIC_DRAW);
-          gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
-          gl.bindVertexArray(null);
-          S.exHover = {buffer:buffer, vao:vao, vertices:d.vertices, members:members};
-          invalidate();
-        });
-      }, 120);
+      if (!hit) { S.exPainted = 0; return true; }
+      if (!S.gl || !session || hit.revision !== revision || !hit.token) return false;
+      // Shared WebView buffers expire when this callback returns. Only the
+      // uploaded geometry and its native snapshot ID survive the transfer.
+      var overlay = {token:hit.token, vertices:hit.vertices};
+      if (hit.vertices) {
+        var bytes = hit.buffer || (hit.encoded && b64(hit.encoded).buffer);
+        if (!bytes || bytes.byteLength !== hit.vertices * 12 || hit.vertices !== hit.count * 3) return false;
+        var gl = S.gl.gl;
+        overlay.vao = gl.createVertexArray();
+        gl.bindVertexArray(overlay.vao);
+        overlay.buffer = glBuffer(gl, gl.ARRAY_BUFFER, new Float32Array(bytes), gl.STATIC_DRAW);
+        gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+        gl.bindVertexArray(null);
+      }
+      S.exHit = {material:hit.material};
+      S.exHover = overlay;
+      return true;
     }
     function configure() {
       if (S.stream) S.stream.configure(session, revision, !!(S.exView && S.exView.isolated));
@@ -1893,7 +1904,7 @@
         if (args.session !== session) return;
         if (res.ok && args.op === 'place') {
           placement.begin(res.data, args, context, function (error) {
-            if (session === args.session) cb(error ? null : res.data, error);
+            if (session === args.session) cb(res.data, error);
           });
           return;
         }
@@ -1946,7 +1957,9 @@
         configure();
         invalidate();
       },
-      highlight:highlight
+      highlight:highlight,
+      paintedTarget:function () { return S.exPainted || 0; },
+      uploadedTarget:function () { return S.exHover ? S.exHover.token : 0; }
     });
     S.exWorld = world;
     button = h('button', {cls:'btn icon icon-button ae-expand', type:'button', title:'Expand viewer',
@@ -2098,7 +2111,8 @@
         renderHits(S);
       }
     },
-    internals: {camera: camera, project: project, solveLegs: solveLegs, rigidDriver: rigidDriver, rigidFloor: rigidFloor},
+    internals: {camera: camera, project: project, solveLegs: solveLegs, rigidDriver: rigidDriver, rigidFloor: rigidFloor,
+      detailTextures: detailTextures},
     related: function (ctx) {
       var S = ctx.mdl;
       if (!S || !S.data || !Array.isArray(S.data.related)) return [];

@@ -1234,7 +1234,13 @@ These backend files share the work:
   mods. What the tab does not show, every
   folder's state, conflicts with their winners, the game files mods replace
   and verification, it prints as `sh_mods doctor [verify]` (see
-  [WebView UI](webview-ui.md#mods-tab)). Its Files view reads only:
+  [WebView UI](webview-ui.md#mods-tab)). The Files view supports read-only
+  previews and recoverable archiving of generated Explorer meshes.
+  `modMesh` runs reference checks on demand on the Mods worker with an
+  open-map capture on the game thread. It verifies local identity and content
+  before moving a mesh under the library lock, rebuilds that mod and attempts
+  to reverse the move on failure. The builder excludes `.archived-meshes/`.
+  An archived selection must be restored before saving it again to that mod.
   `modFiles` walks the selected folder and returns physical files and empty
   leaf folders (`emptyDirs`). It skips `.build`, `.builds`, `.git` and reparse points.
   The list document uses the same walk for `folderFiles` and `folderSize`, separately

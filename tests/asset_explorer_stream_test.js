@@ -91,4 +91,123 @@ bounded.cb(malformed);
 assert.equal(h.errors.length, 1);
 assert.equal(h.stream.stats().bytes, 0);
 h.stream.reset();
+// Delayed deliveries on a turning camera must not erase the old view.
+// Simulate time explicitly so the 75 ms view throttle is deterministic.
+{
+  const original = global.performance;
+  let now = 1000;
+  global.performance = {now:() => now};
+  try {
+    const f = harness(), pose = {eye:[0,0,0], fly:true};
+    const draw = () => {
+      const ids = [];
+      f.stream.frame(pose, f.vp);
+      f.stream.draw(gpu => ids.push(gpu.id));
+      return ids;
+    };
+    function move() { now += 80; f.vp[12] += 1; return draw(); }
+    function view(ids) {
+      const request = f.next('view');
+      assert.equal(request.args.flight, true);
+      request.cb({revision:1, radius:500, chunks:ids.map((id, i) => ({id, count:1, distance:i}))});
+    }
+    function upload(ids) {
+      const packet = chunk(1, ids[0]);
+      packet.buffer = new ArrayBuffer(84 * ids.length);
+      packet.chunks = ids.map((id, i) => ({...chunk(1, id).chunks[0], offset:84 * i}));
+      f.next('chunk').cb(packet);
+    }
+    f.stream.configure(2, 1, false);
+    move();
+    view([3, 1]);
+    draw();
+    upload([3, 1]);
+    assert.deepEqual(draw(), [2, 1], 'source order wins over distance');
+    assert.deepEqual(move(), [2, 1], 'view request in flight');
+    view([1, 3]);
+    assert.deepEqual(draw(), [2, 1], 'turning cannot reorder coplanar triangles');
+    move();
+    view([1, 4]);
+    assert.deepEqual(draw(), [2, 1], 'missing detail keeps old coverage without duplicates');
+    upload([4]);
+    assert.deepEqual(draw(), [2, 3], 'retire old coverage when the transfer lands');
+    pose.fly = false;
+    now += 80;
+    draw();
+    assert.equal(f.next('view').args.flight, false, 'returning to Orbit restores normal culling');
+    f.stream.configure(2, 2, true);
+    assert.deepEqual(draw(), [], 'no retained triangles across revisions');
+    f.stream.reset();
+
+    const levels = harness(), camera = {eye:[0,0,0], fly:true, fov:Math.PI / 2};
+    const key = level => level * 16777216 + 2;
+    function render(height = 1200) {
+      const rendered = [];
+      levels.stream.frame(camera, levels.vp, false, height);
+      levels.stream.draw((gpu, surfaces, level) => rendered.push(level));
+      return rendered;
+    }
+    function deliver(level) {
+      const job = levels.next('view');
+      assert.equal(job.args.focal, 600);
+      job.cb({revision:1, radius:700, chunks:[{id:key(level), count:1, lod:level, leaf:2}]});
+    }
+    function transfer(level) {
+      const packet = chunk(1, key(level));
+      packet.chunks[0].bounds = [-0.5,-0.5,-0.5,0.5,0.5,0.5];
+      const job = levels.next('chunk');
+      assert.deepEqual(job.args.ids, [key(level)]);
+      job.cb(packet);
+    }
+    levels.stream.configure(7, 1, false);
+    render();
+    deliver(2);
+    render();
+    transfer(2);
+    assert.deepEqual(render(), [2]);
+    now += 90;
+    levels.vp[12] = 0.1;
+    render();
+    deliver(1);
+    assert.deepEqual(render(), [2], 'previous LOD covers a pending transfer');
+    transfer(1);
+    assert.deepEqual(render(), [1], 'the new LOD replaces its predecessor exactly once');
+    now += 90;
+    levels.vp[12] = 0.2;
+    render();
+    deliver(0);
+    assert.deepEqual(render(), [1]);
+    transfer(0);
+    assert.deepEqual(render(), [0]);
+    now += 90;
+    levels.vp[12] = 3;
+    assert.deepEqual(render(), [], 'cached offscreen leaf skips the draw before the native reply');
+    deliver(2);
+    levels.vp[12] = 0;
+    assert.deepEqual(render(), [2], 'a warm return uses the cached variant');
+    assert.equal(levels.uploads.length, 3);
+    levels.stream.reset();
+    assert.equal(levels.freed.length, 3);
+
+    // Two reduced leaves free enough space for another. No further camera
+    // movement is needed to request it and idle frames cannot keep polling.
+    const refill = harness(), stationary = () => refill.stream.frame(camera, refill.vp, false, 1200);
+    refill.stream.configure(8, 1, false);
+    stationary();
+    const estimate = () => ({revision:1, radius:600, chunks:[1, 2].map(id =>
+      ({id, leaf:id, lod:2, count:4096, distance:2000}))});
+    refill.next('view').cb(estimate());
+    stationary();
+    const batch = chunk(1, 1);
+    batch.chunks.push({...chunk(1, 2).chunks[0], offset:84});
+    batch.buffer = new ArrayBuffer(168);
+    refill.next('chunk').cb(batch);
+    now += 100;
+    stationary();
+    refill.next('view').cb(estimate());
+    for (let i = 0; i < 10; ++i) { now += 100; stationary(); }
+    assert.equal(refill.pending.length, 0);
+    refill.stream.reset();
+  } finally { global.performance = original; }
+}
 console.log('Asset Explorer streaming passed');

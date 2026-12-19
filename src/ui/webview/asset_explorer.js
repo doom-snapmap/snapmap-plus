@@ -7,6 +7,8 @@
   const METRE = 52.4934, EYE = 83, RANGE = 5 * METRE, PACE = 180;
   const UP = [0, 0, 1], DEG = Math.PI / 180, SVG = 'http://www.w3.org/2000/svg';
   const lastFlights = new Map();
+  // A chosen local mod survives closing the viewer for placement, but never a Studio restart.
+  let lastDestination = {id: 'managed', name: 'Extracted Assets'};
   let nextSession = 0;
 
   function node(tag, cls, text) {
@@ -163,16 +165,20 @@
     const abort = new AbortController();
     const keySet = new Set();
     let end = false, ready = false, busy = false, writing = false, scene, selection;
-    let initial, pose, entry, saved, previous, sourceKey, lastRay;
+    let initial, pose, entry, saved, previous, sourceKey;
     let flying = false, seeking = false, navigating = false, locked = false, lockPending = false;
     let relative = false, readingMouse = false, moved = false, mouseSession = 0;
     let drag, time = 0, frame = 0, speed = 1, invert = false, sensitivity = 1, exposure = 1;
-    let floorMark, guideFrame = 0, highlighted = false, hintMode, resize, scaleGuides = false;
+    let floorMark, guideFrame = 0, highlighted = false, hintMode, scaleGuides = false;
     let markerVisible = false, probeId = 0;
-    let hoverTimer = 0, hoverReq = false, latestAim, hoverId = 0, near = false, clickTimer = 0;
+    let hoverFrame = 0, hoverReq = false, latestAim, hoverId = 0, near = false, clickTimer = 0;
+    let lastPropClick = false, pairHasProp = false;
+    let aimEpoch = 0, pendingPick = 0;
+    let largeTarget, confirmed;
     let generation = 0, noteTimer = 0, menu, refine = false, pickingPivot = false;
-    let mode = 'object', combine = 'replace', allMaterials = false, box, boxEditor;
-    let props, destinations, outputKind = 'place';
+    let combine = 'add', includeWorld = false;
+    let props, destinations, outputKind = 'place', menuInvoker;
+    let destination = lastDestination, newModName = '';
 
     function listen(element, event, fn, opts) {
       const flags = typeof opts === 'boolean' ? {capture: opts} : opts;
@@ -291,20 +297,22 @@
       setActive(fly, flying || seeking);
       resume.hidden = !flying || navigating || busy;
       pinned.hidden = !has || !drawer.hidden;
-      if (!pinned.hidden) pinned.textContent = selection.count.toLocaleString() + ' selected';
+      if (!pinned.hidden) pinned.textContent = refine ? 'Refining prop' : 'Selected prop';
       goBack.hidden = !previous;
       reticle.hidden = !navigating || !(locked || lockPending);
       speedLabel.hidden = !flying;
       speedLabel.textContent = Number(speed.toFixed(2)) + 'x speed';
       prompt.hidden = !seeking && !pickingPivot;
       prompt.textContent = pickingPivot ? 'Pick a point on the prop' : 'Choose a starting point on a clear floor';
+      const click = !refine ? 'Click|Select prop' : combine === 'add' ? 'Click|Add part;Alt+click|Remove part' :
+        'Click|Remove part;Shift+click|Add part';
       const keys = !ready ? 'Level overview' : pickingPivot ? 'Click|Set pivot;Esc|Cancel' :
-        navigating ? (locked || lockPending ? 'WASD|Move;Q/E|Down/up;Shift|Fast;Ctrl|Slow;Wheel|Speed;Click|Select;Esc|Cursor' :
-        'Right drag|Look;WASD|Move;Click|Select;Esc|Cursor') :
-        flying ? 'Click|Select;Home|Overview;Enter|Resume flight' :
+        navigating ? (locked || lockPending ? 'WASD|Move;Q/E|Down/up;Shift|Fast;Ctrl|Slow;Wheel|Speed;' :
+        'Right drag|Look;WASD|Move;') + click + ';Esc|Cursor' :
+        flying ? click + ';Home|Overview;Enter|Resume flight' + (refine ? ';Esc|Finish refining' : '') :
         previous ? 'Drag|Orbit;Right drag|Pan;Wheel|Zoom;Esc|Back to level' :
         seeking ? 'Drag|Orbit;Right drag|Pan;Wheel|Zoom;Click|Enter here;Esc|Cancel' :
-        'Drag|Orbit;Right drag|Pan;Wheel|Zoom;Click|Select;Double-click|Enter';
+        'Drag|Orbit;Right drag|Pan;Wheel|Zoom;' + click + (refine ? ';Esc|Finish refining' : ';Double-click|Enter');
       if (hintMode !== keys) {
         hintMode = keys;
         hint.replaceChildren();
@@ -321,8 +329,12 @@
 
     // Mode, mouse ownership and isolation are independent. Leaving navigation preserves the camera.
     function release() {
+      if (pendingPick) {
+        pendingPick = 0;
+        busy = false;
+        progress('');
+      }
       clearTimeout(clickTimer);
-      if (resize) resize(true);
       keySet.clear();
       time = 0;
       if (frame) cancelAnimationFrame(frame);
@@ -506,11 +518,13 @@
 
     // Send one native ray at a time and coalesce motion while it is in flight.
     function clearAim() {
-      clearTimeout(hoverTimer);
-      hoverTimer = 0;
+      if (hoverFrame) cancelAnimationFrame(hoverFrame);
+      hoverFrame = 0;
+      ++aimEpoch;
       latestAim = null;
       hoverId++;
       near = false;
+      reticle.classList.remove('ae-on-target');
       target.hidden = true;
       if (highlighted) a.highlight(null);
       highlighted = false;
@@ -524,37 +538,62 @@
       if (flying) args.distance = RANGE * (near ? 1.06 : 1);
       return args;
     }
+    function selectionArgs(args) {
+      const revision = selection ? selection.revision : scene.revision;
+      return refine ? {...args, revision, mode:'connected', refine:true, includeWorld} :
+        {...args, revision, mode:'object'};
+    }
+    function missReason(hit) {
+      if (hit?.limited || hit?.blocked === 'large') return 'This area is too large. Aim at a smaller part.';
+      if (hit?.blocked === 'distant') return 'Choose a part closer to the original prop.';
+      if (hit?.blocked === 'anchor') return 'Select a prop before refining it.';
+      if (hit?.blocked === 'world') return refine && !includeWorld ?
+        'Turn on Include world geometry to add nearby structures.' : 'Aim at a prop. This is level geometry.';
+      return flying ? 'Move closer and aim at a visible prop.' : 'No visible prop here.';
+    }
     function aim(dir, x, y) {
       if (!ready || busy || end || (previous && !pickingPivot)) return;
-      latestAim = {args: shot(dir), id: ++hoverId, x, y};
-      if (!hoverReq && !hoverTimer) hoverTimer = setTimeout(hover, 48);
+      latestAim = {args: shot(dir), id: ++hoverId, epoch: aimEpoch, x, y};
+      if (!hoverReq && !hoverFrame) hoverFrame = requestAnimationFrame(hover);
     }
     function hover() {
-      hoverTimer = 0;
+      hoverFrame = 0;
       const test = latestAim;
       if (!test || !current()) return;
       latestAim = null;
       hoverReq = true;
-      request({...test.args, op: 'hit'}, hit => {
+      const picking = !seeking && !pickingPivot && !previous;
+      const cmd = picking ? {...selectionArgs(test.args), op:'preview', current:a.uploadedTarget?.() || 0} :
+        {...test.args, op:'hit'};
+      request(cmd, hit => {
         hoverReq = false;
-        if (latestAim) hoverTimer = setTimeout(hover, 48);
-        if (!current()) return;
+        if (latestAim && !hoverFrame) hoverFrame = requestAnimationFrame(hover);
+        if (!current() || busy || test.epoch !== aimEpoch) return;
         if (test.id !== hoverId) {
-          // Allow small eye movements while the worker resolves the ray. A click always casts afresh.
+          // Ignore obsolete camera replies. A click verifies the exact painted set.
           if (!latestAim || dot(test.args.dir, latestAim.args.dir) < 0.9998 ||
               Math.hypot(...plus(test.args.origin, latestAim.args.origin, -1)) > 5) return;
         }
         near = !!(hit && hit.hit);
-        if (near || highlighted) a.highlight(near ? hit : null, !seeking && !previous && mode === 'object' ? test.args : null);
-        highlighted = near;
+        if (picking && near && (!hit.token || a.highlight(hit) === false)) near = false;
+        if ((!near || !picking) && highlighted) a.highlight(null);
+        highlighted = picking && near;
+        reticle.classList.toggle('ae-on-target', near);
         if (seeking) {
           floorMark = isFloor(hit) ? hit.point : null;
           queueGuides();
         }
         target.hidden = !near;
         if (!near) return;
-        target.textContent = seeking ? (isFloor(hit) ? 'Enter here' : 'Look for a floor') :
-          readable(hit.material) + '  \u00b7  ' + (hit.distance / METRE).toFixed(1) + ' m';
+        const label = !picking ? 'Pivot' : refine ? 'Part' : hit.label || 'Prop';
+        const details = [label, (hit.distance / METRE).toFixed(1) + ' m'];
+        if (picking && !refine && hit.parts > 1) details.push(hit.parts + ' parts');
+        if (picking && hit.uncertain) details.push('Nearby pieces excluded');
+        if (picking && hit.summary) {
+          largeTarget = {token:hit.token, count:hit.count};
+          details.push(hit.count.toLocaleString() + ' triangles');
+        }
+        target.textContent = seeking ? (isFloor(hit) ? 'Enter here' : 'Look for a floor') : details.join('  \u00b7  ');
         if (test.x == null) {
           target.style.left = '50%';
           target.style.top = 'calc(50% + 18px)';
@@ -590,10 +629,10 @@
       if (menu) { hideMenu(true); return; }
       if (!options.hidden) { options.hidden = true; help.focus(); return; }
       if (pickingPivot) { pickingPivot = false; clearAim(); update(); return; }
-      if (resize) { resize(true); return; }
       if (drag || navigating) { release(); return; }
       if (seeking) { toOrbit(); return; }
       if (previous && !busy) { back(); return; }
+      if (refine && !busy) { toggleRefinement(); return; }
       if (selection && selection.count && !busy) { edit('clear'); return; }
       if (!writing) close();
     }
@@ -668,7 +707,8 @@
         }
         if (drag) return;
         canvas.setPointerCapture(e.pointerId);
-        drag = {id: e.pointerId, button: e.button, x: e.clientX, y: e.clientY, moved: false};
+        drag = {id: e.pointerId, button: e.button, x: e.clientX, y: e.clientY, moved: false,
+          token: a.paintedTarget?.() || 0};
       } else if (e.type === 'pointermove') {
         if (locked) return;
         if (!drag) { aim(direction(e), e.clientX, e.clientY); return; }
@@ -694,11 +734,13 @@
         if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
         if (done.moved || done.button !== 0 || e.type !== 'pointerup') return;
         const args = shot(direction(e));
-        if (flying || seeking || previous || e.altKey || e.shiftKey) pick(args, e);
-        else {
-          const at = generation;
-          clickTimer = setTimeout(() => { if (at === generation && current()) pick(args, e); }, 230);
-        }
+        // A painted prop can commit immediately. Only an unmarked floor needs
+        // to wait for a second click, and neither click may be on a prop.
+        pairHasProp = lastPropClick || !!done.token;
+        lastPropClick = !!done.token;
+        if (flying || seeking || previous || refine || done.token) { pick(args, e, done.token); return; }
+        const at = generation;
+        clickTimer = setTimeout(() => { if (at === generation && current()) pick(args, e, done.token); }, 230);
       }
     }
     function bind() {
@@ -737,12 +779,12 @@
         e.preventDefault();
         e.stopPropagation();
         clearTimeout(clickTimer);
-        if (!ready || flying || busy) return;
+        if (!ready || flying || busy || (refine && !previous)) return;
         if (previous) home();
-        else { seeking = true; update(); checkFloor(shot(direction(e)), true); }
+        else if (!pairHasProp) { seeking = true; update(); checkFloor(shot(direction(e)), true); }
       }, true);
       listen(panel, 'pointerdown', e => {
-        if (menu && !menu.parentElement.contains(e.target)) hideMenu();
+        if (menu && !menu.contains(e.target) && !menuInvoker.contains(e.target)) hideMenu();
         if (!options.hidden && !options.contains(e.target) && !help.contains(e.target)) options.hidden = true;
       }, true);
       if (window.ResizeObserver) {
@@ -753,7 +795,7 @@
     }
 
 
-    function pick(args, e) {
+    function pick(args, e, token = a.paintedTarget?.() || 0) {
       if (!ready || end || busy) return;
       if (seeking) { checkFloor(args, true); return; }
       if (pickingPivot) {
@@ -771,27 +813,52 @@
       }
       if (previous) return;
       release();
-      const action = e.shiftKey ? 'add' : e.altKey ? 'remove' : combine;
-      if (mode === 'box' && box) {
-        request({...args, op: 'hit'}, (hit, err) => {
-          if (err) { error(err); return; }
-          if (mode !== 'box' || !box || !hit || !hit.hit) return;
-          box.center = hit.point;
-          showDrawer();
-          drawGuides();
+      // Shift also changes flight speed. It only modifies a selection while refining.
+      const action = !refine ? 'replace' : e.altKey ? 'remove' : e.shiftKey ? 'add' : combine;
+      const cmd = {...selectionArgs(args), op:'select', combine:action};
+      function commit(id) {
+        if (largeTarget?.token === id &&
+            !(confirmed?.token === id && confirmed.action === action && performance.now() < confirmed.until)) {
+          confirmed = {token:id, action, until:performance.now() + 6000};
+          const verb = action === 'remove' ? 'remove' : action === 'add' ? 'add' : 'select';
+          notice('Too large to highlight. Click again to ' + verb + ' ' +
+            largeTarget.count.toLocaleString() + ' triangles.', true, false, 6000);
+          return;
+        }
+        confirmed = null;
+        mutate({...cmd, token:id});
+      }
+      if (token) { commit(token); return; }
+
+      // A click before the first hover reply must resolve its own snapshot.
+      // Wait for the renderer to present that exact set before committing it.
+      busy = true;
+      const ticket = pendingPick = ++hoverId;
+      update();
+      progress('Finding target...');
+      request({...cmd, op:'preview'}, (hit, err) => {
+        if (ticket !== pendingPick) return;
+        function finish(reason) {
+          pendingPick = 0;
+          busy = false;
+          progress('');
+          update();
+          if (reason) { clearAim(); notice(reason, true); }
+          else commit(hit.token);
+        }
+        if (err || !hit?.hit || !hit.token) {
+          finish(err || missReason(hit));
+          return;
+        }
+        if (a.highlight(hit) === false) { finish('Could not display this target. Try again.'); return; }
+        if (hit.summary) largeTarget = {token:hit.token, count:hit.count};
+        highlighted = true;
+        requestAnimationFrame(() => {
+          if (ticket !== pendingPick || end) return;
+          if (!current() || a.paintedTarget?.() !== hit.token) finish('The target changed. Aim at it again.');
+          else finish();
         });
-        return;
-      }
-      lastRay = args;
-      select(args, action);
-    }
-    function select(args, action) {
-      const cmd = {op: 'select', mode, combine: action, ...args};
-      if (mode === 'material' && !allMaterials && selection && selection.count) {
-        cmd.mins = plus(selection.mins, [1, 1, 1], -0.1);
-        cmd.maxs = plus(selection.maxs, [1, 1, 1], 0.1);
-      }
-      mutate(cmd);
+      });
     }
     function edit(cmd) {
       if (!selection || previous || busy) return;
@@ -811,26 +878,24 @@
         update();
         if (err || !data) { error(err || 'Could not update this selection.'); return; }
         if (args.op === 'select' && !data.hit) {
-          notice(flying ? 'Move closer and aim at a visible surface.' : 'No visible surface here.');
+          notice(missReason(data));
           return;
         }
-        const reset = !props || (args.combine === 'replace' && !refine);
+        const reset = !props || args.combine === 'replace';
         selection = data;
         if (data.notice) notice(data.notice, true);
         if (!selection.count) {
-          props = box = null;
-          refine = allMaterials = false;
-          mode = 'object';
-          combine = 'replace';
+          props = null;
+          refine = false;
         } else if (reset) {
-          props = {label: readable(data.materials[0]), pivot: 'bottom', yaw: 0, scale: 1,
-            collision: 'auto', destination: 'managed', overrides: Object.create(null)};
+          const label = data.label || (data.materials.length === 1 ? readable(data.materials[0]) : a.title + ' prop');
+          props = {label: label.slice(0, 80), pivot: 'bottom', yaw: 0, scale: 1,
+            collision: 'auto', overrides: Object.create(null)};
           outputKind = 'place';
         } else {
           for (const source of Object.keys(props.overrides))
             if (!selection.materials.includes(source)) delete props.overrides[source];
         }
-        if (selection.count && mode === 'box' && !box) initBox();
         showDrawer();
         render();
         canvas.focus();
@@ -887,106 +952,62 @@
     function section(title, ...items) {
       return row('ae-section', node('strong', 'ae-section-name', title), ...items);
     }
+    function toggleRefinement() {
+      if (busy || previous || !selection?.count) return;
+      clearTimeout(clickTimer);
+      clearAim();
+      clearNote();
+      confirmed = null;
+      refine = !refine;
+      combine = 'add';
+      includeWorld = false;
+      showDrawer();
+    }
     function refinement() {
-      const toggle = button('Refine selection', () => {
-        refine = !refine;
-        if (!refine) {
-          mode = 'object';
-          combine = 'replace';
-          allMaterials = false;
-          box = null;
-        }
-        showDrawer();
-        drawGuides();
-      }, refine ? 'chevron-down' : 'chevron-right', 'ghost ae-toggle');
+      const toggle = button('Refine selection', toggleRefinement,
+        refine ? 'chevron-down' : 'chevron-right', 'ghost ae-toggle');
       toggle.setAttribute('aria-expanded', String(refine));
       toggle.dataset.focus = 'refine';
       const el = row('ae-section', toggle);
       if (!refine) return el;
-      const modes = [['object', 'Object'], ['connected', 'Connected part'], ['surface', 'Surface'],
-        ['material', 'Material'], ['face', 'Triangle'], ['box', 'Box']];
-      const choose = choice(modes, mode, value => {
-        mode = value;
-        allMaterials = false;
-        if (mode === 'box') initBox();
-        else box = null;
-        showDrawer();
-        drawGuides();
-      });
-      choose.dataset.focus = 'mode';
-      const combineOptions = row('ae-controls');
-      for (const [id, label] of [['replace', 'Replace'], ['add', 'Add'], ['remove', 'Remove']]) {
-        const item = button(label, () => { combine = id; showDrawer(); });
-        item.dataset.focus = id;
-        setActive(item, id === combine);
-        combineOptions.append(item);
-      }
-      el.append(field('Select by', choose), combineOptions);
-      if (mode === 'box') {
-        el.append(boxControls());
-      } else {
-        if (mode === 'material') {
-          el.append(checkbox('Include every match in the level', allMaterials, value => { allMaterials = value; }));
-        }
-        el.append(node('span', 'ae-muted', mode === 'material' ?
-          'Click a surface to match its material inside the current bounds, or opt in to the entire level.' :
-          'Click a surface. Shift adds to the selection. Alt removes from it.'));
-        if (lastRay) el.append(button('Apply to last hit', () => select(lastRay, combine), 'target'));
-      }
-      el.append(row('ae-row', button('Hide selected', () => edit('hide')), button('Hide others', () => edit('hideOthers'))));
-      return el;
-    }
-    function initBox() {
-      box = {center: center(selection), size: sizeOf(selection).map(v => Math.max(1, v + 0.2)), yaw: 0, through: false};
-    }
-    function boxControls() {
-      const editor = row('ae-box');
-      for (const [key, name] of [['center', 'Center'], ['size', 'Size']]) {
-        const fields = row('ae-triplet');
-        box[key].forEach((v, i) => {
-          const n = input('number', +v.toFixed(3), value => {
-            if (value === '' || !Number.isFinite(+value)) return;
-            box[key][i] = key === 'size' ? Math.max(0.01, +value) : +value;
-            drawGuides();
-          });
-          n.step = 'any';
-          n.setAttribute('aria-label', 'Box ' + name.toLowerCase() + ' ' + 'XYZ'[i]);
-          if (key === 'size') n.min = '0.01';
-          fields.append(n);
+
+      const actions = row('ae-controls');
+      actions.setAttribute('role', 'group');
+      actions.setAttribute('aria-label', 'Refine nearby parts');
+      for (const [id, label] of [['add', 'Add part'], ['remove', 'Remove part']]) {
+        const item = button(label, () => {
+          if (busy) return;
+          combine = id;
+          for (const option of actions.children) setActive(option, option === item);
+          update();
         });
-        editor.append(row('ae-field', node('span', '', name + ' XYZ'), fields));
+        setActive(item, id === combine);
+        actions.append(item);
       }
-      const rotation = input('number', box.yaw, v => { box.yaw = +v; drawGuides(); });
-      editor.append(field('Yaw (degrees)', rotation),
-        checkbox('Include hidden sides', box.through, on => { box.through = on; }),
-        node('span', 'ae-muted', 'Click a surface to move the box. Drag its handles or enter game units.'),
-        button('Apply box', () => {
-          select({mins: plus(box.center, box.size, -0.5), maxs: plus(box.center, box.size, 0.5),
-            origin: pose.eye, yaw: box.yaw, through: box.through}, combine);
-        }, 'box'));
-      boxEditor = editor;
-      return editor;
+      el.append(actions,
+        node('span', 'ae-muted', 'Click a nearby part. Shift-click adds and Alt-click removes. Press Esc to finish.'),
+        checkbox('Include world geometry', includeWorld, value => {
+          clearAim();
+          clearNote();
+          confirmed = null;
+          includeWorld = value;
+        }),
+        row('ae-row', button('Hide selected', () => edit('hide')), button('Hide others', () => edit('hideOthers'))));
+      return el;
     }
     function queueGuides() {
       if (guideFrame || end) return;
-      if (!previous && !box && !floorMark && !markerVisible && marker.hidden && !shapes.firstChild) return;
+      if (!previous && !floorMark && !markerVisible && marker.hidden && !shapes.firstChild) return;
       guideFrame = requestAnimationFrame(() => { guideFrame = 0; drawGuides(); });
     }
-    function guidePoint(rect, point, name) {
+    function guidePoint(rect, point) {
       const p = projected(pose, rect, point);
-      if (!p) return null;
+      if (!p) return;
       const mark = document.createElementNS(SVG, 'circle');
       mark.setAttribute('cx', p[0]);
       mark.setAttribute('cy', p[1]);
-      mark.setAttribute('r', name ? '5' : '4');
-      if (name) {
-        mark.setAttribute('class', 'ae-handle');
-        const title = document.createElementNS(SVG, 'title');
-        title.textContent = name;
-        mark.append(title);
-      }
+      mark.setAttribute('r', '4');
       shapes.append(mark);
-      return mark;
     }
     function drawGuides() {
       if (end || !ready) return;
@@ -1007,38 +1028,12 @@
           guidePoint(rect, floorMark);
           guidePoint(rect, plus(floorMark, UP, EYE));
         }
-      } else if (markerVisible && !flying && saved && !box) {
+      } else if (markerVisible && !flying && saved) {
         const p = projected(pose, rect, saved.pose.eye);
         if (p && p[0] >= 0 && p[0] < rect.width && p[1] >= 0 && p[1] < rect.height) {
           marker.style.left = clamp(p[0], 55, rect.width - 55) + 'px';
           marker.style.top = clamp(p[1], 18, rect.height - 18) + 'px';
           marker.hidden = false;
-        }
-      }
-      if (!box || previous || drawer.hidden) return;
-      const c = Math.cos(box.yaw * DEG), s = Math.sin(box.yaw * DEG);
-      const axes = [[c, s, 0], [-s, c, 0], UP], corners = [];
-      for (let i = 0; i < 8; i++) {
-        let p = box.center;
-        for (let k = 0; k < 3; k++) p = plus(p, axes[k], (i & (1 << k) ? 0.5 : -0.5) * box.size[k]);
-        corners.push(projected(pose, rect, p));
-      }
-      const path = document.createElementNS(SVG, 'path');
-      let d = '';
-      corners.forEach((p, i) => {
-        for (let k = 0; k < 3; k++) {
-          const q = corners[i | (1 << k)];
-          if (p && q && p !== q) d += 'M' + p.join(' ') + 'L' + q.join(' ');
-        }
-      });
-      path.setAttribute('d', d);
-      shapes.append(path);
-      for (let k = 0; k < 3; k++) {
-        for (const sign of [-1, 1]) {
-          const face = plus(box.center, axes[k], sign * box.size[k] / 2);
-          const handle = guidePoint(rect, face, 'Resize ' + 'XYZ'[k]);
-          if (!handle) continue;
-          handle.onpointerdown = e => resizeBox(e, face, axes[k], k, sign);
         }
       }
     }
@@ -1076,45 +1071,6 @@
       ruler.setAttribute('d', d);
       shapes.append(ruler);
     }
-    function resizeBox(e, face, axis, k, sign) {
-      e.preventDefault();
-      e.stopPropagation();
-      const rect = canvas.getBoundingClientRect();
-      const from = projected(pose, rect, face), to = projected(pose, rect, plus(face, axis, sign));
-      if (!to || !from) return;
-      const x = to[0] - from[0], y = to[1] - from[1], length = x * x + y * y;
-      if (length < 0.000001) { notice('Turn the camera to see this axis.'); return; }
-      const start = box.center, old = box.size[k];
-      // Keep capture on the persistent overlay as each resize redraws the handles.
-      shapes.setPointerCapture(e.pointerId);
-      shapes.onpointermove = event => {
-        if (!box || event.pointerId !== e.pointerId) return;
-        const change = ((event.clientX - e.clientX) * x + (event.clientY - e.clientY) * y) / length;
-        box.size[k] = Math.max(0.01, old + change);
-        box.center = plus(start, axis, sign * (box.size[k] - old) / 2);
-        syncBoxFields();
-        queueGuides();
-      };
-      resize = cancel => {
-        shapes.onpointermove = shapes.onlostpointercapture = shapes.onpointercancel = null;
-        resize = null;
-        if (shapes.hasPointerCapture(e.pointerId)) shapes.releasePointerCapture(e.pointerId);
-        if (cancel && box && !end) {
-          box.center = start;
-          box.size[k] = old;
-          syncBoxFields();
-          queueGuides();
-        }
-      };
-      shapes.onpointercancel = () => resize(true);
-      shapes.onlostpointercapture = () => resize(false);
-    }
-    function syncBoxFields() {
-      const fields = boxEditor.querySelectorAll('.ae-triplet input');
-      box.center.concat(box.size).forEach((v, i) => { fields[i].value = +v.toFixed(3); });
-    }
-
-
     function properties() {
       const pivots = [['bottom', 'Bottom center'], ['center', 'Center'], ['origin', 'World origin']];
       if (props.point) pivots.push(['picked', 'Picked point']);
@@ -1210,32 +1166,64 @@
     }
 
     const outputs = {
-      place: ['Place in map', 'plus', 'Stores one reusable mesh in Extracted Assets.'],
+      place: ['Place in map', 'plus', 'Saves to this local mod first. Cancelling placement keeps the prop.'],
       save: ['Save to mod', 'save', 'Adds the selected mesh to this mod.'],
       toybox: ['Create Toybox entry', 'package', 'Adds a mesh, entity, strings and Toybox tile.'],
       bmodel: ['Export BMODEL', 'download', 'Choose a folder for the static mesh.'],
       obj: ['Export OBJ', 'download', 'Choose a folder for the OBJ and its materials.'],
       glb: ['Export GLB', 'download', 'Choose a folder for the glTF model.']
     };
+    function usesMod() { return ['place', 'save', 'toybox'].includes(outputKind); }
+    function blockOutput() {
+      if (usesMod() && destination.id === 'new') {
+        const name = newModName.trim();
+        if (!name) return 'Name the new mod first.';
+        if (/^(\.|\.\.|Extracted Assets)$/i.test(name) || /[\\/\x00-\x1f]/.test(name))
+          return 'Use a different name without slashes. Extracted Assets is reserved.';
+      }
+      return outputKind === 'place' ? a.canPlace() : '';
+    }
     function refresh() {
       if (end || drawer.hidden || !props) return;
-      const reason = outputKind === 'place' ? a.canPlace() : '';
+      const reason = blockOutput();
       const main = drawer.querySelector('.ab-split-main'), detail = drawer.querySelector('.ae-detail');
       if (main) {
         main.disabled = busy || !!reason;
         main.title = reason || outputs[outputKind][0];
-        const text = reason || outputs[outputKind][2];
+        let text = outputs[outputKind][2];
+        if (usesMod() && destination.id === 'new')
+          text = 'Creates the local mod when you ' + (outputKind === 'place' ? 'start placement.' : 'save.');
+        else if (outputKind === 'place' && destination.id === 'managed')
+          text = 'Creates this local mod if needed. Cancelling placement keeps the saved prop.';
+        if (reason) text = reason;
         if (detail.textContent !== text) detail.textContent = text;
       }
       for (const entry of drawer.querySelectorAll('.ae-material')) materialState(entry);
     }
     function hideMenu(focus) {
       if (!menu) return;
-      const back = menu.previousElementSibling.lastElementChild;
+      const back = menuInvoker;
       menu.remove();
-      menu = null;
+      menu = menuInvoker = null;
       back.setAttribute('aria-expanded', 'false');
       if (focus) back.focus();
+    }
+    function openMenu(owner, label) {
+      if (menu) {
+        const same = owner === menuInvoker;
+        hideMenu(same);
+        if (same) return;
+      }
+      menuInvoker = owner;
+      menu = node('div', 'ae-menu');
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', label);
+      menu.onkeydown = e => {
+        if (e.key === 'Tab') hideMenu(true);
+        else if (pageKeys.menuKey(menu, e, document)) e.preventDefault();
+      };
+      owner.setAttribute('aria-expanded', 'true');
+      return menu;
     }
     function outputBar() {
       const action = outputs[outputKind];
@@ -1245,10 +1233,23 @@
       more.setAttribute('aria-haspopup', 'menu');
       more.setAttribute('aria-expanded', 'false');
       const footer = row('ae-footer'), detail = node('span', 'ae-detail');
-      if (['save', 'toybox'].includes(outputKind)) {
-        const list = choice((destinations || [{id: 'managed', name: 'Extracted Assets'}]).map(d => [d.id, d.name]),
-          props.destination, id => { props.destination = id; });
-        footer.append(field('Destination', list));
+      if (usesMod()) {
+        const choose = button('', toggleDestination, null, 'ae-destination');
+        choose.append(node('span', '', destination.name), icon('chevron-down'));
+        choose.title = destination.name;
+        choose.setAttribute('aria-label', 'Save to mod, ' + destination.name);
+        choose.setAttribute('aria-haspopup', 'menu');
+        choose.setAttribute('aria-expanded', 'false');
+        const picker = row('ae-field ae-picker', node('span', '', 'Save to mod'), choose);
+        footer.append(picker);
+        if (destination.id === 'new') {
+          const name = input('text', newModName, v => { newModName = v; refresh(); });
+          name.maxLength = 100;
+          name.placeholder = 'New mod name';
+          name.setAttribute('aria-label', name.placeholder);
+          name.className = 'ae-new-mod';
+          footer.append(name);
+        }
         if (outputKind === 'toybox') {
           const path = input('text', props.icon || '', v => { props.icon = v.trim(); });
           path.placeholder = 'Use the default crate icon';
@@ -1256,23 +1257,45 @@
           path.maxLength = 255;
           footer.append(field('Toybox icon path', path));
         }
-        if (!destinations) {
-          a.output({op: 'destinations', session, revision: selection.revision}, (data, err) => {
-            if (end) return;
-            if (err || !data) { error(err || 'Could not list local mods.'); return; }
-            destinations = data.destinations;
-            if (!props) return;
-            list.replaceChildren(...destinations.map(d => new Option(d.name, d.id)));
-            list.value = props.destination;
-          });
+        function toggleDestination() {
+          const popup = openMenu(choose, 'Save to mod');
+          if (!popup) return;
+          picker.append(popup);
+          function populate() {
+            if (menu !== popup || end) return;
+            popup.replaceChildren();
+            for (const mod of [...destinations, {id:'new', name:'Create new mod...'}]) {
+              const label = mod.id === 'managed' ? mod.name + ' (default)' : mod.name;
+              const item = button(label, () => {
+                destination = mod;
+                if (mod.id !== 'new') lastDestination = mod;
+                hideMenu();
+                footer.replaceWith(outputBar());
+                refresh();
+                drawer.querySelector(mod.id === 'new' ? '.ae-new-mod' : '.ae-destination').focus();
+              }, mod.id === 'new' ? 'plus' : null, 'ghost');
+              item.setAttribute('role', 'menuitemradio');
+              item.setAttribute('aria-checked', String(mod.id === destination.id));
+              popup.append(item);
+            }
+            (popup.querySelector('[aria-checked="true"]') || popup.firstChild).focus();
+          }
+          // Enumerating large mods can be expensive. No scan on hover, selection or repeat placement.
+          if (destinations) populate();
+          else {
+            popup.append(node('span', 'ae-muted', 'Loading local mods...'));
+            a.output({op:'destinations', session, revision:selection.revision}, (data, err) => {
+              if (end || menu !== popup) return;
+              if (err || !data) { hideMenu(true); error(err || 'Could not list local mods.'); return; }
+              destinations = data.destinations;
+              populate();
+            });
+          }
         }
       }
       footer.append(detail, row('ab-split-btn', main, more));
       function toggleMenu() {
-        if (menu) { hideMenu(true); return; }
-        menu = node('div', 'ae-menu');
-        menu.setAttribute('role', 'menu');
-        menu.setAttribute('aria-label', 'Output');
+        if (!openMenu(more, 'Output')) return;
         for (const id of Object.keys(outputs)) {
           const [title, glyph] = outputs[id];
           const item = button(title, () => {
@@ -1286,19 +1309,14 @@
           item.setAttribute('aria-checked', String(id === outputKind));
           menu.append(item);
         }
-        menu.onkeydown = e => {
-          if (e.key === 'Tab') hideMenu(true);
-          else if (pageKeys.menuKey(menu, e, document)) e.preventDefault();
-        };
         footer.append(menu);
-        more.setAttribute('aria-expanded', 'true');
         menu.querySelector('[aria-checked="true"]').focus();
       }
       return footer;
     }
     function save() {
       if (!props || busy || !selection.count) return;
-      if (outputKind === 'place' && a.canPlace()) { refresh(); return; }
+      if (blockOutput()) { refresh(); return; }
       if (!(props.scale > 0) || !Number.isFinite(props.scale) || !Number.isFinite(props.yaw)) {
         error('Enter a positive scale and a valid angle.');
         return;
@@ -1306,7 +1324,10 @@
       const op = outputKind;
       const args = {...props, overrides: {...props.overrides}, session, op, revision: selection.revision};
       if (op !== 'toybox' || !args.icon) delete args.icon;
-      if (op === 'place') args.destination = 'managed';
+      if (usesMod()) {
+        args.destination = destination.id;
+        if (destination.id === 'new') args.newMod = newModName.trim();
+      }
       hideMenu();
       release();
       busy = writing = true;
@@ -1319,14 +1340,26 @@
         busy = writing = false;
         drawer.inert = false;
         progress('');
+        // Even a cancelled editor pickup can follow a successful mod save.
+        if (data?.salt && usesMod()) {
+          const id = args.destination === 'managed' ? 'managed' : data.salt;
+          destination = lastDestination = {id, name: data.modName || destination.name};
+          newModName = '';
+          if (data.createdMod) destinations = null;
+          drawer.querySelector('.ae-footer')?.replaceWith(outputBar());
+        }
         update();
         refresh();
-        if (err) { error(err); return; }
+        if (err) { destinations = null; error(err); return; }
         if (!data || data.cancelled) return;
         if (op === 'place') { close(); return; }
-        destinations = null;
         const name = outputName(data, props.label);
-        if (op === 'toybox') notice('Toybox entry saved. Click Refresh in Mods to load it. ' + name, false, false, 8000);
+        const created = data.createdMod ? 'Created ' + destination.name + ' in Mods. ' : '';
+        if (op === 'toybox') notice(created + 'Toybox entry saved. Click Refresh in Mods to load it. ' + name, false, false, 8000);
+        else if (op === 'save') {
+          const summary = created + (data.reused ? 'Reused ' : 'Saved ') + props.label + ' in ' + destination.name + '.';
+          notice(summary + (data.reused ? '' : ' Place in map loads it automatically. You can also click Refresh in Mods.'), false, false, 8000);
+        }
         else notice((data.reused ? 'Reused ' : 'Saved ') + name);
       });
     }
@@ -1340,10 +1373,11 @@
         ['Fly', 'Double-click a floor to enter. Resume to capture the mouse.'],
         ['WASD', 'Move with your view. Q descends and E climbs.'],
         ['Shift / Ctrl', 'Fly faster or slower. Scroll to adjust speed.'],
-        ['Left click', 'Select a surface. Shift adds and Alt removes.'],
+        ['Left click', 'Select one prop. Click another to replace it.'],
+        ['Refine selection', 'Shift-click to add a nearby part. Alt-click to remove one.'],
         ['Ctrl+Z / Y', 'Undo or redo a selection change.'],
         ['Home', 'See the level. Fly returns to your last viewpoint.'],
-        ['Esc', 'Release the cursor, go back or close.']
+        ['Esc', 'Release the cursor, finish refining, go back or close.']
       ]) keys.append(node('dt', '', label), node('dd', '', text));
       function slider(value, min, max, change) {
         const s = input('range', value, v => change(+v));

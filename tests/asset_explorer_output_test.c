@@ -50,7 +50,7 @@ static int options(xo_mesh *m, const char *json)
     assert(sh_json_parse_object(json, strlen(json), 8, &args));
     sh_asset_request req = {0};
     req.args = &args;
-    int ok = xo_options(m, &req);
+    int ok = xo_options(m, &req) && (strcmp(m->dest, "new") || xo_new_title(m, &req));
     sh_json_object_free(&args);
     return ok;
 }
@@ -162,6 +162,15 @@ int main(int argc, char **argv)
     split_and_seams();
     xo_mesh m = {0};
     assert(!options(&m, "{\"pivot\":\"picked\",\"point\":[1,2]}"));
+    assert(options(&m, "{}") && !strcmp(m.dest, "managed"));
+    assert(options(&m, "{\"destination\":\"pack0001\"}") && !strcmp(m.dest, "pack0001"));
+    assert(options(&m, "{\"destination\":\"new\",\"newMod\":\"Yellow arms\"}") && !strcmp(m.new_mod, "Yellow arms"));
+    assert(!options(&m, "{\"destination\":\"new\"}"));
+    assert(!options(&m, "{\"destination\":\"new\",\"newMod\":\"   \"}"));
+    assert(!options(&m, "{\"destination\":\"new\",\"newMod\":\"../escape\"}"));
+    assert(!options(&m, "{\"destination\":\"new\",\"newMod\":\"C:\\\\test\"}"));
+    assert(!options(&m, "{\"destination\":\"new\",\"newMod\":\"bad\\nname\"}"));
+    assert(!options(&m, "{\"destination\":\"new\",\"newMod\":\"Extracted assets\"}"));
     assert(!options(&m, "{\"scale\":0}"));
     assert(!options(&m, "{\"scale\":1e100}"));
     assert(!options(&m, "{\"label\":\"abc\\u0000x\"}"));
