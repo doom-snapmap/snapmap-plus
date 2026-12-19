@@ -38,7 +38,7 @@ typedef struct xo_mesh {
     xo_draw *first, *last, *bucket[XO_BUCKETS];
     unsigned nd, nv, ni;
     xo_bounds bounds;
-    char label[384], pivot[16], collision[16], dest[16], icon[XO_MATERIAL];
+    char label[384], pivot[16], collision[16], dest[16], new_mod[401], icon[XO_MATERIAL];
     float point[3], yaw, scale;
     sh_json_object overrides;
     const volatile long *cancelled;
@@ -126,6 +126,17 @@ static int xo_options(xo_mesh *m, const sh_asset_request *req)
     char tail;
     return raw && sscanf_s(raw, " [ %f , %f , %f %c", m->point, m->point + 1, m->point + 2, &tail, 1u) == 4 &&
            tail == ']' && isfinite(m->point[0]) && isfinite(m->point[1]) && isfinite(m->point[2]);
+}
+
+/* The library owns folder naming and identity. The picker supplies a display title only. */
+static int xo_new_title(xo_mesh *m, const sh_asset_request *req)
+{
+    if (!xo_string(req, "newMod", "", m->new_mod, sizeof m->new_mod)) return 0;
+    const char *s = m->new_mod;
+    if (!*s || *s == ' ' || s[strlen(s) - 1] == ' ' || !_stricmp(s, XO_MOD) ||
+        !strcmp(s, ".") || !strcmp(s, "..") || strpbrk(s, "\\/")) return 0;
+    for (; *s; ++s) if ((unsigned char)*s < 32) return 0;
+    return 1;
 }
 
 /* Hash complete rendered attributes. Distinct UVs, colours or tangent handedness stay split. */
@@ -425,7 +436,7 @@ typedef struct xo_transaction {
     char *path;
     wchar_t *created[6], *dirs[4];
     unsigned files, ndirs;
-    int reused, fresh, recorded;
+    int reused, fresh, recorded, activation_failed;
 } xo_transaction;
 
 static int xo_dir(xo_transaction *tx, const char *leaf)
@@ -536,7 +547,10 @@ static int xo_destinations(sh_text_buf *out, char *why, size_t cap)
     int ok = xo_managed_salt(managed) >= 0 && sh_ms_enumerate(&list);
     modlibrary_unlock();
     if (!ok) return sh_asset_fail(why, cap, "Could not list local mods. Check your mods folder.");
-    sh_text_append_str(out, "{\"destinations\":[{\"id\":\"managed\",\"name\":\"" XO_MOD "\"}");
+    const sh_ms_entry *folder = *managed ? sh_ms_find_salt(&list, managed, NULL) : NULL;
+    sh_text_append_str(out, "{\"destinations\":[{\"id\":\"managed\",\"name\":");
+    sh_asset_json_string(out, folder ? folder->name : XO_MOD);
+    sh_text_append_str(out, "}");
     for (size_t i = 0; i < list.count; ++i) {
         sh_ms_entry *e = list.items + i;
         if (!sh_ms_entry_usable(e) || !strcmp(e->salt, managed)) continue;
@@ -665,12 +679,14 @@ static int xo_save_locked(xo_transaction *tx, const xo_mesh *m, const sh_text_bu
 {
     char *cause = NULL;
     sh_ms_list list = {0};
-    int managed = !strcmp(m->dest, "managed") || !strcmp(op, "place");
+    int managed = !strcmp(m->dest, "managed"), create = !strcmp(m->dest, "new");
     int tile = !strcmp(op, "toybox");
     if (managed) {
         if (xo_managed_salt(tx->salt) < 0)
             return sh_asset_fail(why, cap, "Could not read the Extracted Assets identity. Check your mods folder.");
         strcpy_s(tx->previous, sizeof tx->previous, tx->salt);
+    } else if (create) {
+        if (!m->new_mod[0]) return sh_asset_fail(why, cap, "Enter a name for the new mod.");
     } else if (sh_salt_valid(m->dest, strlen(m->dest))) strcpy_s(tx->salt, sizeof tx->salt, m->dest);
     else return sh_asset_fail(why, cap, "Choose a local mod first.");
     char slug[64];
@@ -690,12 +706,15 @@ static int xo_save_locked(xo_transaction *tx, const xo_mesh *m, const sh_text_bu
             return sh_asset_fail(why, cap, "The local mod is unavailable. Check its build in Mods.");
     }
     if (!tx->folder) {
-        if (!managed || !sh_ms_new_mod(XO_MOD, tx->salt, &tx->folder, &cause) || !tx->folder) {
-            sh_asset_fail(why, cap, "Could not create Extracted Assets. %s", cause ? cause : "Check your mods folder.");
+        const char *name = managed ? XO_MOD : m->new_mod;
+        if ((!managed && !create) || !sh_ms_new_mod(name, tx->salt, &tx->folder, &cause) || !tx->folder) {
+            sh_asset_fail(why, cap, "Could not create the mod. %s", cause ? cause : "Check your mods folder.");
             free(cause);
             return 0;
         }
         tx->fresh = 1;
+    }
+    if (tx->fresh && managed) {
         char record[16];
         sprintf_s(record, sizeof record, "\"%s\"", tx->salt);
         if (!sh_mb_record_put(sh_ms_root(), "asset-explorer", record))
@@ -704,6 +723,20 @@ static int xo_save_locked(xo_transaction *tx, const xo_mesh *m, const sh_text_bu
     }
     if (xo_cancelled(m)) return sh_asset_fail(why, cap, "Output cancelled.");
     if (!xo_model_name(tx)) return sh_asset_fail(why, cap, "Could not name this prop.");
+    /* Re-extracting an archived selection must not create a second copy that
+     * makes the original impossible to restore. Keep recovery explicit. */
+    if (!tx->fresh) {
+        char *archived = sh_textf("%s\\.archived-meshes\\%s.bmodel", tx->folder, tx->id);
+        wchar_t *path = archived ? sh_mb_wpath(archived) : NULL;
+        free(archived);
+        if (!path) return sh_asset_fail(why, cap, "Could not check the mod's archived meshes.");
+        DWORD attr = GetFileAttributesW(path), err = GetLastError();
+        free(path);
+        if (attr != INVALID_FILE_ATTRIBUTES)
+            return sh_asset_fail(why, cap, "This mesh is archived. Restore %s.bmodel in Mods > Files first.", tx->id);
+        if (err != ERROR_FILE_NOT_FOUND && err != ERROR_PATH_NOT_FOUND)
+            return sh_asset_fail(why, cap, "Could not check the mod's archived meshes. Check folder permissions.");
+    }
     char rel[96];
     sprintf_s(rel, sizeof rel, "meshes\\%s.bmodel", tx->id);
     tx->path = tile ? sh_textf("%s\\editor\\%s.json", tx->folder, tx->id)
@@ -730,8 +763,10 @@ static int xo_save(xo_transaction *tx, const xo_mesh *m, const sh_text_buf *data
         xo_rollback(tx, ok);
         modlibrary_unlock();
     }
-    if (ok && !strcmp(op, "place") && !xo_cancelled(m) && !xo_activate(tx))
-        return sh_asset_fail(why, cap, "Prop saved. Refresh Mods before trying to place it again.");
+    /* Save and Toybox writes also change the library without activating a mod. Wake the existing Mods watcher. */
+    if (ok && !tx->reused) sh_modscope_note_changed();
+    /* A successful save survives failed placement. Return its salt so a retry uses the same mod. */
+    if (ok && !strcmp(op, "place")) tx->activation_failed = xo_cancelled(m) || !xo_activate(tx);
     return ok;
 }
 
@@ -801,10 +836,19 @@ static int xo_result(const xo_transaction *tx, const xo_mesh *m, sh_text_buf *ou
     sh_text_append_str(out, ",\"path\":");
     sh_asset_json_string(out, xo_display_path(tx->path));
     if (tx->model[0]) {
+        const char *folder = xo_display_path(tx->folder);
+        const char *root = sh_ms_root();
+        if (root) root = xo_display_path(root);
+        size_t n = root ? strlen(root) : 0;
+        const char *name = n && !_strnicmp(folder, root, n) && folder[n] == '\\' ? folder + n + 1 : folder;
         sh_text_append_str(out, ",\"model\":");
         sh_asset_json_string(out, tx->model);
         sh_text_append_str(out, ",\"folder\":");
-        sh_asset_json_string(out, xo_display_path(tx->folder));
+        sh_asset_json_string(out, folder);
+        sh_text_append_str(out, ",\"modName\":");
+        sh_asset_json_string(out, name);
+        if (tx->fresh) sh_text_append_str(out, ",\"createdMod\":true");
+        if (tx->activation_failed) sh_text_append_str(out, ",\"activationFailed\":true");
         sh_text_append_str(out, ",\"salt\":");
         sh_asset_json_string(out, tx->salt);
     }
@@ -813,11 +857,11 @@ static int xo_result(const xo_transaction *tx, const xo_mesh *m, sh_text_buf *ou
 }
 
 /* Binary names are consumed literally. Resolve authored material names once, before hashing. */
-static int xo_bind_materials(xo_mesh *m, int local, char *why, size_t cap)
+static int xo_bind_materials(xo_mesh *m, char *why, size_t cap)
 {
     for (xo_draw *d = m->first; d; d = d->next) {
         if (sh_asset_has(SH_ASSET_MATERIAL, d->material)) continue;
-        if (local && sh_salt_valid(m->dest, strlen(m->dest)) && sh_path_after_prefix(d->material, "materials/")) {
+        if (sh_salt_valid(m->dest, strlen(m->dest)) && sh_path_after_prefix(d->material, "materials/")) {
             char *name = sh_ma_engine_name(m->dest, d->material, strlen(d->material));
             char *request = name ? sh_textf("generated/decls/material/%s.decl", name) : NULL;
             int known = request && strlen(name) < sizeof d->material && sh_modserve_lookup_indexed(request, NULL);
@@ -850,6 +894,10 @@ int sh_explorer_output(const sh_asset_request *req, sh_text_buf *out, char *why,
         sh_asset_fail(why, why_cap, "Check the prop name, pivot, rotation and scale.");
         goto done;
     }
+    if (mod && !strcmp(m.dest, "new") && !xo_new_title(&m, req)) {
+        sh_asset_fail(why, why_cap, "Choose a mod name without slashes. Extracted Assets is reserved.");
+        goto done;
+    }
     if (!sh_explorer_faces(req, xo_face, &m, why, why_cap)) {
         if (m.error) sh_asset_fail(why, why_cap, "%s", m.error);
         goto done;
@@ -858,7 +906,7 @@ int sh_explorer_output(const sh_asset_request *req, sh_text_buf *out, char *why,
         sh_asset_fail(why, why_cap, "%s", xo_cancelled(&m) ? "Output cancelled." : "Select geometry and check the scale and pivot.");
         goto done;
     }
-    if (mod && !xo_bind_materials(&m, strcmp(op, "place"), why, why_cap)) goto done;
+    if (mod && !xo_bind_materials(&m, why, why_cap)) goto done;
     if (binary) {
         if (!xo_encode(&m, &data)) {
             sh_asset_fail(why, why_cap, "Could not encode the selected mesh. Check available memory.");

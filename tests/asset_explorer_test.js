@@ -102,7 +102,7 @@ doc.createElementNS = (ns, tag) => new Element(tag);
 doc.createComment = () => new Element('comment');
 const dialogs = pageKeys.createDialogs(doc);
 doc.addEventListener('keydown', dialogs.onKeyDown);
-const sandbox = {window: win, document: doc, dialogs, pageKeys, Option, AbortController,
+const sandbox = {window: win, document: doc, dialogs, pageKeys, Option, AbortController, performance:{now:() => now},
   requestAnimationFrame: fn => schedule(frames, fn), cancelAnimationFrame: id => frames.delete(id),
   setTimeout: fn => schedule(timers, fn), clearTimeout: id => timers.delete(id)};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/ui/webview/asset_explorer.js'), 'utf8'), sandbox);
@@ -123,10 +123,14 @@ function press(label) {
 }
 let state, openReply, saveReply, blocked = false, floor = true, revision = 1, source = 'one';
 const requests = [], outputs = [];
+let painted = 0, uploaded = 0, deferPreview = false, token = 10;
+const previews = [];
 const adapter = {
   host, canvas, name: 'level', world: true, title: 'Level',
   getView: () => ({eye: [-100, 0, 50], dir: [1, 0, 0], fov: Math.PI / 2, distance: 100}),
-  setView: p => { state = p; }, invalidate() {}, highlight() {}, canPlace: () => blocked ? 'Open a map.' : '',
+  setView: p => { state = p; }, invalidate() {}, canPlace: () => blocked ? 'Open a map.' : '',
+  highlight(hit) { uploaded = painted = hit?.token || 0; return true; },
+  paintedTarget: () => painted, uploadedTarget: () => uploaded,
   request(cmd, cb) {
     requests.push(cmd);
     if (cmd.op === 'open') {
@@ -137,6 +141,11 @@ const adapter = {
     } else if (cmd.op === 'hit') {
       cb(cmd.dir[2] > 0 || !floor ? {hit: false} :
         {hit: true, point: [0, 0, 0], normal: [0, 0, 1], distance: 5, material: 'props/test'});
+    } else if (cmd.op === 'preview') {
+      const reply = {hit:true, count:33, vertices:99, token:++token, revision, parts:2,
+        distance:5, material:'props/test'};
+      if (deferPreview) previews.push(() => cb(reply));
+      else cb(reply);
     } else if (cmd.op === 'select' || cmd.op === 'edit') {
       cb({hit: true, revision: ++revision, count: cmd.cmd === 'clear' ? 0 : 33, parts: 2,
         mins: [-1, -1, -1], maxs: [1, 1, 1], materials: ['props/test'], undo: true});
@@ -174,10 +183,15 @@ canvas.fire('pointerdown', {button: 2});
 canvas.fire('pointermove', {clientX: 490});
 canvas.fire('pointerup', {button: 2});
 assert.notDeepEqual(state.dir, moved.dir);
-assert.equal(requests.length, 3);
+assert(requests.slice(3).every(r => r.op === 'preview'));
 assert.equal(originalControl, 0);
 click({shiftKey: true});
-assert.equal(requests.at(-1).combine, 'add');
+assert.equal(requests.at(-1).op, 'preview');
+const firstTarget = requests.at(-1);
+tick(frames);
+assert.equal(requests.at(-1).token, token);
+assert.equal(firstTarget.mode, 'object');
+assert.equal(requests.at(-1).combine, 'replace', 'flying fast must not add an unrelated prop');
 assert.equal(requests.at(-1).op, 'select');
 assert.equal(requests.at(-1).session, session);
 assert.equal(requests.at(-1).revision, 1);
@@ -193,13 +207,55 @@ assert.equal(frames.size, 0);
 key('Escape');
 assert.deepEqual(state, before);
 press('Refine selection');
-const select = doc.querySelector('select');
-select.value = 'box';
-select.onchange();
-press('Apply box');
-assert.equal(requests.at(-1).mode, 'box');
-assert.equal(requests.at(-1).through, false);
-assert.deepEqual([...requests.at(-1).mins], [-1.1, -1.1, -1.1]);
+assert(!doc.all().some(n => n.textContent === 'Select by'));
+assert.equal(doc.querySelector('.ae-toggle').getAttribute('aria-expanded'), 'true');
+canvas.fire('pointermove');
+tick(frames);
+assert.equal(requests.at(-1).op, 'preview');
+assert.equal(requests.at(-1).mode, 'connected');
+assert.equal(requests.at(-1).refine, true);
+assert.equal(requests.at(-1).includeWorld, false);
+const partTarget = painted;
+click();
+assert.equal(requests.at(-1).token, partTarget);
+assert.equal(requests.at(-1).mode, 'connected');
+assert.equal(requests.at(-1).combine, 'add');
+assert.equal(requests.at(-1).refine, true);
+press('Remove part');
+click();
+tick(frames);
+assert.equal(requests.at(-1).combine, 'remove');
+click({shiftKey:true});
+tick(frames);
+assert.equal(requests.at(-1).combine, 'add');
+press('Add part');
+click({altKey:true});
+tick(frames);
+assert.equal(requests.at(-1).combine, 'remove');
+
+// Changing the world-geometry option invalidates the old hover token.
+canvas.fire('pointermove');
+tick(frames);
+assert.ok(painted);
+const worldCheck = () => doc.all().find(n => n.textContent === 'Include world geometry').firstChild;
+worldCheck().checked = true;
+worldCheck().onchange();
+assert.equal(painted, 0);
+click();
+assert.equal(requests.at(-1).includeWorld, true);
+tick(frames);
+assert.equal(requests.at(-1).includeWorld, true);
+assert.equal(requests.at(-1).op, 'select');
+key('Escape');
+assert.equal(doc.querySelector('.ae-toggle').getAttribute('aria-expanded'), 'false');
+press('Refine selection');
+assert.equal(worldCheck().checked, false);
+press('Refine selection');
+click({altKey:true});
+tick(frames);
+assert.equal(requests.at(-1).mode, 'object');
+assert.equal(requests.at(-1).combine, 'replace');
+assert.equal(requests.at(-1).includeWorld, undefined);
 key('z', canvas, {ctrlKey: true});
 assert.equal(requests.at(-1).cmd, 'undo');
 
@@ -222,15 +278,60 @@ assert.equal(outputs.at(-1).op, 'bmodel');
 saveReply({cancelled: true});
 press('Choose output');
 press('Create Toybox entry');
-saveReply({destinations: [{id: 'managed', name: 'Extracted Assets'}]});
 doc.querySelector('.ab-split-main').onclick();
 assert.equal(outputs.at(-1).op, 'toybox');
 saveReply({path: '\\\\?\\C:\\props\\sample.bmodel'});
 assert.equal(doc.querySelector('.ae-message').textContent,
   'Toybox entry saved. Click Refresh in Mods to load it. C:\\props\\sample.bmodel');
+// Only an explicit destination request scans the library. Late results never reopen the menu.
+const mods = [{id:'managed', name:'Extracted Assets'}, {id:'gear1234', name:'Machinery'}];
+const modPicker = () => doc.querySelector('.ae-destination');
+modPicker().onclick();
+assert.equal(outputs.at(-1).op, 'destinations');
+key('Escape');
+saveReply({destinations:mods});
+assert(!doc.querySelector('.ae-menu'));
+modPicker().onclick();
+saveReply({destinations:mods});
+press('Machinery');
+assert.equal(modPicker().title, 'Machinery');
+doc.querySelector('.ab-split-main').onclick();
+assert.equal(outputs.at(-1).destination, 'gear1234');
+saveReply({salt:'gear1234', modName:'Machinery', path:'tile.json'});
+press('Choose output');
+press('Place in map');
+press('Place in map');
+assert.equal(outputs.at(-1).destination, 'gear1234');
+saveReply(null, 'Open a map.');
+modPicker().onclick();
+saveReply({destinations:mods});
+press('Create new mod...');
+assert.ok(doc.querySelector('.ab-split-main').disabled);
+const title = doc.querySelector('.ae-new-mod');
+title.value = '../another';
+title.oninput();
+assert.ok(doc.querySelector('.ab-split-main').disabled);
+title.value = '  Claws  ';
+title.oninput();
+press('Place in map');
+assert.equal(outputs.at(-1).newMod, 'Claws');
+assert.equal(outputs.at(-1).destination, 'new');
+saveReply({salt:'claw1234', modName:'Claws', createdMod:true}, 'Saved the prop but pickup failed.');
+assert.equal(modPicker().title, 'Claws');
+press('Choose output');
+press('Save to mod');
+doc.querySelector('.ab-split-main').onclick();
+assert.equal(outputs.at(-1).destination, 'claw1234');
+assert.equal(outputs.at(-1).newMod, undefined);
+saveReply({salt:'claw1234', modName:'Claws', reused:true});
+assert.match(doc.querySelector('.ae-message').textContent, /Reused .* in Claws/);
+doc.querySelector('.ab-split-main').onclick();
+saveReply({salt:'claw1234', modName:'Claws', reused:false});
+assert.match(doc.querySelector('.ae-message').textContent, /Place in map loads it automatically.*Refresh in Mods/);
 press('Choose output');
 press('Export GLB');
 doc.querySelector('.ab-split-main').onclick();
+assert.equal(outputs.at(-1).destination, undefined);
 saveReply({path: '\\\\?\\UNC\\host\\share\\demo.glb'});
 assert.equal(doc.querySelector('.ae-message').textContent, 'Saved \\\\host\\share\\demo.glb');
 key('Escape');
@@ -270,9 +371,37 @@ tick(timers);
 assert.equal(requests.length, at);
 click({clientX: 630, clientY: 120});
 tick(timers);
+tick(frames);
 const ray = requests.at(-1).dir;
 assert.ok(ray[2] > 0 && Math.abs(Math.hypot(...ray) - 1) < 1e-9);
+click({shiftKey:true});
+tick(timers);
+tick(frames);
+assert.equal(requests.at(-1).mode, 'object');
+assert.equal(requests.at(-1).combine, 'replace');
+canvas.fire('pointermove');
+tick(frames);
+const orbitTarget = painted;
+assert.ok(orbitTarget);
+click();
+assert.equal(requests.at(-1).op, 'select', 'Orbit commits a highlighted prop without waiting for double-click');
+assert.equal(requests.at(-1).token, orbitTarget);
+const orbitPicked = requests.length;
+click();
+canvas.fire('dblclick');
+tick(timers);
+tick(frames);
+assert.equal(requests.length, orbitPicked, 'a double-click starting on a prop cannot enter flight');
+press('Refine selection');
+click({altKey:true});
+tick(frames);
+assert.equal(requests.at(-1).combine, 'remove');
+canvas.fire('dblclick');
+assert.equal(requests.at(-1).op, 'select', 'a double-click inside Refine must not enter flight');
+key('Escape');
+assert.equal(modPicker().title, 'Claws');
 press('Place in map');
+assert.equal(outputs.at(-1).destination, 'claw1234');
 saveReply({model: 'mods/example/test.bmodel'});
 assert.equal(explorer.active(), false);
 
@@ -342,4 +471,95 @@ canvas.fire('mousemove', {movementX:80});
 assert.equal(reads.length, 0);
 relative.destroy();
 assert.equal(timers.size, 0);
+
+// Coalesce motion behind one in-flight worker request, including a click
+// made while a replacement proposal is still coming from the worker.
+const quick = win.AssetExplorer.create(adapter);
+quick.open(true);
+deferPreview = true;
+canvas.fire('pointermove', {clientX:415});
+canvas.fire('pointermove', {clientX:418});
+tick(frames);
+assert.equal(previews.length, 1);
+assert.equal(requests.at(-1).mode, 'object');
+previews.shift()();
+const shown = painted;
+assert(shown);
+canvas.fire('pointermove', {clientX:423});
+tick(frames);
+assert.equal(requests.at(-1).current, shown);
+assert.equal(previews.length, 1);
+click({clientX:423});
+assert.equal(requests.at(-1).token, shown);
+previews.shift()();
+assert.equal(painted, 0, 'late hover does not replace a clicked object');
+const mark = requests.length;
+click({clientX:411});
+assert.equal(requests.at(-1).op, 'preview');
+win.fire('blur');
+previews.shift()();
+tick(frames);
+assert.equal(requests.length, mark + 1, 'losing focus cancels quick picks');
+assert.equal(painted, 0);
+quick.destroy();
+
+// Structural geometry blocks the ray without erasing an existing prop. The
+// reason appears on click, and the floor can still be used to enter flight.
+deferPreview = false;
+let reject = 'world';
+const guarded = win.AssetExplorer.create({...adapter, request(cmd, cb) {
+  if (cmd.op !== 'preview' || !reject) { adapter.request(cmd, cb); return; }
+  requests.push(cmd);
+  cb({hit:false, blocked:reject, revision});
+}});
+source = 'guarded';
+floor = true;
+guarded.open(false);
+click();
+tick(timers);
+assert.match(doc.querySelector('.ae-message').textContent, /level geometry/);
+assert.equal(painted, 0);
+reject = null;
+canvas.fire('pointermove');
+tick(frames);
+click();
+press('Refine selection');
+const startingRevision = revision;
+for (const [reason, message] of [['world', /Include world geometry/], ['distant', /closer/],
+  ['anchor', /Select a prop/], ['large', /too large/]]) {
+  reject = reason;
+  click();
+  assert.match(doc.querySelector('.ae-message').textContent, message);
+  assert.equal(revision, startingRevision);
+  assert.equal(doc.querySelector('.ae-drawer').hidden, false);
+}
+key('Escape');
+click();
+click();
+canvas.fire('dblclick');
+assert.equal(state.fly, true, 'double-click on an unmarked floor still enters flight');
+guarded.destroy();
+assert.equal(frames.size, 0);
+assert.equal(timers.size, 0);
+
+// A selection larger than the complete overlay limit cannot be committed
+// silently. Two clicks on the same count and action are required.
+const large = win.AssetExplorer.create({...adapter, request(cmd, cb) {
+  if (cmd.op !== 'preview') { adapter.request(cmd, cb); return; }
+  requests.push(cmd);
+  cb({hit:true, token:900, count:40000, summary:true, vertices:0, distance:4, material:'floor', revision});
+}});
+large.open(true);
+canvas.fire('pointermove');
+tick(frames);
+const firstClick = requests.length;
+click();
+assert.equal(requests.length, firstClick);
+assert.match(doc.querySelector('.ae-message').textContent, /Too large to highlight/);
+canvas.fire('pointermove');
+tick(frames);
+click();
+assert.equal(requests.at(-1).op, 'select');
+assert.equal(requests.at(-1).token, 900);
+large.destroy();
 console.log('Asset Explorer controls passed');

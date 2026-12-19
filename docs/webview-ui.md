@@ -210,6 +210,35 @@ are independent. Loss of focus releases movement and pointer capture.
 
 `explore` and `exploreOutput` use a separate serial worker. `asset_explorer_stream.js`
 coalesces camera changes, requests visible batches and releases stale GPU objects.
+Flight uses three levels of detail. The worker chooses a level per spatial
+leaf from distance, field of view and viewport height. Nearby, selected and
+partially hidden leaves keep the original triangles. Medium and distant
+leaves can collapse short interior edges on demand. Open boundaries stay
+fixed. Picking, selection and export always read the original source.
+
+The clustered overview belongs to Orbit. The worker prefetches behind the
+eye and beyond the sides of the screen within the existing triangle budget.
+The viewer culls offscreen leaves against the latest camera and keeps one
+version of each leaf visible during replacement. Draw order follows source
+IDs so distance changes cannot swap coplanar layers. Regular textures use
+mipmaps. Atlas pages keep their own borders and recent materials can occupy
+unused slots in the 24 extra texture limit.
+
+The hover controller coalesces motion to one outstanding request. Native
+preview snapshots retain at most three face masks in the current world.
+The renderer distinguishes the uploaded preview from the last one it drew.
+Selection references the drawn ID and revision. A new ray can reject that
+selection but cannot regroup it. The current neighborhood caches shared-edge
+connections in source space. The selection history retains each original
+prop's bounds so repeated refinement cannot reach a distant prop. Changing
+Refine or Include world geometry invalidates an earlier aim. Large sets
+above 32,768 faces use a count and explicit confirmation.
+
+The destination picker opens on demand. It remembers the chosen local mod
+by identity during the Studio session. Creating a mod is deferred until
+output. A failed editor pickup after saving keeps the new mod identity for
+retry. Repeated placement can reuse the indexed asset without a library scan.
+
 The shared-buffer handler dispatches by message kind and releases the buffer in
 `finally`. Never keep typed views into a delivered buffer after the callback.
 Use the small descriptors to retain draw ranges. The same bounded batches have a
@@ -749,7 +778,7 @@ and "Used now: <name>" when the mod in use is not the one the select shows; a ch
 confirmation shows, with exactly two buttons (Cancel, and Remove from map or Uninstall). A map left with
 no mods reads "This map uses no mods now; it plays without Snapmap+."
 
-**Files tab (read-only).** The tree mirrors the local mod folder, including empty
+**Files tab.** The tree mirrors the local mod folder, including empty
 folders and ordinary dotfiles. It skips `.build`, `.builds`, `.git` and reparse points.
 An asset that only lives in a DOOM archive has no row. A local copy still appears.
 View declaration selects an available local declaration. View scripts filters the tree.
@@ -764,6 +793,12 @@ read-only code without a header or footer. Only a loaded local text file with a 
 extension gets the Open in editor icon. It uses the prefab preview's legend button style,
 stays inside both scrollbars and sends `openFile` to use the Windows file association.
 File reads and Open in editor leave the page available.
+
+Explorer meshes with a matching content digest offer **Check usage**, then
+**Archive mesh** when unused. The `modMesh` worker action checks references
+on demand, captures the open map on the main thread and rechecks before a move.
+Restore and archive rebuild the destination mod. The Files tree exposes the
+excluded `.archived-meshes` folder for recovery.
 
 **Creating a mod.** Authors create mod folders directly under `%LOCALAPPDATA%\snapmap-plus\mods\` (or run
 `sh_mods new "<name>"` in the console to generate a working example crate) and press **Refresh** in the

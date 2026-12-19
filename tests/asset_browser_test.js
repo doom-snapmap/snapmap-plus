@@ -1154,6 +1154,27 @@ assert.equal(sandbox.assetModalOpen(), false);
   pf = JSON.parse(drain().find(m => m.cmd === 'newEntity').json);
   assert.deepEqual(pf.entities[0].entityDef.state.edit.clipModelInfo, {type: 'CLIPMODEL_NONE'});
 
+  // Extraction feedback travels with one pickup request and never changes the entity name.
+  for (const [flags, expected] of [[{createdMod:true}, /Created Machinery in Mods/],
+                                  [{reused:true}, /Reused the prop in Machinery/], [{}, /Saved the prop to Machinery/]]) {
+    const data = {label:'Claw', model:'mods/gear1234/claw.bmodel', min:[0,0,0], max:[4,3,2], modName:'Machinery', ...flags};
+    const before = notices.length;
+    let result;
+    sandbox.abPlaceExtracted(data, {collision:'none'}, 5, value => { result = value; });
+    const msg = drain().find(m => m.cmd === 'newEntity');
+    assert.equal(JSON.parse(msg.json).entities[0].displayName, 'Claw');
+    sandbox.onNewEntityResult({result:1, label:msg.label});
+    assert.equal(result, '');
+    assert.equal(notices.length, before + 1);
+    assert.match(notices.at(-1), expected);
+    assert.match(notices.at(-1), /Ready to place/);
+    sandbox.abPlaceExtracted(data, {collision:'none'}, 5, value => { result = value; });
+    drain();
+    sandbox.onNewEntityResult({result:-2, label:msg.label});
+    assert.match(result, expected);
+    assert.match(result, /Aim at empty space in SnapMap/);
+    assert.ok(result.endsWith(notices.at(-1)));
+  }
   sandbox.onMessage({kind:'modelPlacementInfoResult', name:'maps/game/sp/b2/_world.bmodel', ok:true,
     data:{hasClip:true, clipModel:'maps/game/sp/b2/_world.bcm', sameNameClip:false, hasBounds:true, bounds:[-512,-512,0,512,512,256]}});
   tab.variant = 'solid';

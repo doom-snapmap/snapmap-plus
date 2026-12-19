@@ -499,6 +499,59 @@ assert(insp.children[0].className.includes('ab-model-sandbox')
   'module inspector follows Surface & Material -> Place in map -> Module details');
 assert.equal(requests('mesh').length, 1, 'persisted Collision toggle loads the module clipmodel automatically');
 
+// Simulate turns with a pending detail request. The overview must never
+// contribute a triangle to a flight frame, even with zero coverage.
+{
+  const state = ctx.mdl;
+  const overview = state.gl.mesh.vao, detail = {};
+  let level = 0;
+  state.stream = {frame(pose, vp, hidden, height) { assert(height > 0); return 0; }, draw(paint) {
+    paint({vao:detail}, [{material:'panel', first:0, count:3}], level);
+  }};
+  state.exView = {fly:true, eye:[0, 0, 40], dir:[0, 1, 0], fov:1.25};
+  for (let i = 0; i < 12; ++i) {
+    level = i % 3;
+    glCalls.length = 0;
+    state.exView.dir = [Math.sin(i), Math.cos(i), 0];
+    spec.onResize(ctx);
+    runFrames();
+    const bindings = glCalls.filter(c => c[0] === 'bindVertexArray').map(c => c[1][0]);
+    assert(!bindings.includes(overview), 'no clustered triangles in flight');
+    assert(bindings.includes(detail), 'original geometry stays visible');
+    const mip = glCalls.filter(c => c[0] === 'uniform1f' && c[1][0] === state.gl.loc.uMipBias);
+    assert.equal(mip.at(-1)[1][1], level * 0.5, 'mip bias follows the displayed geometry');
+  }
+  state.exView = state.stream = null;
+  glCalls.length = 0;
+  spec.onResize(ctx);
+  runFrames();
+  assert(glCalls.some(c => c[0] === 'bindVertexArray' && c[1][0] === overview), 'inline preview returns');
+  assert(glCalls.some(c => c[0] === 'uniform1f' && c[1][0] === state.gl.loc.uMipBias && c[1][1] === 0));
+}
+
+// Small distance changes should not cycle decoded textures at the cache limit.
+{
+  const visible = [], resident = new Map(), textures = {};
+  const state = {exView:{}, textures};
+  for (let i = 0; i < 25; ++i) {
+    visible.push({id:i, distance:200 + i});
+    resident.set(i, {surfaces:[{material:'mat' + i}]});
+    if (i < 24) textures['mat' + i] = {transient:true, state:'ok', name:'mat' + i};
+  }
+  const kept = () => spec.internals.detailTextures(state, visible, resident);
+  visible[24].distance = 199;
+  assert.equal(kept().size, 24);
+  assert(!kept().has('mat24'));
+  visible[24].distance = 20;
+  assert(kept().has('mat24'));
+  assert(!kept().has('mat23'));
+  state.exHit = {material:'mat23'};
+  assert(kept().has('mat23'));
+  assert.equal(kept().size, 24);
+  visible.length = 0;
+  assert(kept().has('mat0'), 'spare slots retain recent images');
+}
+
 /* ---- a clip model is its own wireframe; a failed read says why ---- */
 wb.show({type: 'clipmodel', path: 'models/test/box.lwo', kind: 11, assetKind: 0x10b, source: 'snapmap'});
 answer(requests('mesh')[0], {format: 'cm', bounds: [0, 0, 0, 1, 1, 1], wire: {vertexCount: 2, edgeCount: 1, areas: 1,

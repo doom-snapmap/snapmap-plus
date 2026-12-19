@@ -33,7 +33,7 @@ var modsTab = (function () {
      whole open map use the selected mod (its row names the map root) and removes nothing, so it has none. */
   var ACTIONS = ['install', 'rescan', 'openFolder', 'openFile', 'mapAddMod',
                  'mapRemoveModPreview', 'mapRemoveMod', 'uninstallPreview', 'uninstall', 'chooseRegistry',
-                 'modFiles', 'modFileText', 'content'];
+                 'modFiles', 'modFileText', 'modMesh', 'content'];
   /* The Files view's two reads change nothing: the host answers them without a fresh document. */
   var READS = {modFiles: true, modFileText: true};
   var FILE_CLASSES = ['descriptor', 'add', 'script', 'borrow', 'edit', 'replace', 'editor', 'surface'];
@@ -755,7 +755,8 @@ var modsTab = (function () {
     /* the mod's own .lua is one of its scripts (the builder files them as new files) */
     if (cls === 'add' && isScript(f.path)) cls = 'script';
     return {path: str(f.path).replace(/\\/g, '/'), size: num(f.size), text: f.kind === 'text', cls: cls,
-            assetType: str(f.assetType), cause: str(f.cause), modelName: str(f.modelName)};
+            assetType: str(f.assetType), cause: str(f.cause), modelName: str(f.modelName),
+            extracted: bool(f.extracted), archived: bool(f.archived)};
   }
   function visiblePath(path) {
     return path && !/(^|\/)\.(?:builds?|git)(?:\/|$)/i.test(path);
@@ -880,7 +881,7 @@ var modsTab = (function () {
     var view = [], filter = '', attnOnly = false, lastError = '', rowNodes = {}, closedGroups = {};
     /* The inline Files view: the mod it shows, the last modFiles answer, the selected file and its text,
        the filter, the folders opened or closed by hand, and the file to select on entry. */
-    var fm = {open: false, key: '', data: null, loading: false, error: '', sel: '', text: null, asked: '', filter: '',
+    var fm = {open: false, stale: false, key: '', data: null, loading: false, error: '', sel: '', text: null, asked: '', filter: '',
               dirs: {}, want: '', list: null, pane: null, visible: [], rows: new Map(), selNode: null};
     /* Map content on disk: the backend's content answer (the storage line and one line per map), and
        whether the next answer is the result of the Remove button. */
@@ -2059,7 +2060,7 @@ var modsTab = (function () {
       else if (!e.shiftKey && (at === last || !host.contains(at))) { e.preventDefault(); first.focus(); }
     }
 
-    /* ---- the inline Files view (read-only): the mod folder as a tree with a filter, and the selected file's path, kind
+    /* ---- the inline Files view: the mod folder as a tree with a filter, and the selected file's path, kind
        and text. Its two reads (modFiles, modFileText) skip the page's busy state: they change nothing. */
     function read(action, arg) {
       var m = actionMessage(action, arg);
@@ -2070,8 +2071,10 @@ var modsTab = (function () {
       activeTab = 'Files';
       selectedKey = key;
       fm.open = true;
+      fm.stale = false;
       fm.key = key;
       fm.data = null;
+      fm.meshCheck = null;
       fm.loading = true;
       fm.error = '';
       fm.sel = '';
@@ -2094,6 +2097,7 @@ var modsTab = (function () {
     function selectFile(path) {
       var f = fileOf(path);
       if (fm.sel === path && fm.text && fm.text.loading) return;
+      if (fm.sel !== path) fm.meshCheck = null;
       fm.sel = path;
       fm.text = null;
       fm.asked = '';
@@ -2120,6 +2124,15 @@ var modsTab = (function () {
     function renderFiles(host) {
       host = host || byId('modsTabPanel');
       if (!host || !fm.open) return;
+      /* Explorer can add a mesh while this tree is hidden. Keep the filter, expanded folders and current file. */
+      if (fm.stale && !fm.loading) {
+        fm.stale = false;
+        fm.want = fm.sel;
+        fm.data = fm.text = fm.meshCheck = null;
+        fm.error = fm.asked = '';
+        fm.loading = true;
+        read('modFiles', fm.key);
+      }
       clear(host);
       var body = el('div', 'mf-body');
       var tree = el('div', 'mf-tree');
@@ -2330,6 +2343,29 @@ var modsTab = (function () {
       }
       return ed;
     }
+    function meshTools(pane, f) {
+      var box = el('div', 'mf-mesh');
+      var info = el('div', 'mf-mesh-info');
+      var check = fm.meshCheck && fm.meshCheck.path === f.path ? fm.meshCheck : null;
+      var verb = f.archived ? 'restore' : check && check.canArchive ? 'archive' : 'check';
+      var label = f.archived ? 'Archived mesh' : 'Extracted mesh';
+      info.appendChild(el('strong', '', label + ' \u00b7 ' + formatSize(f.size)));
+      info.appendChild(el('div', 'mf-mesh-path', f.path));
+      var hint = f.archived ? 'Excluded from this mod. Restore to use it again.' :
+        'Check this mod, the open map, local saves, rawmaps and library prefabs before archiving.';
+      if (check) hint = check.message + (check.canArchive ? ' Archive moves the mesh out of this mod. You can restore it here.' : '');
+      var status = el('div', 'mf-mesh-note', hint);
+      status.setAttribute('role', 'status');
+      info.appendChild(status);
+      box.appendChild(info);
+      var button = textButton('btn st-btn small mf-mesh-action',
+        verb === 'restore' ? 'Restore' : verb === 'archive' ? 'Archive mesh' : 'Check usage');
+      button.addEventListener('click', function () {
+        if (fm.open && fm.sel === f.path && !busy) act('modMesh', verb + '\t' + fm.key + '\t' + f.path);
+      });
+      box.appendChild(button);
+      pane.appendChild(box);
+    }
     function renderFilePane() {
       var pane = fm.pane;
       if (!pane) return;
@@ -2339,6 +2375,8 @@ var modsTab = (function () {
       var tx = f && fm.asked === f.path ? fm.text : null;
       pane.setAttribute('aria-busy', fm.loading || (tx && tx.loading) ? 'true' : 'false');
       if (fm.loading || fm.error || !f) return;
+      if (f.extracted || f.archived) meshTools(pane, f);
+      if (f.archived) return;
       if (!f.text && fm.data.previewId && env.preview) {
         if (!sl.visible || !windowVisible) { needsPaint = true; return; }
         closePreview = env.preview(pane, f, fm.data.previewId, env, revealDeclaration);
@@ -2483,6 +2521,7 @@ var modsTab = (function () {
     /* ---- messages */
     function onMods(d) {
       var before = loaded && model.ok ? mapTurn(model.map) : null;
+      var previous = fm.open && fm.data && selectedMod();
       waiting = false;
       loaded = true;
       if (!d || d.data === null || d.data === undefined) {
@@ -2492,6 +2531,9 @@ var modsTab = (function () {
         model = normalize(d.data);
         lastError = model.ok ? model.error : 'The mods list is unavailable.';
       }
+      var current = previous && selectedMod();
+      if (current && current.key === fm.key && previous.key === fm.key &&
+          (previous.files !== current.files || previous.size !== current.size)) fm.stale = true;
       /* A notice is about the map it was raised on: once another map is open, or that one has closed, it goes. A
          running action's own line stays. */
       if (before !== null && model.ok && mapTurn(model.map) !== before && !busy) setStatus('', '');
@@ -2530,6 +2572,15 @@ var modsTab = (function () {
       if (action === 'install' && data.cancelled) { setStatus('', ''); return; }
       /* The file work landed but the game did not take its part yet: Refresh brings it in. */
       if (d.applyPending) message = (message ? message + ' ' : '') + APPLY_PENDING_TEXT;
+      if (action === 'modMesh' && fm.open && data.key === fm.key && data.path === fm.sel) {
+        if (ok && data.target) openFiles(fm.key, str(data.target));
+        else {
+          fm.meshCheck = {path:fm.sel, message:message, canArchive:ok && data.canArchive === true};
+          renderFilePane();
+          setStatus('', '');
+          return true;
+        }
+      }
       if (wasQuiet) {
         /* A failed rescan is followed by a document unless the host cannot reach the backend at all. */
         waiting = false;

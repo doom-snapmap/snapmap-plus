@@ -1674,6 +1674,10 @@
   .pf-item.selected .mf-g:not(.attn) { color: var(--selText); }
   .mf-file { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 0; padding: 10px 0 0 14px; user-select: text; -webkit-user-select: text; }
   .mf-model { flex: none; margin-top: 8px; color: var(--muted); line-height: 1.45; }
+  .mf-mesh { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: none; padding: 0 0 8px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .mf-mesh-info { flex: 1 1 180px; min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
+  .mf-mesh-path { font-family: Consolas, monospace; }
+  .mf-mesh-note { color: var(--muted); }
   .mf-file .code-editor, .mf-file .mf-binary { position: relative; flex: 1 1 auto; min-height: 120px; }
   .mf-file .code-editor :is(pre, textarea) { padding-bottom: 38px; }
   .mf-open { position: absolute; z-index: 2; right: 6px; bottom: 6px; }
