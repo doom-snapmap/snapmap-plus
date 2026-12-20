@@ -143,24 +143,20 @@
     const overlay = node('div', 'modal-overlay ae-overlay'), panel = node('div', 'modal ae-modal');
     const viewport = node('div', 'ae-viewport'), drawer = node('aside', 'ae-drawer');
     const hud = node('div', 'ae-hud'), status = node('div', 'ae-status');
-    const prompt = node('div', 'ae-prompt'), target = node('div', 'ae-target');
     const reticle = node('div', 'ae-reticle'), message = node('div', 'ae-message');
-    const options = node('section', 'ae-options'), help = tool('Controls and view settings (?)', 'circle-help', toggleHelp);
-    const orbit = button('Orbit', toOrbit), fly = button('Fly', beginFlight);
-    const overview = tool('Overview (Home)', 'map', home);
-    const resume = button('Resume flight', capture, 'crosshair');
-    const marker = button('Resume here', beginFlight, 'map', 'ae-marker');
-    const pinned = button('', showDrawer, 'box');
-    const history = row('ae-history');
-    const goBack = button('Back to level', back, 'arrow-left');
+    const options = node('section', 'ae-options'), help = tool('View settings', 'sliders', toggleHelp);
+    function toolbar(label, action) {
+      const el = button(label, action);
+      el.className = 'btn tl-tool';
+      return el;
+    }
+    const orbit = toolbar('Orbit', toOrbit), fly = toolbar('Fly', () => beginFlight());
+    const isolateButton = toolbar('Isolate', toggleIsolation), inspect = toolbar('Inspect', toggleDrawer);
     const heading = node('strong', 'ae-title', a.title);
-    const actions = row('ae-actions', goBack, pinned, resume);
-    const bar = row('ae-header', icon(world ? 'map' : 'box'), heading, actions);
+    const bar = row('ae-header', heading);
     const dismiss = tool('Close expanded viewer', 'x', close);
-    dismiss.title = 'Close (Esc)';
-    const stage = row('ae-stage', viewport, drawer);
-    const controls = row('ae-controls', orbit, fly), hint = node('div', 'ae-hint');
-    const speedLabel = node('span', 'ae-speed'), strip = row('ae-strip', hint, speedLabel);
+    const stage = row('ae-body', viewport, drawer, options);
+    const split = row('ab-split ab-split-btn');
     const shapes = document.createElementNS(SVG, 'svg');
     const abort = new AbortController();
     const keySet = new Set();
@@ -168,15 +164,11 @@
     let initial, pose, entry, saved, previous, sourceKey;
     let flying = false, seeking = false, navigating = false, locked = false, lockPending = false;
     let relative = false, readingMouse = false, moved = false, mouseSession = 0;
-    let drag, time = 0, frame = 0, speed = 1, invert = false, sensitivity = 1, exposure = 1;
-    let floorMark, guideFrame = 0, highlighted = false, hintMode, scaleGuides = false;
-    let markerVisible = false, probeId = 0;
-    let hoverFrame = 0, hoverReq = false, latestAim, hoverId = 0, clickTimer = 0;
-    let lastPropClick = false, pairHasProp = false;
-    let aimEpoch = 0, pendingPick = 0;
-    let surfaceToken = 0;
-    let generation = 0, noteTimer = 0, menu, refine = false, pickingPivot = false;
-    let combine = 'add', triangles = false;
+    let drag, time = 0, frame = 0, speed = 1, exposure = 1;
+    let floorMark, guideFrame = 0, highlighted = false, scaleGuides = false, probeId = 0;
+    let hoverFrame = 0, hoverReq = false, latestAim, lastAim, hoverId = 0, clickTimer = 0;
+    let aimEpoch = 0, pendingPick = 0, generation = 0, noteTimer = 0, menu, pickingPivot = false;
+    let pickMode = 'object', scale = 0;
     let props, destinations, outputKind = 'place', menuInvoker;
     let destination = lastDestination, newModName = '';
 
@@ -216,18 +208,18 @@
       overlay.append(panel);
       panel.append(bar, stage);
       if (world) {
-        bar.append(controls, overview, help);
-        panel.append(strip);
+        bar.append(fly, orbit, isolateButton, inspect, split, help);
+        outputBar();
         canvas.title = '';
-        canvas.setAttribute('aria-label', 'Level. Drag to orbit, right drag to pan. Press ? for controls.');
+        canvas.setAttribute('aria-label', 'Level');
       }
       bar.append(dismiss);
       host.parentNode.insertBefore(anchor, host);
-      viewport.append(host, hud, options);
-      hud.append(shapes, reticle, target, prompt, marker, message, status, history);
+      viewport.append(host, hud);
+      hud.append(shapes, reticle, message);
+      bar.insertBefore(status, dismiss);
       document.body.append(overlay);
-      history.hidden = drawer.hidden = options.hidden = target.hidden = message.hidden = status.hidden = true;
-      reticle.hidden = goBack.hidden = resume.hidden = pinned.hidden = marker.hidden = prompt.hidden = true;
+      drawer.hidden = options.hidden = message.hidden = status.hidden = reticle.hidden = true;
       dialogs.open(overlay, {focus: canvas, onEscape: escape});
       a.invalidate();
       if (!world) return;
@@ -245,7 +237,8 @@
         ready = true;
         update();
         render();
-        if (direct) beginFlight(!!window.navigator?.userActivation?.isActive, true);
+        if (direct) beginFlight(true);
+        else toOrbit();
       });
     }
     function remember() {
@@ -290,40 +283,17 @@
     function update() {
       if (end) return;
       const has = !!(selection && selection.count);
-      controls.hidden = overview.hidden = !!previous;
-      orbit.disabled = fly.disabled = overview.disabled = !ready || busy;
+      orbit.disabled = fly.disabled = !ready || busy;
+      inspect.disabled = !ready || writing;
+      isolateButton.disabled = !has || busy;
       dismiss.disabled = writing;
-      setActive(orbit, !flying && !seeking);
-      setActive(fly, flying || seeking);
-      resume.hidden = !flying || navigating || busy;
-      pinned.hidden = !has || !drawer.hidden;
-      if (!pinned.hidden) pinned.textContent = refine ? 'Refining prop' : 'Selected prop';
-      goBack.hidden = !previous;
+      setActive(orbit, !previous && !flying && !seeking);
+      setActive(fly, !previous && flying);
+      setActive(isolateButton, previous);
+      inspect.setAttribute('aria-expanded', String(!drawer.hidden));
+      inspect.textContent = !has ? 'Inspect' : 'Inspect (' + (selection.parts || selection.count.toLocaleString()) + ')';
       reticle.hidden = !navigating || !(locked || lockPending);
-      speedLabel.hidden = !flying;
-      speedLabel.textContent = Number(speed.toFixed(2)) + 'x speed';
-      prompt.hidden = !seeking && !pickingPivot;
-      prompt.textContent = pickingPivot ? 'Pick a point on the prop' : 'Choose a starting point on a clear floor';
-      const unit = triangles ? 'triangle' : 'part';
-      const click = !refine ? 'Click|Select' + (has ? ';Shift+click|Add;Alt+click|Remove' : '') :
-        combine === 'add' ? 'Click|Add ' + unit + ';Alt+click|Remove ' + unit :
-        'Click|Remove ' + unit + ';Shift+click|Add ' + unit;
-      const keys = !ready ? 'Level overview' : pickingPivot ? 'Click|Set pivot;Esc|Cancel' :
-        navigating ? (locked || lockPending ? 'WASD|Move;Q/E|Down/up;Shift|Fast;Ctrl|Slow;Wheel|Speed;' :
-        'Right drag|Look;WASD|Move;') + click + ';Esc|Cursor' :
-        flying ? click + ';Home|Overview;Enter|Resume flight' + (refine ? ';Esc|Finish refining' : '') :
-        previous ? 'Drag|Orbit;Right drag|Pan;Wheel|Zoom;Esc|Back to level' :
-        seeking ? 'Drag|Orbit;Right drag|Pan;Wheel|Zoom;Click|Enter here;Esc|Cancel' :
-        'Drag|Orbit;Right drag|Pan;Wheel|Zoom;' + click + (refine ? ';Esc|Finish refining' : ';Double-click|Enter');
-      if (hintMode !== keys) {
-        hintMode = keys;
-        hint.replaceChildren();
-        for (const item of keys.split(';')) {
-          const [key, text] = item.split('|');
-          if (text) hint.append(row('ae-key', node('kbd', '', key), text));
-          else hint.append(key);
-        }
-      }
+      refresh();
       panel.classList.toggle('ae-aim', flying || seeking || pickingPivot);
       panel.classList.toggle('ae-captured', locked);
     }
@@ -348,7 +318,6 @@
       relative = readingMouse = moved = false;
       if (document.pointerLockElement === canvas) document.exitPointerLock();
       clearAim();
-      hint.classList.remove('ae-faded');
       update();
     }
     // Consume at most one host reply at a time. Recentering generates a zero
@@ -410,32 +379,45 @@
       const radius = Math.max(0.2, Math.hypot(...sizeOf(bounds)) / 2);
       const fov = Math.PI / 4, half = Math.atan(Math.tan(fov / 2) * Math.min(1, aspect));
       const distance = radius * 1.12 / Math.sin(half);
-      const dir = initial.dir;
+      const dir = previous ? initial.dir : [Math.cos(0.75)*Math.cos(0.62), Math.sin(0.75)*Math.cos(0.62), -Math.sin(0.62)];
       pose = {eye: plus(center(bounds), dir, -distance), dir, distance, fov};
       if (previous && props.yaw) turn(pose, props.yaw * DEG, 0, true);
     }
     function home() {
       if (!ready || busy) return;
+      if (flying && entry) {
+        clearAim();
+        pose = copyPose(entry);
+        render();
+      } else if (previous) {
+        frameBox(selection);
+        render();
+      } else toOrbit();
+    }
+    function toOrbit() {
+      if (busy || !ready) return;
+      remember();
       release();
-      if (!previous) {
-        remember();
-        flying = seeking = false;
-        markerVisible = !!saved;
-        frameBox(scene);
-      } else frameBox(selection);
-      update();
+      previous = null;
+      flying = seeking = pickingPivot = false;
+      options.hidden = true;
+      frameBox(scene);
+      showDrawer();
       render();
       canvas.focus();
     }
-    function toOrbit() {
-      if (busy || !ready || previous) return;
-      remember();
-      release();
-      flying = seeking = false;
-      markerVisible = false;
-      update();
-      render();
-      canvas.focus();
+    function dive(args) {
+      if (previous || flying || busy || !args) return;
+      clearTimeout(clickTimer);
+      const at = generation;
+      request({...args, op:'hit'}, (hit, err) => {
+        if (!current() || at !== generation || busy) return;
+        if (err || !hit?.hit) { error(err || 'Aim at visible geometry.'); return; }
+        const dir = args.dir, distance = Math.min(2 * METRE, Math.max(4, hit.distance * 0.8));
+        pose = {dir, distance, eye:plus(hit.point, dir, -distance), fov:72 * DEG};
+        if (!entry) entry = copyPose(pose);
+        startFly(true);
+      });
     }
     function enter(point, gesture, facing = pose.dir) {
       if (!current()) return;
@@ -448,7 +430,6 @@
     function startFly(gesture) {
       seeking = false;
       flying = true;
-      markerVisible = false;
       drawer.hidden = true;
       clearNote();
       clearAim();
@@ -457,8 +438,9 @@
       canvas.focus();
       if (gesture) capture();
     }
-    function beginFlight(gesture = true, direct = false) {
-      if (!ready || previous || busy) return;
+    function beginFlight(gesture = true) {
+      if (!ready || busy) return;
+      if (previous) back();
       if (flying) { capture(); return; }
       if (saved && !seeking) {
         pose = copyPose(saved.pose);
@@ -468,7 +450,7 @@
         return;
       }
       // The source reader tests a populated floor with headroom, avoiding a skybox center.
-      if (scene.floor && (direct || pose.distance === initial.distance)) {
+      if (scene.floor) {
         enter(scene.floor, gesture, scene.forward);
         return;
       }
@@ -495,12 +477,12 @@
       });
     }
     function isFloor(hit) { return hit && hit.hit && hit.normal && hit.normal[2] > 0.7; }
+    function toggleIsolation() { if (previous) back(); else isolate(); }
     function isolate() {
       if (busy || !selection || !selection.count || previous) return;
       release();
       remember();
-      previous = {pose: copyPose(pose), flying, speed, markerVisible};
-      markerVisible = false;
+      previous = {pose: copyPose(pose), flying, speed};
       flying = seeking = false;
       frameBox(selection);
       showDrawer();
@@ -510,7 +492,7 @@
     function back() {
       if (!previous || busy) return;
       release();
-      ({pose, flying, speed, markerVisible} = previous);
+      ({pose, flying, speed} = previous);
       previous = null;
       pickingPivot = false;
       showDrawer();
@@ -525,9 +507,8 @@
       ++aimEpoch;
       latestAim = null;
       hoverId++;
-      surfaceToken = 0;
+      lastAim = null;
       reticle.classList.remove('ae-on-target');
-      target.hidden = true;
       if (highlighted) a.highlight(null);
       highlighted = false;
       if (floorMark) {
@@ -540,15 +521,22 @@
     }
     function selectionArgs(args) {
       const revision = selection ? selection.revision : scene.revision;
-      return {...args, revision, mode: !refine ? 'object' : triangles ? 'triangle' : 'connected'};
+      return {...args, revision, mode:pickMode, scale:pickMode === 'object' ? scale : 0};
     }
-    function missReason(hit) {
-      return hit?.oversized ? 'This surface is too large to preview as one piece. Aim at a smaller detail.' :
-        'Aim at visible geometry.';
+    function setPick(mode, step = 0) {
+      if (busy || previous) return;
+      const test = lastAim;
+      clearTimeout(clickTimer);
+      clearAim();
+      pickMode = mode;
+      scale = clamp(step, -8, 8);
+      showDrawer();
+      if (navigating) aim(pose.dir);
+      else if (test) aim(test.args.dir, test.x, test.y);
     }
     function aim(dir, x, y) {
       if (!ready || busy || end || (previous && !pickingPivot)) return;
-      latestAim = {args: shot(dir), id: ++hoverId, epoch: aimEpoch, x, y};
+      lastAim = latestAim = {args: shot(dir), id: ++hoverId, epoch: aimEpoch, x, y};
       if (!hoverReq && !hoverFrame) hoverFrame = requestAnimationFrame(hover);
     }
     function hover() {
@@ -578,24 +566,6 @@
           floorMark = isFloor(hit) ? hit.point : null;
           queueGuides();
         }
-        target.hidden = !near;
-        if (!near) return;
-        if (picking) surfaceToken = hit.surface ? hit.token : 0;
-        const label = !picking ? 'Pivot' : refine && triangles ? 'Triangle' :
-          refine || hit.surface ? 'Part' : hit.label || 'Prop';
-        const details = [label, (hit.distance / METRE).toFixed(1) + ' m'];
-        if (picking && !refine && hit.parts > 1) details.push(hit.parts + ' parts');
-        if (picking && hit.uncertain) details.push('Nearby pieces excluded');
-        target.textContent = seeking ? (isFloor(hit) ? 'Enter here' : 'Look for a floor') : details.join('  \u00b7  ');
-        if (test.x == null) {
-          target.style.left = '50%';
-          target.style.top = 'calc(50% + 18px)';
-        } else {
-          const rect = canvas.getBoundingClientRect();
-          const half = target.offsetWidth / 2 + 4;
-          target.style.left = clamp(test.x - rect.left, half, rect.width - half) + 'px';
-          target.style.top = Math.min(rect.height - 32, test.y - rect.top + 16) + 'px';
-        }
       });
     }
 
@@ -605,15 +575,14 @@
       const dt = time ? clamp((now - time) / 1000, 0, 0.05) : 0;
       time = now;
       const down = k => keySet.has(k) ? 1 : 0;
-      const right = down('d') - down('a'), forward = down('w') - down('s'), up = down('e') - down('q');
+      const right = down('d') - down('a'), forward = down('w') - down('s'), up = Math.max(down('e'), down(' ')) - Math.max(down('q'), down('c'));
       if (!right && !forward && !up) { time = 0; return; }
       const dir = plus(plus([0, 0, up], pose.dir, forward), basis(pose.dir).right, right);
-      const pace = speed * PACE * (down('control') ? 0.2 : down('shift') ? 4 : 1);
+      const pace = speed * PACE * (down('control') || down('alt') ? 0.3 : down('shift') ? 3.5 : 1);
       if (dt) {
         pose.eye = plus(pose.eye, unit(dir), dt * pace);
         render();
       }
-      hint.classList.add('ae-faded');
       frame = requestAnimationFrame(move);
     }
     function escape() {
@@ -621,54 +590,59 @@
       clearTimeout(clickTimer);
       if (menu) { hideMenu(true); return; }
       if (!options.hidden) { options.hidden = true; help.focus(); return; }
-      if (pickingPivot) { pickingPivot = false; clearAim(); update(); return; }
+      if (!drawer.hidden) { toggleDrawer(); return; }
+      if (previous) { back(); return; }
+      if (pickMode !== 'object' || scale) { setPick('object'); return; }
       if (drag || navigating) { release(); return; }
       if (seeking) { toOrbit(); return; }
-      if (previous && !busy) { back(); return; }
-      if (refine && !busy) { toggleRefinement(); return; }
-      if (selection && selection.count && !busy) { edit('clear'); return; }
+      if (selection?.count) { edit('clear'); return; }
       if (!writing) close();
     }
     function onKey(e) {
       if (!current() || e.defaultPrevented || e.isComposing) return;
-      if (e.key === 'Escape') {
+      const key = e.key.toLowerCase();
+      if (key === 'escape') {
         e.preventDefault();
+        e.stopPropagation();
         if (!e.repeat) escape();
         return;
       }
-      if (e.key === 'Tab') { if (navigating) release(); return; }
-      if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
-      const key = e.key.toLowerCase();
-      if (e.ctrlKey && ['y', 'z'].includes(key) && !navigating && !previous) {
-        e.preventDefault();
+      if (menu || !options.hidden || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) ||
+          e.target.isContentEditable || !ready) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (key === 'tab' && !ctrl && !e.altKey) {
+        if (!e.repeat) { if (flying || previous) toOrbit(); else beginFlight(); }
+      } else if (ctrl && (key === 'y' || key === 'z')) {
         if (!e.repeat) edit(key === 'y' || e.shiftKey ? 'redo' : 'undo');
-      } else if (key === '?' || key === 'f1') {
-        e.preventDefault();
-        if (!e.repeat) toggleHelp();
-      } else if (e.target === canvas && ready) {
-        if (key === 'home') home();
-        else if (navigating && ['w', 'a', 's', 'd', 'e', 'q', 'shift', 'control'].includes(key)) {
-          if (!keySet.has(key)) {
-            keySet.add(key);
-            if (!frame) frame = requestAnimationFrame(move);
-          }
-        } else if (key === 'enter' && !e.repeat) {
-          if (flying && !navigating) capture();
-          else pick(shot(pose.dir), e);
-        } else if (key.startsWith('arrow')) {
-          clearAim();
-          markerVisible = false;
-          turn(pose, (key === 'arrowright' ? 1 : key === 'arrowleft' ? -1 : 0) * 0.08,
-            (key === 'arrowdown' ? 1 : key === 'arrowup' ? -1 : 0) * 0.08, !flying);
-          render();
-        } else if (['+', '=', '-', '_'].includes(key)) zoom(key === '-' || key === '_' ? 1 : -1);
-        else return;
-        e.preventDefault();
-      } else return;
+      } else if (navigating && ['w','a','s','d','e','q',' ','c','shift','control','alt'].includes(key)) {
+        keySet.add(key);
+        if (!frame) frame = requestAnimationFrame(move);
+      } else if (ctrl || e.altKey) return;
+      else if (key === 'home') home();
+      else if (key === 'f') dive(lastAim?.args);
+      else if (key === 'x') { if (!e.repeat) toggleDrawer(); }
+      else if (key === 'i') { if (!e.repeat) toggleIsolation(); }
+      else if (key === 'u' || (key === 'h' && e.shiftKey)) {
+        if (selection?.hidden) edit('restore');
+      } else if (key === 'h') { if (selection?.count) edit('hide'); }
+      else if (key === '0' || key === '[' || key === ']')
+        setPick('object', key === '0' ? 0 : scale + (key === ']' ? 1 : -1));
+      else if (['1','2','3'].includes(key)) setPick(['object','connected','triangle'][+key-1]);
+      else if (e.target !== canvas) return;
+      else if (key === 'enter' && !e.repeat) {
+        if (flying && !navigating) capture();
+        else pick(shot(pose.dir), e);
+      } else if (key.startsWith('arrow')) {
+        clearAim();
+        turn(pose, (key === 'arrowright' ? 1 : key === 'arrowleft' ? -1 : 0) * 0.08,
+          (key === 'arrowdown' ? 1 : key === 'arrowup' ? -1 : 0) * 0.08, !flying);
+        render();
+      } else if (['+', '=', '-', '_'].includes(key)) zoom(key === '-' || key === '_' ? 1 : -1);
+      else return;
+      e.preventDefault();
       e.stopPropagation();
     }
     function zoom(steps) {
-      markerVisible = false;
       if (flying) {
         speed = clamp(speed * Math.pow(1.25, -steps), 0.1, 32);
         update();
@@ -680,7 +654,7 @@
       }
     }
     function look(dx, dy) {
-      turn(pose, dx * sensitivity * 0.0023, dy * sensitivity * (invert ? -0.0023 : 0.0023), false);
+      turn(pose, dx * 0.0023, dy * 0.0023, false);
       render();
     }
     function direction(e) {
@@ -694,6 +668,7 @@
       if (e.type === 'pointerdown') {
         clearTimeout(clickTimer);
         canvas.focus();
+        if (flying && !navigating && drawer.hidden && e.button === 0) { capture(); return; }
         if (locked) {
           if (e.button === 0) pick(shot(pose.dir), e);
           return;
@@ -709,15 +684,14 @@
         const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
         if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
         drag.moved = true;
-        markerVisible = false;
-        drag.x = e.clientX;
+          drag.x = e.clientX;
         drag.y = e.clientY;
         clearAim();
         if (flying) { look(dx, dy); return; }
         if (drag.button === 0) turn(pose, dx * 0.007, dy * 0.007, true);
         else {
           const axes = basis(pose.dir);
-          const scale = pose.distance * Math.tan(pose.fov / 2) * 2 / Math.max(1, canvas.clientHeight);
+          const scale = pose.distance * Math.tan(pose.fov / 2) * (e.shiftKey ? 5 : 2) / Math.max(1, canvas.clientHeight);
           pose.eye = plus(plus(pose.eye, axes.right, -dx * scale), axes.up, dy * scale);
         }
         render();
@@ -727,13 +701,14 @@
         if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
         if (done.moved || done.button !== 0 || e.type !== 'pointerup') return;
         const args = shot(direction(e));
-        // Leave a plain floor click pending in Orbit so double-click can enter flight.
-        const immediate = refine || e.shiftKey || e.altKey || (!!done.token && done.token !== surfaceToken);
-        pairHasProp = lastPropClick || immediate;
-        lastPropClick = immediate;
-        if (flying || seeking || previous || immediate) { pick(args, e, done.token); return; }
+        // Defer plain Orbit clicks, including props, until a second
+        // pointerdown can cancel them. Explicit edits commit immediately.
+        if (flying || seeking || previous || e.ctrlKey || e.metaKey || e.altKey) {
+          pick(args, e, done.token);
+          return;
+        }
         const at = generation;
-        clickTimer = setTimeout(() => { if (at === generation && current()) pick(args, e, done.token); }, 230);
+        clickTimer = setTimeout(() => { if (at === generation && current()) pick(args, e, done.token); }, 350);
       }
     }
     function bind() {
@@ -764,6 +739,7 @@
         e.preventDefault();
         e.stopPropagation();
         if (!ready || !e.deltaY) return;
+        if (e.altKey) { setPick('object', scale - Math.sign(e.deltaY)); return; }
         clearAim();
         zoom(Math.sign(e.deltaY) * clamp(Math.abs(e.deltaY) / 100, 0.12, 3));
       }, {capture: true, passive: false});
@@ -772,9 +748,9 @@
         e.preventDefault();
         e.stopPropagation();
         clearTimeout(clickTimer);
-        if (!ready || flying || busy || (refine && !previous)) return;
+        if (!ready || e.ctrlKey || e.metaKey || e.altKey) return;
         if (previous) home();
-        else if (!pairHasProp) { seeking = true; update(); checkFloor(shot(direction(e)), true); }
+        else dive(shot(direction(e)));
       }, true);
       listen(panel, 'pointerdown', e => {
         if (menu && !menu.contains(e.target) && !menuInvoker.contains(e.target)) hideMenu();
@@ -805,11 +781,7 @@
         return;
       }
       if (previous) return;
-      release();
-      // Modifiers change how we apply the painted target, never which faces it contains.
-      if (!selection?.count && e.altKey) { notice('Select something before removing it.'); return; }
-      const action = !selection?.count ? 'replace' : e.altKey ? 'remove' : e.shiftKey ? 'add' :
-        refine ? combine : 'replace';
+      const action = e.altKey ? 'remove' : e.ctrlKey || e.metaKey ? 'toggle' : 'replace';
       const cmd = {...selectionArgs(args), op:'select', combine:action};
       function commit(id) { mutate({...cmd, token:id}); }
       if (token) { commit(token); return; }
@@ -831,7 +803,7 @@
           else commit(hit.token);
         }
         if (err || !hit?.hit || !hit.token) {
-          finish(err || missReason(hit));
+          finish(err || 'Aim at visible geometry.');
           return;
         }
         if (a.highlight(hit) === false) { finish('Could not display this target. Try again.'); return; }
@@ -844,13 +816,14 @@
       });
     }
     function edit(cmd) {
-      if (!selection || previous || busy) return;
+      if (!selection || busy) return;
+      if (previous) back();
       if ((cmd === 'undo' || cmd === 'redo') && !selection[cmd]) return;
       mutate({op: 'edit', cmd});
     }
     function mutate(args) {
       if (!ready || busy || previous) return;
-      release();
+      clearAim();
       busy = true;
       clearNote();
       update();
@@ -861,20 +834,17 @@
         update();
         if (err || !data) { error(err || 'Could not update this selection.'); return; }
         if (args.op === 'select' && !data.hit) {
-          notice(missReason(data));
+          error('Aim at visible geometry.');
           return;
         }
         const reset = !props || args.combine === 'replace';
         selection = data;
-        if (data.notice) notice(data.notice, true);
         if (!selection.count) {
           props = null;
-          refine = triangles = false;
         } else if (reset) {
           const label = data.label || (data.materials.length === 1 ? readable(data.materials[0]) : a.title + ' prop');
           props = {label: label.slice(0, 80), pivot: 'bottom', yaw: 0, scale: 1,
-            collision: 'auto', overrides: Object.create(null)};
-          outputKind = 'place';
+            collision: 'box', overrides: Object.create(null)};
         } else {
           for (const source of Object.keys(props.overrides))
             if (!selection.materials.includes(source)) delete props.overrides[source];
@@ -884,104 +854,64 @@
         canvas.focus();
       });
     }
-    function showDrawer() {
-      if (navigating) release();
+    function toggleDrawer() {
+      if (writing) return;
       hideMenu();
       options.hidden = true;
-      const old = document.activeElement;
-      const scroll = drawer.querySelector('.ae-body')?.scrollTop || 0;
-      const focus = drawer.contains(old) ? old.dataset.focus : null;
-      const body = node('div', 'ae-body');
-      const actions = row('ae-row');
-      const undo = tool('Undo selection (Ctrl+Z)', 'undo-2', () => edit('undo'));
-      const redo = tool('Redo selection (Ctrl+Y)', 'undo-2', () => edit('redo'));
-      redo.classList.add('ae-redo');
-      undo.disabled = !selection.undo;
-      redo.disabled = !selection.redo;
-      actions.append(undo, redo);
-      if (selection.hidden) actions.append(button('Restore hidden', () => edit('restore'), 'eye'));
-      history.hidden = selection.count > 0 || (!selection.hidden && !selection.undo && !selection.redo);
-      history.replaceChildren();
-      drawer.replaceChildren();
-      drawer.hidden = !selection.count;
-      update();
       if (drawer.hidden) {
-        history.append(actions);
-        return;
-      }
-      const name = input('text', props.label, v => { props.label = v; });
-      name.maxLength = 80;
-      name.setAttribute('aria-label', 'Prop name');
-      const summary = row('ae-summary', name);
-      const count = selection.materials.length;
-      const parts = selection.parts ? selection.parts + (selection.parts === 1 ? ' part' : ' parts') + '  \u00b7  ' : '';
-      summary.append(node('span', 'ae-meta', parts + selection.count.toLocaleString() +
-        (selection.count === 1 ? ' triangle' : ' triangles') + '  \u00b7  ' +
-        count.toLocaleString() + (count === 1 ? ' material' : ' materials')));
-      summary.append(node('span', 'ae-meta ae-size', dimensions()));
-      if (!previous) {
-        actions.append(tool('Clear selection', 'x', () => edit('clear')));
-        summary.append(row('ae-row ae-spread', button('Isolate', isolate, 'box'), actions));
-        body.append(summary, refinement());
+        release();
+        drawer.hidden = false;
+        showDrawer();
       } else {
-        body.append(summary, properties());
+        pickingPivot = false;
+        drawer.hidden = true;
+        drawer.replaceChildren();
+        update();
+        canvas.focus();
+        if (flying) capture();
       }
-      body.append(materials());
-      drawer.append(body, outputBar());
-      body.scrollTop = scroll;
-      refresh();
-      if (focus) drawer.querySelector('[data-focus="' + focus + '"]')?.focus();
     }
     function section(title, ...items) {
       return row('ae-section', node('strong', 'ae-section-name', title), ...items);
     }
-    function toggleRefinement() {
-      if (busy || previous || !selection?.count) return;
-      clearTimeout(clickTimer);
-      clearAim();
-      clearNote();
-      refine = !refine;
-      combine = 'add';
-      triangles = false;
-      showDrawer();
-    }
-    function refinement() {
-      const toggle = button('Refine selection', toggleRefinement,
-        refine ? 'chevron-down' : 'chevron-right', 'ghost ae-toggle');
-      toggle.setAttribute('aria-expanded', String(refine));
-      toggle.dataset.focus = 'refine';
-      const el = row('ae-section', toggle);
-      if (!refine) return el;
-
-      const actions = row('ae-controls');
-      actions.setAttribute('role', 'group');
-      actions.setAttribute('aria-label', 'Refine selection');
-      const unit = triangles ? 'triangle' : 'part';
-      for (const [id, label] of [['add', 'Add ' + unit], ['remove', 'Remove ' + unit]]) {
-        const item = button(label, () => {
-          if (busy) return;
-          combine = id;
-          for (const option of actions.children) setActive(option, option === item);
-          update();
-        });
-        setActive(item, id === combine);
-        actions.append(item);
+    function showDrawer() {
+      update();
+      if (drawer.hidden) return;
+      const scroll = drawer.scrollTop;
+      const summary = row('ae-summary'), actions = row('ae-row');
+      if (props) {
+        const name = input('text', props.label, v => { props.label = v; });
+        name.maxLength = 80;
+        name.setAttribute('aria-label', 'Prop name');
+        const parts = selection.parts ? ' / ' + selection.parts + (selection.parts === 1 ? ' part' : ' parts') : '';
+        summary.append(name, node('span', 'ae-meta', selection.count.toLocaleString() +
+          (selection.count === 1 ? ' triangle' : ' triangles') + parts), node('span', 'ae-meta ae-size', dimensions()));
+        actions.append(button('Clear', () => edit('clear')), button('Hide', () => edit('hide')));
+      } else summary.append(node('span', 'ae-meta', 'No selection'));
+      if (selection?.hidden) actions.append(button('Show hidden', () => edit('restore')));
+      if (selection?.undo) actions.append(tool('Undo selection', 'undo-2', () => edit('undo')));
+      if (selection?.redo) {
+        const redo = tool('Redo selection', 'undo-2', () => edit('redo'));
+        redo.classList.add('ae-redo');
+        actions.append(redo);
       }
-      el.append(actions,
-        node('span', 'ae-muted', 'Shift-click to add. Alt-click to remove. Press Esc to finish.'),
-        checkbox('Pick individual triangles', triangles, value => {
-          if (busy) return;
-          clearAim();
-          clearNote();
-          triangles = value;
-          showDrawer();
-        }),
-        row('ae-row', button('Hide selected', () => edit('hide')), button('Hide others', () => edit('hideOthers'))));
-      return el;
+      if (actions.firstChild) summary.append(actions);
+      drawer.replaceChildren(summary);
+      if (!previous) {
+        const modes = row('ae-controls');
+        for (const [id, label] of [['object','Object'], ['connected','Surface'], ['triangle','Triangle']]) {
+          const item = button(label, () => setPick(id));
+          setActive(item, pickMode === id);
+          modes.append(item);
+        }
+        drawer.append(section('Selection', modes));
+      }
+      if (props) drawer.append(destinationPicker(), properties(), materials());
+      drawer.scrollTop = scroll;
     }
     function queueGuides() {
       if (guideFrame || end) return;
-      if (!previous && !floorMark && !markerVisible && marker.hidden && !shapes.firstChild) return;
+      if (!previous && !floorMark && !shapes.firstChild) return;
       guideFrame = requestAnimationFrame(() => { guideFrame = 0; drawGuides(); });
     }
     function guidePoint(rect, point) {
@@ -996,7 +926,6 @@
     function drawGuides() {
       if (end || !ready) return;
       const rect = canvas.getBoundingClientRect();
-      marker.hidden = true;
       shapes.replaceChildren();
       if (previous) {
         if (scaleGuides) drawScale(rect);
@@ -1012,16 +941,8 @@
           guidePoint(rect, floorMark);
           guidePoint(rect, plus(floorMark, UP, EYE));
         }
-      } else if (markerVisible && !flying && saved) {
-        const p = projected(pose, rect, saved.pose.eye);
-        if (p && p[0] >= 0 && p[0] < rect.width && p[1] >= 0 && p[1] < rect.height) {
-          marker.style.left = clamp(p[0], 55, rect.width - 55) + 'px';
-          marker.style.top = clamp(p[1], 18, rect.height - 18) + 'px';
-          marker.hidden = false;
-        }
       }
     }
-    // Reference lines share the camera projection, stay in source space and never appear in output.
     function drawScale(rect) {
       if (!(props.scale > 0)) return;
       const origin = center(selection), dims = sizeOf(selection), limit = Math.max(dims[0], dims[1]) * 0.64;
@@ -1077,15 +998,18 @@
         if (size) size.textContent = dimensions();
         if (scaleGuides) queueGuides();
       });
-      const collision = choice([['auto', 'Automatic'], ['box', 'Fitted box'], ['none', 'None']],
+      const collision = choice([['box', 'Box'], ['hull', 'Convex hull'], ['mesh', 'Exact mesh'], ['none', 'None']],
         props.collision, value => { props.collision = value; });
       rotation.step = 'any';
       scale.step = 'any';
       scale.min = '0';
-      return section('Prop settings', row('ae-row', field('Pivot', pivot), pickPoint),
+      const pivotRow = row('ae-row', field('Pivot', pivot));
+      if (previous) pivotRow.append(pickPoint);
+      const settings = section('Prop settings', pivotRow,
         row('ae-row', field('Yaw (degrees)', rotation), field('Scale', scale)),
-        field('Map collision', collision),
-        checkbox('Show grid and standing eye height', scaleGuides, on => { scaleGuides = on; queueGuides(); }));
+        field('Collision', collision));
+      if (previous) settings.append(checkbox('Grid and eye height', scaleGuides, on => { scaleGuides = on; queueGuides(); }));
+      return settings;
     }
     function dimensions() {
       return 'One mesh \u00b7 ' + sizeOf(selection).map(v => (v * props.scale / METRE).toFixed(2)).join(' \u00d7 ') + ' m';
@@ -1118,7 +1042,7 @@
           const state = node('span', 'ae-state');
           const entry = row('ae-material', label, state);
           entry.dataset.material = path;
-          if (previous) {
+          {
             const replace = input('text', props.overrides[path] || '', () => {});
             replace.placeholder = 'Override material path';
             replace.setAttribute('aria-label', 'Override ' + path);
@@ -1150,12 +1074,8 @@
     }
 
     const outputs = {
-      place: ['Place in map', 'plus', 'Saves to this local mod first. Cancelling placement keeps the prop.'],
-      save: ['Save to mod', 'save', 'Adds the selected mesh to this mod.'],
-      toybox: ['Create Toybox entry', 'package', 'Adds a mesh, entity, strings and Toybox tile.'],
-      bmodel: ['Export BMODEL', 'download', 'Choose a folder for the static mesh.'],
-      obj: ['Export OBJ', 'download', 'Choose a folder for the OBJ and its materials.'],
-      glb: ['Export GLB', 'download', 'Choose a folder for the glTF model.']
+      place: ['Place in map', 'plus'], save: ['Save to mod', 'save'], toybox: ['Create Toybox entry', 'package'],
+      bmodel: ['Export BMODEL', 'download'], glb: ['Export GLB', 'download'], obj: ['Export OBJ', 'download']
     };
     function usesMod() { return ['place', 'save', 'toybox'].includes(outputKind); }
     function blockOutput() {
@@ -1168,21 +1088,13 @@
       return outputKind === 'place' ? a.canPlace() : '';
     }
     function refresh() {
-      if (end || drawer.hidden || !props) return;
-      const reason = blockOutput();
-      const main = drawer.querySelector('.ab-split-main'), detail = drawer.querySelector('.ae-detail');
-      if (main) {
-        main.disabled = busy || !!reason;
-        main.title = reason || outputs[outputKind][0];
-        let text = outputs[outputKind][2];
-        if (usesMod() && destination.id === 'new')
-          text = 'Creates the local mod when you ' + (outputKind === 'place' ? 'start placement.' : 'save.');
-        else if (outputKind === 'place' && destination.id === 'managed')
-          text = 'Creates this local mod if needed. Cancelling placement keeps the saved prop.';
-        if (reason) text = reason;
-        if (detail.textContent !== text) detail.textContent = text;
-      }
-      for (const entry of drawer.querySelectorAll('.ae-material')) materialState(entry);
+      if (end || !world) return;
+      const main = split.querySelector('.ab-split-main'), more = split.querySelector('.ab-split-caret');
+      const reason = props ? blockOutput() : '';
+      main.disabled = !props || busy || !!reason;
+      main.title = reason || outputs[outputKind][0];
+      more.disabled = !props || busy;
+      if (!drawer.hidden && props) for (const entry of drawer.querySelectorAll('.ae-material')) materialState(entry);
     }
     function hideMenu(focus) {
       if (!menu) return;
@@ -1216,15 +1128,35 @@
       more.className = 'btn icon ab-split-caret';
       more.setAttribute('aria-haspopup', 'menu');
       more.setAttribute('aria-expanded', 'false');
-      const footer = row('ae-footer'), detail = node('span', 'ae-detail');
-      if (usesMod()) {
+      split.replaceChildren(main, more);
+      function toggleMenu() {
+        if (!openMenu(more, 'Output')) return;
+        for (const id of Object.keys(outputs)) {
+          const [title, glyph] = outputs[id];
+          const item = button(title, () => {
+            outputKind = id;
+            hideMenu();
+            outputBar();
+            showDrawer();
+            split.querySelector('.ab-split-caret').focus();
+          }, glyph, 'ghost');
+          item.setAttribute('role', 'menuitemradio');
+          item.setAttribute('aria-checked', String(id === outputKind));
+          menu.append(item);
+        }
+        split.append(menu);
+        menu.querySelector('[aria-checked="true"]').focus();
+      }
+    }
+    function destinationPicker() {
+        const footer = row('ae-section ae-footer');
         const choose = button('', toggleDestination, null, 'ae-destination');
         choose.append(node('span', '', destination.name), icon('chevron-down'));
         choose.title = destination.name;
-        choose.setAttribute('aria-label', 'Save to mod, ' + destination.name);
+        choose.setAttribute('aria-label', 'Destination, ' + destination.name);
         choose.setAttribute('aria-haspopup', 'menu');
         choose.setAttribute('aria-expanded', 'false');
-        const picker = row('ae-field ae-picker', node('span', '', 'Save to mod'), choose);
+        const picker = row('ae-field ae-picker', node('span', '', 'Destination'), choose);
         footer.append(picker);
         if (destination.id === 'new') {
           const name = input('text', newModName, v => { newModName = v; refresh(); });
@@ -1242,7 +1174,7 @@
           footer.append(field('Toybox icon path', path));
         }
         function toggleDestination() {
-          const popup = openMenu(choose, 'Save to mod');
+          const popup = openMenu(choose, 'Destination');
           if (!popup) return;
           picker.append(popup);
           function populate() {
@@ -1254,7 +1186,7 @@
                 destination = mod;
                 if (mod.id !== 'new') lastDestination = mod;
                 hideMenu();
-                footer.replaceWith(outputBar());
+                footer.replaceWith(destinationPicker());
                 refresh();
                 drawer.querySelector(mod.id === 'new' ? '.ae-new-mod' : '.ae-destination').focus();
               }, mod.id === 'new' ? 'plus' : null, 'ghost');
@@ -1276,26 +1208,6 @@
             });
           }
         }
-      }
-      footer.append(detail, row('ab-split-btn', main, more));
-      function toggleMenu() {
-        if (!openMenu(more, 'Output')) return;
-        for (const id of Object.keys(outputs)) {
-          const [title, glyph] = outputs[id];
-          const item = button(title, () => {
-            outputKind = id;
-            hideMenu();
-            footer.replaceWith(outputBar());
-            refresh();
-            drawer.querySelector('.ab-split-caret').focus();
-          }, glyph, 'ghost');
-          item.setAttribute('role', 'menuitemradio');
-          item.setAttribute('aria-checked', String(id === outputKind));
-          menu.append(item);
-        }
-        footer.append(menu);
-        menu.querySelector('[aria-checked="true"]').focus();
-      }
       return footer;
     }
     function save() {
@@ -1330,7 +1242,7 @@
           destination = lastDestination = {id, name: data.modName || destination.name};
           newModName = '';
           if (data.createdMod) destinations = null;
-          drawer.querySelector('.ae-footer')?.replaceWith(outputBar());
+          drawer.querySelector('.ae-footer')?.replaceWith(destinationPicker());
         }
         update();
         refresh();
@@ -1339,10 +1251,10 @@
         if (op === 'place') { close(); return; }
         const name = outputName(data, props.label);
         const created = data.createdMod ? 'Created ' + destination.name + ' in Mods. ' : '';
-        if (op === 'toybox') notice(created + 'Toybox entry saved. Click Refresh in Mods to load it. ' + name, false, false, 8000);
+        if (op === 'toybox') notice(created + 'Toybox entry saved. ' + name, false, false, 8000);
         else if (op === 'save') {
           const summary = created + (data.reused ? 'Reused ' : 'Saved ') + props.label + ' in ' + destination.name + '.';
-          notice(summary + (data.reused ? '' : ' Place in map loads it automatically. You can also click Refresh in Mods.'), false, false, 8000);
+          notice(summary, false, false, 8000);
         }
         else notice((data.reused ? 'Reused ' : 'Saved ') + name);
       });
@@ -1351,19 +1263,6 @@
       if (!options.hidden) { options.hidden = true; canvas.focus(); return; }
       release();
       hideMenu();
-      const keys = node('dl', 'ae-keys');
-      for (const [label, text] of [
-        ['Orbit', 'Drag to rotate. Right drag to pan. Scroll to zoom.'],
-        ['Fly', 'Double-click a floor to enter. Resume to capture the mouse.'],
-        ['WASD', 'Move with your view. Q descends and E climbs.'],
-        ['Shift / Ctrl', 'Fly faster or slower. Scroll to adjust speed.'],
-        ['Left click', 'Select a prop or surface. Click another to replace it.'],
-        ['Shift / Alt + click', 'Add or remove the highlight. All selected pieces keep their spacing in one mesh.'],
-        ['Refine selection', 'Pick a connected area of one material or individual triangles.'],
-        ['Ctrl+Z / Y', 'Undo or redo a selection change.'],
-        ['Home', 'See the level. Fly returns to your last viewpoint.'],
-        ['Esc', 'Release the cursor, finish refining, go back or close.']
-      ]) keys.append(node('dt', '', label), node('dd', '', text));
       function slider(value, min, max, change) {
         const s = input('range', value, v => change(+v));
         s.min = min;
@@ -1372,19 +1271,17 @@
         s.value = value;
         return s;
       }
-      const done = tool('Close controls', 'x', toggleHelp);
-      options.replaceChildren(row('ae-row ae-spread', node('strong', '', 'Controls'), done), keys,
-        field('Look sensitivity', slider(sensitivity, 0.2, 3, n => { sensitivity = n; })),
-        checkbox('Invert vertical look', invert, n => { invert = n; }),
-        field('Exposure', slider(exposure, 0.3, 3, n => { exposure = n; render(); })),
-        node('p', 'ae-muted', 'Explore the static level in free flight. Actors, scripted effects and in-game lighting may differ.'));
-      if (entry && !previous) options.append(button('Return to entry', () => {
+      const pace = slider(speed, 0.1, 32, n => { speed = n; });
+      options.replaceChildren(field('Fly speed', pace),
+        field('Exposure', slider(exposure, 0.3, 3, n => { exposure = n; render(); })));
+      if (entry) options.append(button('Return to entry', () => {
         options.hidden = true;
+        previous = null;
         pose = copyPose(entry);
         startFly(true);
       }, 'rotate-ccw'));
       options.hidden = false;
-      done.focus();
+      pace.focus();
     }
     return {session, start, close, escape, error, progress, refresh};
   }

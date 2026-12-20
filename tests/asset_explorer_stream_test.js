@@ -161,15 +161,15 @@ h.stream.reset();
     }
     levels.stream.configure(7, 1, false);
     render();
-    deliver(2);
+    deliver(3);
     render();
-    transfer(2);
-    assert.deepEqual(render(), [2]);
+    transfer(3);
+    assert.deepEqual(render(), [3]);
     now += 90;
     levels.vp[12] = 0.1;
     render();
     deliver(1);
-    assert.deepEqual(render(), [2], 'previous LOD covers a pending transfer');
+    assert.deepEqual(render(), [3], 'previous LOD covers a pending transfer');
     transfer(1);
     assert.deepEqual(render(), [1], 'the new LOD replaces its predecessor exactly once');
     now += 90;
@@ -182,21 +182,24 @@ h.stream.reset();
     now += 90;
     levels.vp[12] = 3;
     assert.deepEqual(render(), [], 'cached offscreen leaf skips the draw before the native reply');
-    deliver(2);
+    deliver(3);
     levels.vp[12] = 0;
-    assert.deepEqual(render(), [2], 'a warm return uses the cached variant');
+    assert.deepEqual(render(), [3], 'a warm return uses the cached variant');
     assert.equal(levels.uploads.length, 3);
     levels.stream.reset();
     assert.equal(levels.freed.length, 3);
 
-    // Two reduced leaves free enough space for another. No further camera
-    // movement is needed to request it and idle frames cannot keep polling.
+    // Orbit uses the same screen-space reductions and settles without polling.
+    camera.fly = false;
     const refill = harness(), stationary = () => refill.stream.frame(camera, refill.vp, false, 1200);
     refill.stream.configure(8, 1, false);
     stationary();
     const estimate = () => ({revision:1, radius:600, chunks:[1, 2].map(id =>
       ({id, leaf:id, lod:2, count:4096, distance:2000}))});
-    refill.next('view').cb(estimate());
+    const orbit = refill.next('view');
+    assert.equal(orbit.args.focal, 600);
+    assert.equal(orbit.args.budget, 3000000);
+    orbit.cb(estimate());
     stationary();
     const batch = chunk(1, 1);
     batch.chunks.push({...chunk(1, 2).chunks[0], offset:84});
@@ -204,7 +207,6 @@ h.stream.reset();
     refill.next('chunk').cb(batch);
     now += 100;
     stationary();
-    refill.next('view').cb(estimate());
     for (let i = 0; i < 10; ++i) { now += 100; stationary(); }
     assert.equal(refill.pending.length, 0);
     refill.stream.reset();

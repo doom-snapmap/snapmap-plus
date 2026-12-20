@@ -3634,10 +3634,11 @@
     return (data.reused ? 'Reused the prop in ' : 'Saved the prop to ') + data.modName + '. ';
   }
   function abPlaceExtracted(data, props, context, done) {
-    var solid = props.collision === 'box' || props.collision === 'auto';
+    var solid = props.collision !== 'none';
     var opt = AB_NEW.bmodel[solid ? 1 : 0];
     var extra = {variant:opt.id, placement:{hasBounds:true, bounds:data.min.concat(data.max)}};
-    if (props.collision === 'box') {
+    if (data.clipModel) extra.box = {type:'CLIPMODEL_CUSTOM', clipModelName:data.clipModel};
+    else if (props.collision === 'box') {
       extra.box = {type:'CLIPMODEL_BOX', size:{}, offset:{}};
       ['x','y','z'].forEach(function (axis, i) {
         extra.box.size[axis] = Math.max(1, data.max[i] - data.min[i]);

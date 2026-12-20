@@ -13,7 +13,7 @@ static int target_matches(const world *w, const target *t, const char *mode,
                           const sh_asset_request *req, const ray *r)
 {
     if (!t || t->revision != w->revision || strcmp(t->mode, mode) ||
-        t->isolated != yes(req, "isolate")) return 0;
+        t->scale != pick_scale(req) || t->isolated != yes(req, "isolate")) return 0;
     return r->found && has(t->mask, r->slot);
 }
 
@@ -25,7 +25,7 @@ static int take_target(world *w, const sh_asset_request *req, byte_t *mask, prop
     char mode[16];
     ray r = { 0 };
     if (!t || integer(req, "revision") != w->revision || !sh_asset_arg_string(req, "mode", mode, sizeof mode)
-        || !shoot(w, req, &r) || !target_matches(w, t, mode, req, &r)) return 0;
+        || !shoot(w, req, &r, strcmp(mode, "triangle")) || !target_matches(w, t, mode, req, &r)) return 0;
     memcpy(mask, t->mask, w->mask_bytes);
     result->found = 1;
     result->parts = t->parts;
@@ -33,15 +33,16 @@ static int take_target(world *w, const sh_asset_request *req, byte_t *mask, prop
     return 1;
 }
 
-/* Even a dense selection sends every preview vertex. Cached targets
- * reuse the existing GPU buffer when the cursor stays on the same part. */
+/* A hover matching the entire selection only changes its tint. For a
+ * subset, include just the repairs supported by that object's source faces. */
 static int target_geometry(const world *w, const sh_asset_request *req, const target *t,
                            sh_text_buf *out, int reuse)
 {
     unsigned vertices = 0;
     int members = !arg(req, "mode")[0];
     if (members) sh_text_append_str(out, ",\"members\":[");
-    if (!reuse) {
+    if (t->recolor && !members) sh_text_append_str(out, ",\"recolor\":true");
+    else if (!reuse) {
         for (unsigned j = 0; j < w->ndraw; ++j) {
             const draw *d = w->draws + j;
             if (d->first > t->last) break;
@@ -60,6 +61,21 @@ static int target_geometry(const world *w, const sh_asset_request *req, const ta
                 vertices += 3;
             }
         }
+        if (!members && strcmp(t->mode, "triangle")) {
+            unsigned extra = 0;
+            for (unsigned i = 0; i < w->filled; ++i) {
+                const fill_face *f = w->fill + i;
+                if ((f->hidden && !t->isolated) || !has(t->mask, f->support[0]) ||
+                    !has(t->mask, f->support[1])) continue;
+                const draw *d = w->draws + w->leaves[f->owner].source;
+                float tri[3][3];
+                for (int k = 0; k < 3; ++k) xyz(d->v + 48*f->index[k], tri[k]);
+                sh_text_append(req->binary, (const char *)tri, sizeof tri);
+                vertices += 3;
+                ++extra;
+            }
+            if (extra) fmt(out, ",\"repairs\":%u", extra);
+        }
     }
     if (members) sh_text_append_str(out, "]");
     if (t->surface) sh_text_append_str(out, ",\"surface\":true");
@@ -77,7 +93,7 @@ static int preview(world *w, const sh_asset_request *req, sh_text_buf *out)
     if (!req->binary) return 0;
     fmt(out, "{\"revision\":%u", w->revision);
     {
-        if (!shoot(w, req, &r)) return 0;
+        if (!shoot(w, req, &r, strcmp(mode, "triangle"))) return 0;
         if (!r.found) { sh_text_append_str(out, ",\"hit\":false,\"vertices\":0}"); return 1; }
         const draw *d = w->draws + w->leaves[r.leaf_id].source;
         const byte_t *v[3];
@@ -114,12 +130,14 @@ static int preview(world *w, const sh_asset_request *req, sh_text_buf *out)
         result.aim = &r;
         if (!candidates(w, req, mask, &result)) return 0;
         if (!result.found) {
-            if (result.oversized) sh_text_append_str(out, ",\"oversized\":true");
             sh_text_append_str(out, ",\"hit\":false,\"vertices\":0}");
             return 1;
         }
-        if (!result.count || result.count > EX_SURFACE_MAX) return 0;
+        if (!result.count) return 0;
+        t->scale = pick_scale(req);
         t->count = result.count;
+        t->recolor = strcmp(mode, "triangle") && t->count == w->count &&
+                     !memcmp(mask, pins(w), w->mask_bytes);
         t->first = result.first;
         t->last = result.last;
         strcpy_s(t->mode, sizeof t->mode, mode);

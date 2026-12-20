@@ -41,7 +41,8 @@ static int fixture(int kind, const char *name, size_t max, sh_imgpreview_record 
                    unsigned char **bytes, size_t *n)
 {
     (void)kind; (void)name; (void)max; (void)rec;
-    unsigned char *data = (unsigned char *)calloc(1, fixture_case >= 8 && fixture_case <= 10 ? 2500000 : 8192);
+    unsigned char *data = (unsigned char *)calloc(1, fixture_case >= 8 && fixture_case <= 10 ? 2500000 :
+                                                  fixture_case >= 38 ? 40000 : 8192);
     *bytes = data;
     data[0] = 0x1b; memcpy(data + 1, "LMB", 3); put_u32(data + 8, 1);
     unsigned char *p = data + 12;
@@ -49,6 +50,39 @@ static int fixture(int kind, const char *name, size_t max, sh_imgpreview_record 
     put_u32(p + 12, 2); p += 16;
     *p = 3; memcpy(p + 4, "top", 3); p += 7;
     *p = 4; memcpy(p + 4, "base", 4); p += 8;
+    if (fixture_case >= 38 && fixture_case <= 40) {
+        // Two rounded peaks separated by an inward fold. Split the finish
+        // across both peaks and duplicate every vertex at the material seam.
+        unsigned grid = fixture_case == 38 ? 4 : 8;
+        unsigned count = grid * grid * 12;
+        put_u32(p, count); put_u32(p + 4, count); p += 52;
+        const unsigned dx[] = {0,0,1,0,1,1}, dy[] = {0,1,1,0,1,0};
+        for (unsigned y = 0; y < grid; ++y) for (unsigned x = 0; x < grid*2; ++x) {
+            for (unsigned k = 0; k < 6; ++k) {
+                float u = 2.f*(x + dx[k])/grid - 2.f, v = 2.f*(y + dy[k])/grid - 1.f;
+                float t = fabsf(u) - 1;
+                put_f32(p, 512*u); put_f32(p + 4, 512*v);
+                put_f32(p + 8, 512*(1 - t*t - v*v));
+                // Flat per-facet normals remove all intra-triangle
+                // variation. Only the neighboring bends reveal the peaks.
+                if (fixture_case == 40) {
+                    u = (2.f*x + 1)/grid - 2.f;
+                    v = (2.f*y + 1)/grid - 1.f;
+                    t = fabsf(u) - 1;
+                }
+                p[20] = (unsigned char)(128 + 50*t*(u < 0 ? -1 : 1));
+                p[21] = (unsigned char)(128 + 50*v);
+                p[22] = 220;
+                p[41] = y >= grid/2;
+                p += 48;
+            }
+        }
+        for (unsigned i = 0; i < count; ++i) {
+            p[0] = (unsigned char)(i >> 8); p[1] = (unsigned char)i; p += 2;
+        }
+        *n = p + 32 - data;
+        return SH_IMGPREVIEW_READ_OK;
+    }
     if (fixture_case >= 29 && fixture_case <= 37) {
         // Two wings of a folded sheet, connected by an end wall. Vary
         // the gap, texture and coverage independently of the picker.
@@ -192,7 +226,7 @@ static int fixture(int kind, const char *name, size_t max, sh_imgpreview_record 
     }
     if (fixture_case >= 8 && fixture_case <= 10) {
         // A continuous plane below and above the ordinary work limit. Duplicate
-        // the indices in the last fixture to exhaust even the material search.
+        // the indices in the last fixture to exercise a large repeated surface.
         unsigned side = fixture_case == 8 ? 130 : 182, stride = side + 1;
         unsigned cells = side * side * (fixture_case == 10 ? 2 : 1);
         put_u32(p, stride * stride); put_u32(p + 4, cells * 6); p += 52;
@@ -529,13 +563,13 @@ static void free_selection(void)
     CHECK(field(invoke(PICK_AT("69,1,5") ",\"mode\":\"object\"}", 1), "\"count\"") == 2);
     invoke(CLOSE, 1);
 
-    for (fixture_case = 8; fixture_case <= 9; ++fixture_case) {
+    for (fixture_case = 8; fixture_case <= 10; ++fixture_case) {
         invoke(OPEN, 1);
         s = invoke(AIM_AT("0.37,0.31,5") ",\"mode\":\"object\"}", 1);
         unsigned n = field(s, "\"count\"");
-        CHECK(binary.n == n * 36 && n && n <= 131072);
+        CHECK(binary.n == n * 36 && n);
         if (fixture_case == 8) CHECK(n == 33800);
-        else CHECK(n == 66248);
+        else CHECK(n == (fixture_case == 9 ? 66248 : 132496));
         CHECK(!strstr(s, "\"patch\""));
         sprintf_s(cmd, sizeof cmd, PICK_AT("0.37,0.31,5") ",\"mode\":\"object\",\"token\":%u,\"revision\":1}",
                   field(s, "\"token\""));
@@ -552,15 +586,7 @@ static void free_selection(void)
         free(copy);
         invoke(CLOSE, 1);
     }
-    fixture_case = 10;
-    invoke(OPEN, 1);
-    s = invoke(AIM_AT("0.37,0.31,5") ",\"mode\":\"object\"}", 1);
-    CHECK(strstr(s, "\"oversized\":true") && strstr(s, "\"hit\":false") && !binary.n && !strstr(s, "\"token\""));
-    s = invoke(PICK_AT("0.37,0.31,5") ",\"mode\":\"object\"}", 1);
-    CHECK(field(s, "\"count\"") == 0 && field(s, "\"revision\"") == 1);
-    invoke(CLOSE, 1);
 #undef REFINE
-#undef AIM_AT
 }
 
 static void enclosed_inserts(void)
@@ -575,6 +601,50 @@ static void enclosed_inserts(void)
         s = invoke("{\"session\":7,\"op\":\"select\",\"origin\":[32,1,2],\"dir\":[0,0,-1],\"mode\":\"object\"}", 1);
         unsigned frame = fixture_case == 19 ? 14 : 16;
         CHECK(field(s, "\"count\"") == (fixture_case == 18 ? expected : frame));
+        invoke(CLOSE, 1);
+    }
+}
+
+static void curved_peaks(void)
+{
+    for (fixture_case = 38; fixture_case <= 40; ++fixture_case) {
+        unsigned half = fixture_case == 38 ? 32 : 128;
+        invoke(OPEN, 1);
+        const char *s = invoke("{\"session\":7,\"op\":\"preview\",\"mode\":\"object\","
+                               "\"origin\":[-410,-81,900],\"dir\":[0,0,-1]}", 1);
+        CHECK(field(s, "\"count\"") == half);
+        unsigned token = field(s, "\"token\"");
+        char cmd[320];
+        const char *aim = "\"mode\":\"object\",\"origin\":[-410,-81,900],\"dir\":[0,0,-1]";
+        sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"preview\",%s,\"scale\":-1}", aim);
+        s = invoke(cmd, 1);
+        CHECK(field(s, "\"count\"") > 0 && field(s, "\"count\"") < half);
+        unsigned finer = field(s, "\"token\"");
+        CHECK(finer != token);
+        sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"select\",%s,\"token\":%u,\"revision\":1}", aim,finer);
+        invoke(cmd, 0);
+        sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"preview\",%s,\"scale\":1}", aim);
+        s = invoke(cmd, 1);
+        CHECK(field(s, "\"count\"") == half*2 && field(s, "\"token\"") != token);
+        sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"select\",\"mode\":\"object\","
+                  "\"origin\":[-802,126,900],\"dir\":[0,0,-1],\"token\":%u,\"revision\":1}", token);
+        s = invoke(cmd, 1);
+        CHECK(field(s, "\"count\"") == half && strstr(s, "\"top\"") && strstr(s, "\"base\""));
+        s = invoke("{\"session\":7,\"op\":\"select\",\"mode\":\"object\",\"combine\":\"add\","
+                   "\"origin\":[632,52,900],\"dir\":[0,0,-1]}", 1);
+        CHECK(field(s, "\"count\"") == half*2);
+        invoke(EDIT("clear"), 1);
+        s = invoke("{\"session\":7,\"op\":\"select\",\"mode\":\"object\","
+                   "\"origin\":[489,146,900],\"dir\":[0,0,-1]}", 1);
+        CHECK(field(s, "\"count\"") == half);
+        CHECK(field(invoke(EDIT("hide"), 1), "\"hidden\"") == half);
+        CHECK(strstr(invoke("{\"session\":7,\"op\":\"preview\",\"mode\":\"object\","
+                            "\"origin\":[489,146,900],\"dir\":[0,0,-1]}", 1), "\"hit\":false"));
+        invoke(EDIT("restore"), 1);
+        sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"select\",%s,\"combine\":\"toggle\",\"scale\":1}", aim);
+        CHECK(field(invoke(cmd,1), "\"count\"") == 2*half);
+        CHECK(field(invoke(cmd,1), "\"count\"") == 0);
+        CHECK(field(invoke(cmd,1), "\"count\"") == 2*half);
         invoke(CLOSE, 1);
     }
 }
@@ -650,6 +720,20 @@ static void automatic_repairs(void)
         CHECK(field(s, "\"count\"") == total * 3 && strstr(s, "\"selected\":true"));
         CHECK(field(invoke(VIEW, 1), "\"count\"") == (fixture_case == 32 ? 8 : total));
         exact(2, total, 0);
+        if (fixture_case == 29) {
+            // Aim straight through the original gap. The new strip should
+            // keep its owner under the pointer without a second upload.
+            s = invoke(AIM_AT("1,1.025,2") ",\"mode\":\"object\"}", 1);
+            CHECK(strstr(s, "\"recolor\":true") && field(s, "\"count\"") == 6 && !binary.n);
+            unsigned token = field(s, "\"token\"");
+            char pick[256];
+            sprintf_s(pick, sizeof pick, PICK_AT("1,1.025,2") ",\"mode\":\"object\",\"revision\":2,\"token\":%u}", token);
+            CHECK(field(invoke(pick, 1), "\"count\"") == 6);
+            s = invoke(AIM_AT("1,1.025,2") ",\"mode\":\"connected\"}", 1);
+            CHECK(strstr(s, "\"recolor\":true") && !binary.n);
+            // Individual triangle edits stay anchored to authored faces.
+            CHECK(strstr(invoke(AIM_AT("1,1.025,2") ",\"mode\":\"triangle\"}", 1), "\"hit\":false"));
+        }
         s = invoke("{\"session\":7,\"op\":\"chunk\",\"revision\":2,\"ids\":[0],\"isolate\":true}", 1);
         CHECK(field(s, "\"indices\"") == total * 3);
         CHECK(!strstr(s, "\"base\""));
@@ -695,6 +779,7 @@ static void automatic_repairs(void)
     invoke(CLOSE, 1);
 }
 
+#undef AIM_AT
 #undef PICK_AT
 #undef LOOK_AT
 
@@ -769,6 +854,7 @@ static void synthetic(void)
     rounded_seams();
     reindexed_faces();
     surface_junctions();
+    curved_peaks();
     enclosed_inserts();
     automatic_repairs();
     levels();
@@ -819,7 +905,7 @@ static void stream(unsigned revision, int isolate, const char *flight)
     if (isolate) strcpy_s(cmd + strlen(cmd) - 1, 64, ",\"isolate\":true}");
     char *reply = _strdup(invoke(cmd, 1));
     char *p = reply;
-    unsigned visited = 0, triangles = 0, materials = 0, cost[3] = {0}, submitted[3] = {0};
+    unsigned visited = 0, triangles = 0, materials = 0, cost[4] = {0}, submitted[4] = {0};
     size_t bytes = 0;
     double start = now_ms();
     while ((p = strstr(p, "{\"id\":")) != NULL) {
@@ -830,8 +916,8 @@ static void stream(unsigned revision, int isolate, const char *flight)
             unsigned n = field(p, "\"count\"");
             if (requested && (expected + n) * 84 > 2u * 1024u * 1024u) break;
             unsigned level = field(p, "\"lod\"");
-            CHECK(level < 3);
-            if (level < 3) cost[level] += n;
+            CHECK(level < 4);
+            if (level < 4) cost[level] += n;
             at += sprintf_s(cmd + at, sizeof cmd - at, "%s%u", requested ? "," : "", field(p, "\"id\""));
             expected += n;
             ++requested;
@@ -852,7 +938,7 @@ static void stream(unsigned revision, int isolate, const char *flight)
             }
             count += ni / 3;
             unsigned level = field(s, "\"id\"") >> 24;
-            if (level < 3) submitted[level] += ni / 3;
+            if (level < 4) submitted[level] += ni / 3;
             ++visited; ++s;
         }
         CHECK(flight ? count <= expected : count == expected);
@@ -865,9 +951,13 @@ static void stream(unsigned revision, int isolate, const char *flight)
     if (flight) {
         printf("lod exact %u mid %u -> %u distant %u -> %u\n",
                cost[0], cost[1], submitted[1], cost[2], submitted[2]);
-        CHECK(cost[1] + cost[2] > submitted[1] + submitted[2]);
+        CHECK(cost[1] + cost[2] + cost[3] > submitted[1] + submitted[2] + submitted[3]);
     }
-    CHECK(isolate ? triangles == 2622 : triangles <= 400000);
+    if (flight && strstr(flight,"\"flight\":false")) {
+        CHECK(bytes < 96u*1024u*1024u && cost[3] && submitted[3]);
+        printf("orbit coverage %u leaves LOD3 %u triangles %zu bytes\n",visited,submitted[3],bytes);
+    }
+    CHECK(isolate ? triangles == 2622 : triangles > 0);
     printf("%s stream: %u chunks, %u surfaces, %u triangles, %zu bytes in %.2f ms\n",
            isolate ? "single" : flight ? "flight" : "local", visited, materials, triangles, bytes, now_ms() - start);
 }
@@ -1115,6 +1205,7 @@ static void tower_housing(void)
         sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"preview\",\"mode\":\"object\","
                   "\"origin\":[%.9g,%.9g,%.9g],\"dir\":[%.9g,%.9g,%.9g]}", v[0],v[1],v[2],v[3],v[4],v[5]);
         const char *s = invoke(cmd, 1);
+        if (field(s, "\"count\"") != corners[i].count) printf("corner %u %s\n",i,s);
         CHECK(field(s, "\"count\"") == corners[i].count && binary.n == corners[i].count * 36);
         if (corners[i].count == 430) {
             CHECK(binary.n == sizeof reference && !memcmp(reference, binary.p, sizeof reference));
@@ -1167,6 +1258,70 @@ static void tower_glass(void)
 
 /* Aim at the orange strip, both jaws and a hinge on each of the four tower
  * mechanisms. Alternating through four targets defeats the three-entry cache. */
+static void source_picks(int tower)
+{
+    static const struct { double v[6]; unsigned count; } probes[] = {
+        {{10709.34082,4333.377441,4665.001953,0.3230888546,0.7764609456,0.5410379171},12}, // 1617/549
+        {{10718.17188,4329.279297,3476.236084,-0.5134493113,0.6314265132,-0.5810940266},12}, // 1617/561
+        {{10707.82324,4332.213867,4755.00293,0.3324586749,0.7988812327,-0.5012584925},12}, // 1617/585
+        {{10744.58887,4395.385742,3021.403809,0.2579805553,-0.8234643936,0.5053241253},12}, // 1618/1159
+        {{10703.24805,4326.835449,3388.850098,0.3061970174,0.737005353,0.6025499701},12}, // 1618/1375
+        {{10530.89746,-689.1818237,3031.304199,0.6425568461,-0.5813397765,0.4991641045},12}, // 2594/3589
+        {{10589.87891,-735.1034546,4763.846191,-0.8115683198,0.3153270185,-0.4918595254},12}, // 2594/4021
+        {{10588.76953,-725.2158203,4670.315918,-0.6736311913,-0.5089260936,0.5359246731},12}, // 2594/4225
+        {{10594.4043,-726.5610352,3394.163574,-0.6377944946,-0.4842673838,0.598918438},12}, // 2594/4237
+        {{10596.21582,-741.4308472,3481.547607,-0.7621904016,0.2956217229,-0.5759111047},12}, // 2594/4249
+        {{9068.368164,3151.641357,-2742.652832,0.398473829,-0.2517594397,-0.8819500208},455}, // 19/3227
+        {{-130.5368958,1961.359741,-718.6869507,0.6715430021,0.7037610412,0.2318413854},78}, // 2217/4629
+        {{-309.7643433,1904.715698,-707.3036499,0.4100479186,0.392354846,0.8233579993},224}, // 2217/3105
+        {{646.0055542,2607.475098,-1774.764771,-0.7626015544,0.599511385,0.2429503649},1015}, // 2243/5022
+        {{1290.07666,-2405.204102,427.5641785,-0.3877569437,-0.6020661592,0.6979691982},393}, // 557/1020
+        {{1304.010254,-2405.402832,431.2271423,0.0007013338036,-0.4360132217,0.8999399543},393}, // 557/1023
+        {{1270.603271,-2395.581299,423.8622437,0.4620682299,-0.8861343861,-0.03547829017},393}, // 557/1049
+        {{1023.19281,-2510.516846,175.650116,-0.2656394243,-0.8382432461,0.4762183726},239}, // 2386/1097
+    };
+    const char *format = "{\"session\":7,\"op\":\"preview\",\"mode\":\"object\","
+                         "\"origin\":[%.10g,%.10g,%.10g],\"dir\":[%.10g,%.10g,%.10g]}";
+    for (unsigned i = 0; i < _countof(probes); ++i) {
+        if ((probes[i].count == 12) != tower) continue;
+        const double *v = probes[i].v;
+        char cmd[400];
+        sprintf_s(cmd, sizeof cmd, format, v[0],v[1],v[2],v[3],v[4],v[5]);
+        const char *result = invoke(cmd, 1);
+        CHECK(field(result, "\"count\"") == probes[i].count && binary.n == probes[i].count*36);
+        if (!tower) continue;
+        float triangles[12][9];
+        if (binary.n != sizeof triangles) continue;
+        memcpy(triangles, binary.p, sizeof triangles);
+        for (unsigned j = 0; j < 12; ++j) {
+            float *p = triangles[j], x[3], y[3], origin[3], dir[3];
+            for (int k = 0; k < 3; ++k) { x[k] = p[k+3]-p[k]; y[k] = p[k+6]-p[k]; }
+            for (int k = 0; k < 3; ++k)
+                dir[k] = x[(k+1)%3]*y[(k+2)%3] - x[(k+2)%3]*y[(k+1)%3];
+            double length = sqrt(dir[0]*dir[0]+dir[1]*dir[1]+dir[2]*dir[2]);
+            for (int k = 0; k < 3; ++k) {
+                dir[k] = (float)(dir[k]/length);
+                origin[k] = (p[k] + p[k+3] + p[k+6])/3 - dir[k]*0.25f;
+            }
+            sprintf_s(cmd, sizeof cmd, format, origin[0],origin[1],origin[2],dir[0],dir[1],dir[2]);
+            invoke(cmd, 1);
+            CHECK(binary.n == sizeof triangles && !memcmp(binary.p, triangles, sizeof triangles));
+        }
+    }
+}
+
+static void orbit_stream(unsigned leaves)
+{
+    const char *view = "{\"session\":7,\"op\":\"view\",\"flight\":false,\"origin\":[150000,150000,150000],"
+                       "\"focal\":600,\"vp\":[0.000005,0,0,0,0,0.000005,0,0,0,0,0.000005,0,0,0,0,1]}";
+    const char *s = invoke(view, 1);
+    CHECK(strstr(s,"\"complete\":true"));
+    unsigned count = 0;
+    for (const char *p = s; (p = strstr(p, "\"leaf\":")) != NULL; ++p) ++count;
+    CHECK(count == leaves);
+    stream(1, 0, view);
+}
+
 static void tower_picks(void)
 {
     static const float rays[4][4][6] = {
@@ -1181,7 +1336,8 @@ static void tower_picks(void)
     };
     static const unsigned expected[] = {2472, 2548, 2602, 2468};
     request.name = "maps/game/sp/argent_tower/argent_tower/_combo/_world.bmodel";
-    invoke(OPEN, 1);
+    orbit_stream(field(invoke(OPEN, 1), "\"chunks\""));
+    source_picks(1);
     double elapsed = 0, worst = 0;
     char cmd[512], ray[256], *sets[4] = {0};
     for (unsigned part = 0; part < 4; ++part) for (unsigned i = 0; i < 4; ++i) {
@@ -1252,6 +1408,44 @@ static void open_rim(const char *ray, const char *material, unsigned expected)
     CHECK(total == expected);
 }
 
+static void cliff_picks(void)
+{
+    const char *rays[] = {
+        "\"origin\":[1290.07668,-2405.20414,427.56422],\"dir\":[-0.387757,-0.602066,0.697969]",
+        "\"origin\":[1304.01016,-2405.40272,431.22712],\"dir\":[0.000701,-0.436013,0.899940]",
+        "\"origin\":[1155.51681,-2347.51822,367.75296],\"dir\":[-0.687039,-0.549855,0.475012]",
+        "\"origin\":[1101.57929,-2396.23007,322.17937],\"dir\":[-0.070412,-0.977834,0.197189]",
+        "\"origin\":[1023.19279,-2510.51668,175.65011],\"dir\":[-0.265639,-0.838243,0.476218]"
+    };
+    unsigned token = 0;
+    for (unsigned j = 0; j < _countof(rays); ++j) {
+        char cmd[320];
+        sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"preview\",\"mode\":\"object\",%s,\"current\":%u}",
+                  rays[j], token);
+        const char *s = invoke(cmd, 1);
+        if (!j) token = field(s, "\"token\"");
+        if (j + 1 < _countof(rays)) {
+            CHECK(field(s, "\"count\"") == 393 && field(s, "\"token\"") == token);
+            CHECK(binary.n == (j ? 0 : 393*36));
+        } else {
+            // The adjacent slope is part of the same 4,475-face sheet.
+            CHECK(field(s, "\"token\"") != token && field(s, "\"count\"") == 239);
+        }
+    }
+    // A cached step must accept only the highlighted set at that scale.
+    char cmd[320];
+    sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"preview\",\"mode\":\"object\",%s,\"scale\":1}", rays[0]);
+    const char *hit = invoke(cmd, 1);
+    unsigned count = field(hit, "\"count\"");
+    CHECK(count > 393);
+    sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"select\",\"mode\":\"object\",%s,\"scale\":1,"
+              "\"revision\":%u,\"token\":%u}",rays[0],field(hit,"\"revision\""),field(hit,"\"token\""));
+    double start = now_ms();
+    CHECK(field(invoke(cmd,1),"\"count\"") == count);
+    printf("cached ridge click %u faces %.3f ms\n", count, now_ms() - start);
+    invoke(EDIT("clear"),1);
+}
+
 static void installed(const char *doom, int repeat)
 {
     _snwprintf_s(game, MAX_PATH, _TRUNCATE, L"%hs", doom);
@@ -1292,11 +1486,14 @@ static void installed(const char *doom, int repeat)
                           "\"origin\":[%.9g,%.9g,%.9g],\"budget\":400000,\"focal\":600,"
                           "\"vp\":[1,0,0,0,0,0,1,1,0,1,0,0,%.9g,%.9g,%.9g,%.9g]}", x,y,z,-x,-z,-y-2,-y);
             } else { CHECK(0); break; }
+            unsigned leaves = field(s, "\"chunks\"");
             check_entry(s);
+            if (pass < 4) orbit_stream(leaves);
             if (pass < 4) stream(1, 0, flight);
         }
         if (!i) {
             if (!pass) cabinet_hover_sweep();
+            if (!pass) source_picks(0);
             s = invoke(CAB_HIT, 1);
             printf("aim %s\n", s);
             CHECK(strstr(s, "models/mapobjects/prop/arcademachine"));
@@ -1359,9 +1556,20 @@ static void installed(const char *doom, int repeat)
                 CHECK(field(s, "\"count\"") == originals[j]);
                 exact(field(s, "\"revision\""), 127, 5);
                 check_cushion_rim();
+                sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"preview\",\"mode\":\"object\",%s}", rays[j]);
+                s = invoke(cmd, 1);
+                CHECK(strstr(s, "\"recolor\":true") && !binary.n);
             }
+            // With a second cushion selected the other one must stay blue.
+            sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"select\",\"mode\":\"object\",\"combine\":\"add\",%s}", rays[0]);
+            CHECK(field(invoke(cmd, 1), "\"count\"") == 216);
+            sprintf_s(cmd, sizeof cmd, "{\"session\":7,\"op\":\"preview\",\"mode\":\"object\",%s}", rays[0]);
+            s = invoke(cmd, 1);
+            CHECK(!strstr(s, "\"recolor\"") && field(s, "\"repairs\"") == 18 && binary.n == 127*36);
             open_rim("\"origin\":[8688.812,-8883.53,-1260.842],\"dir\":[-0.3192101,-0.9476838,0.0006395791]",
                      "models/mapobjects/prop/lab/med_stand", 109);
+            invoke(EDIT("clear"), 1);
+            cliff_picks();
         } else if (i == 1) {
             open_rim("\"origin\":[5469.536,424.2659,-87.6143],\"dir\":[0.7728332,-0.3831775,0.5058694]",
                      "models/mapobjects/prop/noodles_open", 407);

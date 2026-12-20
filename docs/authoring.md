@@ -577,11 +577,11 @@ or variations of the same object. A matching material name alone cannot prove
 that the mesh, orientation or UVs are identical.
 
 For a cutout, open a campaign `_world.bmodel` in **Assets > Brush models** and
-choose **Explore level**. Click the highlighted prop or surface to start a
-selection. **Shift-click** adds another highlight. **Alt-click** removes one.
-A plain click replaces the selection. **Refine selection** follows connected
-faces up to a material change. Turn on **Pick individual triangles** for
-finer edits.
+choose **Explore**. Click the highlighted prop or surface to replace the
+selection. **Ctrl-click** toggles another piece. **Alt-click** removes it.
+Press **1** for Object, **2** for a connected Surface of one material or
+**3** for Triangle. Use the bracket keys to adjust an object's region.
+Open **Inspect** with **X** to review the selection and destination.
 
 Everything selected in this level becomes **one static mesh**. Pieces keep
 their original spacing, even if they are far apart. Check the dimensions
@@ -589,13 +589,18 @@ in the drawer and use **Isolate** to see the entire result and adjust its
 pivot, rotation, scale and collision. For props you want to move independently
 in SnapMap, place each selection separately.
 
+**Box** fits the transformed bounds. **Convex hull** spans indentations.
+**Exact mesh** follows the selected triangles, including any repairs.
+Both mesh-based choices write a clip model in `collision/` for mod outputs.
+Choose **None** for a prop without collision.
+
 Clicking a piece automatically closes narrow gaps and small openings at
 their corners when the shape and texture line up. You see the repair in the
 level as soon as you select the piece. **Isolate**, placement, saving and
 export use that same result. Clearing the selection reveals the original
 level again. Open backs and larger holes can remain.
 
-**Save to mod** shows the destination for placement, saving and Toybox creation.
+**Inspect** shows the destination for placement, saving and Toybox creation.
 Choose a local mod or **Create new mod...** to keep a collection separate.
 The default **Extracted Assets** mod is created on first use. Studio remembers
 your choice for the session. Browsing and selecting do not write mesh files.

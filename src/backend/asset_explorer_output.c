@@ -119,7 +119,8 @@ static int xo_options(xo_mesh *m, const sh_asset_request *req)
     if (!m->label[0]) strcpy_s(m->label, sizeof m->label, "Extracted prop");
     if (!m->icon[0] || strstr(m->icon, "..") ||
         strspn(m->icon, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_/-") != strlen(m->icon)) return 0;
-    if (strcmp(m->collision, "box") && strcmp(m->collision, "auto") && strcmp(m->collision, "none")) return 0;
+    if (strcmp(m->collision, "box") && strcmp(m->collision, "auto") && strcmp(m->collision, "none") &&
+        strcmp(m->collision, "mesh") && strcmp(m->collision, "hull")) return 0;
     if (strcmp(m->pivot, "picked"))
         return !strcmp(m->pivot, "origin") || !strcmp(m->pivot, "bottom") || !strcmp(m->pivot, "center");
     raw = sh_json_object_get(req->args, "point");
@@ -389,6 +390,8 @@ done:
     return ok;
 }
 
+#include "asset_explorer_collision.inc"
+
 #ifndef SH_EXPLORER_GEOMETRY_TEST
 static void xo_slug(char stem[64], const char *label)
 {
@@ -434,7 +437,8 @@ typedef struct xo_transaction {
     char salt[SH_MB_ID_MAX + 1], model[128], hash[65], id[48];
     char previous[SH_SALT_LEN + 1];
     char *path;
-    wchar_t *created[6], *dirs[4];
+    wchar_t *created[7], *dirs[5];
+    sh_text_buf collision;
     unsigned files, ndirs;
     int reused, fresh, recorded, activation_failed;
 } xo_transaction;
@@ -491,6 +495,9 @@ static int xo_tile(xo_transaction *tx, const xo_mesh *m)
                   "offset = { x = %.9g; y = %.9g; z = %.9g; }",
                   fmax(1., b[0] - a[0]), fmax(1., b[1] - a[1]), fmax(1., b[2] - a[2]),
                   (b[0] + a[0]) * .5, (b[1] + a[1]) * .5, (b[2] + a[2]) * .5);
+    } else if (tx->collision.n) {
+        sprintf_s(collision, sizeof collision,
+                  "type = \"CLIPMODEL_CUSTOM\"; clipModelName = \"collision/%s_%s.lwo\";", id, m->collision);
     } else strcpy_s(collision, sizeof collision, !strcmp(m->collision, "none")
                        ? "type = \"CLIPMODEL_NONE\";" : "type = \"CLIPMODEL_AUTO\";");
     char *entity = sh_textf("{\n  class = \"idProp_Coop\";\n  edit = {\n"
@@ -693,7 +700,7 @@ static int xo_save_locked(xo_transaction *tx, const xo_mesh *m, const sh_text_bu
     const char *leaf = strrchr(m->first->material, '/');
     xo_slug(slug, leaf ? leaf + 1 : m->first->material);
     sprintf_s(tx->id, sizeof tx->id, "%.16s_%.24s", slug, tx->hash);
-    if (!tile && xo_reuse(tx)) return 1;
+    if (!tile && !tx->collision.n && xo_reuse(tx)) return 1;
 
     if (tx->salt[0]) {
         if (!sh_ms_enumerate(&list)) return sh_asset_fail(why, cap, "Could not read your mods folder.");
@@ -743,6 +750,11 @@ static int xo_save_locked(xo_transaction *tx, const xo_mesh *m, const sh_text_bu
                     : sh_textf("%s\\%s", tx->folder, rel);
     if (!tx->path || !xo_dir(tx, "meshes") || !xo_file(tx, rel, data->p, data->n, tx->hash))
         return sh_asset_fail(why, cap, "Could not save this mesh. Check for a conflicting file or a locked folder.");
+    if (tx->collision.n) {
+        sprintf_s(rel, sizeof rel, "collision\\%s_%s.bcm", tx->id, m->collision);
+        if (!xo_dir(tx, "collision") || !xo_file(tx, rel, tx->collision.p, tx->collision.n, NULL))
+            return sh_asset_fail(why, cap, "Could not save the collision model.");
+    }
     if (tile && !xo_tile(tx, m))
         return sh_asset_fail(why, cap, "Could not add the Toybox entry. Check for an edited tile or a locked folder.");
     tx->reused = !tx->files;
@@ -843,6 +855,12 @@ static int xo_result(const xo_transaction *tx, const xo_mesh *m, sh_text_buf *ou
         const char *name = n && !_strnicmp(folder, root, n) && folder[n] == '\\' ? folder + n + 1 : folder;
         sh_text_append_str(out, ",\"model\":");
         sh_asset_json_string(out, tx->model);
+        if (tx->collision.n) {
+            char clip[160];
+            sprintf_s(clip, sizeof clip, "md6/mods/%s/%s_%s.lwo", tx->salt, tx->id, m->collision);
+            sh_text_append_str(out, ",\"clipModel\":");
+            sh_asset_json_string(out, clip);
+        }
         sh_text_append_str(out, ",\"folder\":");
         sh_asset_json_string(out, folder);
         sh_text_append_str(out, ",\"modName\":");
@@ -918,11 +936,17 @@ int sh_explorer_output(const sh_asset_request *req, sh_text_buf *out, char *why,
         sh_asset_fail(why, why_cap, "Output cancelled.");
         goto done;
     }
+    if (mod && (!strcmp(m.collision, "mesh") || !strcmp(m.collision, "hull")) &&
+        !xo_collision(&m, &tx.collision)) {
+        sh_asset_fail(why, why_cap, "%s", xo_cancelled(&m) ? "Output cancelled." : "Could not build the collision model.");
+        goto done;
+    }
     ok = mod ? xo_save(&tx, &m, &data, op, why, why_cap)
              : xo_export(&tx, &m, &data, req, op, why, why_cap);
     if (ok) ok = xo_result(&tx, &m, out);
 done:
     xo_free(&m);
+    free(tx.collision.p);
     free(tx.folder);
     free(tx.path);
     free(data.p);

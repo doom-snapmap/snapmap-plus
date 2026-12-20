@@ -155,8 +155,11 @@
   function camera(S, w, hgt) {
     if (S.exView) {
       var p = S.exView, target = p.eye.map(function (v, i) { return v + p.dir[i]; });
-      var range = Math.max(2048, S.radius * 8, p.distance ? p.distance * 3 : 0);
-      return {eye:p.eye, vp:mat4Mul(perspective(p.fov, w / Math.max(1, hgt), p.fly ? 1 : 0.25, range), lookAt(p.eye, target))};
+      var dist = Math.max(1, p.distance || S.radius || 100);
+      var near = p.fly ? 2 : p.isolated ? Math.max(0.1, Math.min(16, dist / 1000)) :
+        Math.max(0.25, Math.min(256, dist / 1500));
+      var far = p.fly ? Math.max(8192, S.radius * 4) : Math.max(2048, dist + S.radius * 3);
+      return {eye:p.eye, vp:mat4Mul(perspective(p.fov, w / Math.max(1, hgt), near, far), lookAt(p.eye, target))};
     }
     var c = S.cam, cp = Math.cos(c.pitch);
     var eye = [c.target[0] + Math.cos(c.yaw) * cp * c.distance, c.target[1] + Math.sin(c.yaw) * cp * c.distance,
@@ -451,7 +454,7 @@
       gl.uniform1f(L.uFade, 0); gl.disable(gl.BLEND);
     }
 
-    var selected = false;
+    var selected = false, recolor = view && !view.isolated && S.exHover && S.exHover.recolor;
     function drawSurfaces(mesh, surfaces, detail) {
       gl.bindVertexArray(mesh.vao);
       var ov = view ? null : S.override, tri = ov && ov.mode === 'vt';
@@ -461,7 +464,9 @@
         var t = view ? S.textures[lower(explorerMaterial(view, s))] : (S.view.tex ? surfaceTexture(S, s) : null);
         if (detail && s.selected !== selected) {
           selected = s.selected;
-          gl.uniform4f(L.uSelection, col.sel[0], col.sel[1], col.sel[2], selected && !view.isolated ? 0.33 : 0);
+          // Tint the resident selection, including the repaired corners, in one pass.
+          var tint = recolor ? col.points : col.sel;
+          gl.uniform4f(L.uSelection, tint[0], tint[1], tint[2], selected && !view.isolated ? (recolor ? 0.42 : 0.33) : 0);
         }
         if (t && t.tex) {
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t.tex);
@@ -493,7 +498,7 @@
     var m = S.mesh, M = R.mesh;
     // A world overview welds vertices to fit a distant view. Drawing it over
     // the original triangles in flight can drag UVs across nearby surfaces.
-    if (m && M && !(view && (view.fly || view.isolated || S.exHidden))) {
+    if (m && M && !(view && (view.fly || view.isolated || S.exHidden || radius >= S.radius * 4))) {
       gl.bindVertexArray(M.vao);
       if (m.points) {
         gl.uniform1f(L.uPointSize, 3 * dpr); gl.uniform1f(L.uRound, 1);
@@ -1288,6 +1293,8 @@
     var m = S.mesh, tri = !!(m && !m.points && m.idx.length);
     var isSpace = S.profile === 'space';
     function show(key, on) { var b = S.ui['t_' + key]; if (b) b.hidden = !on; }
+    show('explore', !!S.explorer);
+    if (S.ui.t_explore) S.ui.t_explore.textContent = S.exWorld ? 'Explore' : 'Expand';
     show('tex', tri); show('wire', tri);
     show('coll', S.profile !== 'rig' && !!(S.collisionPath || S.collision));
     show('explode', !!(m && m.pieces && m.pieces.length > 1 && m.pieceIds));
@@ -1306,6 +1313,14 @@
     }
     el.appendChild(tog('tex', 'Textured', 'Show the model with its own materials, or the material you are trying'));
     el.appendChild(tog('wire', 'Wireframe', 'Draw the triangle edges over the model'));
+    S.ui.t_explore = h('button', {type:'button', cls:'btn tl-tool', 'data-ab-model':'explore',
+      text:S.exWorld ? 'Explore' : 'Expand', onclick:function () {
+        if (!S.explorer) return;
+        if (!S.exWorld) S.inlineCam = Object.assign({}, S.cam, {target:S.cam.target.slice()});
+        S.explorer.open(S.exWorld);
+      }});
+    S.ui.t_explore.hidden = !S.explorer;
+    el.appendChild(S.ui.t_explore);
     if (S.profile !== 'rig') {
       el.appendChild(tog('coll', 'Collision (cm)', 'Overlay the collision shape the player and demons collide with'));
       el.appendChild(tog('explode', 'Explode Pieces', 'Spread breakable pieces apart to inspect each piece'));
@@ -1840,7 +1855,7 @@
         !S.gl || (!S.mesh && !S.primaryWire && !S.rig)) return;
     var world = ctx.type === 'bmodel' && ctx.source === 'campaign' && !!S.mesh &&
       /\/_world\.bmodel$/i.test(ctx.path);
-    var session = 0, revision = 0, button, lookId = 0;
+    var session = 0, revision = 0, lookId = 0;
     function invalidate() { markDirty(S); }
     function clearHover() {
       if (S.gl && S.exHover && S.exHover.vao) {
@@ -1859,10 +1874,10 @@
       if (!S.gl || !session || hit.revision !== revision || !hit.token) return false;
       // Shared WebView buffers expire when this callback returns. Only the
       // uploaded geometry and its native snapshot ID survive the transfer.
-      var overlay = {token:hit.token, vertices:hit.vertices};
+      var overlay = {token:hit.token, vertices:hit.vertices, recolor:!!hit.recolor};
       if (hit.vertices) {
         var bytes = hit.buffer || (hit.encoded && b64(hit.encoded).buffer);
-        if (!bytes || bytes.byteLength !== hit.vertices * 12 || hit.vertices !== hit.count * 3) return false;
+        if (!bytes || bytes.byteLength !== hit.vertices * 12 || hit.vertices !== (hit.count + (hit.repairs || 0)) * 3) return false;
         var gl = S.gl.gl;
         overlay.vao = gl.createVertexArray();
         gl.bindVertexArray(overlay.vao);
@@ -1966,12 +1981,7 @@
       uploadedTarget:function () { return S.exHover ? S.exHover.token : 0; }
     });
     S.exWorld = world;
-    button = h('button', {cls:'btn icon icon-button ae-expand', type:'button', title:'Expand viewer',
-      'aria-label':'Expand viewer', html:ctx.iconSvg('maximize-2'), onclick:function () {
-        if (!world) S.inlineCam = Object.assign({}, S.cam, {target:S.cam.target.slice()});
-        S.explorer.open(false);
-      }});
-    S.ui.view.appendChild(button);
+    syncToolbar(S);
   }
   function levelTitle(path) {
     var parts = path.split('/'), i = parts.length - 2;
@@ -2047,8 +2057,6 @@
       if (!S) return;
       clearCombos(S, 'inspCombos');
       function appendPlace() {
-        if (S.exWorld) el.appendChild(h('button', {type:'button', cls:'btn ae-explore', text:'Explore level',
-          title:'Open this level in the expanded viewer', onclick:function () { S.explorer.open(true); }}));
         var placeHtml = ctx.renderPlaceCard ? ctx.renderPlaceCard() : '';
         if (!placeHtml) return;
         var slot = h('div', {cls: 'ab-model-place-slot'});

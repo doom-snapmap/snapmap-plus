@@ -1,4 +1,4 @@
-# Packaging — the deployable bundle
+# Packaging -- the deployable bundle
 
 `package.ps1` assembles the **deployable overlay** into `dist/`: the two clone DLLs (built by `build.ps1`),
 laid out exactly as they drop into a DOOM install.
@@ -20,7 +20,7 @@ any bundle, and it removes the other build's pair wherever it finds it (see
 
 Plus `MANIFEST.sha256` (the installer's file list + per-file hash verify). The manifest lists only what
 goes into DOOM, because every installer, the earliest included, installs each file it lists. **Nothing
-else ships** — the
+else ships** -- the
 frontend renders in the **system-installed WebView2 runtime** (preinstalled on Windows 11; the evergreen
 runtime on most Windows 10), so there is no UI-toolkit runtime to bundle. Both DLLs are compiled and linked with
 `/Brepro` so clean and incremental builds from the same inputs produce byte-identical outputs on the same toolchain.
@@ -39,12 +39,12 @@ overlay remains the same two DLLs. Configuration is runtime-owned and installer-
 
 ```
 <DOOM install root>/            # the folder with DOOMx64vk.exe and DOOMx64.exe
-├── XINPUT1_4.dll
-└── snapmap-plus/
-    └── snapmap-plus-ui-13954591.dll
+|-- XINPUT1_4.dll
+`-- snapmap-plus/
+    `-- snapmap-plus-ui-13954591.dll
 ```
 
-`dist/` mirrors this tree (plus `MANIFEST.sha256`, which never goes into DOOM). The installer (`snapmap-plus.exe`) — or a manual drop-in — merges it into the DOOM
+`dist/` mirrors this tree (plus `MANIFEST.sha256`, which never goes into DOOM). The installer (`snapmap-plus.exe`) -- or a manual drop-in -- merges it into the DOOM
 root. The Snapmap+ window opens beside the game in the SnapMap editor.
 
 ## The installed file contract
@@ -68,16 +68,16 @@ harness (`installer/sim/run.ps1`) checks the contract on every path.
 
 The frontend renders in Microsoft's **WebView2 runtime** rather than bundling a UI toolkit. It's part of
 Windows 11 and is pushed to most Windows 10 machines via Microsoft Edge. On a machine that somehow lacks it, the
-Snapmap+ window can't render — so **`snapmap-plus.exe` ensures it**: on `install` (and `update`) it checks the runtime's
+Snapmap+ window can't render -- so **`snapmap-plus.exe` ensures it**: on `install` (and `update`) it checks the runtime's
 registry key and, if it's absent, offers to download + run Microsoft's evergreen bootstrapper (`/silent /install`;
-auto under `--yes`). This never blocks the mod install — the DLLs deploy regardless; on the common case
+auto under `--yes`). This never blocks the mod install -- the DLLs deploy regardless; on the common case
 (Win11 / updated Win10) the check is a no-op since the runtime is already present.
 
 ## What's deliberately NOT shipped
 
-- **`dinput8.dll`** — the cvar-unlock is merged into the backend `XINPUT1_4.dll` instead of riding a second
+- **`dinput8.dll`** -- the cvar-unlock is merged into the backend `XINPUT1_4.dll` instead of riding a second
   proxy DLL; DOOM loads the real `System32\dinput8.dll`.
-- **`winmm.dll`** — the fault-shield is merged into the backend too; DOOM loads the real
+- **`winmm.dll`** -- the fault-shield is merged into the backend too; DOOM loads the real
   `System32\winmm.dll`. (Never ship a `winmm.dll`: a stub shadowing System32's copy kills the launch
   before any logging.)
 

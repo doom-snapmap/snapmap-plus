@@ -64,7 +64,7 @@ Put the entity in `entities/control_panel.decl` and your icon material in `mater
 
 Italian players see that English text until you supply the corresponding keys in `editor/strings/it.json`. You can translate one label at a time. The other supported game languages use `de`, `es`, `es-419`, `fr`, `ja`, `pl`, `pt`, `ru` and `zh-Hant`. The same catalogs serve titles, descriptions, sheet labels and settings.
 
-A simple tab ID like `equipment` belongs to its mod. Two mods may both display “Equipment” and still have independent tabs. For a tab that several mods deliberately share, each participating mod declares the same ID and supplies its own caption. The six Campaign Interactables packs each declare `"shared/campaign-interactables": { "title": "ci_tab" }` and put their visible tiles there. Each pack works on its own. A stock tab can be targeted by its existing `#str_…` category tag.
+A simple tab ID like `equipment` belongs to its mod. Two mods may both display "Equipment" and still have independent tabs. For a tab that several mods deliberately share, each participating mod declares the same ID and supplies its own caption. The six Campaign Interactables packs each declare `"shared/campaign-interactables": { "title": "ci_tab" }` and put their visible tiles there. Each pack works on its own. A stock tab can be targeted by its existing `#str_...` category tag.
 
 On a tile that defines an `entity`, add `"fx": "effects/mist"` to start a preview at the tile's origin. This sets `edit.fxInfo.fxDecl` and `startCondition = "FX_NONE"`. The template can still specify the scale and attachment. In Play, an effect emitter uses its own `fxEffect`. A prop with an `fxDecl` needs a matching start event.
 

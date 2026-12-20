@@ -1,13 +1,9 @@
-/* The inline stage only gains the expand affordance. The modal owns all navigation UI. */
-.btn.ae-expand { position: absolute; inset: 8px 8px auto auto; z-index: 2; }
-.btn.ae-explore { width: 100%; margin-top: 8px; }
 .ae-overlay { color: var(--text); user-select: none; }
-.ae-overlay [hidden], .ae-modal .ae-viewport .ae-expand { display: none; }
+.ae-overlay [hidden] { display: none; }
 .modal.ae-modal { width: calc(100vw - 32px); height: calc(100vh - 32px); padding: 0; gap: 0;
   min-width: 0; min-height: 0; overflow: hidden; border-radius: 8px; }
-.ae-header, .ae-actions, .ae-strip, .ae-row, .ae-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ae-header, .ae-row, .ae-controls { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ae-header { background: var(--chrome); border-bottom: 1px solid var(--border); flex: none; padding: 6px 8px 6px 12px; }
-.ae-header > .ui-icon { color: var(--muted); }
 .ae-title { font-size: 12px; font-weight: 600; min-width: 0; flex: 1; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .ae-modal .btn.icon { flex: none; }
 .ae-controls { border: 1px solid var(--border2); border-radius: 5px; overflow: hidden; gap: 0; flex: none; }
@@ -17,9 +13,14 @@
   background: var(--sel); color: var(--selText); }
 .ae-controls .btn.st-btn[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
 .ae-controls .btn:focus-visible, .ae-footer .btn:focus-visible { outline-offset: -2px; }
-.ae-modal .ae-actions:not(:has(> :not([hidden]))) { display: none; }
-.ae-actions .btn.st-btn { min-width: 0; overflow: hidden; }
-.ae-stage, .ae-viewport { display: flex; min-height: 0; min-width: 0; flex: 1 1 0; position: relative; }
+.ae-body, .ae-viewport { display: flex; min-height: 0; min-width: 0; flex: 1 1 0; position: relative; overflow: hidden; }
+.ae-header .tl-tool { flex: none; }
+.ae-header .tl-tool[aria-pressed=true], .ae-header .tl-tool[aria-expanded=true] {
+  background: var(--sel); border-color: var(--accent); color: var(--selText); }
+.ae-header .ab-split { position: relative; display: flex; flex: none; }
+.ae-header .ab-split-main { white-space: nowrap; }
+.ae-header .ae-menu { top: calc(100% + 6px); right: 0; width: max-content; }
+.ae-status { color: var(--muted); font-size: 11px; }
 .ae-viewport { overflow: hidden; background: var(--bg); }
 .ae-aim .ab-model-canvas:not(:active) { cursor: crosshair; }
 .ae-modal.ae-captured .ab-model-canvas { cursor: none; }
@@ -27,41 +28,22 @@
 .ae-geometry path { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 3; }
 .ae-geometry path.ae-floor { stroke: var(--text); stroke-width: 1; stroke-dasharray: none; opacity: .25; }
 .ae-geometry circle { fill: var(--accent); stroke: var(--panel); stroke-width: 1.5; }
-.ae-marker { position: absolute; transform: translate(-50%, -50%); pointer-events: auto; }
 .ae-reticle { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
   width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--panel); box-shadow: 0 0 0 1px var(--text), inset 0 0 0 1px var(--text); }
 .ae-reticle.ae-on-target { background: var(--asset-teal); border-color: var(--panel); }
-.ae-message, .ae-status, .ae-target, .ae-prompt, .ae-history {
-  position: absolute; border-radius: 5px; max-width: calc(100% - 20px); padding: 5px 8px; border: 1px solid var(--border2);
-  background: var(--panel); color: var(--text); overflow-wrap: anywhere; line-height: 1.4; }
-.ae-target, .ae-prompt, .ae-message { left: 50%; transform: translateX(-50%); text-align: center; width: max-content; }
-.ae-prompt { top: 12px; }
-.ae-message { bottom: 12px; max-height: 36%; overflow: auto; }
-.ae-status { left: 10px; top: 10px; background: var(--chrome); }
-.ae-prompt:not([hidden]) ~ .ae-status { top: auto; bottom: 10px; }
-.ae-message:not([hidden]) ~ .ae-status { display: none; }
+.ae-message { position: absolute; bottom: 12px; left: 12px; border-radius: 5px; max-width: calc(100% - 24px);
+  padding: 5px 8px; background: var(--panel); color: var(--text); overflow-wrap: anywhere; line-height: 1.4;
+  border: 1px solid var(--border2); max-height: 36%; overflow: auto; pointer-events: auto; }
 .ae-warning { background: var(--warnBg); color: var(--warnText); }
-.ae-history { top: 10px; right: 10px; pointer-events: auto; padding: 1px; }
-.ae-strip { background: var(--chrome); flex: none; border-top: 1px solid var(--border); padding: 6px 10px; }
-.ae-hint { color: var(--muted); flex: 1; display: flex; flex-wrap: wrap; gap: 4px 12px; transition: opacity 180ms; }
-.ae-key { display: inline-flex; gap: 5px; align-items: center; white-space: nowrap; }
-.ae-key kbd { font: inherit; color: var(--text); padding: 1px 4px; border-radius: 4px;
-  border: 1px solid var(--border2); background: var(--panel); line-height: 1.2; }
-.ae-faded { opacity: .55; }
-.ae-speed { flex: none; font-variant-numeric: tabular-nums; }
-.ae-options { position: absolute; right: 8px; top: 8px; width: min(310px, calc(100% - 16px)); max-height: calc(100% - 16px);
-  padding: 10px 12px; overflow: auto; border: 1px solid var(--border2); border-radius: 6px; background: var(--panel); }
-.ae-keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 10px; }
-.ae-keys dd { margin: 0; }
-.ae-keys dt { font-weight: 600; }
-/* Only the drawer body scrolls. The output button and its explanation remain visible. */
-.ae-drawer { display: flex; flex-direction: column; background: var(--panel); min-width: 0; width: min(276px, 48%);
-  border-left: 1px solid var(--border); }
-.ae-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.ae-options { position: absolute; right: 8px; top: 8px; z-index: 5; width: min(240px, calc(100% - 16px));
+  padding: 12px; overflow: auto; border: 1px solid var(--border2); border-radius: 6px; background: var(--panel);
+  display: grid; gap: 10px; max-height: calc(100% - 16px); }
+.ae-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 4; width: 300px; max-width: 100%;
+  background: var(--panel); border-left: 1px solid var(--border); box-shadow: -3px 0 12px rgb(0 0 0 / 12%);
+  overflow: auto; overscroll-behavior: contain; }
 .ae-summary, .ae-section, .ae-footer { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .ae-summary, .ae-section { padding: 12px; border-bottom: 1px solid var(--border); }
 .ae-row { align-items: flex-end; flex-wrap: wrap; }
-.ae-spread { justify-content: space-between; align-items: center; }
 .ae-row .ae-field { flex: 1 1 64px; }
 .ae-modal .ae-field { margin: 0; display: flex; flex-direction: column; min-width: 0; gap: 4px; color: var(--muted); }
 .ae-modal .ae-check { margin: 0; display: flex; gap: 6px; align-items: center; color: var(--text); }
@@ -70,11 +52,10 @@
 .ae-modal :is(input, select) { min-width: 0; }
 .ae-modal :is(input[type=text], input[type=number], select) { height: 26px; width: 100%; }
 .ae-modal .ae-summary > input { font-size: 12px; font-weight: 600; }
-.ae-meta, .ae-muted, .ae-state, .ae-detail { color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
+.ae-meta, .ae-muted, .ae-state { color: var(--muted); line-height: 1.4; overflow-wrap: anywhere; }
 .ae-meta { font-variant-numeric: tabular-nums; }
 .ae-section-name { font-weight: 600; }
 .ae-redo .ui-icon { transform: scaleX(-1); }
-.ae-modal .btn.ae-toggle { padding: 0; justify-content: flex-start; font-weight: 600; }
 .ae-material-list { display: flex; flex-direction: column; gap: 8px; }
 .ae-material { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; align-items: baseline; }
 .ae-material + .ae-material { border-top: 1px solid var(--border); padding-top: 8px; }
@@ -82,13 +63,12 @@
 .ae-path { font-family: Consolas, monospace; line-height: 1.35; overflow-wrap: anywhere; text-wrap: balance; user-select: text; }
 .ae-state.ae-problem { color: var(--warnText); }
 .ae-footer { position: relative; flex: none; background: var(--chrome); border-top: 1px solid var(--border); padding: 10px 12px; }
-.ae-footer .ab-split-btn { flex: none; }
 .ae-picker { position: relative; }
 .ae-picker .btn.ae-destination { justify-content: space-between; min-width: 0; }
 .ae-destination span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ae-picker .ae-menu { bottom: 30px; left: 0; right: 0; max-height: min(300px, 45vh); }
+.ae-picker .ae-menu { top: 100%; left: 0; right: 0; max-height: min(300px, 45vh); }
 .ae-picker .ae-menu .btn.st-btn { white-space: normal; overflow-wrap: anywhere; text-align: left; height: auto; min-height: 26px; }
-.ae-menu { position: absolute; bottom: 42px; right: 12px; left: 12px; max-height: calc(100vh - 250px);
+.ae-menu { position: absolute; z-index: 6; max-height: calc(100vh - 250px);
   display: flex; flex-direction: column; padding: 3px; background: var(--panel); border: 1px solid var(--border2);
   border-radius: 6px; overflow: auto; }
 .ae-menu .btn.st-btn { justify-content: flex-start; border-radius: 3px; flex: none; }
@@ -96,11 +76,8 @@
 @media (max-width: 640px), (max-height: 450px) {
   .modal.ae-modal { width: calc(100vw - 10px); height: calc(100vh - 10px); }
   .ae-header { gap: 3px; flex-wrap: wrap; }
-  .ae-header > .ui-icon { display: none; }
   .ae-header .ae-title { flex: 1 0 64px; }
-  .ae-actions { flex-wrap: wrap; }
   .ae-modal .btn.st-btn { padding-inline: 5px; }
   .ae-section, .ae-summary, .ae-footer { padding: 8px; }
-  .ae-hint { gap: 3px 6px; }
+  .ae-status { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .ae-hint { transition: none; } }

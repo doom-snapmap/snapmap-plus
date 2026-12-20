@@ -128,3 +128,51 @@ static unsigned lod_pass(const draw *d, scratch *s, lod_work *work, unsigned fac
     }
     return out;
 }
+
+// With at most 16 units of displacement on each axis, small details are
+// subpixel. Use a common lattice across draws. Keep source UVs and normals
+// independent, and retain the largest face if a whole leaf fits one cell.
+static float lod_snap(float x)
+{
+    return floorf(x / 32.0f + 0.5f) * 32.0f;
+}
+
+static unsigned lod_overview(const draw *d, scratch *s, unsigned faces)
+{
+    unsigned out = 0, largest = 0;
+    float best = -1;
+    for (unsigned i = 0; i < faces; ++i) {
+        float p[3][3], n[3];
+        unsigned short *t = s->tri[i];
+        for (int j = 0; j < 3; ++j) xyz(d->v + t[j]*48, p[j]);
+        for (int k = 0; k < 3; ++k) {
+            p[1][k] = lod_snap(p[1][k]) - lod_snap(p[0][k]);
+            p[2][k] = lod_snap(p[2][k]) - lod_snap(p[0][k]);
+        }
+        cross(p[1], p[2], n);
+        if (!dot3(n, n)) {
+            if (!out) {
+                lod_delta(d, t[1], t[0], p[1]);
+                lod_delta(d, t[2], t[0], p[2]);
+                cross(p[1], p[2], n);
+                float area = dot3(n, n);
+                if (area > best) { best = area; largest = i; }
+            }
+            continue;
+        }
+        memcpy(s->tri[out], t, sizeof s->tri[out]);
+        s->rows[out++] = s->rows[i];
+    }
+    if (!out) {
+        memcpy(s->tri[0], s->tri[largest], sizeof s->tri[0]);
+        s->rows[0] = s->rows[largest];
+    }
+    return out ? out : 1;
+}
+
+static unsigned lod_reduce(const draw *d, scratch *s, lod_work *work, unsigned faces, unsigned level)
+{
+    static const float limits[EX_LOD_LEVELS] = {0, 1.0f, 4.0f, 16.0f};
+    for (unsigned i = 1; i <= level; ++i) faces = lod_pass(d, s, work, faces, nextafterf(limits[i], FLT_MAX));
+    return level == 3 ? lod_overview(d, s, faces) : faces;
+}

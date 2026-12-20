@@ -55,6 +55,76 @@ static int options(xo_mesh *m, const char *json)
     return ok;
 }
 
+static void collision(void)
+{
+    xo_mesh m = {0};
+    unsigned char v[9][48];
+    for (int i = 0; i < 8; ++i) vertex(v[i], i & 1, (i>>1)&1, (i>>2)&1);
+    vertex(v[8], .5f, .5f, .5f);
+    assert(options(&m, "{\"collision\":\"mesh\"}"));
+    for (int i = 0; i < 8; ++i) assert(xo_face(&m, "solid", v[i], v[i^1], v[8], 12));
+    assert(xo_transform(&m));
+    for (int hull = 0; hull <= 1; ++hull) {
+        sh_text_buf bytes = {0};
+        if (hull) assert(options(&m, "{\"collision\":\"hull\"}"));
+        assert(xo_collision(&m, &bytes));
+        const char *p = bytes.p;
+        assert(!memcmp(p, "BCM8", 4) && !memcmp(p+bytes.n-4, "BCM8", 4));
+        assert(!u32(p+57) && u32(p+61) == 1 && u32(p+65) + 101 == bytes.n);
+        p += 97;
+        unsigned faces = hull ? 12 : 8;
+        assert(u32(p+60) == faces && u32(p+68) == 3*faces+4 && u32(p+76) == 3*faces);
+        const char *points = p + u32(p+88);
+        for (unsigned j = 0; hull && j < faces*3; ++j)
+            assert(fabs(xo_float((const unsigned char *)points + 16*j)) == .5);
+        free(bytes.p);
+    }
+    xo_free(&m);
+}
+
+/* More polygons than a single BCM8 area can hold. A plane crossing
+ * the long faces must partition the surface without losing area. */
+static void collision_partition(void)
+{
+    xo_mesh m = {0};
+    unsigned char a[48], b[48], c[48];
+    assert(options(&m, "{\"collision\":\"mesh\"}"));
+    assert(!xc_fits(2622));
+    for (int j = 0; j < 2622; ++j) {
+        float x = (float)(j%57), y = (float)(j/57);
+        vertex(a,x,y,0); vertex(b,x,y+1,0); vertex(c,x+1,y,0);
+        assert(xo_face(&m,"wall",a,b,c,12));
+    }
+    assert(xo_transform(&m));
+    sh_text_buf bytes = {0};
+    assert(xo_collision(&m,&bytes));
+    unsigned nodes = u32(bytes.p+57);
+    const char *p = bytes.p + 61 + nodes*16;
+    unsigned areas = u32(p);
+    p += 4;
+    assert(nodes && areas == nodes+1);
+    double area = 0;
+    for (unsigned i = 0; i < areas; ++i) {
+        unsigned size = u32(p);
+        p += 32;
+        assert(size == u32(p) && p+size <= bytes.p+bytes.n-4);
+        unsigned bits = 0;
+        for (int k = 0; k < 4; ++k) bits += (u32(p+60+8*(k ? k+1 : 0))+7)/8;
+        assert(((bits+15)&~15u) <= 928);
+        unsigned faces = u32(p+60);
+        assert(u32(p+84) == 3*faces);
+        const unsigned char *v = (const unsigned char *)p + u32(p+88);
+        for (unsigned j = 0; j < faces; ++j, v+=48) {
+            double x = xo_float(v), y = xo_float(v+4);
+            area += .5*((xo_float(v+16)-x)*(xo_float(v+36)-y) - (xo_float(v+32)-x)*(xo_float(v+20)-y));
+        }
+        p += size;
+    }
+    assert(fabs(area - 1311) < .001 && p == bytes.p + bytes.n - 4);
+    free(bytes.p);
+    xo_free(&m);
+}
+
 static void round_trip(void)
 {
     xo_mesh m = {0};
@@ -151,6 +221,21 @@ static void check_cabinet(const char *path)
     sh_text_buf bytes = {0};
     assert(xo_encode(&mesh, &bytes) && bytes.n == 97204 && !memcmp(data, bytes.p, bytes.n));
     free(bytes.p);
+    sh_text_buf collision = {0};
+    assert(options(&mesh, "{\"collision\":\"mesh\"}") && xo_collision(&mesh,&collision));
+    unsigned nodes = u32(collision.p+57);
+    assert(nodes > 0 && u32(collision.p+61+16*nodes) == nodes+1);
+    const char *area = collision.p+65+16*nodes;
+    printf("Cabinet BCM8: %u nodes, faces per area",nodes);
+    for (unsigned i = 0; i <= nodes; ++i) {
+        unsigned faces = u32(area+32+60);
+        printf(" %u",faces);
+        assert(faces && xc_fits(faces));
+        area += 32 + u32(area);
+    }
+    puts("");
+    assert(area == collision.p+collision.n-4);
+    free(collision.p);
     free(data);
     xo_free(&mesh);
     puts("Cabinet round trip passed.");
@@ -159,6 +244,8 @@ static void check_cabinet(const char *path)
 int main(int argc, char **argv)
 {
     round_trip();
+    collision();
+    collision_partition();
     split_and_seams();
     xo_mesh m = {0};
     assert(!options(&m, "{\"pivot\":\"picked\",\"point\":[1,2]}"));

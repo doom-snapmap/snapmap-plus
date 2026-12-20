@@ -524,6 +524,8 @@ static void fill_corners(world *w, fill_graph *g, fill_triangle *generated, unsi
                 }
                 fill_face cap[EX_TIP_MAX-2];
                 int extra = fill_triangulate(d, &tip, tip.length, cap);
+                for (int p = 0; p < extra; ++p)
+                    memcpy(cap[p].support, seed->support, sizeof seed->support);
                 if (extra && fill_append(w, l, generated, added, cap, (unsigned)extra, &budget))
                     for (int p = 0; p < tip.length; ++p) tip.edge[p]->other = UINT_MAX;
             }
@@ -589,6 +591,8 @@ static int fill_collect(world *w, part *a, seam *edges, unsigned *table, unsigne
         for (unsigned k = 0; k < size; ++k) {
             pair[k].hidden = (byte_t)hidden;
             pair[k].island = root(a, e->face-1);
+            pair[k].support[0] = a[e->face-1].slot;
+            pair[k].support[1] = a[f->face-1].slot;
         }
         if (!fill_append(w, l, generated, &added, pair, size, &budget)) {
             if (!budget || added + size > EX_FILL_MAX) return 0;
@@ -621,6 +625,7 @@ static int fill_collect(world *w, part *a, seam *edges, unsigned *table, unsigne
         sorted[--w->leaves[f->owner].fill_first] = *f;
     }
     memcpy(w->fill, sorted, added * sizeof *sorted);
+    w->filled = added;
     return 1;
 }
 
@@ -628,8 +633,9 @@ static int fill_collect(world *w, part *a, seam *edges, unsigned *table, unsigne
 static void prepare_fill(world *w, const sh_asset_request *req)
 {
     if (w->fill_revision == w->revision) return;
+    w->filled = 0;
     for (unsigned i = 0; i < w->nleaf; ++i) w->leaves[i].fill_count = w->leaves[i].fill_visible = 0;
-    if (w->count >= 2 && w->count <= EX_AIM_MAX) {
+    if (w->count >= 2) {
         unsigned buckets = 16;
         while (buckets < 5*w->count) buckets *= 2;
         unsigned *table = calloc(buckets + (buckets+31)/32, sizeof *table);

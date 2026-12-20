@@ -210,19 +210,24 @@ are independent. Loss of focus releases movement and pointer capture.
 
 `explore` and `exploreOutput` use a separate serial worker. `asset_explorer_stream.js`
 coalesces camera changes, requests visible batches and releases stale GPU objects.
-Flight uses three levels of detail. The worker chooses a level per spatial
-leaf from distance, field of view and viewport height. Nearby, selected and
-partially hidden leaves keep the original triangles. Medium and distant
-leaves can collapse short interior edges on demand. Open boundaries stay
-fixed. Picking, selection and export always read the original source.
+Orbit and Fly request every visible spatial leaf. They also prefetch outside
+the viewport. Distance, field of view and viewport height choose among four
+detail levels. Near, selected, repaired and partially hidden leaves retain
+their source triangles. The three reductions simplify short edges. The most
+distant overview also quantizes subpixel geometry on a shared grid. Each
+leaf retains a representative face. The stream evicts offscreen buffers first
+when the cache exceeds 96 MiB. Once coverage is complete the renderer skips
+the coarse startup mesh. Draw order follows source IDs so distance changes
+cannot swap coplanar layers. The depth range tracks the orbit distance and
+world radius, with separate near planes for Fly and Isolate.
 
-The clustered overview belongs to Orbit. The worker prefetches behind the
-eye and beyond the sides of the screen within the existing triangle budget.
-The viewer culls offscreen leaves against the latest camera and keeps one
-version of each leaf visible during replacement. Draw order follows source
-IDs so distance changes cannot swap coplanar layers. Regular textures use
-mipmaps. Atlas pages keep their own borders and recent materials can occupy
-unused slots in the 24 extra texture limit.
+**Explore** or **Expand** appears in the inline model toolbar. In a world,
+**Tab** switches between Fly and whole-level Orbit. **Home** resets the
+current mode. **F** or a double-click dives from Orbit. **Shift** speeds
+movement and panning. Click replaces, Ctrl-click toggles and Alt-click
+subtracts without releasing flight. **X** toggles the Inspect overlay
+without resizing the canvas. **I** isolates, **H** hides and **U** or
+**Shift+H** restores. The output split button stays in the header.
 
 The hover controller coalesces motion to one outstanding request. Native
 preview snapshots retain at most three face masks in the current world.
@@ -230,7 +235,7 @@ The renderer distinguishes the uploaded preview from the last one it drew.
 Selection references the drawn ID and revision. A new ray can reject that
 selection but cannot regroup it. The current neighborhood caches shared-edge
 connections in source space. The same highlight supports replacement,
-addition and subtraction. The click modifier changes only the operation.
+addition, subtraction and toggling. The click modifier changes only the operation.
 Switching between automatic grouping, connected parts and individual
 triangles clears the preview. The worker never filters a pick by distance
 from the camera or an earlier selection.
@@ -245,28 +250,45 @@ unit per axis. The match never moves vertices or changes UVs. Ambiguous
 joins, back-to-back sheets and model-to-world contacts remain separate.
 The renderer depth-tests the hover tint once per coincident surface.
 
-Automatic grouping considers up to 65,536 nearby source triangles and can
-cross material seams on props. Before joining finishes, the worker records
+Automatic grouping grows its search buffers on demand and can cross
+material seams on props. Before joining finishes, the worker records
 which connected regions have every boundary edge paired with one larger
 surrounding region. Compact props retain their original grouping, including
 right-angle folds. The picker also preserves large placed models such as trees.
 
-For welded structures the worker follows smooth faces across a finish change.
+On broad sculpted surfaces, the serial worker follows shared edges
+across draws, then compares valleys around a formation with the curvature
+on both sides. A closed shell stays together. The last two complete partitions
+are cached in memory and invalidated when visibility changes or the world closes.
+Isolate and manual refinement stay independent of this cache. A cancelled
+walk never publishes partial results.
+
+For flat-shaded terrain the worker checks for bends in independent
+directions. Closed convex bands can follow the axial folds around a prism
+or a tapered collar. Brackets and Alt+wheel change the cut in the merge
+tree along the aimed face's branch. **0** resets it. The preview token
+includes this setting. **1**, **2** and **3** choose Object, Surface and
+Triangle. Undo and redo work during flight.
+
+For framed structures the worker follows smooth faces across a finish change.
 Unit normals must have a dot product above 0.97 across finishes or 0.90 within
 one finish. A proven frame can claim an entire panel within its bounds when
 more than half its perimeter touches that frame and no other frame competes.
 The worker verifies the contributing regions independently. Dense or incomplete
 queries can fall back to the finish under the cursor.
 
-A filtered search can examine up to 131,072 triangles. Automatic picking can
+Automatic picking can
 reconnect an isolated face to a longer collinear edge in the same draw and
 finish. A disputed edge with coincident endpoints needs shared source indices.
 The optional pass has a linear comparison limit and applies no partial result
-when exhausted. Refine keeps the original connected finish across folds.
+when exhausted. Surface keeps the original connected finish across folds.
 An incomplete material search produces no highlight or edit.
-Each preview sends the entire set or reuses its uploaded positions.
+When the target exactly matches the selection, the renderer changes its
+tint directly. Hovering one piece of a larger selection includes only its
+supported repairs. A ray on a generated triangle resolves to its source
+object. Individual triangle edits continue to use original faces.
 Orbit delays a plain surface click so a second click can enter flight.
-An explicit add or remove commits immediately.
+An explicit toggle or removal commits immediately.
 
 Clicking or editing a selection computes repairs once on the asset worker.
 The level, Isolate and output share the result. Picking and undo use source
@@ -279,8 +301,8 @@ of up to eight edges there and checks the triangulation against the original
 texture coordinates. The worker leaves broad closed rims alone and accepts
 each connected patch only if it reduces the number of open edges without
 introducing a winding conflict or a third face along an edge.
-No vertices move. The worker skips repair above 65,536
-selected faces and keeps the original mesh if the checks exceed their
+No vertices move. Repair scratch space grows with the selection.
+The worker keeps the original mesh if the checks exceed their
 work limit or require more than 256 new triangles.
 
 The destination picker opens on demand. It remembers the chosen local mod

@@ -343,6 +343,19 @@ assert(S.collision && S.collision.edgeCount === 1);
 tb('coll').click(); tb('coll').click();
 assert.equal(requests('mesh').length, 0, 'collision is fetched once');
 
+/* Project points along the viewing axis. Orbit adapts to the level,
+ * but a close isolated object still fits in front of the near plane. */
+for (const [fly, isolated, distance, near, far] of [
+  [true, false, 100, 2, 320000], [false, false, 225000, 150, 465000],
+  [false, true, 8, 0.1, 240008]
+]) {
+  const view = {radius:80000, exView:{eye:[0,0,0], dir:[0,1,0], fov:1, distance, fly, isolated}};
+  const m = spec.internals.camera(view, 800, 600).vp;
+  const depth = d => (m[6]*d+m[14]) / (m[7]*d+m[15]);
+  assert(Math.abs(depth(near)+1) < 1e-5 && Math.abs(depth(far)-1) < 1e-5);
+  assert(depth(near*.9) < -1);
+}
+
 /* Bone selection from the canvas: click where the head projects. */
 tb('tpose').click();
 const vp = spec.internals.camera(S, 800, 600).vp;
@@ -521,6 +534,21 @@ assert.equal(requests('mesh').length, 1, 'persisted Collision toggle loads the m
     const mip = glCalls.filter(c => c[0] === 'uniform1f' && c[1][0] === state.gl.loc.uMipBias);
     assert.equal(mip.at(-1)[1][1], level * 0.5, 'mip bias follows the displayed geometry');
   }
+  state.stream.draw = paint => paint({vao:detail}, [{material:'panel', first:0, count:3, selected:true}], 0);
+  const tint = hover => {
+    state.exHover = hover;
+    glCalls.length = 0;
+    spec.onResize(ctx);
+    runFrames();
+    assert.equal(glCalls.filter(c => c[0] === 'drawElements').length, 1);
+    assert(!glCalls.some(c => c[0] === 'bufferData'), 'recolor uses the resident selection');
+    return glCalls.find(c => c[0] === 'uniform4f' && c[1][0] === state.gl.loc.uSelection && c[1][4] > 0)[1].slice(1);
+  };
+  const baseTint = tint(null);
+  const hoverTint = tint({token:77, recolor:true, vertices:0});
+  assert.equal(state.exPainted, 77);
+  assert.notDeepEqual(hoverTint.slice(0, 3), baseTint.slice(0, 3));
+  assert.deepEqual(tint(null), baseTint, 'pointer exit restores the selection tint');
   state.exView = state.stream = null;
   glCalls.length = 0;
   spec.onResize(ctx);

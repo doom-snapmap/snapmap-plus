@@ -2035,6 +2035,16 @@ static int ms_skin_file(const ms_index *x, int b, const char *name)
     return result;
 }
 
+/* Placed clipModelName strings use the source spelling of a generated
+ * collision model. Resolve render models first, as for existing placements. */
+static int ms_placed_keys(const char *lower, char *keys[3])
+{
+    int n = sh_mb_model_keys(lower, keys, 2);
+    if (n && !strncmp(lower, "md6/mods/", 9))
+        n += sh_mb_need_requests("cm", lower, keys + n, 3 - n);
+    return n;
+}
+
 static int ms_name_file(const ms_index *x, const char *lower)
 {
     int f = ms_provider(x, "entitydef", lower), k, m, nm;
@@ -2049,13 +2059,13 @@ static int ms_name_file(const ms_index *x, const char *lower)
             }
         }
     }
-    char *keys[2];
+    char *keys[3];
     for (k = 0; f < 0 && k < x->nfiles; ++k)
         if (x->files[k].served && x->files[k].pname && !strcmp(x->files[k].pname, lower) &&
             (x->files[k].is_decl || (x->files[k].ptype && !strcmp(x->files[k].ptype, "snapModule")))) f = k;
     /* A model an entity's edit state names (renderModelInfo.model, a .lwo or .bmodel path) is provided under
      * its cooked request, or generated/model/ for an md6 collision model (sh_mb_model_keys). */
-    nm = f < 0 ? sh_mb_model_keys(lower, keys, 2) : 0;
+    nm = f < 0 ? ms_placed_keys(lower, keys) : 0;
     for (m = 0; f < 0 && m < nm; ++m) {
         ms_lower(keys[m]);
         f = ms_provider(x, "model", keys[m]);
@@ -2111,10 +2121,10 @@ static int ms_row_name_resolves(const ms_index *x, const char *lower)
 int ms_bundle_carries(const ms_index *x, int b, const char *lower)
 {
     int k, m, hit = 0;
-    char *keys[2];
+    char *keys[3];
     const ms_bundle *bd = &x->bundles[b];
     if (ms_skin_file(x, b, lower) >= 0) return 1;
-    int model = sh_mb_model_keys(lower, keys, 2);
+    int model = ms_placed_keys(lower, keys);
     for (m = 0; m < model; ++m) ms_lower(keys[m]);
     for (k = bd->first_file; !hit && k < bd->first_file + bd->file_count; ++k) {
         const ms_file *f = &x->files[k];

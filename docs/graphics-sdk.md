@@ -118,7 +118,7 @@ itself (its image, colours, fades, flipbook and motion) stays in the particle de
 |---|---|---|---|
 | `lighting` | `unlit`, `lit`, `explosion` | `unlit` | `lit` takes the level's light; `explosion` lights the smoke and makes the fire glow along the glow mask |
 | `glow` | value | 1 | how bright the particle is |
-| `colourramp` | 8 × 8 RGBA image | none | maps the unlit texture's red channel across the image and green down it. The lookup supplies RGB and its alpha multiplies the particle's coverage |
+| `colourramp` | 8 x 8 RGBA image | none | maps the unlit texture's red channel across the image and green down it. The lookup supplies RGB and its alpha multiplies the particle's coverage |
 | `colourrampspace` | `linear`, `srgb` | `linear` | use `srgb` for a ramp whose RGB values store display colours. The shader blends the stored colours before converting RGB to linear light. Alpha always controls coverage directly |
 | `glowmask` | image (a sheet like the particle's image) | none | where the particle glows on its own |
 | `glowmaskcolour` | `{ r, g, b }` | `{ 1, 1, 1 }` | the glow's colour (`lit`) |

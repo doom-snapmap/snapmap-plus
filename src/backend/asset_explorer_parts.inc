@@ -462,13 +462,12 @@ static int connect_parts(const world *w, neighborhood *local, const sh_asset_req
     return 1;
 }
 
-/* Keep one bounded scratch area in the open viewer. Draw, block and then
+/* Keep one growable scratch area in the open viewer. Draw, block and then
  * exact triangle bounds reject distant geometry before allocating edge rows. */
 static int scan_parts(world *w, const box3 *area, int isolate, const sh_asset_request *req, unsigned finish, int automatic)
 {
     neighborhood *local = &w->nearby;
     local->revision = local->used = 0;
-    unsigned limit = finish == UINT_MAX ? EX_AIM_MAX : EX_SURFACE_MAX;
     for (unsigned j = 0; j < w->ndraw; ++j) {
         const draw *d = w->draws + j;
         if (!overlap(&d->bounds, area)) continue;
@@ -481,6 +480,7 @@ static int scan_parts(world *w, const box3 *area, int isolate, const sh_asset_re
         const leaf *start = w->leaves + d->leaf;
         const leaf *last = start + d->leaves - 1;
         for (unsigned b = start->block; b < last->block + last->blocks; ++b) {
+            if (!(b % 128) && cancelled(req)) return 0;
             const ray_block *block = w->blocks + b;
             if (!overlap(&block->bounds, area)) continue;
             for (unsigned i = block->first; i < block->first + block->count; ++i) {
@@ -494,7 +494,6 @@ static int scan_parts(world *w, const box3 *area, int isolate, const sh_asset_re
                 if (finish != UINT_MAX && mat != finish) continue;
                 for (int k = 0; k < 3; ++k) { xyz(p[k], v); include_point(&bounds, v); }
                 if (!overlap(&bounds, area)) continue;
-                if (local->used == limit) return -1;
                 if (local->used == local->capacity) {
                     unsigned cap = local->capacity ? local->capacity * 2 : 512;
                     part *next = (part *)realloc(local->parts, cap * sizeof *next);

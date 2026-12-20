@@ -877,19 +877,21 @@ more than 400 entries match. The tree is windowed (virtualized), so folders of a
 as one flat list without pagination.
 
 **Explore a campaign level.** In **Assets > Brush models**, choose a Campaign
-`_world.bmodel`. **Explore level** opens the expanded viewer at a clear starting
-point when one can be found. The expand icon opens the same viewer in Orbit.
-The scene contains the installed static geometry. Actors, scripts and campaign
-lighting can differ from Play. The regular preview and Apply asset picker keep
-their usual input behavior.
+`_world.bmodel`. Choose **Explore** beside **Textured** and **Wireframe**.
+Other 3D models have **Expand** for a larger preview. The level shows installed
+static geometry. Actors, scripts and lighting can differ from Play.
 
-Use **WASD** to move, **Q/E** to descend or climb, **Shift** to speed up and
-**Ctrl** to slow down. The wheel adjusts speed. Escape releases the mouse.
-Use **Home** for an overview. Teal previews the geometry under your cursor.
-Click to select it. Shift-click adds the highlight and Alt-click removes it
-in both Orbit and Fly. A plain click replaces the selection. Broad floors
-and walls are selectable. In Orbit you can still double-click a floor to enter
-flight. If the target changes before your click lands, aim again.
+**Tab** switches between Fly and a whole-level Orbit. Returning to Fly restores
+your position. **Home** resets the current view. In Orbit, drag to turn,
+right- or middle-drag to pan, and use the wheel to zoom. Hold Shift for a
+faster pan. Double-click a surface or aim and press **F** to fly to it.
+
+In Fly, use **WASD** to move, **E** or **Space** to climb and **Q** or **C**
+to descend. Hold **Shift** to sprint or **Ctrl** or **Alt** to slow down.
+The wheel adjusts speed. Click to replace the selection, **Ctrl-click** to
+toggle the highlighted piece or **Alt-click** to remove it. You can keep
+flying while selecting. **Ctrl+Z** undoes an edit. **Ctrl+Y** or
+**Ctrl+Shift+Z** redoes it.
 
 A prop can include several materials. Aim at a step's tread or its front
 to pick the step. On a platform, a light and its panel can highlight with
@@ -898,18 +900,25 @@ finish and can stop at the corner where a wall meets a step. A shared strip
 or a crowded junction can still highlight separately. Check the highlight
 and add or remove pieces as needed.
 
-Use **Refine selection** to add or remove a connected area of one material
-anywhere in the level. **Pick individual triangles** gives finer control.
-If a surface is too large to preview in full, clicking it leaves your current
-selection intact.
+On a continuous cliff, aim at the rock you want. Studio looks for valleys
+around the formation so you can select its crest and sides together. A
+shallow saddle can still connect two rocks or divide one formation.
 
-**Isolate** frames everything selected as one static mesh, including the
-space between pieces. When you click, Studio can close narrow gaps and
-small corner openings along a curved surface. The selected piece shows the
-same repairs in the level, in Isolate and on output. Clearing the selection
-restores the original view. Open backs and wider gaps can remain.
-Check its dimensions, choose a pivot and review the materials.
-**Back to level** returns to the same camera.
+Use **[** and **]** or **Alt+wheel** to narrow or broaden the highlighted
+region. **0** resets it. **1** picks objects, **2** follows a connected
+surface of one material and **3** picks triangles. **H** hides the selection.
+**U** or **Shift+H** restores hidden geometry.
+
+**I** toggles **Isolate**, framing the selection as one mesh with its original
+spacing. Studio can close narrow gaps and small corner openings on a curved
+surface. The level, Isolate and output all show the same repairs. Open backs
+and wider gaps can remain. Clearing the selection restores the source.
+
+**X** toggles **Inspect** over the view. Review the dimensions, destination,
+pivot, collision and materials here. The split button in the header also lets
+you place, save or export directly. **Escape** backs out one step at a time,
+closing menus, Inspect and Isolate, resetting pick settings, releasing the
+cursor, clearing selection and finally closing the viewer.
 
 Choose an existing local mod, **Extracted Assets** or **Create new mod...**.
 **Place in map** saves or reuses the static mesh in that destination, then starts

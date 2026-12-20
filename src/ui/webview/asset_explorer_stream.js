@@ -2,8 +2,8 @@
    No decoded arrays survive a shared-buffer callback. Only requested chunks reach WebGL. */
 (function (root) {
   'use strict';
-  var MAX_BYTES = 48 * 1024 * 1024, MAX_UPLOAD = 2 * 1024 * 1024;
-  var MAX_DETAIL = 400000, MIN_DETAIL = 100000;
+  var MAX_BYTES = 96 * 1024 * 1024, MAX_UPLOAD = 2 * 1024 * 1024;
+  var MAX_DETAIL = 3000000;
   function leaf(c) { return c.leaf === undefined ? c.id : c.leaf; }
 
   // Prefetched geometry stays resident through a turn, but only submit
@@ -40,9 +40,9 @@
     var resident = new Map(), bytes = 0, visible = [], needed = new Set(), coverage = 0;
     var session = 0, revision = 0, isolated = false, epoch = 0, failed = false;
     var viewPending = false, uploadPending = false, latest = null, lastView = null, timer = 0;
-    var lastRequest = 0, lastMove = 0, budget = MAX_DETAIL, slow = 0, fast = 0;
+    var lastRequest = 0;
     var texturesDirty = false, progress = '', lastProgress = 0;
-    var drawing = [], redraw = false, viewBudget = MAX_DETAIL, saved = 0;
+    var drawing = [], redraw = false;
     var planes = new Float64Array(24);
 
     function evict(id) {
@@ -58,10 +58,7 @@
       resident.forEach(function (_, id) { evict(id); });
       visible = [];
       drawing = [];
-      saved = 0;
       redraw = false;
-      slow = fast = lastMove = 0;
-      viewBudget = budget = MAX_DETAIL;
       needed.clear();
       viewPending = uploadPending = failed = false;
       latest = lastView = null;
@@ -72,7 +69,19 @@
     }
     function configure(s, rev, iso) {
       if (session === s && revision === rev && isolated === iso) return;
-      reset();
+      // Ordinary edits affect only the old and new selection and hidden
+      // leaves. Keep the rest of the level resident through repeated clicks.
+      if (session === s && !isolated && !iso) {
+        ++epoch;
+        clearTimeout(timer);
+        timer = 0;
+        viewPending = uploadPending = failed = false;
+        latest = lastView = null;
+        lastRequest = 0;
+        visible = [];
+        needed.clear();
+        resident.forEach(function (item, id) { if (item.dynamic) evict(id); });
+      } else reset();
       session = s;
       revision = rev;
       isolated = iso;
@@ -100,13 +109,12 @@
           return;
         }
         visible = data.chunks;
-        viewBudget = v.budget;
-        saved = 0;
         coverage = Math.max(0, data.radius || 0);
         needed.clear();
         visible.forEach(function (c) {
           needed.add(c.id);
           var entry = resident.get(c.id);
+          if (entry && c.dynamic && entry.revision !== revision) { evict(c.id); return; }
           if (entry) {
             resident.delete(c.id);
             resident.set(c.id, entry);
@@ -156,10 +164,11 @@
                 if (!needed.has(id)) evict(id);
                 if (bytes + m.bytes <= MAX_BYTES) break;
               }
-              if (bytes + m.bytes > MAX_BYTES) throw new Error('Level detail exceeded the graphics budget.');
+              // Visible geometry takes precedence over spare cache space,
+              // including an arbitrarily large full-resolution isolate.
             }
-            resident.set(c.id, {gpu:io.upload(m), bytes:m.bytes, bounds:c.bounds,
-              surfaces:c.surfaces, count:c.indices / 3, fresh:true});
+            resident.set(c.id, {revision:revision, dynamic:c.dynamic, gpu:io.upload(m), bytes:m.bytes, bounds:c.bounds,
+              surfaces:c.surfaces, count:c.indices / 3});
             bytes += m.bytes;
           }
         } catch (e) { fail(e.message); return; }
@@ -167,26 +176,22 @@
         io.invalidate();
       });
     }
-    function updateDrawing(waiting, flight) {
-      var next = [], count = 0, covered = new Set();
+    function updateDrawing(waiting) {
+      var next = [], covered = new Set();
       for (var i = 0; i < visible.length; ++i) {
         var c = visible[i], item = resident.get(c.id);
         if (!item) continue;
-        if (c.lod && item.fresh && c.count > item.count) saved += c.count - item.count;
-        item.fresh = false;
         c.count = item.count;
         covered.add(leaf(c));
         next.push(c);
-        count += c.count;
       }
       // Keep a resident level until its replacement arrives. The same source
       // leaf can never draw twice, even if both levels are still cached.
-      if (waiting && flight) {
+      if (waiting) {
         for (var j = 0; j < drawing.length; ++j) {
           var old = drawing[j];
-          if (!covered.has(leaf(old)) && resident.has(old.id) && count + old.count <= viewBudget) {
+          if (!covered.has(leaf(old)) && resident.has(old.id)) {
             next.push(old);
-            count += old.count;
           }
         }
       }
@@ -199,22 +204,13 @@
       if (!session || failed) return 0;
       var now = performance.now(), v = latest || lastView;
       var flight = !!pose.fly && !isolated;
-      var focal = flight && height && pose.fov ? Math.round(height / (2 * Math.tan(pose.fov / 2))) : 0;
+      var focal = !isolated && height && pose.fov ? Math.round(height / (2 * Math.tan(pose.fov / 2))) : 0;
       if (!v || v.flight !== flight || v.focal !== focal || !v.vp.every(function (x, i) { return x === vp[i]; })) {
         for (var p = 0; p < 6; ++p) {
           for (var k = 0; k < 4; ++k)
             planes[p * 4 + k] = vp[k * 4 + 3] + (p % 2 ? -1 : 1) * vp[k * 4 + (p >> 1)];
         }
-        // Adapt only while moving. A long pause between two user actions is not a missed frame.
-        var delta = now - lastMove;
-        lastMove = now;
-        if (delta > 0 && delta < 100) {
-          slow = delta > 25 ? slow + 1 : 0;
-          fast = delta < 19 ? fast + 1 : 0;
-          if (slow >= 8) { budget = Math.max(MIN_DETAIL, budget - 50000); slow = 0; }
-          if (fast >= 45) { budget = Math.min(MAX_DETAIL, budget + 50000); fast = 0; }
-        }
-        latest = {vp:Array.from(vp), eye:pose.eye.slice(), flight:flight, focal:focal, budget:budget};
+        latest = {vp:Array.from(vp), eye:pose.eye.slice(), flight:flight, focal:focal, budget:MAX_DETAIL};
         schedule();
       }
       upload();
@@ -226,27 +222,17 @@
           waiting++;
         }
       }
-      if (redraw) updateDrawing(waiting, flight);
-      // Newly reduced chunks can free a full leaf. Refill even if the camera
-      // stopped, but never poll a settled view or replace a newer request.
-      if (flight && !waiting && !latest && !viewPending && coverage < 1e8 && saved >= 4096) {
-        saved = 0;
-        latest = lastView;
-        schedule();
-      }
+      if (redraw) updateDrawing(waiting);
       if (texturesDirty) {
         io.textures(drawing, resident);
         texturesDirty = false;
       }
-      var clipped = (isolated || hidden) && lastView && coverage < 1e8;
-      var loading = waiting || (flight && !drawing.length && (viewPending || latest));
-      var msg = loading ? 'Loading detail' : clipped ? 'Showing nearby detail. Output includes the entire selection.' : '';
+      var msg = waiting || (!drawing.length && (viewPending || latest)) ? 'Loading detail' : '';
       if (msg !== progress && (!waiting || now - lastProgress > 350)) {
         io.progress(msg);
         progress = msg;
         lastProgress = now;
       }
-      // Only Orbit draws the overview. Flight uses original or reduced leaves.
       return latest || viewPending ? 0 : radius;
     }
     function draw(render) {
@@ -257,7 +243,7 @@
     }
     return {configure:configure, frame:frame, draw:draw, reset:reset,
       texturesChanged:function () { texturesDirty = true; },
-      stats:function () { return {bytes:bytes, chunks:resident.size, budget:budget}; }};
+      stats:function () { return {bytes:bytes, chunks:resident.size, budget:MAX_DETAIL}; }};
   }
   root.AssetExplorerStream = {create:create};
 })(typeof window === 'undefined' ? module.exports : window);

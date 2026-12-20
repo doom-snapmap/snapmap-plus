@@ -44,7 +44,132 @@ static void panel_border(const world *w, const part *a, sheet *s, unsigned i)
     }
 }
 
-static int structural_pick(world *w, unsigned seed, unsigned hit, int frame_only, const box3 *area, box3 *bounds,
+typedef struct {
+    unsigned face, neighbor;
+    float edge[2][3];
+} collar_bend;
+
+// A collar has two closed rims. Straight prisms have parallel bend
+// edges. On a tapered collar the generators diverge, but the two rims
+// still turn together in parallel planes. Check both from the same walk.
+static int collar_axes(const collar_bend *path, unsigned n)
+{
+    float reference[3] = {0}, first[3] = {0};
+    int parallel = 1, tapered = 1;
+    for (unsigned i = 0; i < n; ++i) {
+        const collar_bend *a = path+i, *b = path+(i+1)%n, *c = path+(i+2)%n;
+        float axis[3];
+        for (int k = 0; k < 3; ++k) axis[k] = a->edge[1][k] - a->edge[0][k];
+        normalize(axis);
+        if (!i) memcpy(first, axis, sizeof first);
+        if (dot3(first, axis) < 0.92f) parallel = 0;
+        for (int end = 0; end < 2; ++end) {
+            float u[3], v[3], normal[3];
+            for (int k = 0; k < 3; ++k) {
+                u[k] = b->edge[end][k] - a->edge[end][k];
+                v[k] = c->edge[end][k] - b->edge[end][k];
+            }
+            cross(u, v, normal);
+            normalize(normal);
+            if (!i && !end) memcpy(reference, normal, sizeof reference);
+            if (dot3(normal, reference) < 0.999f || fabsf(dot3(normal, axis)) < 0.5f) tapered = 0;
+        }
+    }
+    return parallel || tapered;
+}
+
+// Flood coplanar subdivisions of one facet. Only outward turns can
+// continue around the ring.
+static int collar_facet(const world *w, part *a, unsigned *faces, unsigned *count, byte_t *seen,
+                        collar_bend bends[4], const sh_asset_request *req)
+{
+    unsigned start = *count - 1, nb = 0;
+    for (unsigned j = start; j < *count; ++j) {
+        if (!(j % 256) && cancelled(req)) return 0;
+        unsigned i = faces[j];
+        if (a[i].frame != UINT_MAX || (a[i].adjacent[0] & EX_COPY)) return 0;
+        float x[3][3], normal[3];
+        source_triangle(w, a+i, x); face_normal(x, normal);
+        for (unsigned k = 0; k < 3; ++k) {
+            unsigned id = a[i].adjacent[k];
+            if (!id || a[id-1].material != a[i].material || a[id-1].frame != UINT_MAX) continue;
+            unsigned next = id-1;
+            float y[3][3], other[3], axis[3], edge[3];
+            source_triangle(w, a+next, y); face_normal(y, other);
+            float cosine = dot3(normal, other);
+            if (cosine > 0.99999f) {
+                if (!seen[next]) { seen[next] = 1; faces[(*count)++] = next; }
+                continue;
+            }
+            if (cosine <= 0.25f || cosine > 0.90f) continue;
+            cross(normal, other, axis);
+            for (int d = 0; d < 3; ++d) edge[d] = x[(k+1)%3][d] - x[k][d];
+            if (dot3(axis, edge) >= 0) continue;
+            if (nb == 4) return 0;
+            collar_bend *bend = bends + nb++;
+            bend->face = i; bend->neighbor = next;
+            memcpy(bend->edge[0], x[k], sizeof edge);
+            memcpy(bend->edge[1], x[(k+1)%3], sizeof edge);
+        }
+    }
+    return *count - start >= 2 ? (int)nb : 0;
+}
+
+static int collar_pick(world *w, unsigned hit, byte_t *mask, const sh_asset_request *req, proposal *result)
+{
+    neighborhood *local = &w->nearby;
+    part *a = local->parts;
+    byte_t *seen = calloc(local->used, 1);
+    unsigned *faces = malloc(local->used * sizeof *faces);
+    if (!seen || !faces) { free(seen); free(faces); return 0; }
+    collar_bend path[32], bends[4];
+    unsigned count = 1;
+    faces[0] = hit;
+    seen[hit] = 1;
+    int options = collar_facet(w, a, faces, &count, seen, bends, req), ok = 0;
+    unsigned initial = count;
+    for (int j = 0; j < options && !ok; ++j) {
+        while (count > initial) seen[faces[--count]] = 0;
+        path[0] = bends[j];
+        for (unsigned n = 1; n < _countof(path); ++n) {
+            unsigned next = path[n-1].neighbor;
+            if (seen[next]) break;
+            seen[next] = 1;
+            faces[count++] = next;
+            collar_bend choices[4];
+            int m = collar_facet(w, a, faces, &count, seen, choices, req);
+            int found = 0;
+            for (int k = 0; k < m; ++k) {
+                collar_bend *bend = choices+k;
+                // The two bend edges of a strip lie on opposite sides.
+                // A side edge shares a corner with the incoming edge.
+                float x[3], y[3];
+                for (int d = 0; d < 3; ++d) {
+                    x[d] = bend->edge[0][d] - path[n-1].edge[0][d];
+                    y[d] = bend->edge[1][d] - path[n-1].edge[1][d];
+                }
+                if (bend->neighbor == path[n-1].face || dot3(x,x) <= 3*EX_SEAM_EPS*EX_SEAM_EPS ||
+                    dot3(y,y) <= 3*EX_SEAM_EPS*EX_SEAM_EPS) continue;
+                path[n] = *bend;
+                ++found;
+            }
+            if (found != 1) break;
+            if (seen[path[n].neighbor]) {
+                for (unsigned k = 0; n >= 2 && k < initial; ++k)
+                    if (faces[k] == path[n].neighbor) ok = collar_axes(path, n+1);
+                break;
+            }
+        }
+    }
+    if (ok) {
+        for (unsigned i = 0; i < count; ++i) propose_face(result, mask, a[faces[i]].slot);
+        result->parts = result->surface = 1;
+    }
+    free(faces); free(seen);
+    return ok;
+}
+
+static int structural_pick(world *w, unsigned seed, unsigned hit, const box3 *area, box3 *bounds,
                            byte_t *mask, const sh_asset_request *req, proposal *result)
 {
     neighborhood *local = &w->nearby;
@@ -141,7 +266,7 @@ static int structural_pick(world *w, unsigned seed, unsigned hit, int frame_only
     *bounds = group->bounds;
     if (local->finish == UINT_MAX && span(bounds) > 1024) return -1;
     if (!enclosed(bounds, area, -0.01f)) return 2;
-    if (group->size == 1 || (frame_only && !group->regions)) return -1;
+    if (group->size == 1) return -1;
     if (local->finish == UINT_MAX && !group->regions) {
         // A flush continuation can lead to a clipped surrounding frame.
         // Finish its island before letting a face claim the neighboring side.
@@ -153,9 +278,7 @@ static int structural_pick(world *w, unsigned seed, unsigned hit, int frame_only
             s[a[i].island].neighboring = 1;
         }
         if (mixed) {
-            // Unframed surfaces need room to verify the neighboring finish
-            // from either side. When crowded, keep the narrower boundary.
-            if (local->used > EX_AIM_MAX / 2) return -1;
+            float width = span(bounds);
             // Check every contributing island independently, regardless
             // of which one the ray hit. A room-wide finish cannot be a frame.
             for (unsigned i = first; i != UINT_MAX; i = a[i].next)
@@ -169,6 +292,9 @@ static int structural_pick(world *w, unsigned seed, unsigned hit, int frame_only
             }
             for (unsigned i = first; i != UINT_MAX; i = a[i].next) {
                 if (!s[i].neighboring || span(&s[i].bounds) > 1024) continue;
+                // A short strip of a much longer run does not own the
+                // next finish merely because their top faces are flush.
+                if (span(&s[i].bounds) > 2 * width) return -1;
                 merge(bounds, &s[i].bounds);
             }
             if (!enclosed(bounds, area, -0.01f)) return 2;

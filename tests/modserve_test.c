@@ -7203,12 +7203,18 @@ static void test_custom_static_model(void)
     const char *binary = "mods/propmesh/models/crate.bmodel";
     const char *cooked = "cooked/model/mods/propmesh/models/crate.bmodel";
     const char *placements[] = {binary, "mods/propmesh/models/crate.lwo", cooked};
-    const fx_file mesh = {cooked, "CRATE", -1, "model", cooked, NULL, '1'};
+    const char *clip = "md6/mods/propmesh/crate_hull.lwo";
+    const char *cm = "generated/cm/md6/mods/propmesh/crate_hull.bcm";
+    const fx_file mesh[] = {{cooked, "CRATE", -1, "model", cooked, NULL, '1'},
+                            {cm, "BCM8", -1, "cm", cm, NULL, '2'}};
     char root[MAX_PATH], bytes[16];
     sh_modserve_hit hit;
     snprintf(root, sizeof root, "%s\\..\\custom-static\\mods", g_root);
-    make_bundle(root, "propmesh", "propmesh", 'a', NULL, &mesh, 1, NULL);
+    make_bundle(root, "propmesh", "propmesh", 'a', NULL, mesh, 2, NULL);
     CHECK(sh_modserve_index_build(root) == 1);
+    dep_seen clips = {0};
+    CHECK(sh_modserve_root_carries("propmesh", clip) == 1);
+    CHECK(modserve_bundles_for_names_visit(&clip, 1, dep_visit, &clips) == 1 && strstr(clips.names, clip));
     CHECK(sh_modserve_lookup(binary, &hit) == 1 && !strcmp(hit.bundle_id, "propmesh"));
     CHECK(open_text(binary, bytes, sizeof bytes) == 1 && !strcmp(bytes, "CRATE"));
     CHECK(open_text(cooked, bytes, sizeof bytes) == 1 && !strcmp(bytes, "CRATE"));

@@ -60,13 +60,34 @@ async function checkExplorerChrome(page) {
     const buttons = [...document.querySelectorAll('.ae-header .icon-button')].map(style);
     const header = close.closest('.ae-header');
     const fits = header.scrollWidth <= header.clientWidth;
+    const rect = el => el.getBoundingClientRect().toJSON();
+    const viewport = document.querySelector('.ae-viewport');
+    const before = [rect(viewport), rect(canvas)];
+    const inspect = [...header.querySelectorAll('button')].find(b => b.textContent === 'Inspect');
+    const orbit = [...header.querySelectorAll('button')].find(b => b.textContent === 'Orbit');
+    const fly = [...header.querySelectorAll('button')].find(b => b.textContent === 'Fly');
+    const activeColors = el => {
+      const s = getComputedStyle(el);
+      return [s.backgroundColor, s.borderColor, s.color];
+    };
+    const snapActive = activeColors(document.getElementById('tlSnapBtn'));
+    inspect.click();
+    const drawer = document.querySelector('.ae-drawer');
+    const opened = !drawer.hidden && getComputedStyle(drawer).position === 'absolute' &&
+      inspect.getAttribute('aria-expanded') === 'true';
+    const orbitColors = activeColors(orbit), flyColors = activeColors(fly), inspectColors = activeColors(inspect);
+    const after = [rect(viewport), rect(canvas)];
     close.click();
     const restored = host.parentNode === document.body && !viewer.active();
     host.remove();
-    return {reference, buttons, fits, restored};
+    return {reference, buttons, fits, restored, before, after, opened, snapActive, orbitColors, flyColors, inspectColors};
   });
-  assert(result.restored && result.fits);
-  assert.equal(result.buttons.length, 3);
+  assert(result.restored && result.fits && result.opened);
+  assert.deepEqual(result.before, result.after);
+  assert.deepEqual(result.orbitColors, result.snapActive);
+  assert.deepEqual(result.inspectColors, result.snapActive);
+  assert.notDeepEqual(result.flyColors, result.snapActive);
+  assert.equal(result.buttons.length, 2);
   for (const button of result.buttons) assert.deepEqual(button, result.reference);
 }
 (async () => {
