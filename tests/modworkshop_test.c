@@ -1408,6 +1408,26 @@ static void test_media_and_detail(void)
         CHECK(ui(SH_WS_UI_CHANGE, "publish\tMine\t\t\t@listing\tMine\t\t\t@media", &msg, &members, &changed) == 1);
         CHECK(g_gallery_reads == 2 && g_gallery_deletes == 3 && g_gallery_puts == 1);
         free(msg); free(members); msg = members = NULL;
+        /* Publishing records head_unit immediately; detail reports filesChanged:false until a local file changes. */
+        {
+            sh_ws_list owned_list = {0};
+            const sh_ws_sub *owned_sub;
+            char detail_arg[64], mine_folder[MAX_PATH * 2];
+            CHECK(sh_ws_read(&owned_list) >= 0);
+            owned_sub = sh_ws_find(&owned_list, salt);
+            CHECK(owned_sub && owned_sub->owned && strlen(owned_sub->head_unit) == 64 && owned_sub->head_bytes > 0);
+            sh_ws_list_free(&owned_list);
+            sprintf_s(detail_arg, sizeof detail_arg, "detail\t%s", salt);
+            CHECK(ui(SH_WS_UI_READ, detail_arg, &msg, &members, NULL) == 1 && members &&
+                  strstr(members, "\"filesChanged\":false"));
+            free(msg); free(members); msg = members = NULL;
+            _snprintf_s(mine_folder, sizeof mine_folder, _TRUNCATE, "%s\\Mine", g_mods);
+            add_object(mine_folder, salt, "lamp", NULL);
+            CHECK(ui(SH_WS_UI_READ, detail_arg, &msg, &members, NULL) == 1 && members &&
+                  strstr(members, "\"filesChanged\":true"));
+            free(msg); free(members); msg = members = NULL;
+            drop_object(mine_folder, "lamp");
+        }
     }
 
     /* server upload refusal still keeps the published release ok */

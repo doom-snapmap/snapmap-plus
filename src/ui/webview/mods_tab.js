@@ -12,6 +12,16 @@ var modsTab = (function () {
     warn: {icon: 'triangle-alert', label: 'Needs attention'}
   };
   var YOUR_MODS = 'Your mods';
+  var WORKSHOP_MODS = 'Workshop mods';
+  var WORKSHOP_SUB = {
+    waiting: 'Waiting to download',
+    downloading: 'Downloading',
+    applying: 'Update ready',
+    shadowed: 'Local copy in mods',
+    removed: 'Removed from Workshop',
+    unpublished: 'No longer on Workshop',
+    newer: 'Needs newer Snapmap+'
+  };
   var READY_TEXT = 'Ready to use.';
   /* A mod that cannot be used and whose cause the backend did not send. */
   var UNUSABLE_TEXT = 'This mod cannot be used right now; press Refresh.';
@@ -352,13 +362,25 @@ var modsTab = (function () {
   }
 
   /* The host's payload as the tab uses it. error is set for an unusable payload. */
+  function normWorkshopMod(b) {
+    b = b && typeof b === 'object' ? b : {};
+    var m = normMod(b);
+    if (!m.key && m.salt) m.key = 'workshop/' + m.salt;
+    m.workshop = true;
+    m.hasFolder = b.hasFolder !== false;
+    m.workshopState = str(b.workshopState);
+    m.workshopSentence = str(b.workshopSentence);
+    return m;
+  }
   function normalize(payload) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload))
-      return {ok: false, error: 'The mods list is unavailable.', mods: [], root: '', gen: 0, v: 0, map: null};
+      return {ok: false, error: 'The mods list is unavailable.', mods: [], workshopMods: [], root: '', gen: 0, v: 0, map: null};
     var mods = arr(payload.mods).map(normMod);
     mods.sort(compareMods);
+    var workshopMods = arr(payload.workshopMods).map(normWorkshopMod);
+    workshopMods.sort(compareMods);
     return {ok: true, error: payload.storeReadable === false ? 'The mods folder cannot be read.' : '',
-            root: str(payload.root), gen: num(payload.gen), v: num(payload.v), mods: mods,
+            root: str(payload.root), gen: num(payload.gen), v: num(payload.v), mods: mods, workshopMods: workshopMods,
             map: normMap(payload.map)};
   }
 
@@ -606,12 +628,18 @@ var modsTab = (function () {
   function unbuilt(b) { return b.state === 'attention' && b.files === 0 && b.size === 0; }
   /* The explorer counts physical files. Workshop uploads still use the build totals. */
   function carriedText(b) {
+    if (b && b.workshop && !b.hasFolder)
+      return WORKSHOP_SUB[b.workshopState] || (b.size > 0 ? formatSize(b.size) : WORKSHOP_SUB.waiting);
     if (unbuilt(b)) return UNBUILT_TEXT;
     return plural(b.folderFiles == null ? b.files : b.folderFiles, 'file') + ' (' +
            formatSize(b.folderSize == null ? b.size : b.folderSize) + ')';
   }
   /* The row's second line: the size, and whether the mod runs scripts. */
   function subText(b) {
+    if (b && b.workshop && !b.hasFolder)
+      return WORKSHOP_SUB[b.workshopState] || (b.size > 0 ? formatSize(b.size) : WORKSHOP_SUB.waiting);
+    if (b && b.workshop && (b.workshopState === 'downloading' || b.workshopState === 'applying'))
+      return WORKSHOP_SUB[b.workshopState];
     if (unbuilt(b)) return UNBUILT_TEXT;
     return formatSize(b.folderSize == null ? b.size : b.folderSize) + (b.scripts ? ', runs scripts' : '');
   }
@@ -990,11 +1018,52 @@ var modsTab = (function () {
       return (folderOnly ? FOLDER_BUSY_TEXT[action] : BUSY_TEXT[action]) || 'Working...';
     }
 
+    function currentWorkshopMods() {
+      var base = arr(model.workshopMods);
+      var wsKnown = !!(env.workshop && typeof env.workshop.linkState === 'function' && env.workshop.linkState().known &&
+                       typeof env.workshop.subscriptions === 'function');
+      if (!wsKnown) return base;
+      var subs = env.workshop.subscriptions();
+      var byIdMap = {};
+      subs.forEach(function (s) { if (s && s.id) byIdMap[str(s.id).toLowerCase()] = s; });
+      var seen = {};
+      var merged = [];
+      base.forEach(function (b) {
+        var k = str(b.salt).toLowerCase();
+        var s = byIdMap[k];
+        if (!s) return;
+        seen[k] = true;
+        if (s.state !== b.workshopState || (s.sentence && s.sentence !== b.workshopSentence)) {
+          var copy = Object.assign({}, b, {workshopState: str(s.state), workshopSentence: str(s.sentence)});
+          if (s.state === 'removed' || s.state === 'newer') {
+            copy.state = 'attention';
+            copy.cause = str(s.sentence) || copy.cause;
+          }
+          merged.push(copy);
+        } else merged.push(b);
+      });
+      subs.forEach(function (s) {
+        var k = s && s.id ? str(s.id).toLowerCase() : '';
+        if (!k || seen[k]) return;
+        var attn = s.state === 'removed' || s.state === 'newer';
+        merged.push(normWorkshopMod({
+          key: 'workshop/' + k, salt: k, name: str(s.name) || k, author: str(s.author),
+          size: num(s.size || s.headBytes), files: 0, folderFiles: 0, folderSize: 0,
+          state: attn ? 'attention' : 'ready', cause: attn ? str(s.sentence) : '',
+          folder: k, group: '', hasFolder: false,
+          workshopState: str(s.state), workshopSentence: str(s.sentence)
+        }));
+      });
+      merged.sort(compareMods);
+      return merged;
+    }
+    function allMods() { return model.mods.concat(currentWorkshopMods()); }
     function selectedMod() {
-      for (var i = 0; i < model.mods.length; i++) if (model.mods[i].key === selectedKey) return model.mods[i];
+      var list = allMods();
+      for (var i = 0; i < list.length; i++) if (list[i].key === selectedKey) return list[i];
       return null;
     }
-    function attentionCount() { return model.mods.filter(needsAttention).length; }
+    function attentionCount() { return allMods().filter(needsAttention).length; }
 
     function syncMapMenuItem() {
       var mm = model.map && model.map.open && model.map.mods ? model.map.mods.length : -1;
@@ -1055,6 +1124,8 @@ var modsTab = (function () {
       });
       var pb = byId('modsPublishBtn');
       if (pb) pb.disabled = !!busy;
+      var usb = byId('modsUnsubscribeBtn');
+      if (usb) usb.disabled = !!busy || workshopBusy() || !env.workshop || typeof env.workshop.unsubscribe !== 'function';
       syncMapMenuItem();
       renderMissingBanner();
       renderInMap();
@@ -1098,7 +1169,7 @@ var modsTab = (function () {
         if (busy) return;
         modal.from = 'details';
         modal.opener = btn;
-        act('mapRemoveModPreview', b.key);
+        act('mapRemoveModPreview', b.workshop ? b.salt : b.key);
       }
       if (s.action && !placeable(b) && !editorOnly(b)) {
         var label = el('label', 'ti-toggle');
@@ -1185,10 +1256,14 @@ var modsTab = (function () {
     /* ---- the list: "Your mods" (organizing folders first); a closed group hides its rows for the session.
        view is the rows shown, in arrow-key order. */
     function computeView() {
-      var shown = filterMods(model.mods, filter);
-      if (attnOnly) shown = shown.filter(needsAttention);
-      view = shown;
-      return shown;
+      var own = filterMods(model.mods, filter);
+      var wsList = filterMods(currentWorkshopMods(), filter);
+      if (attnOnly) {
+        own = own.filter(needsAttention);
+        wsList = wsList.filter(needsAttention);
+      }
+      view = own.concat(wsList);
+      return {own: own, workshop: wsList};
     }
     function groupClosed(g) { return closedGroups[g] === true && !str(filter).trim() && !attnOnly; }
     /* One collapsible group: an area ('area' kind: Your mods, or a map) or an organizing folder. */
@@ -1232,20 +1307,22 @@ var modsTab = (function () {
       if (!box) return;
       clear(box);
       rowNodes = {};
-      var shown = computeView();
+      var shown = computeView(), wsAll = currentWorkshopMods();
       if (!loaded) { box.appendChild(el('div', 'list-empty', waiting ? 'Reading your mods...' : 'Open this tab to list your mods.')); return; }
       if (lastError) { box.appendChild(el('div', 'list-empty mods-error', lastError)); return; }
-      if (!model.mods.length) {
+      if (!model.mods.length && !wsAll.length) {
         var card = el('div', 'list-empty mods-empty');
         card.appendChild(el('div', '', EMPTY_TEXT));
         card.appendChild(el('div', '', REFRESH_TEXT));
         card.appendChild(installModButton());
         box.appendChild(card);
-      } else if (!shown.length) {
+        return;
+      }
+      if (!shown.own.length && !shown.workshop.length) {
         box.appendChild(el('div', 'list-empty', attnOnly ? 'No mod that needs attention matches the filter.' : 'No mod matches the filter.'));
         return;
       }
-      var own = shown;
+      var own = shown.own, wsShown = shown.workshop;
       view = [];
       if (own.length) {
         box.appendChild(groupRow('area:own', YOUR_MODS, own, function (body) {
@@ -1262,6 +1339,11 @@ var modsTab = (function () {
             }, false));
           });
           root.forEach(function (b) { body.appendChild(modRow(b)); view.push(b); });
+        }, true));
+      }
+      if (wsShown.length) {
+        box.appendChild(groupRow('area:workshop', WORKSHOP_MODS, wsShown, function (body) {
+          wsShown.forEach(function (b) { body.appendChild(modRow(b)); view.push(b); });
         }, true));
       }
     }
@@ -1287,10 +1369,10 @@ var modsTab = (function () {
 
     /* Open the groups a mod sits in; 1 when one was closed. */
     function openGroupsOf(b) {
-      var opened = 0;
+      var opened = 0, area = b && b.workshop ? 'area:workshop' : 'area:own';
       if (!b) return 0;
-      if (groupClosed('area:own')) { closedGroups['area:own'] = false; opened = 1; }
-      if (b.group && groupClosed(b.group)) { closedGroups[b.group] = false; opened = 1; }
+      if (groupClosed(area)) { closedGroups[area] = false; opened = 1; }
+      if (!b.workshop && b.group && groupClosed(b.group)) { closedGroups[b.group] = false; opened = 1; }
       return opened;
     }
     function select(key) {
@@ -1413,6 +1495,8 @@ var modsTab = (function () {
       if (info.tone !== 'ok') {
         box.appendChild(banner(info.tone === 'stop' ? 'danger' : 'warn', 'triangle-alert', info.sentence,
                                'mods-detail-sentence ' + info.tone));
+      } else if (b.workshop && !b.hasFolder && b.workshopSentence) {
+        box.appendChild(banner('info', 'circle-info', b.workshopSentence, 'mods-same'));
       }
       if (b.sameFilesAs) box.appendChild(banner('info', 'circle-info', sameFilesText(b.sameFilesAs), 'mods-same'));
       b.restartBanks.forEach(function (bank) {
@@ -1613,7 +1697,7 @@ var modsTab = (function () {
       if (!b) {
         if (missing && box.parentNode) box.parentNode.insertBefore(missing, box);
         box.className = 'panel-body placeholder';
-        if (loaded && !lastError) detailEmpty(box, !model.mods.length);
+        if (loaded && !lastError) detailEmpty(box, !allMods().length);
         return;
       }
       if (activeTab === 'Console' && !b.scripts) activeTab = 'Overview';
@@ -1677,12 +1761,30 @@ var modsTab = (function () {
       if (b.salt) meta.appendChild(el('span', 'st-mono mods-hero-id', 'ID ' + b.salt));
       var desc = hero.appendChild(el('p', 'mods-detail-desc', b.description));
       if (b.description) desc.title = b.description;
-      var release = env.workshop && b.state === 'ready' ? env.workshop.ownedRelease(b.salt) : 0;
+      var release = !b.workshop && env.workshop && b.state === 'ready' ? env.workshop.ownedRelease(b.salt) : 0;
       if (release) head.appendChild(el('span', 'mods-workshop-status', 'On Workshop'));
 
       box.appendChild(hero);
       var bar = byId('modsDetailActions');
       if (!bar) return;
+      if (b.workshop) {
+        var wob = textButton('btn st-btn mods-open-folder', 'Open folder',
+          b.hasFolder ? 'Open this folder in Explorer'
+                      : (b.workshopState === 'shadowed' ? 'Your copy in mods is used instead of a Workshop folder'
+                                                        : 'This mod has not finished downloading yet'), 'folder-open');
+        wob.id = 'modsOpenFolderBtn';
+        wob.disabled = !b.hasFolder;
+        wob.addEventListener('click', function () { if (b.hasFolder) act('openFolder', folderArg(b)); });
+        bar.appendChild(wob);
+        var wub = textButton('btn st-btn danger mods-unsubscribe', 'Unsubscribe', 'Unsubscribe from this Workshop mod', 'trash-2');
+        wub.id = 'modsUnsubscribeBtn';
+        wub.disabled = !!busy || workshopBusy() || !env.workshop || typeof env.workshop.unsubscribe !== 'function';
+        wub.addEventListener('click', function () {
+          if (!busy && !workshopBusy() && env.workshop && env.workshop.unsubscribe) env.workshop.unsubscribe(b.salt, wub);
+        });
+        bar.appendChild(wub);
+        return;
+      }
       var ob = textButton('btn st-btn mods-open-folder', 'Open folder', 'Open this folder in Explorer', 'folder-open');
       ob.id = 'modsOpenFolderBtn';
       ob.addEventListener('click', function () { act('openFolder', folderArg(b)); });
@@ -2375,7 +2477,8 @@ var modsTab = (function () {
       var tx = f && fm.asked === f.path ? fm.text : null;
       pane.setAttribute('aria-busy', fm.loading || (tx && tx.loading) ? 'true' : 'false');
       if (fm.loading || fm.error || !f) return;
-      if (f.extracted || f.archived) meshTools(pane, f);
+      var curMod = selectedMod();
+      if ((f.extracted || f.archived) && !(curMod && curMod.workshop)) meshTools(pane, f);
       if (f.archived) return;
       if (!f.text && fm.data.previewId && env.preview) {
         if (!sl.visible || !windowVisible) { needsPaint = true; return; }
@@ -2437,7 +2540,7 @@ var modsTab = (function () {
     }
     function renderHead() {
       var badge = byId('modsBadge');
-      if (badge) badge.textContent = String(model.mods.length);
+      if (badge) badge.textContent = String(allMods().length);
       var n = attentionCount(), at = byId('modsAttnBtn');
       if (n === 0 && attnOnly) attnOnly = false;
       if (at) {
@@ -2686,13 +2789,13 @@ var modsTab = (function () {
       setScriptedMaps: setScriptedMaps,
       /* The Entities tab: what a placed entity is to its mod's scripts (scriptEntityInfo), from the
          last document; ensureLoaded asks for one (no rescan) when none came yet. */
-      scriptInfo: function (inherit, name) { return scriptEntityInfo(model.mods, inherit, name); },
+      scriptInfo: function (inherit, name) { return scriptEntityInfo(allMods(), inherit, name); },
       ensureLoaded: ensureLoaded,
       refresh: refresh,
       /* The Prefabs tab: a mod's state in the open map, by its namespace (mapState). */
       mapStateOf: function (salt) {
-        var b = null, i;
-        for (i = 0; i < model.mods.length && !b; i++) if (sameId(model.mods[i].salt, salt)) b = model.mods[i];
+        var b = null, i, list = allMods();
+        for (i = 0; i < list.length && !b; i++) if (sameId(list[i].salt, salt)) b = list[i];
         return loaded ? mapState(model.map, b || {salt: salt, key: '', editorRows: 0, modules: 0, facts: null}) : null;
       },
       act: act,
@@ -2734,7 +2837,7 @@ var modsTab = (function () {
     };
   }
 
-  return {STATES: STATES, STATUS: STATUS, ACTIONS: ACTIONS, YOUR_MODS: YOUR_MODS, READY_TEXT: READY_TEXT, REFRESH_TEXT: REFRESH_TEXT,
+  return {STATES: STATES, STATUS: STATUS, ACTIONS: ACTIONS, YOUR_MODS: YOUR_MODS, WORKSHOP_MODS: WORKSHOP_MODS, READY_TEXT: READY_TEXT, REFRESH_TEXT: REFRESH_TEXT,
           APPLY_PENDING_TEXT: APPLY_PENDING_TEXT,
           EMPTY_TEXT: EMPTY_TEXT, BORROWS_NOTE: BORROWS_NOTE, NEEDS_NOTE: NEEDS_NOTE, EDITOR_ONLY_NOTE: EDITOR_ONLY_NOTE,
           IN_MAP_TEXT: IN_MAP_TEXT, IN_MAP_GLYPH: IN_MAP_GLYPH, compareMods: compareMods,

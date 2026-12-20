@@ -2429,4 +2429,93 @@ test('Open in editor allows only safe text/asset extensions and content read fai
   assert.equal(h2.ui.storage().content.error, 'Could not read map content.');
 });
 
+test('Workshop mods section appears after Your mods with Open folder and Unsubscribe only', () => {
+  const unsubCalls = [];
+  const workshop = {
+    onResult: () => false,
+    ownedRelease: () => 0,
+    publish: () => { throw new Error('Workshop mods must never offer Publish'); },
+    subscribe: () => true,
+    unsubscribe: (id, opener) => { unsubCalls.push([id, opener && opener.id]); return true; },
+    subscribed: id => id === 'wkcrates' || id === 'wkwait01',
+    isBusy: () => false,
+    publishedLines: () => [],
+    republishText: 'x',
+    linkState: () => ({known: false, linked: false, linking: false})
+  };
+  const doc = clone(v4);
+  doc.workshopMods = [
+    {
+      key: 'workshop/wkcrates', workshop: true, hasFolder: true, workshopState: 'current',
+      workshopSentence: 'Workshop Crates is up to date.', salt: 'wkcrates', name: 'Workshop Crates',
+      author: 'jo', size: 524288, files: 8, folderFiles: 8, folderSize: 524288, state: 'ready', cause: '',
+      editorRows: 1, folder: 'wkcrates', group: '', description: 'Subscribed crate pack.',
+      requirements: {cvars: {}}, editorRowNames: ['Crate'], tiles: [{name: 'Crate', entityDef: 'mods/wkcrates/crate', category: 'props'}],
+      modules: 0, warnings: []
+    },
+    {
+      key: 'workshop/wkwait01', workshop: true, hasFolder: false, workshopState: 'waiting',
+      workshopSentence: 'Pending Pack downloads the next time Snapmap+ reaches the Workshop.',
+      salt: 'wkwait01', name: 'Pending Pack', author: '', size: 0, files: 0, folderFiles: 0, folderSize: 0,
+      state: 'ready', cause: '', editorRows: 0, folder: 'wkwait01', group: '', description: '',
+      requirements: {cvars: {}}, editorRowNames: [], tiles: [], modules: 0, warnings: []
+    }
+  ];
+  const h = harness({workshop});
+  shown(h, doc);
+
+  assert.equal(h.nodes.modsBadge.textContent, '9');
+  const areas = h.nodes.modsList.children;
+  assert.equal(areas.length, 2, 'Your mods followed by Workshop mods');
+  assert.equal(areas[0].getAttribute('data-group'), 'area:own');
+  assert.equal(areas[0].all('pf-fname')[0].textContent, 'Your mods');
+  assert.equal(areas[0].all('pf-fcount')[0].textContent, '7');
+  assert.equal(areas[1].getAttribute('data-group'), 'area:workshop');
+  assert.equal(areas[1].all('pf-fname')[0].textContent, 'Workshop mods');
+  assert.equal(areas[1].all('pf-fcount')[0].textContent, '2');
+  assert.deepEqual(areas[1].all('mods-row').map(r => r.getAttribute('data-key')), ['workshop/wkwait01', 'workshop/wkcrates']);
+
+  /* Keyboard End walks past Your mods into Workshop mods. */
+  h.nodes.modsList.dispatch('keydown', {key: 'End'});
+  assert.equal(h.ui.state().selectedKey, 'workshop/wkcrates');
+
+  /* Mod Details for a downloaded Workshop mod has ONLY Open folder and Unsubscribe (no Copy / Edit / Publish / Uninstall). */
+  const btns = h.nodes.modsDetailActions.tags('button');
+  assert.deepEqual(btns.map(b => b.textContent), ['Open folder', 'Unsubscribe']);
+  assert.equal(btns[0].disabled, false);
+  assert.equal(btns[1].disabled, false);
+  assert.match(btns[1].className, /\bdanger\b/);
+  assert.ok(!/copy|publish|uninstall|remove folder|edit this mod/i.test(h.nodes.modsDetailActions.textContent + ' ' + h.nodes.modsDetail.textContent));
+  btns[0].click();
+  assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'openFolder', arg: 'workshop/wkcrates'});
+  btns[1].click();
+  assert.deepEqual(unsubCalls, [['wkcrates', 'modsUnsubscribeBtn']]);
+
+  /* Unmaterialized waiting Workshop mod disables Open folder, shows status subtitle without 0 B / 0 files, and allows Unsubscribe. */
+  h.ui.select('workshop/wkwait01');
+  assert.equal(rowOf(h, 'workshop/wkwait01').all('mods-row-sub')[0].textContent, 'Waiting to download');
+  assert.ok(!/0 files|0 B/.test(h.nodes.modsDetail.textContent + h.nodes.modsList.textContent));
+  const waitBtns = h.nodes.modsDetailActions.tags('button');
+  assert.deepEqual(waitBtns.map(b => b.textContent), ['Open folder', 'Unsubscribe']);
+  assert.equal(waitBtns[0].disabled, true);
+  assert.equal(waitBtns[1].disabled, false);
+
+  /* Vocabulary rule holds across Workshop mods too. */
+  for (const key of ['workshop/wkcrates', 'workshop/wkwait01']) {
+    h.ui.select(key);
+    const id = h.nodes.modsDetail.all('mods-hero-id')[0];
+    const text = id ? readable(h).replace(id.textContent, '') : readable(h);
+    assert.ok(!BANNED.test(text), key + ': ' + (text.match(BANNED) || [''])[0]);
+  }
+
+  /* When Your mods is empty and Workshop mods has subscriptions, Workshop mods renders without the empty-install card. */
+  const wsOnly = Object.assign(clone(doc), {mods: []});
+  const hOnly = harness({workshop});
+  shown(hOnly, wsOnly);
+  assert.equal(hOnly.nodes.modsList.all('mods-empty').length, 0);
+  assert.equal(hOnly.nodes.modsList.children.length, 1);
+  assert.equal(hOnly.nodes.modsList.children[0].getAttribute('data-group'), 'area:workshop');
+  assert.equal(hOnly.nodes.modsDetail.textContent.indexOf('Select a mod') >= 0, true);
+});
+
 console.log('mods_tab_test: OK (' + passed + ' tests)');

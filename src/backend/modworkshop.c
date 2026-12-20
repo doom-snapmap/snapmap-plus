@@ -920,7 +920,12 @@ static int ws_shadow_visit(void *context, const char *folder, const char *name)
 
 static void ws_shadows(sh_ws_list *l)
 {
-    if (l->count) (void)sh_ms_walk(ws_shadow_visit, l);
+    if (l && l->count) (void)sh_ms_walk(ws_shadow_visit, l);
+}
+
+void sh_ws_mark_shadows(sh_ws_list *l)
+{
+    ws_shadows(l);
 }
 
 static int ws_ready(const char *dir, const char *unit)
@@ -2665,7 +2670,13 @@ static int ws_release_of(const char *folder, sh_unit *u, char *salt, sh_text_buf
     return ok;
 }
 
-typedef struct ws_owned_ctx { const char *id; const char *name; long long seq; } ws_owned_ctx;
+typedef struct ws_owned_ctx {
+    const char *id;
+    const char *name;
+    long long seq;
+    const char *unit;
+    unsigned long long bytes;
+} ws_owned_ctx;
 
 static int ws_owned_edit(sh_ws_list *l, void *context)
 {
@@ -2680,6 +2691,14 @@ static int ws_owned_edit(sh_ws_list *l, void *context)
     }
     if (!s->owned) { s->owned = 1; changed = 1; }
     if (c->seq && c->seq != s->head_seq) { s->head_seq = c->seq; changed = 1; }
+    if (c->unit && ws_hex64(c->unit) && strcmp(s->head_unit, c->unit)) {
+        strcpy_s(s->head_unit, sizeof s->head_unit, c->unit);
+        changed = 1;
+    }
+    if (c->bytes && s->head_bytes != c->bytes) {
+        s->head_bytes = c->bytes;
+        changed = 1;
+    }
     if (c->name && c->name[0] && (!s->name || strcmp(s->name, c->name))) {
         char *n = sh_text(c->name);
         if (n) { free(s->name); s->name = n; changed = 1; }
@@ -2802,6 +2821,8 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
             oc.id = salt;
             oc.name = sh_mb_load_folder(folder, &b2) ? b2.name : NULL;
             oc.seq = out->seq;
+            oc.unit = out->unit;
+            oc.bytes = out->bytes;
             (void)ws_edit(ws_owned_edit, &oc);
             sh_mb_free(&b2);
         }
@@ -3205,6 +3226,88 @@ static SRWLOCK g_link_lock = SRWLOCK_INIT;
 static sh_ws_link g_link;
 static int g_link_on;
 
+typedef struct ws_find_local_ctx {
+    const char *id;
+    char *folder;
+} ws_find_local_ctx;
+
+static int ws_find_local_visit(void *context, const char *folder, const char *name)
+{
+    ws_find_local_ctx *c = (ws_find_local_ctx *)context;
+    char salt[SH_SALT_LEN + 1];
+    (void)name;
+    if (!c->folder && ws_read_mod_salt(folder, salt) && !_stricmp(salt, c->id)) {
+        c->folder = sh_text(folder);
+        return 1;
+    }
+    return 0;
+}
+
+/* Compare a local folder's release unit with the published Workshop release unit.
+ * Returns 1 when files changed (or local build is dirty), 0 when identical, -1 when unknown. */
+static int ws_local_files_changed(const char *id, const char *detail_json)
+{
+    ws_find_local_ctx fc = { id, NULL };
+    char remote_unit[MODNET_HASH_HEX + 1] = "";
+    sh_mb_bundle b;
+    sh_unit_env env;
+    sh_unit u;
+    int changed = -1;
+    if (!sh_ws_id_valid(id)) return -1;
+    (void)sh_ms_walk(ws_find_local_visit, &fc);
+    if (!fc.folder) return -1;
+    if (detail_json && detail_json[0] == '{') {
+        mpj *m = mpj_parse(detail_json, strlen(detail_json));
+        const mpj *rels = m ? mpj_get(m, "releases") : NULL;
+        const char *ru = NULL;
+        if (rels && rels->type == MPJ_ARR && rels->n > 0) ru = ws_str(rels->items[0], "unit");
+        if (!ws_hex64(ru)) ru = ws_str(m, "head_unit");
+        if (!ws_hex64(ru)) ru = ws_str(m, "unit");
+        if (ws_hex64(ru)) strcpy_s(remote_unit, sizeof remote_unit, ru);
+        mpj_free(m);
+    }
+    if (!remote_unit[0]) {
+        sh_ws_list l;
+        const sh_ws_sub *s;
+        if (sh_ws_read(&l) >= 0) {
+            s = sh_ws_find(&l, id);
+            if (s && ws_hex64(s->head_unit)) strcpy_s(remote_unit, sizeof remote_unit, s->head_unit);
+            else if (s && ws_hex64(s->active.unit)) strcpy_s(remote_unit, sizeof remote_unit, s->active.unit);
+            sh_ws_list_free(&l);
+        }
+    }
+    if (!remote_unit[0]) {
+        free(fc.folder);
+        return -1;
+    }
+    memset(&b, 0, sizeof b);
+    if (!sh_mb_load_folder(fc.folder, &b) || b.errors || !sh_salt_valid(b.id, strlen(b.id))) {
+        sh_mb_free(&b);
+        free(fc.folder);
+        return 1;
+    }
+    {
+        char tree[SH_MB_HASH_HEX + 1];
+        if (!b.tree[0] || !sh_mb_tree_hash(fc.folder, tree) || strcmp(tree, b.tree) != 0) {
+            sh_mb_free(&b);
+            free(fc.folder);
+            return 1;
+        }
+    }
+    memset(&env, 0, sizeof env);
+    env.game = g_unit_game;
+    sh_mb_load_file_times(&b, fc.folder);
+    memset(&u, 0, sizeof u);
+    if (!sh_unit_release(&b, fc.folder, &env, &u, NULL)) changed = 1;
+    else {
+        changed = strcmp(u.hash, remote_unit) != 0 ? 1 : 0;
+        sh_unit_free(&u);
+    }
+    sh_mb_free(&b);
+    free(fc.folder);
+    return changed;
+}
+
 static char *wsu_folder(const char *key)
 {
     const char *mods = sh_ms_root();
@@ -3352,10 +3455,12 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
             r = sh_ws_detail(id, &json, NULL);
             if (r == MODNET_OK && json && json[0] == '{') {
                 char *base = modnet_base_url();
+                int fc = ws_local_files_changed(id, json);
                 if (base && base[0]) { ws_put(&b, ",\"store\":"); ws_put_str(&b, base); }
                 free(base);
                 ws_put(&b, ",\"detail\":");
                 ws_put(&b, json);
+                if (fc >= 0) ws_putf(&b, ",\"filesChanged\":%s", fc ? "true" : "false");
                 ok = 1;
             } else if (r == MODNET_E_NOT_FOUND) wsu_say(message, "That mod is no longer on the Workshop.");
             else wsu_say(message, "The Workshop could not be reached. Check your connection and try again.");

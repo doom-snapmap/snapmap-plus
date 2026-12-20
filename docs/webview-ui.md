@@ -31,7 +31,7 @@ names it. Multiple states can play the same clip.
 | `src/ui/webview/prefab_transform.js` | Sparse saved transforms and inherited scale composition. |
 | `src/ui/webview/publishing_key.js` | Settings' publishing key (**Workshop & Publishing**): its status, the backup and restore dialogs and the backup offer after the first publish; the passphrase is never kept. Node-testable. |
 | `src/ui/webview/mods_message.h` | The host's route of a page's mods action by name to the backend's action number, and back. `tests/publishing_key_dispatch_test.cpp`. |
-| `src/ui/webview/mods_tab.js` | The Mods tab: payload model, the list (Your mods), the selected mod's details with its In this map block, the one rule for a mod and the open map (`mapState`), the map modal and its confirmations, and the action messages. |
+| `src/ui/webview/mods_tab.js` | The Mods tab: payload model, the list (Your mods and Workshop mods), the selected mod's details with its In this map block, the one rule for a mod and the open map (`mapState`), the map modal and its confirmations, and the action messages. |
 | `src/ui/webview/prefab_budget.js` | What a prefab adds to the editor's limits: block sums, the five HUD meter ratios, the reached rule, the meter colour levels and a bounded memo. No DOM. |
 | `src/ui/webview/prefab_host.h` | The host's Prefabs tab decisions: Create's precheck, a prefab's kind by its file's `~type`, and the live usage gate. Pure; `tests/prefab_host_test.cpp`. |
 | `src/ui/sh_entity_desc.h`, `src/ui/sh_event_docs.h` | Compiled entity and Timeline descriptions. The generators remove research notes and name-only entries before these tables are built. |
@@ -222,16 +222,18 @@ cannot swap coplanar layers. The depth range tracks the orbit distance and
 world radius, with separate near planes for Fly and Isolate.
 
 **Explore** or **Expand** appears in the inline model toolbar. In a world,
-**Tab** switches between Fly and whole-level Orbit. **Home** resets the
-current mode. **F** or a double-click dives from Orbit. **Shift** speeds
-movement and panning. An unmodified click replaces the selection, releases
-flight and opens the Inspect overlay; clicking the viewport resumes flight
-while keeping Inspect open so live selection stats update in place. Shift-click
-or Ctrl-click toggles and Alt-click subtracts without releasing flight or
-changing Inspect visibility. **X** toggles Inspect without resizing the canvas,
-and **Esc** releases active flight before closing Inspect. **I** isolates,
-**H** hides and **U** or **Shift+H** restores. The output split button stays in
-the header.
+**Explore** starts in whole-level Orbit and **Tab** switches between Fly and
+Orbit. **Home** resets the current mode. **F** or a double-click dives from
+Orbit. **Shift** speeds movement and panning. An unmodified click replaces the
+selection, releases flight and opens the Inspect overlay; while flight is
+released, world hover highlighting pauses and hovering the 3D viewport frames it
+in the accent color to indicate that clicking resumes flight while keeping
+Inspect open so live selection stats update in place. Shift-click or Ctrl-click
+toggles and Alt-click subtracts without releasing flight or changing Inspect
+visibility. **X** toggles Inspect without resizing the canvas, and **Esc**
+releases active flight before closing Inspect. **I** isolates, **H** hides and
+**U** or **Shift+H** restores. The output split button sits in the sticky footer
+of Inspect.
 
 The hover controller coalesces motion to one outstanding request. Native
 preview snapshots retain at most three face masks in the current world.
@@ -1053,7 +1055,7 @@ Only detail, publish and unsubscribe have action footers. The window serializes 
   custom tag. The input shows its hint only when the list is empty. Backspace in an empty input removes the last tag. On updates a quiet detail read
   can fill an empty, untouched description or tag list for the same draft. The first of up to
   eight screenshots is the cover. Its preview sits beside the four-column thumbnail grid
-  and above it in narrow dialogs. Selecting another thumbnail promotes it. The footer shows upload progress.
+  and above it in narrow dialogs. Selecting another thumbnail promotes it. Publish update is disabled when the local build, listing text, tags, and screenshots match the published release. The footer shows upload progress.
 
 The tab-delimited publish argument starts with `publish`, folder key, label and notes. The listing fields are
 `@listing`, name, description and comma-separated tags. Every owned listing requests detail on open.

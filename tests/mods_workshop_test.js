@@ -955,4 +955,87 @@ test('Subscribe starts sync polling and transitions waiting -> downloading -> cu
   assert.equal(t.ui.state().list.subs[0].release, 1);
 });
 
+test('Publish update disables primary button when listing, tags, screenshots and files are unchanged', () => {
+  const images = [
+    {key: 'workshop/demons07/cover.png', position: 0, url: '/media/demons07/cover.png'},
+    {key: 'workshop/demons07/alt.png', position: 1, url: '/media/demons07/alt.png'}
+  ];
+  const mod = {
+    key: 'Demons', salt: 'demons07', name: 'Eternal Demons', rawName: 'Eternal Demons',
+    description: 'Cross-game demons.', tags: ['props', 'demons'], files: 12, size: 4096
+  };
+  const detail = {
+    id: 'demons07', name: 'Eternal Demons', summary: 'Cross-game demons.',
+    /* Server stores tags sorted alphabetically; unordered equal set must still count as unchanged. */
+    tags: ['demons', 'props'], media: images
+  };
+  const t = listing(mod);
+  const btn = () => t.host.button('Publish update');
+  assert.equal(btn().disabled, true, 'disabled while quiet detail read is in flight');
+  answer(t, true, '', {detail, filesChanged: false});
+  assert.equal(btn().disabled, true, 'disabled when build and listing have no changes');
+  assert.equal(btn().title, 'No changes to publish');
+  assert.match(btn().className, /\bbtn\b.*\bst-btn\b.*\bprimary\b/, 'uses Studio primary disabled token classes');
+
+  /* Editing Name enables Publish update; reverting disables it again. */
+  field(t, 'Name', 'Eternal Demons Plus');
+  assert.equal(btn().disabled, false);
+  assert.equal(btn().title, '');
+  field(t, 'Name', 'Eternal Demons');
+  assert.equal(btn().disabled, true);
+
+  /* Editing Description enables Publish update; reverting disables it again. */
+  field(t, 'Description', 'Updated description.');
+  assert.equal(btn().disabled, false);
+  field(t, 'Description', 'Cross-game demons.');
+  assert.equal(btn().disabled, true);
+
+  /* Toggling a tag chip or typing a pending tag enables Publish update; reverting disables it again. */
+  t.host.button('fx').click();
+  assert.equal(btn().disabled, false);
+  t.host.button('fx').click();
+  assert.equal(btn().disabled, true);
+  field(t, 'Tags', 'arena');
+  assert.equal(btn().disabled, false);
+  field(t, 'Tags', '');
+  assert.equal(btn().disabled, true);
+
+  /* Promoting another screenshot to cover enables Publish update; restoring cover order disables it again. */
+  cls(t, 'mods-ws-shot-pick')[1].click();
+  assert.equal(btn().disabled, false);
+  cls(t, 'mods-ws-shot-pick')[1].click();
+  assert.equal(btn().disabled, true);
+
+  /* Changed local mod files keep Publish update enabled even when listing text/tags/media match. */
+  const dirty = listing(mod);
+  answer(dirty, true, '', {detail, filesChanged: true});
+  assert.equal(dirty.host.button('Publish update').disabled, false);
+  assert.equal(dirty.host.button('Publish update').title, '');
+});
+
+test('external unsubscribe from Mods tab opens direct confirmation and closes back to opener', () => {
+  const t = make();
+  answer(t, true, '', LIST);
+  let focused = 0;
+  const opener = Object.assign(new FakeNode('button'), {id: 'modsUnsubscribeBtn', isConnected: true, focus() { focused++; }});
+  assert.equal(t.ui.unsubscribe('wkshop01', opener), true);
+  assert.equal(t.posts.at(-1).arg, 'unsubscribePreview\twkshop01');
+  answer(t, true, '', {id: 'wkshop01', name: 'Crates', maps: [{map: 'Warehouse', objects: ['Crate']}]});
+  assert.equal(t.ui.state().open, true);
+  assert.equal(t.ui.state().page, 'unsubscribe');
+  assert.equal(cls(t, 'st-modal-head')[0].button('Back'), null, 'external confirmation has no Back subpage button');
+  cls(t, 'st-modal-foot-actions')[0].button('Cancel').click();
+  assert.equal(t.ui.state().open, false);
+  assert.equal(focused, 1);
+
+  /* Confirming Unsubscribe closes the modal and emits the toast in the Mods tab. */
+  assert.equal(t.ui.unsubscribe('wkshop01', opener), true);
+  answer(t, true, '', {id: 'wkshop01', name: 'Crates', maps: []});
+  cls(t, 'st-modal-foot-actions')[0].button('Unsubscribe').click();
+  assert.equal(t.posts.at(-1).arg, 'unsubscribe\twkshop01');
+  answer(t, true, 'Unsubscribed.');
+  assert.equal(t.ui.state().open, false);
+  assert.deepEqual(t.toasts.at(-1), ['Unsubscribed.', 'ok']);
+});
+
 console.log('mods_workshop_test: ' + passed + ' tests passed');

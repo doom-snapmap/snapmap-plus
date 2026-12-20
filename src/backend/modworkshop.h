@@ -98,6 +98,8 @@ void sh_ws_list_free(sh_ws_list *l);
 /* The record's subscriptions (unsubscribed tombstones included). 1, 0 none, -1 the record cannot be read. */
 int  sh_ws_read(sh_ws_list *out);
 const sh_ws_sub *sh_ws_find(const sh_ws_list *l, const char *id);
+/* Mark entries in `l` whose id matches a mod folder in mods\ (`s->shadowed = 1`). */
+void sh_ws_mark_shadows(sh_ws_list *l);
 
 /* Subscribe (from the Workshop view) or unsubscribe. Unsubscribing prunes the folder at the next safe point
  * and schedules a sweep of unused bytes. 1 changed, 0 already so, -1 the record could not be written. */

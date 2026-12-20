@@ -484,21 +484,31 @@ static const char *mu_leaf(const char *folder)
     return s ? s + 1 : (folder ? folder : "");
 }
 
+static void mu_entry_free(mu_entry *u)
+{
+    int k;
+    if (!u) return;
+    for (k = 0; k < u->row_count; k++) {
+        free(u->row_names[k]);
+        free(u->row_defs[k]);
+        free(u->tiles[k].image);
+        free(u->tiles[k].category);
+    }
+    free(u->tiles);
+    free(u->row_names);
+    free(u->row_defs);
+    free(u->name);
+    free(u->details.p);
+    sh_json_object_free(&u->english);
+    memset(u, 0, sizeof *u);
+}
+
 static void mu_catalog_release(mu_catalog *m)
 {
     size_t i;
-    int k;
     if (!m || InterlockedDecrement(&m->refs)) return;
     if (m->change != INVALID_HANDLE_VALUE) FindCloseChangeNotification(m->change);
-    for (i = 0; m->entries && i < m->list.count; i++) {
-        for (k = 0; k < m->entries[i].row_count; k++) { free(m->entries[i].row_names[k]); free(m->entries[i].row_defs[k]);
-            free(m->entries[i].tiles[k].image); free(m->entries[i].tiles[k].category); }
-        free(m->entries[i].tiles);
-        free(m->entries[i].row_names);
-        free(m->entries[i].row_defs);
-        free(m->entries[i].name);
-        free(m->entries[i].details.p);
-    }
+    for (i = 0; m->entries && i < m->list.count; i++) mu_entry_free(&m->entries[i]);
     if (m->listed) sh_ms_list_free(&m->list);
     free(m->entries);
     free(m);
@@ -627,9 +637,8 @@ static char *mu_decl_value(sh_dt_node *parent, const char *field)
     return sh_textn(n->val, n->val_n);
 }
 
-static void mu_entry_rows(mu_catalog *m, size_t i)
+static void mu_fill_entry_rows(mu_entry *u, const mu_catalog *m, size_t skip_i)
 {
-    mu_entry *u = &m->entries[i];
     const sh_ms_entry *e = u->e;
     size_t k, q;
     if (!e->loaded || !u->editor_rows) return;
@@ -679,8 +688,8 @@ static void mu_entry_rows(mu_catalog *m, size_t i)
             }
         }
         if (tag) name = sh_mb_row_title(&u->english, e->salt, tag);
-        for (q = 0; tag && !name && q < m->list.count; q++)
-            if (q != i && m->list.items[q].loaded) name = sh_mb_row_title(&m->entries[q].english, m->list.items[q].salt, tag);
+        for (q = 0; m && tag && !name && q < m->list.count; q++)
+            if (q != skip_i && m->list.items[q].loaded) name = sh_mb_row_title(&m->entries[q].english, m->list.items[q].salt, tag);
         if (!name) {
             /* The decl's own name, without the mod's namespace (no salt in a sentence). */
             const char *own = f->pname ? f->pname : f->request;
@@ -699,6 +708,11 @@ static void mu_entry_rows(mu_catalog *m, size_t i)
         free(tag);
         free(text);
     }
+}
+
+static void mu_entry_rows(mu_catalog *m, size_t i)
+{
+    mu_fill_entry_rows(&m->entries[i], m, i);
 }
 
 /* The display name of the editor row whose entityDef is `inherit`, or NULL. */
@@ -2499,6 +2513,113 @@ static void mu_put_map(mu_buf *b, const mu_model *m, const mu_map *mp)
 
 /* ------------------------------------------------------------------ the document */
 
+#ifndef SH_MODUI_PURE
+static int mu_dir_exists(const char *dir)
+{
+    wchar_t *w = dir && dir[0] ? sh_mb_wpath(dir) : NULL;
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    int ok = w && GetFileAttributesExW(w, GetFileExInfoStandard, &fa) &&
+             (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    free(w);
+    return ok;
+}
+
+static int mu_workshop_key_id(const char *key, char id_out[SH_WS_ID_LEN + 1])
+{
+    if (!key || strncmp(key, "workshop/", 9) || !sh_ws_id_valid(key + 9)) return 0;
+    memcpy(id_out, key + 9, SH_WS_ID_LEN + 1);
+    return 1;
+}
+
+static void mu_put_workshop_rows(mu_buf *b)
+{
+    sh_ws_list ws;
+    size_t i, emitted = 0;
+    memset(&ws, 0, sizeof ws);
+    if (sh_ws_read(&ws) <= 0) {
+        sh_ws_list_free(&ws);
+        return;
+    }
+    sh_ws_mark_shadows(&ws);
+    for (i = 0; i < ws.count; i++) {
+        const sh_ws_sub *s = &ws.subs[i];
+        const char *ws_state = "";
+        char *sentence, *dir;
+        int has_folder, attn, ok;
+        const char *cause;
+        char ws_key[32];
+        sh_ms_entry se;
+        mu_entry u;
+        if (!s->subscribed) continue;
+        sentence = sh_ws_state_sentence(s, &ws_state);
+        dir = sh_ws_release_dir(s->id);
+        has_folder = dir && mu_dir_exists(dir);
+        memset(&se, 0, sizeof se);
+        memset(&u, 0, sizeof u);
+        se.folder = dir ? dir : (char *)s->id;
+        se.name = (char *)s->id;
+        strcpy_s(se.salt, sizeof se.salt, s->id);
+        if (has_folder) se.loaded = sh_mb_load_folder(dir, &se.bundle) && !se.bundle.errors;
+        u.e = &se;
+        u.same_as = -1;
+        u.name = _strdup(se.loaded && se.bundle.name && se.bundle.name[0] ? se.bundle.name
+                         : (s->name && s->name[0] ? s->name : s->id));
+        if (has_folder) mu_walk(dir, &u.folder, NULL);
+        if (se.loaded) {
+            size_t k;
+            sh_mb_row_strings(se.bundle.extra, &u.english);
+            for (k = 0; k < se.bundle.file_count; k++) {
+                const sh_mb_file *f = &se.bundle.files[k];
+                if (f->ptype && !_stricmp(f->ptype, "snapEditorEntityDef") && f->cls != SH_MB_CLASS_EDITOR) u.editor_rows++;
+                if (f->shadowed && !f->edited && f->cls != SH_MB_CLASS_EDITOR) u.shadows++;
+            }
+            mu_fill_entry_rows(&u, NULL, 0);
+            sh_json_object_free(&u.english);
+        }
+        mu_put_details(&u.details, &u);
+        attn = !strcmp(ws_state, "removed") || !strcmp(ws_state, "newer") ||
+               (!strcmp(ws_state, "waiting") && s->listing >= SH_WS_UNPUBLISHED) ||
+               (has_folder && !se.loaded && !s->shadowed);
+        ok = !attn;
+        cause = ok ? "" : (sentence && sentence[0] ? sentence
+                           : "This Workshop download cannot be used right now; check for updates in the Workshop.");
+        _snprintf_s(ws_key, sizeof ws_key, _TRUNCATE, "workshop/%s", s->id);
+        if (emitted++) mu_putn(b, ",", 1);
+        mu_putn(b, "{", 1);
+        mu_kstr(b, "key", ws_key, 1);
+        mu_kbool(b, "workshop", 1, 0);
+        mu_kbool(b, "hasFolder", has_folder, 0);
+        mu_kstr(b, "workshopState", ws_state, 0);
+        mu_kstr(b, "workshopSentence", sentence ? sentence : "", 0);
+        mu_kstr(b, "salt", s->id, 0);
+        mu_kstr(b, "name", u.name ? u.name : s->id, 0);
+        mu_kstr(b, "author", se.loaded && se.bundle.author ? se.bundle.author : "", 0);
+        mu_knum(b, "size", se.loaded ? se.bundle.total_size : (s->active.bytes ? s->active.bytes : s->head_bytes), 0);
+        mu_knum(b, "files", se.loaded ? se.bundle.file_count - se.bundle.stock_count : 0, 0);
+        mu_knum(b, "folderFiles", u.folder.n, 0);
+        mu_knum(b, "folderSize", u.folder.bytes, 0);
+        mu_kstr(b, "state", ok ? "ready" : "attention", 0);
+        mu_kstr(b, "cause", cause, 0);
+        if (u.details.p) mu_putn(b, u.details.p, u.details.len);
+        if (se.loaded) {
+            mu_put_stock_banks(b, &se.bundle);
+            mu_putn(b, "}", 1);
+        }
+        mu_put_script_run(b, "scriptRun", s->id);
+        mu_put_closure_misses(b, s->id);
+        mu_put_restart_banks(b, s->id);
+        mu_putn(b, "}", 1);
+        mu_entry_free(&u);
+        sh_mb_free(&se.bundle);
+        free(dir);
+        free(sentence);
+    }
+    sh_ws_list_free(&ws);
+}
+#else
+static void mu_put_workshop_rows(mu_buf *b) { (void)b; }
+#endif
+
 typedef struct mu_list_view {
     mu_model model;
     mu_map map;
@@ -2525,6 +2646,9 @@ static int mu_list_document(sh_mods_call *call)
         if (i) mu_putn(&b, ",", 1);
         mu_put_row(&b, &v.model, &v.record, i);
     }
+    mu_putn(&b, "]", 1);
+    mu_puts(&b, ",\"workshopMods\":[");
+    mu_put_workshop_rows(&b);
     mu_putn(&b, "]", 1);
     mu_put_map(&b, &v.model, &v.map);
     {
@@ -4671,59 +4795,84 @@ static int mu_map_add(const char *key, const mu_out *o, int from_slot)
         if (!strcmp(m.list.items[i].name, key) && m.list.items[i].loaded) entry = (int)i;
     for (i = 0; i < m.list.count && entry < 0; i++)
         if (sh_ms_entry_matches(&m.list.items[i], key) && m.list.items[i].loaded) entry = (int)i;
-    title = entry >= 0 ? mu_entry_title(&m.list.items[entry]) : key;
-    where = mu_where(&mp);
-    if (mp.entities < 0)
-        mu_msg(&msg, mp.entities == -1 ? "No map is open in the editor."
-                                                                   : "Snapmap+ cannot read this map in this game version; use Send feedback.");
-    else if (entry < 0) mu_msg(&msg, "%s is no longer installed; press Refresh.", mu_leaf(key));
-    else if (sh_mb_editor_only(&m.list.items[entry].bundle))
-        /* Editor tweaks are this computer's: every map opened in
-         * this editor already has them, a map never records them. */
-        mu_msg(&msg, "%s changes only this computer's editor (%u editor tweak%s); every "
-                    "map you open here already has them, and a map never lists them.", title,
-                    m.list.items[entry].bundle.classes.editor, m.list.items[entry].bundle.classes.editor == 1 ? "" : "s");
-    else if (sh_mb_placeable(&m.list.items[entry].bundle))
-        mu_msg(&msg, "Place an object or use an asset from %s to add it to this map.", title);
-    else if (!m.status[entry].admitted || m.status[entry].cause)
-        mu_msg(&msg, "%s cannot be used yet. %s", title,
-                    m.status[entry].cause ? m.status[entry].cause : "Snapmap+ has not read it yet; press Refresh.");
-    else {
-        const sh_ms_entry *e = &m.list.items[entry];
-        sh_modmanifest_row row;
-        const mu_mapmod *x = NULL;
-        int found = 0;
-        memset(&row, 0, sizeof row);
-        /* A row the map already has for this mod (another build of it) is the one marked. */
-        for (i = 0; i < mp.rows.count && !found; i++)
-            if (mu_same_bundle(mp.rows.rows[i].build, e->bundle.hash) || !_stricmp(mp.rows.rows[i].salt, e->salt)) {
-                row = mp.rows.rows[i];
-                found = 1;
+    {
+        const sh_ms_entry *target = entry >= 0 ? &m.list.items[entry] : NULL;
+        int admitted = entry >= 0 ? (m.status[entry].admitted && !m.status[entry].cause) : 0;
+        const char *target_cause = entry >= 0 ? m.status[entry].cause : NULL;
+#ifndef SH_MODUI_PURE
+        char ws_id[SH_WS_ID_LEN + 1];
+        char *ws_dir = NULL;
+        sh_ms_entry ws_entry;
+        memset(&ws_entry, 0, sizeof ws_entry);
+        if (!target && (mu_workshop_key_id(key, ws_id) || (sh_ws_id_valid(key) && !strcpy_s(ws_id, sizeof ws_id, key)))) {
+            ws_dir = sh_ws_release_dir(ws_id);
+            if (ws_dir && sh_mb_load_folder(ws_dir, &ws_entry.bundle) && !ws_entry.bundle.errors) {
+                ws_entry.folder = ws_dir;
+                ws_entry.name = ws_id;
+                strcpy_s(ws_entry.salt, sizeof ws_entry.salt, ws_id);
+                ws_entry.loaded = 1;
+                target = &ws_entry;
+                admitted = sh_modserve_bundle_state(ws_entry.bundle.hash, NULL) > 0;
             }
-        if (!found) {
-            strncpy_s(row.salt, sizeof row.salt, e->salt, _TRUNCATE);
-            strncpy_s(row.build, sizeof row.build, e->bundle.hash, _TRUNCATE);
-            row.name = e->bundle.name;   /* borrowed: the row added copies it */
-            row.size = e->bundle.total_size;
         }
-        row.names = NULL;
-        row.name_count = 0;
-        row.choices = NULL;
-        for (i = 0; i < mp.mod_count && !x; i++) if (mu_same_bundle(mp.mods[i].hash, e->bundle.hash)) x = &mp.mods[i];
-        r = mu_enable_map(&row);
-        if (r < 0) mu_msg(&msg, "%s could not be added to %s; press Refresh and try again.", title, where);
-        else if (r == 0) {
-            ok = 1;
-            mu_msg(&msg, "%s is already used by the whole of %s.", title, where);
-        } else {
-            ok = 1;
-            (void)(row.pinned ? sh_modscope_apply_current("map add") : sh_modscope_now_declared("map add"));
-            sh_modscope_note_changed();
-            mu_mark_modified("Add Mod To Map");
-            mu_log("map add %s: %s (%.16s) the whole of %s uses it now%s", key, row.salt, row.build,
-                   where, x && x->uid_count ? " (it also has placed entities)" : "");
-            mu_msg(&msg, "%s is now used by the whole of %s; save the map to keep it.", title, where);
+#endif
+        title = target ? mu_entry_title(target) : key;
+        where = mu_where(&mp);
+        if (mp.entities < 0)
+            mu_msg(&msg, mp.entities == -1 ? "No map is open in the editor."
+                                           : "Snapmap+ cannot read this map in this game version; use Send feedback.");
+        else if (!target) mu_msg(&msg, "%s is no longer installed; press Refresh.", mu_leaf(key));
+        else if (sh_mb_editor_only(&target->bundle))
+            /* Editor tweaks are this computer's: every map opened in
+             * this editor already has them, a map never records them. */
+            mu_msg(&msg, "%s changes only this computer's editor (%u editor tweak%s); every "
+                        "map you open here already has them, and a map never lists them.", title,
+                        target->bundle.classes.editor, target->bundle.classes.editor == 1 ? "" : "s");
+        else if (sh_mb_placeable(&target->bundle))
+            mu_msg(&msg, "Place an object or use an asset from %s to add it to this map.", title);
+        else if (!admitted)
+            mu_msg(&msg, "%s cannot be used yet. %s", title,
+                        target_cause ? target_cause : "Snapmap+ has not read it yet; press Refresh.");
+        else {
+            sh_modmanifest_row row;
+            const mu_mapmod *x = NULL;
+            int found = 0;
+            memset(&row, 0, sizeof row);
+            /* A row the map already has for this mod (another build of it) is the one marked. */
+            for (i = 0; i < mp.rows.count && !found; i++)
+                if (mu_same_bundle(mp.rows.rows[i].build, target->bundle.hash) || !_stricmp(mp.rows.rows[i].salt, target->salt)) {
+                    row = mp.rows.rows[i];
+                    found = 1;
+                }
+            if (!found) {
+                strncpy_s(row.salt, sizeof row.salt, target->salt, _TRUNCATE);
+                strncpy_s(row.build, sizeof row.build, target->bundle.hash, _TRUNCATE);
+                row.name = target->bundle.name;   /* borrowed: the row added copies it */
+                row.size = target->bundle.total_size;
+            }
+            row.names = NULL;
+            row.name_count = 0;
+            row.choices = NULL;
+            for (i = 0; i < mp.mod_count && !x; i++) if (mu_same_bundle(mp.mods[i].hash, target->bundle.hash)) x = &mp.mods[i];
+            r = mu_enable_map(&row);
+            if (r < 0) mu_msg(&msg, "%s could not be added to %s; press Refresh and try again.", title, where);
+            else if (r == 0) {
+                ok = 1;
+                mu_msg(&msg, "%s is already used by the whole of %s.", title, where);
+            } else {
+                ok = 1;
+                (void)(row.pinned ? sh_modscope_apply_current("map add") : sh_modscope_now_declared("map add"));
+                sh_modscope_note_changed();
+                mu_mark_modified("Add Mod To Map");
+                mu_log("map add %s: %s (%.16s) the whole of %s uses it now%s", key, row.salt, row.build,
+                       where, x && x->uid_count ? " (it also has placed entities)" : "");
+                mu_msg(&msg, "%s is now used by the whole of %s; save the map to keep it.", title, where);
+            }
         }
+#ifndef SH_MODUI_PURE
+        sh_mb_free(&ws_entry.bundle);
+        free(ws_dir);
+#endif
     }
     mu_line(o, "map add %s: %s", key, msg ? msg : "");
     mu_result_head(&b, action, ok, msg ? msg : "");
@@ -5144,7 +5293,17 @@ static int mu_tile_picture(const char *arg)
     sh_ms_list list;
     if (tab && tab[1]) {
         char *key = sh_textn(arg, tab - arg);
-        if (key && sh_ms_inspect(key, 1, &list)) {
+        char ws_id[SH_WS_ID_LEN + 1];
+        if (key && mu_workshop_key_id(key, ws_id)) {
+            char *dir = sh_ws_release_dir(ws_id);
+            sh_ms_entry ws_entry;
+            memset(&ws_entry, 0, sizeof ws_entry);
+            ws_entry.folder = dir;
+            if (dir && sh_mb_load_folder(dir, &ws_entry.bundle) && !ws_entry.bundle.errors)
+                uri = sh_asset_tile_picture(tab + 1, mu_tile_read, &ws_entry);
+            sh_mb_free(&ws_entry.bundle);
+            free(dir);
+        } else if (key && sh_ms_inspect(key, 1, &list)) {
             const sh_ms_entry *entry = mu_entry_named(&list, key);
             if (entry && entry->loaded) uri = sh_asset_tile_picture(tab + 1, mu_tile_read, (void *)entry);
             sh_ms_list_free(&list);
@@ -5163,18 +5322,47 @@ static int mu_files(const char *key)
 {
     const int action = SH_MODS_ACT_FILES;
     sh_ms_list l;
-    const sh_ms_entry *e;
+    const sh_ms_entry *e = NULL;
+#ifndef SH_MODUI_PURE
+    char ws_id[SH_WS_ID_LEN + 1];
+    char *ws_dir = NULL;
+    sh_ms_entry ws_entry;
+    int is_ws = 0;
+#endif
     mu_disk d;
     mu_buf b;
     size_t i;
     const char *cause;
     char *plain;
     if (!key || !key[0]) return mu_simple_result(action, 0, "Select a mod to see its files.");
-    if (!sh_ms_inspect(key, 1, &l)) return mu_simple_result(action, 0, "Snapmap+ cannot read your mods folder. Check that it exists and is not locked, then press Refresh.");
-    e = mu_entry_named(&l, key);
-    if (!e || !e->folder) { sh_ms_list_free(&l); return mu_simple_result(action, 0, "That mod is no longer installed."); }
+#ifndef SH_MODUI_PURE
+    memset(&ws_entry, 0, sizeof ws_entry);
+    if (mu_workshop_key_id(key, ws_id)) {
+        is_ws = 1;
+        ws_dir = sh_ws_release_dir(ws_id);
+        if (!ws_dir || !mu_dir_exists(ws_dir)) {
+            free(ws_dir);
+            return mu_simple_result(action, 0, "This Workshop mod has not finished downloading yet.");
+        }
+        ws_entry.folder = ws_dir;
+        ws_entry.name = (char *)key;
+        strcpy_s(ws_entry.salt, sizeof ws_entry.salt, ws_id);
+        ws_entry.loaded = sh_mb_load_folder(ws_dir, &ws_entry.bundle) && !ws_entry.bundle.errors;
+        e = &ws_entry;
+        memset(&l, 0, sizeof l);
+    } else
+#endif
+    {
+        if (!sh_ms_inspect(key, 1, &l)) return mu_simple_result(action, 0, "Snapmap+ cannot read your mods folder. Check that it exists and is not locked, then press Refresh.");
+        e = mu_entry_named(&l, key);
+        if (!e || !e->folder) { sh_ms_list_free(&l); return mu_simple_result(action, 0, "That mod is no longer installed."); }
+    }
     memset(&d, 0, sizeof d);
-    cause = mu_entry_cause(e);
+    cause =
+#ifndef SH_MODUI_PURE
+        is_ws ? "" :
+#endif
+        mu_entry_cause(e);
     plain = mu_plain_cause(e, cause);
     if (!plain) plain = _strdup("");
     memset(&b, 0, sizeof b);
@@ -5199,7 +5387,13 @@ static int mu_files(const char *key)
     mu_putn(&b, "]", 1);
     free(plain);
     mu_disk_free(&d);
-    sh_ms_list_free(&l);
+#ifndef SH_MODUI_PURE
+    if (is_ws) {
+        sh_mb_free(&ws_entry.bundle);
+        free(ws_dir);
+    } else
+#endif
+        sh_ms_list_free(&l);
     return mu_result_tail(&b);
 }
 
@@ -5240,7 +5434,13 @@ static int mu_file_text(const char *arg)
     char *key, *rel, *full, *msg, *c;
     const char *tab = arg ? strchr(arg, '\t') : NULL;
     sh_ms_list l;
-    const sh_ms_entry *e;
+    const sh_ms_entry *e = NULL;
+#ifndef SH_MODUI_PURE
+    char ws_id[SH_WS_ID_LEN + 1];
+    char *ws_dir = NULL;
+    sh_ms_entry ws_entry;
+    int is_ws = 0;
+#endif
     unsigned char *text = NULL;
     char *author = NULL;
     size_t len = 0, alen = 0;
@@ -5253,18 +5453,45 @@ static int mu_file_text(const char *arg)
     key = sh_textn(arg, (size_t)(tab - arg));
     rel = _strdup(tab + 1);
     if (!key || !rel) { free(key); free(rel); return -1; }
-    if (!mu_rel_ok(rel) || !mu_text_kind(rel) || !sh_ms_inspect(key, 0, &l)) {
+    if (!mu_rel_ok(rel) || !mu_text_kind(rel)) {
         rc = mu_simple_result(action, 0, !mu_rel_ok(rel) ? "That file is not inside the mod's folder."
-                                         : !mu_text_kind(rel) ? "This file is binary; it has no text to show."
-                                         : "Snapmap+ cannot read your mods folder. Check that it exists and is not locked, then press Refresh.");
+                                         : "This file is binary; it has no text to show.");
         free(key);
         free(rel);
         return rc;
     }
-    e = mu_entry_named(&l, key);
-    free(key);
+#ifndef SH_MODUI_PURE
+    memset(&ws_entry, 0, sizeof ws_entry);
+    if (mu_workshop_key_id(key, ws_id)) {
+        is_ws = 1;
+        ws_dir = sh_ws_release_dir(ws_id);
+        if (!ws_dir || !mu_dir_exists(ws_dir)) {
+            free(ws_dir);
+            free(key);
+            free(rel);
+            return mu_simple_result(action, 0, "This Workshop mod has not finished downloading yet.");
+        }
+        ws_entry.folder = ws_dir;
+        ws_entry.name = key;
+        strcpy_s(ws_entry.salt, sizeof ws_entry.salt, ws_id);
+        e = &ws_entry;
+        memset(&l, 0, sizeof l);
+    } else
+#endif
+    {
+        if (!sh_ms_inspect(key, 0, &l)) {
+            free(key);
+            free(rel);
+            return mu_simple_result(action, 0, "Snapmap+ cannot read your mods folder. Check that it exists and is not locked, then press Refresh.");
+        }
+        e = mu_entry_named(&l, key);
+    }
     if (!e || !e->folder || !(full = sh_textf("%s\\%s", e->folder, rel))) {
-        sh_ms_list_free(&l);
+#ifndef SH_MODUI_PURE
+        if (is_ws) free(ws_dir); else
+#endif
+            sh_ms_list_free(&l);
+        free(key);
         free(rel);
         return mu_simple_result(action, 0, "That mod is no longer installed.");
     }
@@ -5273,15 +5500,23 @@ static int mu_file_text(const char *arg)
     if (!w || !GetFileAttributesExW(w, GetFileExInfoStandard, &fa) || (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
         free(w);
         free(full);
+        free(key);
         free(rel);
-        sh_ms_list_free(&l);
+#ifndef SH_MODUI_PURE
+        if (is_ws) free(ws_dir); else
+#endif
+            sh_ms_list_free(&l);
         return mu_simple_result(action, 0, "The mod's folder does not hold this file; it is read from your install.");
     }
     free(w);
     text = sh_mb_read_file(full, (size_t)-1, &len);
     free(full);
     if (!text) {
-        sh_ms_list_free(&l);
+#ifndef SH_MODUI_PURE
+        if (is_ws) free(ws_dir); else
+#endif
+            sh_ms_list_free(&l);
+        free(key);
         msg = sh_textf("%s could not be read; close any program that holds it and try again.", rel);
         free(rel);
         rc = mu_simple_result(action, 0, msg ? msg : "That file could not be read.");
@@ -5295,8 +5530,12 @@ static int mu_file_text(const char *arg)
     }
     if (!mu_utf8_text(text, len)) {
         free(text);
+        free(key);
         free(rel);
-        sh_ms_list_free(&l);
+#ifndef SH_MODUI_PURE
+        if (is_ws) free(ws_dir); else
+#endif
+            sh_ms_list_free(&l);
         return mu_simple_result(action, 0, "This file is not plain text; it cannot be shown here.");
     }
     if (!strchr(rel, '/') && !strchr(rel, '\\') && !_stricmp(rel, "mod.json"))
@@ -5315,14 +5554,23 @@ static int mu_file_text(const char *arg)
     } else mu_str(&b, (const char *)text);
     mu_kbool(&b, "productBlock", author && had_block, 0);
     {
-        char *plain = mu_file_cause(mu_entry_cause(e), rel)[0] ? mu_plain_cause(e, mu_entry_cause(e)) : NULL;
+        const char *ec =
+#ifndef SH_MODUI_PURE
+            is_ws ? "" :
+#endif
+            mu_entry_cause(e);
+        char *plain = mu_file_cause(ec, rel)[0] ? mu_plain_cause(e, ec) : NULL;
         mu_kstr(&b, "cause", plain ? plain : "", 0);
         free(plain);
     }
     free(author);
     free(text);
+    free(key);
     free(rel);
-    sh_ms_list_free(&l);
+#ifndef SH_MODUI_PURE
+    if (is_ws) free(ws_dir); else
+#endif
+        sh_ms_list_free(&l);
     return mu_result_tail(&b);
 }
 
@@ -5847,6 +6095,15 @@ int sh_modui_slot(struct sh_iface *self, struct sh_mods_call *call)
     case SH_MODS_GENERATION:
         return 1;
     case SH_MODS_ROOT: {
+#ifndef SH_MODUI_PURE
+        if (call->arg && !strcmp(call->arg, "workshop")) {
+            char *ws = sh_ws_root();
+            if (!ws) return 0;
+            call->out = sh_iface_text(ws);
+            free(ws);
+            return call->out != NULL;
+        }
+#endif
         const char *root = sh_ms_root();
         if (!root) return 0;
         return (call->out = sh_iface_text(root)) != NULL;

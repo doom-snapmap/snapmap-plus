@@ -19,6 +19,9 @@ var modsWorkshop = (function () {
     });
     return result;
   }
+  function tagsSignature(tags) {
+    return normTags(tags).slice().sort().join(',');
+  }
   var SUB_STATUS = {
     newer: 'Needs newer Snapmap+',
     unpublished: 'No longer on the Workshop. Your installed copy stays on this PC.',
@@ -334,7 +337,7 @@ var modsWorkshop = (function () {
       st.renderedPage = '';
       overlay(true);
       render();
-      refreshList();
+      if (st.page !== 'unsubscribe') refreshList();
       if (st.page === 'browse' && !st.browse) { st.browseFailed = false; st.browseErr = ''; send('browse', browseFields(), true); }
       if (st.closeBtn && st.closeBtn.focus) st.closeBtn.focus();
     }
@@ -380,14 +383,15 @@ var modsWorkshop = (function () {
       return 'Workshop';
     }
     function cancelUnsubscribe() {
-      var id = st.confirm.id;
+      var id = st.confirm ? st.confirm.id : '';
       st.confirm = null;
+      if (st.confirmFrom === 'external') { close(); return; }
       if (st.confirmFrom === 'detail') go('detail', 'detail|Unsubscribe...');
       else go('subscribed', 'more:' + id);
     }
     function head(host, tabPage) {
       var h = el('div', 'st-modal-head' + (tabPage ? '' : ' mods-ws-subpage'));
-      if (st.page === 'detail' || st.page === 'unsubscribe') {
+      if (st.page === 'detail' || (st.page === 'unsubscribe' && st.confirmFrom !== 'external')) {
         var detail = st.page === 'detail';
         var back = button('Back', 'st-btn mods-ws-back', detail ? function () {
           go('browse', st.browseReturn);
@@ -1325,7 +1329,7 @@ var modsWorkshop = (function () {
       body.appendChild(field);
       return field;
     }
-    function publishTags(body, draft, disabled) {
+    function publishTags(body, draft, disabled, onChange) {
       var count = el('span', 'mods-ws-count');
       var field = publishField(body, 'modsWorkshopTags', 'Tags', count);
       var edit = el('div', 'mods-ws-tag-edit');
@@ -1339,6 +1343,7 @@ var modsWorkshop = (function () {
       var choices = el('div', 'mods-ws-tags mods-ws-choices');
       var error = el('div', 'mods-ws-tag-error');
       error.setAttribute('role', 'alert');
+      function notifyChange() { if (onChange) onChange(); }
       function toggle(tag) {
         var i = draft.tags.indexOf(tag);
         if (i >= 0) draft.tags.splice(i, 1);
@@ -1346,6 +1351,7 @@ var modsWorkshop = (function () {
         draft.editedTags = true;
         draft.tagError = '';
         paint();
+        notifyChange();
       }
       function paint() {
         clear(selected);
@@ -1383,13 +1389,14 @@ var modsWorkshop = (function () {
         draft.tagInput = input.value = '';
         draft.tagError = '';
         if (draft.tags.indexOf(tag) < 0) toggle(tag);
-        else paint();
+        else { paint(); notifyChange(); }
         return true;
       }
       input.addEventListener('input', function () {
         draft.tagInput = input.value;
         draft.editedTags = true;
         error.textContent = draft.tagError = '';
+        notifyChange();
       });
       input.addEventListener('keydown', function (e) {
         if (e.isComposing) return;
@@ -1413,6 +1420,20 @@ var modsWorkshop = (function () {
       field.appendChild(error);
       paint();
       return commitTag;
+    }
+    function draftHasChanges(draft, release) {
+      if (!release || !draft || !draft.listingLoaded) return true;
+      if (draft.filesChanged) return true;
+      if (draft.name.trim() !== draft.baseName) return true;
+      if (draft.description.replace(/\r\n?/g, '\n') !== draft.baseDescription) return true;
+      if (draft.tagInput.trim() || tagsSignature(draft.tags) !== tagsSignature(draft.baseTags)) return true;
+      if (draft.mediaLoaded) {
+        if (st.pubImages.length !== draft.baseMediaKeys.length) return true;
+        for (var i = 0; i < st.pubImages.length; i++) {
+          if (st.pubImages[i].kind !== 'remote' || st.pubImages[i].key !== draft.baseMediaKeys[i]) return true;
+        }
+      } else if (st.pubImages.length > 0) return true;
+      return false;
     }
     function renderPublish(body, acts) {
       var m = st.publishMod, draft = st.draft;
@@ -1450,11 +1471,24 @@ var modsWorkshop = (function () {
       desc.placeholder = 'Describe what this mod adds to a map.';
       var counter = el('span', 'mods-ws-count');
       publishField(listing, desc.id, 'Description', counter).appendChild(desc);
-      var commitTag = publishTags(listing, draft, disabled);
+      var pubBtn = null;
+      function validate() {
+        nameLimit.textContent = draft.name.length > 100 ? 'Shorten the name to 100 characters.' : '';
+        name.setAttribute('aria-invalid', draft.name.length > 100 ? 'true' : 'false');
+        counter.textContent = draft.description.length + ' / 500';
+        desc.setAttribute('aria-invalid', draft.description.length > 500 ? 'true' : 'false');
+        if (!pubBtn) return;
+        var waiting = waitingForListing();
+        var invalid = !draft.name.trim() || draft.name.length > 100 || draft.description.length > 500;
+        var unchanged = !!release && !waiting && !draftHasChanges(draft, release);
+        pubBtn.disabled = disabled || unlinked || waiting || invalid || unchanged;
+        pubBtn.title = (!disabled && !unlinked && !waiting && !invalid && unchanged) ? 'No changes to publish' : '';
+      }
+      var commitTag = publishTags(listing, draft, disabled, validate);
       renderScreenshotsField(body, unlinked || disabled);
       fkCtx = 'publish';
       acts.appendChild(button('Cancel', 'st-btn', close));
-      var pubBtn = button(release ? 'Publish update' : 'Publish to the Workshop', 'st-btn primary', function () {
+      pubBtn = button(release ? 'Publish update' : 'Publish to the Workshop', 'st-btn primary', function () {
         if (!commitTag()) return;
         var paths = st.pubImages.map(function (img) { return img.kind === 'remote' ? 'remote:' + img.key : img.path; });
         if (draft.mediaLoaded) paths.unshift('@media');
@@ -1466,13 +1500,6 @@ var modsWorkshop = (function () {
           st.publishTargetKey = '';
         }
       });
-      function validate() {
-        nameLimit.textContent = draft.name.length > 100 ? 'Shorten the name to 100 characters.' : '';
-        name.setAttribute('aria-invalid', draft.name.length > 100 ? 'true' : 'false');
-        counter.textContent = draft.description.length + ' / 500';
-        desc.setAttribute('aria-invalid', draft.description.length > 500 ? 'true' : 'false');
-        pubBtn.disabled = disabled || unlinked || waitingForListing() || !draft.name.trim() || draft.name.length > 100 || draft.description.length > 500;
-      }
       name.addEventListener('input', function () { draft.name = name.value; validate(); });
       desc.addEventListener('input', function () {
         draft.description = desc.value;
@@ -1555,15 +1582,22 @@ var modsWorkshop = (function () {
             var listing = ok && data.detail && normDetail(data, st.storeOrigin);
             draft.checked = true;
             if (listing && listing.id === st.publishMod.salt) {
+              draft.listingLoaded = true;
+              draft.filesChanged = data.filesChanged === true;
+              draft.baseName = str(listing.name).trim();
+              draft.baseDescription = str(listing.summary).replace(/\r\n?/g, '\n');
+              draft.baseTags = listing.tags.slice();
+              draft.baseMediaKeys = [];
               if (Array.isArray(data.detail.media) && listing.media.length <= MAX_IMAGES &&
                   listing.media.length === data.detail.media.length && listing.media.every(function (m) { return !!m.key; })) {
                 draft.mediaLoaded = true;
+                draft.baseMediaKeys = listing.media.map(function (m) { return m.key; });
                 st.pubImages = listing.media.map(function (m) {
                   return {kind: 'remote', key: m.key, url: mediaUrl(m.url, st.storeOrigin), name: m.key.split('/').pop()};
                 }).concat(st.pubImages).slice(0, MAX_IMAGES);
               }
               if (!draft.description.trim() && !draft.editedDescription) draft.description = listing.summary;
-              if (!draft.tags.length && !draft.editedTags) draft.tags = listing.tags;
+              if (!draft.tags.length && !draft.editedTags) draft.tags = listing.tags.slice();
             }
             render();
           }
@@ -1656,11 +1690,12 @@ var modsWorkshop = (function () {
         }
       } else if (verb === 'unsubscribePreview') {
         if (ok) {
-          st.confirmFrom = st.page === 'detail' ? 'detail' : 'subscribed';
+          var wasOpen = st.open;
+          st.confirmFrom = !wasOpen ? 'external' : (st.page === 'detail' ? 'detail' : 'subscribed');
           st.focusKey = 'unsub|Cancel';
           st.confirm = normPreview(data);
           st.page = 'unsubscribe';
-          if (!st.open) open('unsubscribe');
+          if (!wasOpen) open('unsubscribe');
         }
       } else if (verb === 'publish') {
         st.pubProgress = null;
@@ -1677,8 +1712,9 @@ var modsWorkshop = (function () {
       } else if (ok && verb === 'update') {
         startSyncPoll(10, r.m.arg.split('\t')[1]);
       } else if (ok && verb === 'unsubscribe' && st.page === 'unsubscribe') {
-        st.page = st.confirmFrom;
         st.confirm = null;
+        if (st.confirmFrom === 'external') close();
+        else st.page = st.confirmFrom;
       }
       st.status = message;
       st.tone = ok ? (message ? 'ok' : '') : 'err';
@@ -1789,13 +1825,20 @@ var modsWorkshop = (function () {
         }
         st.publishMod = mod;
         st.draft = {name: str(mod.rawName).trim() || str(mod.name) || mod.key, description: str(mod.description),
-                    tags: normTags(mod.tags), tagInput: '', tagError: '', requested: false};
+                    tags: normTags(mod.tags), tagInput: '', tagError: '', requested: false,
+                    listingLoaded: false, filesChanged: false, baseName: '', baseDescription: '',
+                    baseTags: [], baseMediaKeys: []};
         st.pubImages = [];
         st.pubProgress = null;
         open('publish', opener);
         requestListing();
       },
       subscribe: function (id, name) { return send('subscribe', [id, name]); },
+      unsubscribe: function (id, opener) {
+        if (opener !== undefined && !st.open) st.opener = opener;
+        return send('unsubscribePreview', [str(id).toLowerCase()]);
+      },
+      subscriptions: function () { return st.list.subs.slice(); },
       ownedRelease: ownedRelease,
       updatesReady: updatesReady,
       publishedLines: function () { return st.list.published.map(publishedText); },

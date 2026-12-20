@@ -400,26 +400,41 @@ static bool ui_mods_relative_folder(const std::wstring &path)
     return path.size() <= 400 && ui_mods_relative_path(path, L'\\');
 }
 
+/* A subscribed Workshop release folder key ("workshop/<8-char-id>"). */
+static bool ui_mods_workshop_folder(const std::wstring &folder, std::wstring &id_out)
+{
+    if (folder.size() != 9 + 8 || folder.rfind(L"workshop/", 0) != 0) return false;
+    std::wstring id = folder.substr(9);
+    if (!(id[0] >= L'a' && id[0] <= L'z')) return false;
+    for (size_t i = 1; i < 8; i++)
+        if (!((id[i] >= L'a' && id[i] <= L'z') || (id[i] >= L'0' && id[i] <= L'9'))) return false;
+    id_out = id;
+    return true;
+}
+
 /* Open the store folder in Explorer, creating it when it is not there yet; with `folder`, that mod
- * folder inside it instead (it must exist), named by its path under mods\. */
+ * folder inside it instead (it must exist), named by its path under mods\ or workshop/<id>. */
 void ui_mods_open_folder(const std::wstring &folder)
 {
     sh_mods_call call;
     std::string root;
+    std::wstring ws_id;
+    bool is_ws = ui_mods_workshop_folder(folder, ws_id);
     bool ok = false;
-    if (!folder.empty() && !ui_mods_relative_folder(folder)) {
+    if (!folder.empty() && !is_ws && !ui_mods_relative_folder(folder)) {
         ui_mods_post_result(L"openFolder", false, L"That folder is not a mod folder.", nullptr);
         return;
     }
     memset(&call, 0, sizeof call);
     call.op = SH_MODS_ROOT;
+    call.arg = is_ws ? "workshop" : nullptr;
     if (ui_mods_slot(&call, &root) == 1) {
         std::wstring w = ui_widen(root.c_str());
         if (!w.empty()) {
             if (folder.empty()) SHCreateDirectoryExW(nullptr, w.c_str(), nullptr);
             else {
                 w += L"\\";
-                w += folder;
+                w += is_ws ? ws_id : folder;
                 DWORD at = GetFileAttributesW(w.c_str());
                 if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) {
                     ui_mods_post_result(L"openFolder", false, L"That mod folder is no longer there.", nullptr);
@@ -470,8 +485,10 @@ void ui_mods_open_file(const std::wstring &arg)
     std::wstring folder = tab == std::wstring::npos ? L"" : arg.substr(0, tab), rel = tab == std::wstring::npos ? L"" : arg.substr(tab + 1);
     sh_mods_call call;
     std::string root;
+    std::wstring ws_id;
+    bool is_ws = ui_mods_workshop_folder(folder, ws_id);
     bool ok = false;
-    if (!ui_mods_relative_folder(folder) || !ui_mods_relative_file(rel)) {
+    if ((!is_ws && !ui_mods_relative_folder(folder)) || !ui_mods_relative_file(rel)) {
         ui_mods_post_result(L"openFile", false, L"That file is not inside a mod folder.", nullptr);
         return;
     }
@@ -481,8 +498,9 @@ void ui_mods_open_file(const std::wstring &arg)
     }
     memset(&call, 0, sizeof call);
     call.op = SH_MODS_ROOT;
+    call.arg = is_ws ? "workshop" : nullptr;
     if (ui_mods_slot(&call, &root) == 1) {
-        std::wstring w = ui_widen(root.c_str()) + L"\\" + folder + L"\\" + rel;
+        std::wstring w = ui_widen(root.c_str()) + L"\\" + (is_ws ? ws_id : folder) + L"\\" + rel;
         for (wchar_t &c : w) if (c == L'/') c = L'\\';
         DWORD at = GetFileAttributesW(w.c_str());
         if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_DIRECTORY)) {
