@@ -293,7 +293,7 @@
       }
       reticle.hidden = !navigating || !(locked || lockPending);
       refresh();
-      panel.classList.toggle('ae-aim', flying || seeking || pickingPivot);
+      panel.classList.toggle('ae-aim', seeking || pickingPivot);
       panel.classList.toggle('ae-captured', locked);
     }
 
@@ -667,7 +667,7 @@
       if (e.type === 'pointerdown') {
         clearTimeout(clickTimer);
         canvas.focus();
-        if (flying && !navigating && drawer.hidden && e.button === 0) { capture(); return; }
+        if (flying && !navigating && e.button === 0) { capture(); return; }
         if (locked) {
           if (e.button === 0) pick(shot(pose.dir), e);
           return;
@@ -702,7 +702,7 @@
         const args = shot(direction(e));
         // Defer plain Orbit clicks, including props, until a second
         // pointerdown can cancel them. Explicit edits commit immediately.
-        if (flying || seeking || previous || e.ctrlKey || e.metaKey || e.altKey) {
+        if (flying || seeking || previous || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) {
           pick(args, e, done.token);
           return;
         }
@@ -780,7 +780,7 @@
         return;
       }
       if (previous) return;
-      const action = e.altKey ? 'remove' : e.ctrlKey || e.metaKey ? 'toggle' : 'replace';
+      const action = e.altKey ? 'remove' : (e.shiftKey || e.ctrlKey || e.metaKey) && selection?.count ? 'toggle' : 'replace';
       const cmd = {...selectionArgs(args), op:'select', combine:action};
       function commit(id) { mutate({...cmd, token:id}); }
       if (token) { commit(token); return; }

@@ -578,10 +578,11 @@ that the mesh, orientation or UVs are identical.
 
 For a cutout, open a campaign `_world.bmodel` in **Assets > Brush models** and
 choose **Explore**. Click the highlighted prop or surface to replace the
-selection. **Ctrl-click** toggles another piece. **Alt-click** removes it.
+selection. **Shift-click** or **Ctrl-click** toggles another piece. **Alt-click** removes it.
 Press **1** for Object, **2** for a connected Surface of one material or
 **3** for Triangle. Use the bracket keys to adjust an object's region.
-Open **Inspect** with **X** to review the selection and destination.
+Open **Inspect** with **X** to review the selection and destination, and click
+the 3D viewport to resume flight.
 
 Everything selected in this level becomes **one static mesh**. Pieces keep
 their original spacing, even if they are far apart. Check the dimensions

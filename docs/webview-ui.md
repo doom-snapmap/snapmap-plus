@@ -224,9 +224,9 @@ world radius, with separate near planes for Fly and Isolate.
 **Explore** or **Expand** appears in the inline model toolbar. In a world,
 **Tab** switches between Fly and whole-level Orbit. **Home** resets the
 current mode. **F** or a double-click dives from Orbit. **Shift** speeds
-movement and panning. Click replaces, Ctrl-click toggles and Alt-click
-subtracts without releasing flight. **X** toggles the Inspect overlay
-without resizing the canvas. **I** isolates, **H** hides and **U** or
+movement and panning. Click replaces, Shift-click or Ctrl-click toggles and Alt-click
+subtracts without releasing flight or opening Inspect. **X** toggles the Inspect overlay
+without resizing the canvas, and clicking the viewport resumes flight. **I** isolates, **H** hides and **U** or
 **Shift+H** restores. The output split button stays in the header.
 
 The hover controller coalesces motion to one outstanding request. Native
