@@ -1062,6 +1062,21 @@ backed up and replaced with defaults; a file from a newer schema is left untouch
 ordinary settings for the current session while warning that they were not saved. The installer treats
 this file as player data and preserves it across update, uninstall, and reinstall.
 
+## Player Skin
+
+The **\*Custom** Toybox category includes **Player Skin**. Choose Default Armor,
+Bare Hands or Praetor Suit without installing a mod. **Apply** and **Reset to Default**
+require an activating player. **On Applied** forwards the activator on success.
+**Apply to All Players** works even when the signal has no player.
+**Apply On Spawn** also covers respawns. The host sends each selection to peers.
+The [authoring guide](authoring.md#player-skins) explains how to ship additional
+skins, use them with other mods' weapons and include just the chosen skin in a map.
+
+The [player API](api/player.md) exposes the same controls to server scripts.
+[on.weapon_projectile](api/weapon.md) lets the declaring mod adjust a live shot
+at native launch return on an idle game thread. Worker and nested launches use
+deferred delivery.
+
 ## Co-op weapon magazines
 
 Custom weapons can keep a private clip and a separate reserve. For a
@@ -1135,7 +1150,7 @@ entity/weapon/enemy/logic-node archetypes (`entities/x.decl`: `type prop`, `ligh
 `audio/`, `type speech`) are written in plain fields. The build compiles each into the game's own decls (a mistake
 fails the build with one sentence) and the server serves what the game reads; scripts play effects at a point or on
 an entity (`play_effect`), lay an environment over the view (`set_environment`, `clear_environment`), recolour an
-entity's colour regions (`demon:recolour`), and call the 761-call Engine API across 13 modules plus 15 embedded Lua
+entity's colour regions (`demon:recolour`), and call the 762-call Engine API across 13 modules plus 15 embedded Lua
 Domain Kits (`world`, `hud`, `combat`, `player`, `weapon`, `enemy` and its `enemy_*` submodules; see
 [engine-api.md](engine-api.md)).
 
@@ -1143,7 +1158,7 @@ The backend also carries **mod scripts**: a mod's `scripts\*.lua` run during Pla
 on the host, in one sandboxed Lua 5.4 state per mod per map, with no count or size limit of the product's own (a call still running after 5 seconds is stopped) and a
 plain stop line naming the file and line; a script that fails or runs away stops only its own mod.
 API version 1 registers handlers (`on.spawn`, `on.think`, `on.remove`, `on.damage`, `on.death`,
-`on.pain`, `on.animation`, `on.frame_event`, `on.projectile`, `on.input`, `on.map_start`, `on.map_end`),
+`on.pain`, `on.animation`, `on.frame_event`, `on.projectile`, `on.weapon_projectile`, `on.input`, `on.map_start`, `on.map_end`),
 keeps game time
 (`now`, `after`, `every`, `run`, `wait`) and writes the mod's script log (`print`, `warn`). With
 entities and the world it can `spawn` its own entities and the game's (`native("...")` names the

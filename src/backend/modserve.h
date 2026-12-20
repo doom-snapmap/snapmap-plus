@@ -945,6 +945,10 @@ char *sh_modserve_bundle_name(const char *bundle_hash);
  * composition; `extra` is JSON text valid while its table lives. Returns the number visited, or -1 on no memory. */
 typedef void (*sh_modserve_extra_fn)(void *context, const char *id, const char *hash, int place, const char *extra);
 int sh_modserve_each_bundle_extra(sh_modserve_extra_fn fn, void *context);
+typedef void (*sh_modserve_skin_fn)(void *context, const char *salt, const char *id, const char *title,
+                                    const char *fp, const char *tp, int mesh, int fallback);
+void sh_modserve_skin_register(void);
+void sh_modserve_each_skin(int active, sh_modserve_skin_fn fn, void *context);
 /* Installed editor documents in permanent salt order. */
 int sh_modserve_each_local_editor(sh_modserve_extra_fn fn, void *context);
 /* Reproject conditional property sheets after a local setting changes. */
@@ -1277,6 +1281,8 @@ int sh_modserve_material_result(const struct sh_material_query *query, void **ou
  * the resource lists and loads on demand a name the serving layer admits, at the engine's level. NULL when there is
  * none, the load failed or ended in a default, or off the main thread. */
 void *sh_modserve_engine_decl(const char *type, const char *name);
+void *sh_modserve_body_model(const char *model);
+void *sh_modserve_observer_model(void *sync);
 /* Find only: 1 when the engine holds a resource of `type` named `name` (*out its object, *state its state byte,
  * *lifetime its level), 0 when not, -1 when the list cannot be read. Creates and loads nothing; any thread (it takes
  * the engine's resource lock). */

@@ -178,6 +178,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\parmslots.c", 1 }, { "backend\\clip_events.c", 1 },
     { "backend\\attach_tags.c", 1 }, { "backend\\sync_clock.c", 1 }, { "backend\\phase_sync.c", 1 },
     { "backend\\pose_driver.c", 3 }, { "backend\\level_templates.c", 1 }, { "backend\\kill_score.c", 2 },
+    { "backend\\player_skin.c", 4 },
     { "backend\\weapon_family.c", 3 }, { "backend\\encounter_spawn.c", 2 },
     { "backend\\campaign_boss_compat.c", 1 }, /* one preparation per entry in the component tables */
     { "backend\\particlemotion.c", 2 }, { "backend\\ribbonmotion.c", 2 }, { "backend\\cachewrites.c", 1 },

@@ -1394,6 +1394,26 @@ var SnapmapTypedInspector = (function () {
   }
 
   return {
+    // Until the backend supplies installed skins, keep an existing key
+    // selectable even if its mod has been removed.
+    playerSkinSchema: function (text, schema) {
+      var fields = schema ? schema.properties : [
+        { key: 'sh_player_skin', type: 'enum', label: 'Skin', defaultValue: 'default', options: [
+          {value: 'default', label: 'Default Armor'}, {value: 'bare_hands', label: 'Bare Hands'},
+          {value: 'praetor', label: 'Praetor Suit'}
+        ] },
+        { key: 'sh_apply_on_spawn', type: 'bool', label: 'Apply On Spawn', defaultValue: false }
+      ];
+      var saved = parseShPropsEntries(text || '').values.sh_player_skin;
+      if (typeof saved === 'string' && /^mods\/[a-z0-9_-]+\/player_skins\/[a-z0-9_-]+$/.test(saved) &&
+          !fields[0].options.some(function (o) { return o.value === saved; })) {
+        fields = fields.slice();
+        fields[0] = Object.assign({}, fields[0], {
+          options: fields[0].options.concat([{ value: saved, label: saved + ' (unavailable)' }])
+        });
+      }
+      return { label: 'Player Skin', properties: fields };
+    },
     normalizeType: normalizeType,
     normalizeField: normalizeField,
     defaultForField: defaultForField,

@@ -903,7 +903,7 @@ static sh_entity_prop_catalog g_catalog;
 typedef struct ep_row_state {
     sh_entity_prop_def def;
     int                original, draft;
-    ep_label           labels[SH_EPROP_MAX_OPTIONS];
+    ep_label          *labels;
     ep_labels          list;
     void              *widget;
 } ep_row_state;
@@ -954,7 +954,10 @@ static void ep_session_clear(void)
         free(f);
     }
     free(g_session.original_source);
-    for (i = 0; i < g_session.row_count; ++i) free(g_session.rows[i].def.options);
+    for (i = 0; i < g_session.row_count; ++i) {
+        free(g_session.rows[i].labels);
+        free(g_session.rows[i].def.options);
+    }
     sh_node_prop_bag_free(&g_session.orig_bag);
     memset(&g_session, 0, sizeof g_session);
 }
@@ -1038,6 +1041,28 @@ int sh_entity_props_read(void *entity, const char *salt, const char *def, const 
     }
     sh_entity_prop_catalog_free(&reader.catalog);
     return ok;
+}
+
+#include "player_skin.h"
+
+static void ep_skin_catalog(void)
+{
+    sh_skin_list list = {0};
+    sh_entity_prop_def skin = { .entity_def = SH_SKIN_TILE, .key = SH_SKIN_FIELD, .type = SH_EPROP_ENUM,
+                                .title_tag = "#str_sh_skin_choice", .default_str = "default" };
+    sh_entity_prop_def spawn = { .entity_def = SH_SKIN_TILE, .key = SH_SKIN_SPAWN, .type = SH_EPROP_BOOL,
+                                 .title_tag = "#str_sh_skin_spawn" };
+    sh_skin_list_read(&list, 0);
+    if (list.count && (skin.options = calloc(list.count, sizeof *skin.options)) != NULL) {
+        for (size_t i = 0; i < list.count; i++) {
+            sh_entity_prop_option *opt = &skin.options[skin.option_count++];
+            strcpy_s(opt->value, sizeof opt->value, list.items[i].key);
+            strcpy_s(opt->title_tag, sizeof opt->title_tag, list.items[i].tag);
+        }
+        if (!catalog_push_or_replace(&g_catalog, &skin)) free(skin.options);
+        (void)catalog_push_or_replace(&g_catalog, &spawn);
+    }
+    sh_skin_list_free(&list);
 }
 
 static void ep_reload_catalog(void)
@@ -1317,6 +1342,7 @@ static void detour_obj_props_populate(void *prop_editor, void *panel)
         if (!sedef_name[0]) return;
 
         ep_reload_catalog();
+        if (ep_ieq(sedef_name, SH_SKIN_TILE)) ep_skin_catalog();
         nmatch = sh_entity_prop_catalog_find(&g_catalog, sedef_name, matches, EP_MAX_SESSION_ROWS);
         if (nmatch == 0) {
             if (g_session.active && g_session.prop_editor == prop_editor) ep_session_clear();
@@ -1352,7 +1378,9 @@ static void detour_obj_props_populate(void *prop_editor, void *panel)
                 ep_row_state *r;
                 if (d->type != SH_EPROP_BOOL && d->type != SH_EPROP_ENUM) continue;
                 if (d->type == SH_EPROP_ENUM && !g_add_enum) continue;
-                r = &g_session.rows[g_session.row_count++];
+                r = &g_session.rows[g_session.row_count];
+                if (d->option_count && !(r->labels = calloc(d->option_count, sizeof *r->labels))) continue;
+                g_session.row_count++;
                 r->def = *d;
                 d->options = NULL; /* The session owns these even if another sheet reloads the catalog. */
                 r->original = r->draft = sh_entity_prop_selection(&r->def, &g_session.orig_bag);

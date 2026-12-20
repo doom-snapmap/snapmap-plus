@@ -12,6 +12,8 @@
 #include <string.h>
 #include "strids.h"
 #include "strcatalog.h"
+#include "player_skin_def.h"
+#include "../common/text.h"
 #include "strids_baked.h"   /* the compiled-in canonical #str_ set (baked strids) */
 #include "hook.h"
 #include "backend_log.h"
@@ -79,6 +81,7 @@ typedef struct strids_bundle {
     sh_json_object pairs;
     unsigned char *edit;
     int has_edits;
+    mpj *skins;
     strids_tab *tabs;
     size_t ntabs;
 } strids_bundle;
@@ -797,6 +800,7 @@ static void free_bundles(void)
         free(b->edit);
         sh_json_object_free(&b->pairs);
         for (size_t j = 0; j < b->ntabs; ++j) free(b->tabs[j].tag);
+        mpj_free(b->skins);
         free(b->tabs);
     }
     g_bundles_n = 0;
@@ -894,6 +898,7 @@ static void prepare_bundle(void *context, const char *id, const char *hash, int 
     if (!id) id = "";
     if (!extra || !sh_json_parse_object(extra, strlen(extra), STRIDS_BUNDLE_JSON_DEPTH, &root)) goto done;
     strings = sh_json_object_get(&root, "strings");
+    if (!strings && sh_json_object_get(&root, "player_skins")) strings = "{}";
     if (!strings) goto done;
     if (!decode_pairs(strings, strlen(strings), &pairs)) {
         char line[256];
@@ -919,6 +924,20 @@ static void prepare_bundle(void *context, const char *id, const char *hash, int 
     b->pairs = pairs;
     memset(&pairs, 0, sizeof pairs);
     if (!place) strids_tab_labels(b, &root);
+    b->skins = sh_skin_extra(extra);
+    const mpj *skins = mpj_get(b->skins, "player_skins");
+    if (skins && skins->type == MPJ_ARR && skins->n) {
+        strids_tab *tabs = realloc(b->tabs, (b->ntabs + skins->n) * sizeof *tabs);
+        if (!tabs) { g_pass_failed = 1; goto done; }
+        b->tabs = tabs;
+        for (int i = 0; i < skins->n; i++) {
+            const char *key = sh_skin_string(skins->items[i], "id"), *label = sh_skin_string(skins->items[i], "name");
+            if (!key || !label) continue;
+            char *tag = sh_textf("#str_sh_skin_%s_%s", id, key);
+            if (!tag) { g_pass_failed = 1; goto done; }
+            b->tabs[b->ntabs++] = (strids_tab){tag, label};
+        }
+    }
     for (size_t i = 0; i < b->pairs.count; ++i) {
         const sh_json_member *m = &b->pairs.members[i];
         b->edit[i] = (unsigned char)sh_strkey_is_edit(m->key, m->key_length);

@@ -1,15 +1,13 @@
 'use strict';
-/* Runs the long-values flow of prefab_mods_test against the mod store Worker (snapmap-web api/worker.js) under
- * Miniflare on a loopback port:  node tests/long_values_worker_test.js <miniflare module> <snapmap-web checkout>
- * prefab_mods_test.exe (built by run-tests.ps1) builds a mod with a 2,000-character name and author, a 10,000-character
- * homepage and a carried file 60 folders deep (request path 5,000 bytes), archives and publishes it to the Worker,
- * saves and reads a map's rows naming it, then downloads and installs it, each value whole
- * (SMP_LONG_ONLY, SMP_STORE_URL). */
+/* node tests/long_values_worker_test.js <miniflare module> <snapmap-web checkout>
+ * Exercise current map units and Workshop releases against the real Worker on loopback.
+ * The map names two skins. Only the release should include the deep, unrelated file. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { promisify } = require('node:util');
+const runClient = promisify(require('node:child_process').execFile);
 
 const [miniflarePath, webRoot] = process.argv.slice(2);
 if (!miniflarePath || !webRoot) {
@@ -17,11 +15,32 @@ if (!miniflarePath || !webRoot) {
   process.exit(2);
 }
 const { Miniflare } = require(path.resolve(miniflarePath));
-const exe = path.join(__dirname, 'obj', 'prefab_mods_test.exe');
+const exe = path.join(__dirname, 'obj', 'claim_roundtrip.exe');
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'snapmap-plus-long-values-'));
 
+function fixture(folder) {
+  const descriptor = {
+    name: 'Long Name '.padEnd(2000, 'n'), author: 'Author '.padEnd(2000, 'a'),
+    homepage: 'https://example.test/'.padEnd(10000, 'h'),
+    'snapmap-plus': { format: 2, salt: 'testlong' },
+    player_skins: ['first', 'second'].map(id => ({ id, name: id, first_person: 'meshes/' + id + '.md6' })),
+  };
+  const folders = Array.from({ length: 60 }, (_, i) => ('f' + i + '_').padEnd(80, 'x')).join('/');
+  const prefix = 'generated/image/mods/testlong/';
+  const request = (prefix + folders + '/deep').padEnd(5000 - '.bimage'.length, 'z') + '.bimage';
+  const image = 'images/' + request.slice(prefix.length);
+  const payload = Buffer.from('test image at the end of a 5000-byte request');
+  fs.mkdirSync(path.join(folder, 'meshes'), { recursive: true });
+  fs.writeFileSync(path.join(folder, 'mod.json'), JSON.stringify(descriptor));
+  for (const skin of descriptor.player_skins)
+    fs.writeFileSync(path.join(folder, skin.first_person + '.decl'), '{ userProps { } }\n');
+  fs.mkdirSync(path.dirname(path.join(folder, image)), { recursive: true });
+  fs.writeFileSync(path.join(folder, image), payload);
+  return { descriptor, image, payload };
+}
+
 async function run() {
-  assert.ok(fs.existsSync(exe), 'build prefab_mods_test first (tests\\run-tests.ps1 -Only prefab_mods_test)');
+  assert.ok(fs.existsSync(exe), 'build claim_roundtrip first (tests\\run-tests.ps1 -Only claim_roundtrip)');
   const root = path.resolve(webRoot);
   const mf = new Miniflare({
     name: 'long-values-store',
@@ -29,23 +48,33 @@ async function run() {
     modulesRules: [{ type: 'ESModule', include: ['**/*.js'] }],
     compatibilityDate: '2026-07-01',
     durableObjects: { WRITE_QUOTAS: { className: 'CommunityQuota', useSQLite: true },
-                      MOD_REGISTRY: { className: 'ModRegistry', useSQLite: true } },
+                      UNIT_REGISTRY: { className: 'UnitRegistry', useSQLite: true },
+                      MOD_CHECKER: { className: 'ModChecker', useSQLite: true } },
     durableObjectsPersist: path.join(scratch, 'objects'),
-    kvNamespaces: ['SESSIONS'], r2Buckets: ['MEDIA', 'MODS'], bindings: { MODS_BLOCKED: '[]' },
+    kvNamespaces: ['SESSIONS'], r2Buckets: ['MEDIA', 'MODS'], r2Persist: path.join(scratch, 'r2'),
     host: '127.0.0.1', port: 0,
     outboundService: () => { throw new Error('unexpected external request'); },
   });
   try {
     const url = String(await mf.ready).replace(/\/$/, '');
-    const result = spawnSync(exe, [], { encoding: 'utf8', timeout: 600000,
-      env: { ...process.env, SMP_LONG_ONLY: '1', SMP_STORE_URL: url } });
-    process.stdout.write(result.stdout || '');
-    process.stderr.write(result.stderr || '');
-    assert.equal(result.status, 0, 'prefab_mods_test long-values flow against the Worker');
-    assert.match(result.stdout, /against the store at http:\/\/127\.0\.0\.1:\d+/);
-    assert.match(result.stdout, /a 5000-byte request 60 folders deep under a \d+-byte mods folder, a 2000-character name: carried whole/);
+    const folder = path.join(scratch, 'a'.repeat(200), 'b'.repeat(200), 'c'.repeat(180), 'mods', 'pack');
+    assert.ok(folder.length > 600);
+    const { descriptor, image, payload } = fixture(folder);
+    const names = descriptor.player_skins.map(s => 'mods/testlong/player_skins/' + s.id);
+    const work = path.join(scratch, 'work');
+    const { stdout } = await runClient(exe, ['store=' + url, 'work=' + work, 'mod=' + folder,
+      'doom=fixture', 'names=' + names.join(',')], { timeout: 600000 });
+    assert.match(stdout, /units  [a-f0-9]{16} \(1 files\)  [a-f0-9]{16} \(1 files\)/);
+    assert.match(stdout, /ok  +read the published map row intact/);
+    assert.match(stdout, /ok  +player: both units fetched at once and the row composed whole/);
+    assert.match(stdout, /ok  +download and install the identical release/);
+    const installed = path.join(work, 'installed');
+    const meta = JSON.parse(fs.readFileSync(path.join(installed, 'mod.json'), 'utf8'));
+    for (const key of ['name', 'author', 'homepage', 'player_skins'])
+      assert.deepEqual(meta[key], descriptor[key]);
+    assert.deepEqual(fs.readFileSync(path.join(installed, image)), payload);
     const bucket = await mf.getR2Bucket('MODS');
-    assert.ok((await bucket.list({ prefix: 'build/' })).objects.length >= 1, 'the Worker stored the build');
+    assert.ok((await bucket.list()).objects.length > 0, 'the Worker stored the file bytes');
   } finally { await mf.dispose(); }
   console.log('long values: build, archive, publish to the Worker, map rows, download and install passed');
 }

@@ -50,7 +50,13 @@ static void respawn(void *player, unsigned char flag)
 {
     typedef void (*fn)(void *, unsigned char);
     ((fn)sh_hook_site_original(SH_API_SITE_PLAYER_RESPAWN, NULL))(player, flag);
+    sh_skin_spawn(player);
     if (watching_player(SH_SCRIPT_HOOK_PLAYER_SPAWN)) report_spawn(player, 1, flag);
+}
+
+int sh_skin_watch_respawn(void)
+{
+    return sh_hook_site_place_with(SH_API_SITE_PLAYER_RESPAWN, respawn);
 }
 
 /* The first word of an idManagedClassPtr is its spawn id. Resolve it again

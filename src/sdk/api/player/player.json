@@ -21,6 +21,42 @@
   ],
   "api": [
     {
+      "name": "player.skins", "form": "field", "c": "l_skins",
+      "args": [],
+      "returns": [{ "type": "table[]", "doc": "An array of records with id (canonical key), name and mod (salt or nil for stock)." }],
+      "realm": "server", "teardown": "none",
+      "covers": ["player.idPlayer.skin"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=player.skins()", "expect": "#v>=3 and v[1].id=='default' and v[2].id=='bare_hands' and v[3].id=='praetor' and v[1].mod==nil", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Lists stock skins and the skins available to this map."
+    },
+    {
+      "name": "skin", "form": "method", "on": "player", "c": "l_skin",
+      "args": [],
+      "returns": [{ "type": "string|nil", "doc": "Canonical skin key, or nil for an unavailable player." }],
+      "realm": "server", "teardown": "none",
+      "covers": ["player.idPlayer.skin"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:skin()", "expect": "v=='default'", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Reads this player's selected skin."
+    },
+    {
+      "name": "set_skin", "form": "method", "on": "player", "c": "l_set_skin",
+      "args": [{ "name": "skin", "type": "string" }],
+      "returns": [{ "type": "boolean", "doc": "True if the host accepted the selection." }],
+      "realm": "server", "teardown": "entity",
+      "covers": ["player.idPlayer.skin"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:set_skin('praetor')", "expect": "r and p:skin()=='praetor' and not p:set_skin('!')", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Replicates a stock key (default, bare_hands or praetor), mods/<salt>/player_skins/<id> or this mod's id or player_skins/<id>, keeping the current skin on failure."
+    },
+    {
+      "name": "reset_skin", "form": "method", "on": "player", "c": "l_reset_skin",
+      "args": [],
+      "returns": [{ "type": "boolean", "doc": "True if the host accepted the reset." }],
+      "realm": "server", "teardown": "entity",
+      "covers": ["player.idPlayer.skin"],
+      "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); p:set_skin('bare_hands'); r=p:reset_skin()", "expect": "r and p:skin()=='default'", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Restores multiplayer armor and replicates the choice to peers."
+    },
+    {
       "name": "player.all", "form": "field", "c": "l_players",
       "args": [
         { "name": "opts", "type": "table", "optional": true }

@@ -15,7 +15,7 @@ in the snaphak-re findings system.
 | Backend | Bootstrap, hooks, editor operations, built-in vanilla repairs and installed-resource access. | `src/backend/dllmain.c` |
 | Shared interface | Matched DLL contract (64 live slots, `0x200`-byte compacted vtable), callback bindings and shared queues. | `src/common/snapmap_plus_iface.h` |
 | Frontend | Companion window, messages, editor views, 7-stage Asset Workbench and Settings modal. | [WebView UI](webview-ui.md) |
-| Scripting & SDK | Sandboxed Lua 5.4 runtime (761-call / 13-module Engine API, 15 embedded Lua Domain Kits) and Archetype Compilers. | [Engine API](engine-api.md) |
+| Scripting & SDK | Sandboxed Lua 5.4 runtime (762-call / 13-module Engine API, 15 embedded Lua Domain Kits) and Archetype Compilers. | [Engine API](engine-api.md) |
 | Fault shield | Selected engine-fault recovery and local crash evidence. | `src/fault_shield/fault_shield.c` |
 | Installer | Verified deployment, migration, update and uninstall. | [Installer README](../installer/README.md) |
 | Feedback relay | Files in-app reports as GitHub issues. | [Services](services.md), [feedback](feedback.md) |
@@ -3994,11 +3994,11 @@ damage comes from the world entity, as a trigger's does.
   `ai:can_see_from(other, tag or joint)`; `ai:focus_tag` refuses a
   name that is not a tag, since the engine aims only at tags; `projectile:steer(target, [speed])`
   (`setLinearVelocity`, at the projectile's speed unless one is given),
-  `projectile:gravity(units per second squared)` (the engine's `setGravity` event with
+  `projectile:set_gravity(units per second squared)` (the engine's `setGravity` event with
   the vector straight down: the projectile falls at its source game's rate whatever the
   map's gravity, so an arc a script solved under that gravity holds) and
-  `projectile:explode()` (the projectile's own Explode, vtable `+0xAA0`), all only for
-  a projectile one of the mod's entities launched. A script may hold `p` for
+  `projectile:explode()` (the projectile's own Explode, vtable `+0xAA0`). Each checks
+  the launch record for the calling mod. A script may hold `p` for
   as long as it likes: once the projectile is gone `p:steer`, `p:gravity`, `p:explode` and
   `p:position` answer nil and `p:alive` false, as every call on a removed entity
   does, and the mod runs on. `ai:fire` parks the demon first
@@ -4078,6 +4078,14 @@ damage comes from the world entity, as a trigger's does.
   (`weaponSlot`) holds one, so `equip` writes one line to the mod's log when
   it puts a weapon in the other hand: until the decl names that hand, the
   demon launches nothing and `on.projectile` has nothing to report.
+- **Player projectiles.** After a player launches a projectile, the launch observer
+  checks the projectile declaration's namespace for an active `on.weapon_projectile`
+  subscriber. The owner thread runs the declaring mod's protected event job immediately
+  after native launch when Lua is idle. Nested and worker launches use the same job
+  from the queue. Both paths pass the two live handles and relative declaration
+  name once. The launch record grants that mod the same controls
+  as an actor launch. The player's ownership stays unchanged. Delivery skips a
+  shot if either handle has expired, including a shot that hit a nearby wall.
 - **Hooks.** Six detours, resolved at boot from `src/sdk/sigs/core.json` and
   `src/sdk/sigs/render.json` (both checked on both executables by
   `tests/script_sigs_test.c` and `tests/script_combat_sigs_test.c`; one not
@@ -4091,7 +4099,7 @@ damage comes from the world entity, as a trigger's does.
   Each calls the engine's function and posts one record to the owning mod's
   queue; they may run on job threads and run no Lua. The combat module keeps
   what the hooks saw (each entity's last hit, the deaths reported, the
-  projectiles each mod's entities launched) for the calls and the pain event,
+  projectiles credited to each mod) for the calls and the pain event,
   each record as long as its entity lives: the launch hook makes the
   projectile's handle and its launch record together
   (`sh_script_combat_launch`), and the handle table's release drops both. The
@@ -7175,6 +7183,48 @@ and `tests/apply_dispatch_test.c` drive both.
 
 A missing `EditorObjectPick` signature logs `PICK: origin handle SKIPPED` and leaves the engine's
 pick alone.
+
+## Player skins across Play
+
+The product registers a relay row, three Logic Fire actions and a Logic Fired
+listener with the Toybox. The property sheet owns a snapshot of the stock and
+installed options. Studio reads the same catalog. Only the key and the spawn
+toggle travel in `sh_props`. Logic Fire reads the recipient's merged properties
+and forwards the activator through event 8. A skin-only map needs no Lua VM.
+
+An edit naming `mods/<salt>/player_skins/<id>` resolves to its model provider
+and a virtual `asset/player_skins/<id>` unit. The unit walks each declared side
+and slices the matching entry into the manifest's `mod.player_skins`. Workshop
+uses the same walk. In a mixed pack, weapon ownership binds scripts in reverse,
+as do the carrier references to retained props and clips. At runtime the tag
+and clip registries accept active hands from other mods as hosts for stock
+hands carriers. Stock choices seed ordinary retail closure checks.
+
+The host keeps four slots keyed by full spawn ID. Reliable scope-zero subop
+`0x13` carries a slot, low 24 bits of the network ID and a terminated skin key.
+A client can only request a snapshot. Receive callbacks stage bytes under a
+lock. The main thread consumes a matching spawn's selection at model update.
+Play close clears the catalog, spawn rule, slots and pending messages.
+
+The player model detours temporarily supply the selected hands, centered hands
+and body declaration in the engine's Doom slots and restore the fields on exit.
+The engine owns swap eligibility, hands loading and aligned body replacement.
+The MP fallback sides receive the player's customization mask independently.
+The hooks leave inventory, weapon state and the archived hands setting alone.
+
+On build 13954591 the aligned entity supplies the sync pose. During movement
+the player draws a separate model with the MP movement web. Once the aligned
+entity accepts the selected body, the outer model update resolves its md6Def.
+The observer mesh adapts the 91-joint sync palette to the 140-joint movement
+rig from the installed game. Built-in partial sync meshes use stock body
+surfaces for coverage. The provider prepares the mesh before the native model
+change and keeps the generated declaration on the process heap across Play.
+
+MP customization also owns separate armor attachments, including the hands'
+gauntlets. A full replacement clears them. Restoring default armor reinstates
+the original movement model and reapplies the local customization even when
+its revision is unchanged. The spawn output runs once after the outer update
+restores the model selectors, when downstream player actions can run.
 
 ## Editor entities across Play
 

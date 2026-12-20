@@ -135,15 +135,33 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`game`](api/game.md) | `rules`, `time` | 31 | 4 |
 | [`net`](api/net.md) | `net`, `peer` | 41 | 6 |
 | [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 89 | 2 |
-| [`player`](api/player.md) | `camera`, `player` | 47 | 14 |
+| [`player`](api/player.md) | `camera`, `player` | 51 | 14 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `hud`, `world` | 54 | 1 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 16 | 6 |
 | [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 58 | 1 |
-| [`weapon`](api/weapon.md) | `combat`, `weapon` | 68 | 18 |
+| [`weapon`](api/weapon.md) | `combat`, `weapon` | 68 | 19 |
 
 <!-- api-reference:end -->
 
 ---
+
+## Player appearance and shots
+
+The [player API](api/player.md) shares the Player Skin node's per-player selection.
+On the server, `player.skins()` lists records with `id`, `name` and an optional
+`mod` salt. `ply:skin()` returns the canonical key or nil for a gone player.
+`ply:set_skin(key)` accepts `default`, `bare_hands`, `praetor` and
+`mods/<salt>/player_skins/<id>`. A mod can also use its own `<id>` or
+`player_skins/<id>`. An unknown key returns false and keeps the previous
+selection. `ply:reset_skin()` selects Default Armor. Both writes leave with
+the entity. Success means the host accepted the choice. Native model selection
+can wait until the player's current action allows a change.
+
+[on.weapon_projectile](api/weapon.md) receives the player, live projectile and
+mod-relative projectile name on the host. The idle game thread delivers the
+notification on the launch call stack after native initialization. Nested and
+worker launches wait for the next queue drain. A projectile that expires inside
+native launch may never reach Lua.
 
 ## Snapmap+ Archetype Compilers
 

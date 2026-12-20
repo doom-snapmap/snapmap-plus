@@ -2,7 +2,8 @@
  * and reuse, upload planning, claims, republishes, stale-rev recovery, queued claims and releases.
  * Read-only against the pack; every byte it writes is under <work>. Run it against the Worker under Miniflare
  * (snapmap-web tests/contract/record_server.js) or the staging store:
- *   claim_roundtrip store=<url> work=<folder> mod=<built pack folder> doom=<install root> names=<placed A>,<placed B> */
+ *   claim_roundtrip store=<url> work=<folder> mod=<built pack folder> doom=<install root> names=<placed A>,<placed B>
+ * long_values_worker_test.js passes doom=fixture to test map rows and a release without a game install. */
 #include "heap_out.h"
 #include <windows.h>
 #include <stdio.h>
@@ -43,9 +44,12 @@ int sh_navmesh_validate_aas(const unsigned char *p, size_t n, char *e, size_t ca
 void sh_script_set_map_provider(sh_script_map_mods_fn fn, void *context) { (void)fn; (void)context; }
 int modserve_activate_bundles(const char *const *bundle_hashes, int count) { (void)bundle_hashes; (void)count; return 0; }
 
+/* The loopback long-values fixture is self-contained and has no game install. */
+static int fixture;
 static int stock_exists(void *ctx, const char *request)
 {
     (void)ctx;
+    if (fixture) return 0;
     return sh_modstock_exists(request) == 1 || sh_modprog_owns(request) ? 1 : sh_modstock_exists(request);
 }
 static sh_mb_resolver g_resolver = { stock_exists, NULL };
@@ -55,6 +59,7 @@ static int game(void *ctx, const char *request, char sha256[SH_MB_HASH_HEX + 1],
     unsigned long long size = 0;
     int got;
     (void)ctx;
+    if (fixture) return 0;
     if (sh_modprog_owns(request)) {
         unsigned char *bytes = NULL;
         size_t len = 0;
@@ -80,11 +85,7 @@ static char *pack_file(void *ctx, const char *sha, unsigned long long size)
     for (i = 0; i < g_pack.file_count; i++) {
         const sh_mb_file *f = &g_pack.files[i];
         if (!f->stock && !f->absent && f->size == size && !strcmp(f->blob, sha)) {
-            char *out = (char *)malloc(strlen(g_pack_dir) + strlen(f->path) + 2), *p;
-            if (!out) return NULL;
-            sprintf_s(out, strlen(g_pack_dir) + strlen(f->path) + 2, "%s\\%s", g_pack_dir, f->path);
-            for (p = out; *p; p++) if (*p == '/') *p = '\\';
-            return out;
+            return sh_mb_payload_path(g_pack_dir, f->path);
         }
     }
     return NULL;
@@ -142,6 +143,53 @@ static void on_progress(void *ctx, unsigned long long done, unsigned long long t
     p->last_total = total;
 }
 
+/* Resolve only downloaded files, even when the author and player run on one machine. */
+static char *player_blob(void *ctx, const char *path)
+{
+    (void)ctx;
+    for (size_t i = 0; i < g_pack.file_count; i++)
+        if (!strcmp(g_pack.files[i].path, path)) return sh_cache_blob_path(g_pack.files[i].blob);
+    return NULL;
+}
+
+static void check_release(const sh_unit_env *env, const char *root, const char *work, modnet_io *io)
+{
+    sh_unit release = {0};
+    sh_mb_bundle installed = {0};
+    modclaim_plan plan = {0};
+    sh_cache_fetch_stats stats = {0};
+    char *why = NULL, *text = NULL;
+    size_t len = 0;
+    const char *hash = release.hash;
+    char *player = sh_textf("%s\\player\\mods", work);
+    char *dest = sh_textf("%s\\installed", work);
+    int ok = player && dest && sh_unit_release(&g_pack, g_pack_dir, env, &release, &why) &&
+             sh_cache_put_manifest(hash, release.manifest, release.manifest_len) &&
+             modclaim_plan_units(&hash, 1, &plan, io, &why) == MODNET_OK &&
+             modclaim_upload(&plan, io, &why) == MODNET_OK;
+    step(ok, "publish the whole Workshop release", why);
+    modclaim_plan_free(&plan);
+    if (ok) {
+        sh_cache_set_local(NULL, NULL);
+        sh_cache_set_mods_root(player);
+        ok = !sh_cache_fetch_unit(hash, io, &stats) && (text = sh_cache_manifest(hash, &len)) &&
+             len == release.manifest_len && !memcmp(text, release.manifest, len) &&
+             sh_unit_materialize_release(text, len, player_blob, NULL, &g_resolver, dest, &installed, &why);
+        step(ok, "download and install the identical release", why);
+        if (ok) step(installed.name && installed.author && installed.homepage &&
+                     !strcmp(installed.name, g_pack.name) && !strcmp(installed.author, g_pack.author) &&
+                     !strcmp(installed.homepage, g_pack.homepage), "release metadata survived intact", NULL);
+        sh_cache_set_mods_root(root);
+        sh_cache_set_local(pack_file, NULL);
+    }
+    free(text);
+    free(why);
+    free(player);
+    free(dest);
+    sh_mb_free(&installed);
+    sh_unit_free(&release);
+}
+
 int main(int argc, char **argv)
 {
     const char *store = NULL, *work = NULL, *mod = NULL, *doom = NULL, *names = NULL;
@@ -170,8 +218,11 @@ int main(int argc, char **argv)
     strncpy_s(name_a, sizeof name_a, names, (size_t)(strchr(names, ',') - names));
     strcpy_s(name_b, sizeof name_b, strchr(names, ',') + 1);
     if (!modnet_set_base_url(store)) { fprintf(stderr, "the store URL is not usable\n"); return 2; }
-    sh_modstock_set_install(doom);
-    sh_modstock_register();
+    fixture = !strcmp(doom, "fixture");
+    if (!fixture) {
+        sh_modstock_set_install(doom);
+        sh_modstock_register();
+    }
     sh_mb_set_script_check(sh_script_compile_check);
     sh_mb_set_look_compiler(sh_look_compile_notes);
     sh_cache_set_resolver(&g_resolver);
@@ -237,7 +288,14 @@ int main(int argc, char **argv)
         /* Another computer of the same key moved the store's rev on: this record is behind. */
         step(record_set_rev(root, ref1, 0), "the record set behind the store", NULL);
         code = modclaim_claim(ref1, two, 2, &removed, &nremoved, &io, &why);
-        step(code == MODNET_OK && record_rev(root, ref1) == 3, "stale: the stored rev taken and the claim made (rev 3)", why);
+        step(code == MODNET_OK && record_rev(root, ref1) == 2, "stale: identical units keep rev 2", why);
+        free(removed);
+        step(record_set_rev(root, ref1, 0), "set the record behind again before a changed claim", NULL);
+        code = modclaim_claim(ref1, one, 1, &removed, &nremoved, &io, &why);
+        step(code == MODNET_OK && record_rev(root, ref1) == 3, "stale: changed units advance to rev 3", why);
+        free(removed);
+        code = modclaim_claim(ref1, two, 2, &removed, &nremoved, &io, &why);
+        step(code == MODNET_OK && record_rev(root, ref1) == 4, "restore both units at rev 4", why);
         free(removed);
         {
             char (*held)[MODNET_HASH_HEX + 1] = NULL;
@@ -290,7 +348,21 @@ int main(int argc, char **argv)
         memset(&prog, 0, sizeof prog);
         memset(&pio, 0, sizeof pio);
         strcpy_s(row.salt, sizeof row.salt, g_pack.id);
+        if (fixture) row.name = sh_text(g_pack.name);
         step(sh_modmanifest_row_pin(&row, roots, units, 2) && sh_modmanifest_list_add(&list, &row), "player: the map's row of two units", NULL);
+        if (fixture) {
+            static const char map[] = "{\"entities\":[],\"instances\":[],\"variables\":{\"allocCount\":[0,0,0,0,0],\"string\":[]}}";
+            char err[256] = "";
+            size_t len = 0;
+            sh_modmanifest_list back = {0};
+            char *saved = sh_modmanifest_write(map, sizeof map - 1, &list, &len, err, sizeof err);
+            step(saved && sh_modmanifest_read(saved, len, &back, NULL) == 1 && back.count == 1 &&
+                 back.rows[0].unit_count == 2 && !strcmp(back.rows[0].build, row.build) &&
+                 !strcmp(sh_modmanifest_row_name(&back.rows[0]), g_pack.name), "read the published map row intact", err);
+            if (saved) HeapFree(GetProcessHeap(), 0, saved);
+            sh_modmanifest_list_free(&list);
+            list = back;
+        }
         sh_cache_on_load(&list, NULL, 0);
         pio.progress = on_progress;
         pio.context = &prog;
@@ -308,6 +380,8 @@ int main(int argc, char **argv)
         sh_cache_set_mods_root(root);
         sh_cache_set_local(pack_file, NULL);
     }
+
+    if (fixture) check_release(&env, root, work, &io);
 
     /* 5. Releases: the items, then one already released. */
     code = modclaim_release(ref1, &io, &why);

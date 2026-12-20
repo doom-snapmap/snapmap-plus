@@ -1324,6 +1324,7 @@ int sh_script_player_throw_event(void *player, const char *item, int indexed_cou
                                   SH_SCRIPT_HOOK_PLAYER_EQUIPMENT, &ev);
 }
 
+#include "../../../player_skin.h"
 #ifndef SH_SCRIPT_PURE
 #include "script_player_lifecycle.h"
 #endif
@@ -1341,6 +1342,46 @@ void sh_script_player_reset(void)
     g_last_sent_mod_mask = 0;
     sh_script_player_3p_reset();
     sh_script_player_kick_reset();
+}
+
+static int l_skin(lua_State *L)
+{
+    void *player = check_player(L, 1, "player:skin");
+    lua_pushstring(L, player && g_pe && g_pe->skin_current ? g_pe->skin_current(player) : NULL);
+    return 1;
+}
+
+static int l_set_skin(lua_State *L)
+{
+    void *player = check_player(L, 1, "player:set_skin");
+    size_t len = 0;
+    const char *key = lua_type(L, 2) == LUA_TSTRING ? lua_tolstring(L, 2, &len) : NULL;
+    lua_pushboolean(L, player && key && len == strlen(key) && g_pe && g_pe->skin_apply &&
+                       g_pe->skin_apply(player, key, sh_script_salt(L)));
+    return 1;
+}
+
+static int l_reset_skin(lua_State *L)
+{
+    void *player = check_player(L, 1, "player:reset_skin");
+    lua_pushboolean(L, player && g_pe && g_pe->skin_apply &&
+                       g_pe->skin_apply(player, "default", NULL));
+    return 1;
+}
+
+static int l_skins(lua_State *L)
+{
+    const sh_skin_list *list = g_pe && g_pe->skin_available ? g_pe->skin_available() : NULL;
+    lua_newtable(L);
+    for (size_t i = 0; list && i < list->count; i++) {
+        const sh_skin *s = &list->items[i];
+        lua_createtable(L, 0, 3);
+        lua_pushstring(L, s->key); lua_setfield(L, -2, "id");
+        lua_pushstring(L, s->name); lua_setfield(L, -2, "name");
+        if (*s->salt) { lua_pushstring(L, s->salt); lua_setfield(L, -2, "mod"); }
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
+    }
+    return 1;
 }
 
 #include "script_api_player.gen.h"
@@ -2232,7 +2273,8 @@ static const sh_script_player_engine k_player_engine = {
     pe_play_3p_anim, pe_stop_3p_anim, pe_get_3p_anim_state,
     pe_set_body_yaw, pe_clear_body_yaw, pe_reset_3p,
     pe_set_view_kick, pe_get_view_kick, pe_reset_view_kick,
-    pe_key_down, pe_invulnerability, pe_set_invulnerability
+    pe_key_down, pe_invulnerability, pe_set_invulnerability,
+    sh_skin_current, sh_skin_apply, sh_skin_available
 };
 
 int sh_script_player_install(const uint8_t *module_base)

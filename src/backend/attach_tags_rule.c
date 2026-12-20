@@ -199,6 +199,12 @@ static const void *at_root_of(const void *model, sh_ce_parent_fn parent, void *c
 int sh_at_host_matches(const void *carrier, const void *model,
                        sh_ce_parent_fn parent, sh_at_name_fn name, void *context)
 {
+    return sh_at_host_matches_ex(carrier, model, parent, name, context, NULL);
+}
+int sh_at_host_matches_ex(const void *carrier, const void *model,
+                          sh_ce_parent_fn parent, sh_at_name_fn name, void *context,
+                          int (*active_hands)(const char *))
+{
     const void *c_root, *m_root;
     const char *c_name, *m_name;
     if (!carrier || !model || !parent) return 0;
@@ -209,6 +215,8 @@ int sh_at_host_matches(const void *carrier, const void *model,
     if (!c_root || !m_root) return 0;
     c_name = name(context, c_root);
     m_name = name(context, m_root);
-    return (at_is_fp_hands_root(c_name) && at_is_fp_hands_root(m_name))
+    int c_hands = at_is_fp_hands_root(c_name) || (active_hands && active_hands(name(context, carrier)));
+    int m_hands = at_is_fp_hands_root(m_name) || (active_hands && active_hands(name(context, model)));
+    return (c_hands && m_hands)
         || (at_is_mp_player_body_root(c_name) && at_is_mp_player_body_root(m_name));
 }

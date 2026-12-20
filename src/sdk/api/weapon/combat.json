@@ -344,7 +344,7 @@
       "covers": [
         "weapon.idProjectile.launch_and_control"
       ],
-      "doc": "Turns a projectile this mod launched to fly toward a target.",
+      "doc": "Turns a projectile launched for this mod toward a target.",
       "probe": {
         "fixture": "arena_ai",
         "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); r=q:steer(first('player'),120)",
@@ -370,7 +370,7 @@
       "covers": [
         "weapon.idProjectile.launch_and_control"
       ],
-      "doc": "Detonates a projectile this mod launched at once.",
+      "doc": "Immediately detonates a projectile launched for this mod.",
       "probe": {
         "fixture": "arena_ai",
         "lua": "exploded=false; on.projectile_explode('probe_exp',function(p) if p==q then exploded=true end end); e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); r=q:explode()",
@@ -400,6 +400,53 @@
         "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); q:set_gravity(32)",
         "expect": "(function() local ok=q:gravity()==32; if q and q:exists() then q:remove() end; return ok end)()",
         "frames": 3
+      }
+    },
+    {
+      "name": "weapon_projectile",
+      "form": "hook",
+      "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          {
+            "name": "player",
+            "type": "player",
+            "doc": "The player who launched it."
+          },
+          {
+            "name": "projectile",
+            "type": "projectile",
+            "doc": "The live projectile, which this mod can steer, give gravity or detonate."
+          },
+          {
+            "name": "decl",
+            "type": "string",
+            "doc": "The projectile declaration relative to this mod, for example bullets/rocket."
+          }
+        ],
+        "returns": []
+      },
+      "compose": "notify",
+      "realm": "server",
+      "teardown": "hooks",
+      "covers": [
+        "weapon.idProjectile.launch_and_control"
+      ],
+      "doc": "Reports a live player shot owned by this mod just after native launch on an idle game thread, deferring nested or worker launches until the queue drains if both handles survive.",
+      "probe": {
+        "fixture": "arena_player",
+        "lua": "p=assert(player.local_player()); fired=false; leaked=false; n=#on.list(); on.weapon_projectile('probe',function() leaked=true end); registered=#on.list()==n+1; on.weapon_fire('stock_control',function(v) if v==p then fired=true end end); local plasma=native('weapon/player/coop/loadout/plasma_rifle_mp_base'); if p:weapon()~=p:weapon(plasma) then assert(p:swap_weapon_variant(plasma,{give=true,instant=true,preserve_ammo=false,take_old=true})) end; assert(p:set_weapon_ammo(24))",
+        "expect": "(function() on.weapon_projectile('probe',nil); on.weapon_fire('stock_control',nil); return registered and fired and not leaked and #on.list()==n end)()",
+        "frames": 55,
+        "provoke": {
+          "step": "mouse",
+          "params": {
+            "seq": "wait:0.4, left_hold:0.35",
+            "settle_ms": 900
+          }
+        }
       }
     },
     {
@@ -459,7 +506,7 @@
       "covers": [
         "weapon.idProjectile.launch_and_control"
       ],
-      "doc": "Sets the downward acceleration of a projectile this mod launched.",
+      "doc": "Sets the downward acceleration of a projectile launched for this mod.",
       "probe": {
         "fixture": "arena_ai",
         "lua": "e=assert(first('ai')); q=assert(e:launch(native('projectile/zion/ai/revenant/rocket'),e:position()+physics.vec3(0,-800,160),physics.vec3(0,0,20))); r=q:set_gravity(64)",

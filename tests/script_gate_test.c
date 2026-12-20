@@ -7,6 +7,9 @@
 #include "../src/backend/script/script_hooks.c"
 #include "../src/backend/script/script_source.c"
 
+int sh_skin_install(const uint8_t *base) { (void)base; return 1; }
+void sh_skin_map_end(void) {}
+
 /* The gate fixture links the script runtime without the weapon bindings. */
 uint64_t sh_weapon_damage_begin(void *parms, const void *trace)
 {
@@ -120,8 +123,16 @@ int sh_script_combat_ragdoll_armed(sh_script_handle owner, int arm)
 int sh_script_combat_ragdoll_hit(sh_script_handle owner, int result, int on_host)
 { (void)owner; (void)result; (void)on_host; return 0; }
 const char *sh_script_combat_pain_name(int reaction) { (void)reaction; return ""; }
-sh_script_handle sh_script_combat_launch(uint32_t projectile_spawn_id, sh_script_handle owner, int mod)
-{ (void)projectile_spawn_id; (void)owner; (void)mod; return 0; }
+static int player_launch_slot;
+static sh_script_handle player_launch_owner;
+int sh_script_combat_launched(uint32_t id, int *mod, sh_script_handle *owner)
+{ (void)id; (void)mod; (void)owner; return 0; }
+sh_script_handle sh_script_combat_launch(uint32_t id, sh_script_handle owner, int mod)
+{
+    player_launch_slot = mod;
+    player_launch_owner = owner;
+    return handle_for_id(id);
+}
 int sh_script_combat_launch_from(sh_script_handle owner, void *actor, void *projectile, int *mod, float origin[3], float axis[9])
 { (void)owner; (void)actor; (void)projectile; (void)mod; (void)origin; (void)axis; return 0; }
 void sh_script_combat_note_hit(sh_script_handle victim, const char *decl, sh_script_handle attacker, float damage)
@@ -176,7 +187,8 @@ static const char k_script[] = "api = 1\non.think(\"gate/thing\", function(self,
                               " after=after+1; if hit.scale==2 then assert(hit.health==-30 and hit.killed and hit.dealt==90) end end)\n"
                               "on.player_land('player',function(v,x) landing=landing+1; assert(landing==1 and blocked==1 and after==4)\n"
                               " assert(x.velocity.z==-350 and x.height==96) end)\n"
-                              "on.kill('player',function(v,hit) end)\n";
+                              "on.kill('player',function(v,hit) end)\n"
+                              "on.weapon_projectile('player',function(p,q,decl) end)\n";
 static int g_map_mods;      /* rows of the open map: 0 or 1 */
 static int g_map_scripts;   /* the mod's scripts: 0 or 1 */
 static int g_pinned;
@@ -301,6 +313,52 @@ static void forwarded_player_death(void *player, void *inflictor, void *attacker
     player_killed_detour(test_player, inflictor, attacker, parms, detail);
 }
 
+static int launch_calls;
+static void native_launch(void *shot, void *owner, const float *origin, const float *axis, void *decl,
+                          uint64_t a6, uint64_t a7, uint64_t a8)
+{
+    (void)owner; (void)origin; (void)axis; (void)a6; (void)a7; (void)a8;
+    ++launch_calls;
+    *(void **)((uint8_t *)shot + SH_COMBAT_PROJ_DECL) = decl;
+}
+
+static void test_player_launch(int slot, void *player)
+{
+    uint8_t shot[SH_COMBAT_PROJ_DECL + sizeof(void *)] = {0}, decl[32] = {0};
+    sh_script_event ev;
+    uint8_t foreign[64] = {0};
+    const char *other[] = { "mods/foreign1/projectile" };
+    int other_slot = sh_script_hooks_mod_add("foreign1", "Other");
+    *(int *)(shot + SH_SCRIPT_ENT_NUMBER) = 2;
+    *(int *)(foreign + SH_SCRIPT_ENT_NUMBER) = 3;
+    g_ch[CH_LAUNCH].tramp = native_launch;
+    player_launch_slot = -1;
+    CHECK(other_slot >= 0 && !sh_script_hook_subscribed(SH_SCRIPT_HOOK_WEAPON_PROJECTILE, other_slot));
+    *(const char **)(decl + SH_COMBAT_DECL_NAME) = "projectile/stock";
+    launch_detour(shot, player, NULL, NULL, decl, 0, 0, 0);
+    *(const char **)(decl + SH_COMBAT_DECL_NAME) = "mods/foreign1/rocket";
+    launch_detour(shot, player, NULL, NULL, decl, 0, 0, 0);
+    *(const char **)(decl + SH_COMBAT_DECL_NAME) = "mods/" SALT "/bullets/rocket";
+    launch_detour(shot, foreign, NULL, NULL, decl, 0, 0, 0);
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    launch_detour(shot, player, NULL, NULL, decl, 0, 0, 0);
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    CHECK(player_launch_slot == -1 && !sh_script_queue_pending(slot) && !sh_script_queue_pending(other_slot));
+    launch_detour(shot, player, NULL, NULL, decl, 0, 0, 0);
+    CHECK(launch_calls == 5 && player_launch_slot == slot && player_launch_owner == handle_for(player));
+    CHECK(sh_script_handle_mod(player_launch_owner) == SH_SCRIPT_HANDLE_FOREIGN);
+    CHECK(sh_script_queue_pending(slot) == 1 && !sh_script_queue_pending(other_slot));
+    if (sh_script_queue_drain(slot, &ev, 1) == 1) {
+        CHECK(ev.kind == SH_SCRIPT_EV_WEAPON_PROJECTILE && ev.self == player_launch_owner);
+        CHECK(ev.other == handle_for(shot) && !strcmp(ev.text, "bullets/rocket"));
+        sh_script_event_release(&ev);
+    } else CHECK(0);
+    CHECK(sh_script_hooks_record(302, other, 1, NULL));
+    player_launch_slot = -1;
+    launch_detour(shot, player, NULL, NULL, decl, 0, 0, 0);
+    CHECK(launch_calls == 6 && player_launch_slot == -1 && !sh_script_queue_pending(slot));
+}
+
 static void test_player_hit(void)
 {
     static uint8_t player[0x17000];
@@ -313,12 +371,13 @@ static void test_player_hit(void)
     int slot = sh_script_hooks_mod_find(SALT);
     sh_script_handle owner;
     sh_script_event ev;
-    g_test_game = calloc(1, SH_SCRIPT_GAME_SPAWN_IDS + 3 * sizeof(uint32_t));
+    g_test_game = calloc(1, SH_SCRIPT_GAME_SPAWN_IDS + 4 * sizeof(uint32_t));
     CHECK(g_test_game != NULL);
     if (!g_test_game) return;
     *(uint32_t *)(g_test_game + SH_SCRIPT_GAME_SPAWN_IDS) = 300;
     *(uint32_t *)(g_test_game + SH_SCRIPT_GAME_SPAWN_IDS + 4) = 301;
     *(uint32_t *)(g_test_game + SH_SCRIPT_GAME_SPAWN_IDS + 8) = 302;
+    *(uint32_t *)(g_test_game + SH_SCRIPT_GAME_SPAWN_IDS + 12) = 303;
     *(int *)(actor + SH_SCRIPT_ENT_NUMBER) = 1;
     *(int *)(projectile + SH_SCRIPT_ENT_NUMBER) = 2;
     *(const char **)(decl + SH_COMBAT_DECL_NAME) = "mods/" SALT "/fireball";
@@ -377,6 +436,7 @@ static void test_player_hit(void)
         sh_script_event_release(kills + i);
     }
     CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    test_player_launch(slot, player);
     test_player = NULL;
     free(g_test_game);
     g_test_game = NULL;

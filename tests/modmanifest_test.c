@@ -451,6 +451,20 @@ static void placed_names(void)
     size_t n, i;
     int failed = 0, has_imp = 0, has_skin = 0, has_cap = 0, has_vis = 0, has_module = 0, has_other = 0, has_key = 0;
     printf("-- placed names\n");
+    {
+        const char map[] = "{\"entities\":[{\"entityDef\":{\"inherit\":\"custom/player_skin\","
+            "\"state\":{\"edit\":{\"sh_props\":{\"sh_player_skin\":\"bare_hands\"}}}}},"
+            "{\"edit\":{\"sh_props\":{\"sh_player_skin\":\"praetor\"}}},"
+            "{\"edit\":{\"sh_props\":{\"sh_player_skin\":\"mods/alexpink/player_skins/blue\"}}}]}";
+        int hits = 0;
+        n = sh_modmanifest_placed_names(map, sizeof map - 1, &names, &failed);
+        for (i = 0; i < n; i++)
+            if (!strcmp(names[i], "mods/alexpink/player_skins/blue") || !strcmp(names[i], "player/fp_hands_d1.md6") ||
+                !strcmp(names[i], "player/tp_body.md6") || !strcmp(names[i], "player_tp_body_praetor") ||
+                !strcmp(names[i], "zion/player/human/base/praetor.md6")) hits++;
+        CHECK(!failed && hits == 5);
+        sh_modmanifest_names_free(names, n);
+    }
     n = sh_modmanifest_placed_names(MAP, sizeof MAP - 1, &names, &failed);
     CHECK(!failed && n == 5);
     for (i = 0; i < n; i++) {

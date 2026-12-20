@@ -291,14 +291,14 @@ function Player:weapon_can_fire(mode) end
 ---@class Projectile : Animated
 local Projectile = {}
 
----Turns a projectile this mod launched to fly toward a target.
+---Turns a projectile launched for this mod toward a target.
 ---Realm: server. Leaves behind: entity.
 ---@param target Vec3|Entity an entity or a position to fly toward
 ---@param speed? number game units per second, above 0; default the current speed
 ---@return boolean|nil ok # nil when the projectile is gone
 function Projectile:steer(target, speed) end
 
----Detonates a projectile this mod launched at once.
+---Immediately detonates a projectile launched for this mod.
 ---Realm: server. Leaves behind: none.
 ---@return boolean|nil ok # nil when the projectile is gone
 function Projectile:explode() end
@@ -308,7 +308,7 @@ function Projectile:explode() end
 ---@return number|nil
 function Projectile:gravity() end
 
----Sets the downward acceleration of a projectile this mod launched.
+---Sets the downward acceleration of a projectile launched for this mod.
 ---Realm: server. Leaves behind: entity.
 ---@param gravity number Nonnegative game units per second squared.
 ---@return boolean
@@ -467,6 +467,13 @@ function weapon.first_person_weapon_tracers(weapon) end
 ---@param weapon string A weapon declaration in this mod.
 ---@return table|nil
 function weapon.weapon_spread_response(weapon) end
+
+---Reports a live player shot owned by this mod just after native launch on an idle game thread, deferring nested or worker launches until the queue drains if both handles survive.
+---Realm: server. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(player: Player, projectile: Projectile, decl: string)
+---@param opts? table Priority, class or entityDef filter.
+function on.weapon_projectile(key, handler, opts) end
 
 ---Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces.
 ---Realm: server. Handlers combine: notify.

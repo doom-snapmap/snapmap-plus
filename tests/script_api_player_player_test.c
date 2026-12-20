@@ -1,4 +1,22 @@
 #include "script_api_player_test.h"
+#include "player_skin.h"
+
+static sh_skin choices[] = {
+    { .key = "default", .name = "Default Armor" },
+    { .key = "mods/p1test/player_skins/blue", .name = "Blue", .salt = "p1test" }
+};
+static const sh_skin_list catalog = { choices, 2 };
+static int selected;
+static const sh_skin_list *skins(void) { return &catalog; }
+static const char *skin(void *p) { return p == objects ? choices[selected].key : NULL; }
+static int apply(void *p, const char *key, const char *salt)
+{
+    if (p != objects) return 0;
+    if (!strcmp(key, "default")) selected = 0;
+    else if (salt && !strcmp(salt, "p1test") && !strcmp(key, "blue")) selected = 1;
+    else return 0;
+    return 1;
+}
 
 static int enabled, expiry, mode, had_point;
 static float water, gravity = 1, pitch, kick;
@@ -47,6 +65,7 @@ int main(void)
     sh_player_event ev = { objects, objects+1, "grenade", "use", 2, 1 };
     int f = 1, r = 2, u = 3, inhibited = 0;
     uint32_t buttons = 0;
+    pe.skin_available = skins; pe.skin_current = skin; pe.skin_apply = apply;
     pe.invulnerability = read_timer; pe.set_invulnerability = set_timer;
     pe.get_gravity = get_gravity; pe.set_gravity_scale = set_gravity; pe.add_impulse = impulse;
     pe.get_water_level = get_water; pe.set_water_level = set_water; pe.get_move_type = move; pe.set_noclip = noclip;
@@ -58,6 +77,10 @@ int main(void)
     sh_script_player_set_engine(&pe);
     enabled = 1; expiry = 4100;
     start("api=1\nlocal p=assert(player.local_player())\n"
+          "local list = player.skins(); assert(#list==2 and not list[1].mod and list[2].mod=='p1test' and list[2].name=='Blue')\n"
+          "assert(p:skin()=='default' and p:set_skin('blue') and p:skin()==list[2].id)\n"
+          "assert(not p:set_skin('missing') and not p:set_skin(false) and not p:set_skin('blue\\0bad'))\n"
+          "assert(p:skin()==list[2].id and p:reset_skin() and p:skin()=='default')\n"
           "assert(players==nil and local_player==nil and player.all()[1]==p)\n"
           "assert(#player.all({alive=false})==0 and player.all({local_only=true,alive=true})[1]==p)\n"
           "assert(not pcall(player.all,42) and not pcall(player.all,{alive=1}) and not pcall(player.all,{local_only=0}))\n"
@@ -124,6 +147,7 @@ int main(void)
     sh_script_map_end();
     start("api=1\nlocal p=assert(player.local_player()); assert(p:set_invulnerable(true))\n"
           "after(.5,function() assert(player.local_player()==nil and #player.all()==0)\n"
+          " assert(p:skin()==nil and not p:set_skin('blue') and not p:reset_skin())\n"
           " assert(p:is_invulnerable()==false and not p:set_invulnerable(1) and p:gravity()==nil)\n"
           " assert(p:body_yaw()==nil and p:third_person_anim_state()==nil and not p:clear_body_yaw())\n"
           " assert(not p:set_gravity(1) and not p:set_water_level(0) and not p:add_impulse({0,0,1})) end)\n", &e);

@@ -474,8 +474,11 @@ typedef enum sh_sig_id {
     SH_SIG_PlaceGateElement,
     SH_SIG_PlacementModelNameCall,
     SH_SIG_PlayThirdPersonAnim,
+    SH_SIG_PlayerApplyCustomization,
+    SH_SIG_PlayerApplyMeshMask,
     SH_SIG_PlayerApplyWeaponCustomization,
     SH_SIG_PlayerCalcRenderView,
+    SH_SIG_PlayerClearAttachments,
     SH_SIG_PlayerClearZoom,
     SH_SIG_PlayerEnableFPHands,
     SH_SIG_PlayerFilterUserCmd,
@@ -491,14 +494,19 @@ typedef enum sh_sig_id {
     SH_SIG_PlayerOnWeaponSelected,
     SH_SIG_PlayerPickupEquipment,
     SH_SIG_PlayerPresent3PBody,
+    SH_SIG_PlayerRebuildBody,
     SH_SIG_PlayerReleaseControl,
     SH_SIG_PlayerResetControl,
     SH_SIG_PlayerRespawnFinalize,
+    SH_SIG_PlayerSelectHands,
     SH_SIG_PlayerSelectWeapon,
     SH_SIG_PlayerSelectWeaponByDeclExplicit,
     SH_SIG_PlayerSetControl,
+    SH_SIG_PlayerSetModel,
     SH_SIG_PlayerShouldShowCursor,
     SH_SIG_PlayerUpdate3PAnim,
+    SH_SIG_PlayerUpdateCustomization,
+    SH_SIG_PlayerUpdateModels,
     SH_SIG_PlayerUpdateWeapon,
     SH_SIG_PlayerUpdateWeaponKick,
     SH_SIG_PlayerUpdateWeaponReserveCall,
@@ -965,8 +973,12 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_PlayerKilled 15
 #define SH_SIG_STEAL_PlayerLanding 15
 #define SH_SIG_STEAL_PlayerPickupEquipment 18
+#define SH_SIG_STEAL_PlayerRebuildBody 16
 #define SH_SIG_STEAL_PlayerRespawnFinalize 16
+#define SH_SIG_STEAL_PlayerSelectHands 15
 #define SH_SIG_STEAL_PlayerSelectWeaponByDeclExplicit 15
+#define SH_SIG_STEAL_PlayerUpdateCustomization 16
+#define SH_SIG_STEAL_PlayerUpdateModels 15
 #define SH_SIG_STEAL_PlayerUseEquipment 15
 #define SH_SIG_STEAL_PlayerUseFocus 19
 #define SH_SIG_STEAL_PlayerWeaponSpread 17

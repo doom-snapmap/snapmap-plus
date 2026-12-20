@@ -34,6 +34,8 @@ int sh_overrides_install(const uint8_t *module_base,
 /* Read the effective navigation base (Grid generation applied, without re-entering navigation) into a new
  * process-heap buffer the caller frees. Needs a prior hook call to have captured the provider object. */
 unsigned char *sh_overrides_read_engine_resource(const char *name, size_t *out_len);
+int sh_observer_prepare(const char *stem);
+void sh_observer_finish(void);
 
 /* The request a render program's #include file is opened as: decls/renderprogs/<file> for /<file>.inc or a name under
  * decltree/renderprog/ that is not a program's own .decl (written to `out`), otherwise `name` itself. <file> is

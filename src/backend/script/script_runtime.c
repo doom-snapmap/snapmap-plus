@@ -1978,6 +1978,18 @@ int sh_script_hook_active(int kind)
     return InterlockedCompareExchange(&g_hook_counts[kind], 0, 0) > 0;
 }
 
+int sh_script_hook_subscribed(int kind, int slot)
+{
+    int active;
+    shs_mod *m;
+    if (slot < 0 || !sh_script_hook_active(kind)) return 0;
+    AcquireSRWLockShared(&g_lock);
+    m = mod_by_hook(slot);
+    active = m && m->status == SH_SCRIPT_RUNNING && m->hook_counts[kind] > 0;
+    ReleaseSRWLockShared(&g_lock);
+    return active;
+}
+
 void sh_script_set_hook_wanted(int kind, void (*wanted)(void))
 {
     if (kind >= 0 && kind < SH_SCRIPT_HOOK_COUNT) g_hook_wanted[kind] = wanted;
@@ -2363,6 +2375,12 @@ typedef struct shs_hook_req {
 
 static __declspec(thread) int t_hook_depth;
 
+/* The engine may already resolve a same-frame spawn before the next handle sweep. */
+static void *hook_entity(uint64_t handle)
+{
+    return g_subject.entity_of ? g_subject.entity_of(handle) : sh_script_handle_entity((sh_script_handle)handle);
+}
+
 /* When a site or manual entity-first hook calls sh_script_hook_dispatch (subject == NULL),
  * infer the dispatch subject once from argument 1 if it is a live entity userdata. Non-entity
  * hooks (tick, hud_paint, before_input_event) leave subject NULL cleanly. */
@@ -2377,8 +2395,7 @@ static void ensure_hook_subject(lua_State *L, shs_hook_req *rq)
     n = rq->push_args(L, rq->ctx);
     if (n >= 1 && (ud = (shs_entity_ud *)luaL_testudata(L, top + 1, SHS_MT_ENTITY)) != NULL &&
         !ud->dead && ud->handle) {
-        void *ent = g_subject.entity_of ? g_subject.entity_of(ud->handle)
-                                        : sh_script_handle_entity((sh_script_handle)ud->handle);
+        void *ent = hook_entity(ud->handle);
         if (ent) {
             rq->subject = ent;
             rq->subject_handle = ud->handle;
@@ -4234,6 +4251,15 @@ static int push_proj_impact_event(lua_State *L, void *raw)
     return 2;
 }
 
+static int push_weapon_projectile(lua_State *L, void *raw)
+{
+    const sh_script_event *ev = raw;
+    sh_script_push_entity(L, ev->self);
+    sh_script_push_entity(L, ev->other);
+    lua_pushstring(L, ev->text);
+    return 3;
+}
+
 /* Job: deliver one queued record. */
 static int job_event(lua_State *L)
 {
@@ -4268,6 +4294,20 @@ static int job_event(lua_State *L)
     if (ev->kind == SH_SCRIPT_EV_PROJ_IMPACT) {
         shs_hook_req rq = { SH_SCRIPT_HOOK_PROJECTILE_IMPACT, SH_API_COMPOSE_NOTIFY, push_proj_impact_event, NULL, (void *)ev, 0 };
         dispatch_hooks_on_state(L, &rq);
+        lua_settop(L, base);
+        return 0;
+    }
+    if (ev->kind == SH_SCRIPT_EV_WEAPON_PROJECTILE) {
+        shs_hook_req rq = { SH_SCRIPT_HOOK_WEAPON_PROJECTILE, SH_API_COMPOSE_NOTIFY, push_weapon_projectile, NULL, (void *)ev };
+        int bands[SH_SCRIPT_HOOK_PRIORITY_MAX - SH_SCRIPT_HOOK_PRIORITY_MIN + 1];
+        int n, i;
+        /* A close impact or player departure can retire either handle before the queue drains. */
+        if (sh_script_realm() != SH_API_REALM_SERVER || !hook_entity(ev->self) || !hook_entity(ev->other)) return 0;
+        n = hook_bands(rq.kind, bands);
+        for (i = 0; i < n && !g_end_pending; ++i) {
+            rq.band = bands[i];
+            if (mod_has_band(m, rq.kind, rq.band)) dispatch_hooks_on_state(L, &rq);
+        }
         lua_settop(L, base);
         return 0;
     }
@@ -4472,6 +4512,29 @@ static void deliver_changes(void)
             if (ch[i].kind != SH_SCRIPT_HANDLE_SPAWNED) forget_object(ch[i].handle, NULL);
         }
     } while (n == BATCH);
+}
+
+int sh_script_weapon_projectile(int slot, sh_script_handle player, sh_script_handle shot, const char *decl)
+{
+    if (slot < 0 || !player || !shot || !decl) return 0;
+    /* Never enter a second VM frame from a scripted launch, or block a
+     * worker on the game thread. Neither path consumes the shot twice. */
+    if (sh_script_on_owner_thread() && g_run_tid != GetCurrentThreadId() && enter_run()) {
+        int dispatched = 0;
+        for (int i = 0; i < g_nmods && !g_end_pending; ++i) {
+            shs_mod *m = g_modv[i];
+            if (!m->in_map || m->hook != slot || m->status != SH_SCRIPT_RUNNING || !m->L) continue;
+            if (!hook_entity(player) || !hook_entity(shot)) break;
+            sh_script_event ev = { .kind = SH_SCRIPT_EV_WEAPON_PROJECTILE, .self = player,
+                                   .other = shot, .text = decl, .text2 = "" };
+            (void)run_job(m, job_event, &ev);
+            dispatched = 1;
+            break;
+        }
+        leave_run();
+        if (dispatched) return 1;
+    }
+    return sh_script_queue_post(slot, SH_SCRIPT_EV_WEAPON_PROJECTILE, player, shot, 0, 0, decl, NULL);
 }
 
 /* Deliver what is queued; 0 when the mod stopped. */

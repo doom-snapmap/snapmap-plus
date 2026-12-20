@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "timeline_tile.h"
+#include "player_skin_tile.h"
 #include "direct_actor.h"
 
 #define ED_PALETTE_OFF      0x20660
@@ -480,6 +481,28 @@ static int tl_register_body(void)
     void *entity_def = NULL;
     r = tl_registry();
     if (!r) { backend_log("TL tile: declaration registry unavailable"); return 0; }
+    for (size_t i = 0; i < _countof(sh_skin_sources); i++) {
+        const sh_skin_source *s = &sh_skin_sources[i];
+        void *type = g_type(r, s->type);
+        if (!type) break;
+        if (!g_source(type, s->name)) {
+            g_ctor(&source, s->path);
+            unsigned char ok = g_register(r, &source, NULL);
+            g_dtor(&source);
+            if (!ok || !g_source(type, s->name)) {
+                tl_logf("Player Skin source unavailable: %s", s->path);
+                break;
+            }
+        }
+        decl = g_decl(type, s->name, 0);
+        if (!decl) decl = g_decl(type, s->name, 1);
+        if (!decl) { tl_logf("Player Skin decl unavailable: %s", s->path); break; }
+        *(unsigned int *)((unsigned char *)decl + SEDEF_LIFETIME_OFF) = 4;
+        if (!strcmp(s->type, "snapEditorEntityDef") && !*(void **)((unsigned char *)decl + SEDEF_ENTITYDEF_OFF)) {
+            *((unsigned char *)decl + SEDEF_STATE_OFF) &= ~2;
+            g_generic_load(decl);
+        }
+    }
     manager = g_type(r, "snapEditorEntityDef");
     if (!manager) { backend_log("TL tile: snapEditorEntityDef type unavailable"); return 0; }
     if (!g_source(manager, SH_TL_TILE_SEDEF)) {

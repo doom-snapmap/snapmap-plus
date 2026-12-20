@@ -62,6 +62,7 @@ typedef struct sh_player_3p_anim_state {
     char     anim[128];        /* active scripted clip/alias name, or "" */
 } sh_player_3p_anim_state;
 
+struct sh_skin_list;
 typedef struct sh_script_player_engine {
     int (*add_impulse)(void *player, const float impulse[3], int body, const float *point);
     int (*set_velocity)(void *player, const float vel[3]);
@@ -93,6 +94,9 @@ typedef struct sh_script_player_engine {
     int (*key_down)(int vk);
     int (*invulnerability)(void *player, int *enabled, int *end_ms);
     int (*set_invulnerability)(void *player, float seconds, int enabled, int end_ms);
+    const char *(*skin_current)(void *);
+    int (*skin_apply)(void *, const char *, const char *);
+    const struct sh_skin_list *(*skin_available)(void);
 } sh_script_player_engine;
 
 int sh_script_player_observe_move_command(void (*observer)(void *, int));

@@ -765,6 +765,88 @@ int sh_modserve_engine_on_main(void)
 }
 
 /* Clip events' and attachment tags' carriers (clip_events.h, attach_tags.h): the engine's own find, which loads a name the probe admits. */
+#include "player_skin_tile.h"
+
+/* Play can drop a source entry while keeping the parsed resource. Registering
+ * that file again would reparse the permanent object on the level heap. */
+static int me_skin_source(const char *type, const char *name, const char *path)
+{
+    unsigned state = 0, life = 0;
+    if (op_held(NULL, type, name, &state, &life) == 1 &&
+        sh_modserve_load_left_to_engine(life, state, 0)) return 1;
+    return op_source_registered(NULL, type, name) == 1 || op_register_file(NULL, type, name, path);
+}
+
+void sh_modserve_skin_register(void)
+{
+    sh_process_heap_scope heap = {0};
+    if (!g_bound || !sh_process_heap_enter(&g_heap, &heap)) return;
+    __try {
+        for (size_t i = 0; i < _countof(sh_skin_sources); i++) {
+            const sh_skin_source *s = &sh_skin_sources[i];
+            if (!me_skin_source(s->type, s->name, s->path))
+                me_log("Player Skin source unavailable: %s", s->path);
+        }
+    } __finally {
+        sh_process_heap_leave(&heap);
+    }
+}
+
+void *sh_modserve_observer_model(void *sync)
+{
+    char name[1100], path[1150];
+    const unsigned char *mesh = sync ? *(const unsigned char **)((char *)sync+0x60) : NULL;
+    if (!mesh) return NULL;
+    const char *asset = *(const char **)(mesh + ME_RES_NAME);
+    if (!asset || _strnicmp(asset, "md6/", 4)) return NULL;
+    size_t n = strlen(asset);
+    if (n <= 12 || n > 950 || _stricmp(asset+n-8, ".md6mesh")) return NULL;
+    char stem[960];
+    snprintf(stem, sizeof stem, "%.*s", (int)n-12, asset+4);
+    snprintf(name, sizeof name, "snapmapplus/observer/%s.md6", stem);
+    snprintf(path, sizeof path, "md6def/%s.decl", name);
+    sh_process_heap_scope heap = {0};
+    void *observer = NULL;
+    unsigned state = 0, life = 0;
+    if (op_held(NULL, "md6Def", name, &state, &life) == 1 && !(state & 3))
+        return sh_modserve_engine_decl("md6Def", name);
+    if (!sh_observer_prepare(stem)) return NULL;
+    if (!sh_process_heap_enter(&g_heap, &heap)) { sh_observer_finish(); return NULL; }
+    __try {
+        if (me_skin_source("md6Def", name, path)) {
+            observer = sh_modserve_engine_decl("md6Def", name);
+            if (!observer) {
+                if (op_load(NULL, "md6Def", name, 0, &state, &life) == 1)
+                    observer = sh_modserve_engine_decl("md6Def", name);
+            }
+        }
+        if (observer && !*(void **)((char *)observer+0x60)) observer = NULL;
+        if (!observer) me_log("Player Skin observer unavailable: %s", name);
+    } __finally {
+        sh_observer_finish();
+        sh_process_heap_leave(&heap);
+    }
+    return observer;
+}
+
+void *sh_modserve_body_model(const char *model)
+{
+    char name[1100], path[1150];
+    if (!model || strlen(model) > 1019 || !sh_modserve_engine_decl("md6Def", model)) return NULL;
+    snprintf(name, sizeof name, "snapmapplus/body/%s", model);
+    snprintf(path, sizeof path, "entitydef/%s.decl", name);
+    sh_process_heap_scope heap = {0};
+    void *body = NULL;
+    if (!sh_process_heap_enter(&g_heap, &heap)) return NULL;
+    __try {
+        if (me_skin_source("entityDef", name, path))
+            body = sh_modserve_engine_decl("entityDef", name);
+    } __finally {
+        sh_process_heap_leave(&heap);
+    }
+    return body;
+}
+
 void *sh_modserve_engine_decl(const char *type, const char *name)
 {
     void *decl = NULL;

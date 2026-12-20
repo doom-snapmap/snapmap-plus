@@ -1118,6 +1118,92 @@ static void test_stock_launch(void)
     CHECK(g_ents[g_nents-1].pos[2] == 30);
 }
 
+/* Nested in a Lua callback, after the sweep. The shot is pending until the next sweep. */
+static int post_player_launch(lua_State *L)
+{
+    int slot = sh_script_hooks_mod_find(sh_script_salt(L));
+    const char *chain[] = { "mods/" SALT "/player_shot" };
+    fent *rocket = add_ent(SH_SCRIPT_KIND_OTHER, chain[0], 10, 0, 0);
+    sh_script_handle player = sh_script_handles_ref(g_ents[E_PLAYER].id);
+    sh_script_handle pending = sh_script_hooks_record(rocket->id, chain, 1, NULL);
+    CHECK(sh_script_hook_subscribed(SH_SCRIPT_HOOK_WEAPON_PROJECTILE, slot));
+    CHECK(pending && pending == sh_script_combat_launch(rocket->id, player, slot));
+    CHECK(sh_script_weapon_projectile(slot, player, pending, "bullets/rocket") == 1);
+    return 0;
+}
+
+static void test_weapon_projectile(void)
+{
+    int slot, foreign;
+    sh_script_handle player, shot;
+    fent *rocket;
+    run("api = 1\n"
+        "local early = false\n"
+        "on.weapon_projectile('drive',function(p,q,name)\n"
+        "  assert(early and p==ent(2) and name=='bullets/rocket')\n"
+        "  assert(q:exists() and q:set_velocity({25,50,75}) and q:velocity().z==75)\n"
+        "  assert(q:set_gravity(321) and q:gravity()==321)\n"
+        "  assert(q:steer(p,900) and q:explode())\n"
+        "  print('player launch',name)\n"
+        "end)\n"
+        "on.weapon_projectile('first',function() early=true end,{priority=5})\n");
+    slot = sh_script_hooks_mod_find(SALT);
+    CHECK(sh_script_hook_subscribed(SH_SCRIPT_HOOK_WEAPON_PROJECTILE, slot));
+    player = sh_script_handles_ref(g_ents[E_PLAYER].id);
+    rocket = add_ent(SH_SCRIPT_KIND_OTHER, "projectile/stock_rocket", 10, 0, 0);
+    shot = sh_script_combat_launch(rocket->id, player, slot);
+    CHECK(sh_script_queue_post(slot, SH_SCRIPT_EV_WEAPON_PROJECTILE, player, shot, 0, 0, "bullets/rocket", NULL) == 1);
+    CHECK(!strstr(log_now(), "player launch"));
+    frame();
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && has(log_now(), "player launch\tbullets/rocket"));
+    CHECK(has(g_events, "explode(projectile/stock_rocket);"));
+    CHECK(sh_script_handle_mod(player) == SH_SCRIPT_HANDLE_FOREIGN);
+
+    /* Owner thread, outside a Lua invocation. Gravity, velocity, steering and
+     * detonation must all finish before returning, with no queued duplicate. */
+    rocket = add_ent(SH_SCRIPT_KIND_OTHER, "projectile/instant", 10, 0, 0);
+    shot = sh_script_combat_launch(rocket->id, player, slot);
+    CHECK(sh_script_weapon_projectile(slot, player, shot, "bullets/rocket") == 1);
+    CHECK(has(g_events, "explode(projectile/instant);"));
+    CHECK(sh_script_queue_pending(slot) == 0);
+
+    run("api = 1\nlocal inside=false\n"
+        "on.weapon_projectile('nested',function(p,q,name)\n"
+        "  assert(not inside and q:exists() and q:set_gravity(123))\n"
+        "  print('nested shot',name)\n"
+        "end)\n"
+        "on.spawn('ai/brute',function() inside=true; post_player_launch(); inside=false end)\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && has(log_now(), "nested shot\tbullets/rocket"));
+
+    run("api = 1\non.weapon_projectile('gone', function() error('expired projectile') end)\n");
+    slot = sh_script_hooks_mod_find(SALT);
+    player = sh_script_handles_ref(g_ents[E_PLAYER].id);
+    rocket = add_ent(SH_SCRIPT_KIND_OTHER, "projectile/stock_rocket", 10, 0, 0);
+    shot = sh_script_combat_launch(rocket->id, player, slot);
+    CHECK(sh_script_queue_post(slot, SH_SCRIPT_EV_WEAPON_PROJECTILE, player, shot, 0, 0, "bullets/rocket", NULL) == 1);
+    rocket->alive = 0;
+    frame();
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && !sh_script_combat_launched(rocket->id, NULL, NULL));
+    rocket = add_ent(SH_SCRIPT_KIND_OTHER, "projectile/stock_rocket", 10, 0, 0);
+    shot = sh_script_combat_launch(rocket->id, player, slot);
+    CHECK(sh_script_queue_post(slot, SH_SCRIPT_EV_WEAPON_PROJECTILE, player, shot, 0, 0, "bullets/rocket", NULL) == 1);
+    g_ents[E_PLAYER].alive = 0;
+    frame();
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && !sh_script_handle_valid(player));
+    CHECK(sh_script_handle_valid(shot) && !sh_script_queue_pending(slot));
+
+    /* Even obtaining another mod's shot by a generic entity lookup gives no launch rights. */
+    run("api = 1\non.weapon_projectile('own',function() end)\n"
+        "on.think('ai/brute',function() local q=ent(5); if q then q:explode() end end)\n");
+    foreign = sh_script_hooks_mod_add("othermod", "Other");
+    player = sh_script_handles_ref(g_ents[E_PLAYER].id);
+    rocket = add_ent(SH_SCRIPT_KIND_OTHER, "projectile/stock_rocket", 10, 0, 0);
+    CHECK(sh_script_combat_launch(rocket->id, player, foreign));
+    frame();
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_STOPPED && has(stop_now(), "cannot control another mod's projectile"));
+    CHECK(!strstr(g_events, "explode("));
+}
+
 static void test_fire(void)
 {
     run("api = 1\n"
@@ -1186,7 +1272,7 @@ static void test_gravity(void)
             "  local p = self:launch('rocket', 'muzzle', {x = 1, y = 0, z = 0})\n  p:set_gravity(-5)\nend)\n",
             "4", "\"gravity\" needs a gravity of 0 or more, got -5");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(3):set_gravity(1066)\nend)\n",
-            "3", "\"gravity\" works on a projectile this mod's entities launched; this entity is not one");
+            "3", "\"gravity\" needs a projectile launched for this mod");
 }
 
 static void test_incoming(void)
@@ -1261,7 +1347,7 @@ static void test_refusals(void)
     refused("api = 1\non.spawn('ai/brute', function(self)\n  self:fire('rocket', 'muzzle')\nend)\n",
             "3", "\"fire\" needs the target (an entity, or a position with x, y and z), got nothing");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(3):steer({x = 1, y = 2, z = 3})\nend)\n",
-            "3", "\"steer\" works on a projectile this mod's entities launched; this entity is not one");
+            "3", "\"steer\" needs a projectile launched for this mod");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  local p = self:fire('rocket', 'muzzle', ent(2))\n  p:steer(ent(2), -5)\nend)\n",
             "4", "\"steer\" needs a speed above 0, got -5");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  self:tag(5)\nend)\n",
@@ -1924,6 +2010,7 @@ static void setup_combat_fixture(void)
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "add_projectile", t_add_projectile);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "put", t_put);
     sh_script_api_add(SH_SCRIPT_API_GLOBAL, "post_credited", post_credited);
+    sh_script_api_add(SH_SCRIPT_API_GLOBAL, "post_player_launch", post_player_launch);
     sh_script_api_set_engine(&k_engine);
     sh_script_api_install(NULL, 0, NULL);
     ph_register_math();
@@ -1956,6 +2043,7 @@ int main(void)
     test_fire();
     test_launch();
     test_stock_launch();
+    test_weapon_projectile();
     test_gravity();
     test_incoming();
     test_refusals();

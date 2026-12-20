@@ -2064,8 +2064,8 @@ static int l_can_see_from(lua_State *L)
     return bool1(L, !(t.fraction < 1.0f) || t.hit_spawn_id == e->spawn_id(other));
 }
 
-/* The projectile at arg that one of this mod's entities launched. NULL when it no longer exists (the call answers
- * nil); a refusal only for an existing entity that is not such a projectile. */
+/* A launch credited to this mod through its actor or the player's projectile declaration.
+ * A missing projectile gets the normal gone answer. */
 static void *own_projectile(lua_State *L, int arg, const char *call)
 {
     sh_script_handle h = 0;
@@ -2074,10 +2074,10 @@ static void *own_projectile(lua_State *L, int arg, const char *call)
     if (!h || !p) return NULL;
     if (sh_script_combat_launched(sh_script_handle_spawn_id(h), &mod, NULL)) {
         if (mod != sh_script_hooks_mod_find(sh_script_salt(L)))
-            sh_script_refuse(L, "\"%s\" can only steer projectiles this mod's entities launched; this one is not", call);
+            sh_script_refuse(L, "\"%s\" cannot control another mod's projectile", call);
         return p;
     }
-    sh_script_refuse(L, "\"%s\" works on a projectile this mod's entities launched; this entity is not one", call);
+    sh_script_refuse(L, "\"%s\" needs a projectile launched for this mod by an actor or reported by on.weapon_projectile", call);
     return NULL;
 }
 

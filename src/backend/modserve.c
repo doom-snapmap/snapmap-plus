@@ -1,5 +1,6 @@
 /* modserve.c -- serving, lookup, open/cache, direct actors, queries and refresh. */
 #include "modserve_internal.h"
+#include "player_skin_def.h"
 #include "modunit.h"
 
 /* ------------------------------------------------------------------ serve */
@@ -2010,9 +2011,44 @@ int sh_modserve_bundle_state(const char *bundle_hash, char **cause)
 /* The served file a placed name (lowercase) resolves to: an entityDef of that name, else any served decl of
  * that name, else a module instance's moduleName (a snapModule decl is a raw file named by its own path).
  * -1 when no admitted bundle provides it. */
+/* A skin is a virtual asset. Anchor the placement to a real file of this
+ * build but report the original key so the slicer walks both sides. */
+static int ms_skin_file(const ms_index *x, int b, const char *name)
+{
+    const ms_bundle *bundle = &x->bundles[b];
+    const char *id = sh_skin_id(bundle->id, name);
+    if (!id) return -1;
+    mpj *extra = sh_skin_extra(bundle->extra);
+    const mpj *row = sh_skin_row(extra, id);
+    const char *model = sh_skin_string(row, "first_person");
+    int result = -1;
+    if (!model) model = sh_skin_string(row, "third_person");
+    for (int i = bundle->first_file; model && i < bundle->first_file + bundle->file_count; i++) {
+        const ms_file *f = &x->files[i];
+        if (f->pname && !_stricmp(f->pname, model) &&
+            (ms_is_type(f->ptype, "md6Def") || ms_is_type(f->ptype, "entityDef"))) {
+            result = i;
+            break;
+        }
+    }
+    mpj_free(extra);
+    return result;
+}
+
 static int ms_name_file(const ms_index *x, const char *lower)
 {
     int f = ms_provider(x, "entitydef", lower), k, m, nm;
+    if (strstr(lower, "/" SH_SKIN_PATH)) {
+        for (int i = 0; i < x->nbundles; i++) {
+            if (!x->bundles[i].admitted) continue;
+            int skin = ms_skin_file(x, i, lower);
+            if (skin >= 0) {
+                const ms_file *f = &x->files[skin];
+                int winner = f->served ? skin : f->alt_of;
+                if (winner >= 0 && (winner == skin || ms_scoped(x, winner) == skin)) return winner;
+            }
+        }
+    }
     char *keys[2];
     for (k = 0; f < 0 && k < x->nfiles; ++k)
         if (x->files[k].served && x->files[k].pname && !strcmp(x->files[k].pname, lower) &&
@@ -2077,6 +2113,7 @@ int ms_bundle_carries(const ms_index *x, int b, const char *lower)
     int k, m, hit = 0;
     char *keys[2];
     const ms_bundle *bd = &x->bundles[b];
+    if (ms_skin_file(x, b, lower) >= 0) return 1;
     int model = sh_mb_model_keys(lower, keys, 2);
     for (m = 0; m < model; ++m) ms_lower(keys[m]);
     for (k = bd->first_file; !hit && k < bd->first_file + bd->file_count; ++k) {
@@ -2605,6 +2642,40 @@ int sh_modserve_each_bundle_registries(sh_modserve_registries_fn fn, void *conte
     }
     sh_modserve_read_end();
     return n;
+}
+
+void sh_modserve_each_skin(int active, sh_modserve_skin_fn fn, void *context)
+{
+    sh_modserve_read_begin();
+    const ms_index *x = g_index;
+    for (int i = 0; x && i < x->nbundles; i++) {
+        const ms_bundle *b = &x->bundles[i];
+        if (!b->admitted || !b->id || (b->rank < 0 && (!b->root_build ||
+            (active && sh_modserve_scope_enabled())))) continue;
+        mpj *extra = sh_skin_extra(b->extra);
+        const mpj *skins = mpj_get(extra, "player_skins");
+        for (int k = 0; skins && skins->type == MPJ_ARR && k < skins->n; k++) {
+            const mpj *row = skins->items[k];
+            const char *id = sh_skin_string(row, "id"), *title = sh_skin_string(row, "name");
+            const char *fp = sh_skin_string(row, "first_person"), *tp = sh_skin_string(row, "third_person");
+            if (!id || !title || !(fp || tp)) continue;
+            int hands = !fp, body = !tp, mesh = 0;
+            for (int j = b->first_file; j < b->first_file + b->file_count; j++) {
+                const ms_file *f = &x->files[j];
+                int winner = f->served ? j : f->alt_of;
+                if (!f->pname || f->withdrawn || (active && (winner < 0 || ms_scoped(x, winner) != j))) continue;
+                if (fp && !_stricmp(f->pname, fp) && ms_is_type(f->ptype, "md6Def")) hands = 1;
+                if (tp && !_stricmp(f->pname, tp)) {
+                    if (ms_is_type(f->ptype, "entityDef")) body = 1;
+                    if (ms_is_type(f->ptype, "md6Def")) mesh = 1;
+                }
+            }
+            if (hands && (body || mesh)) fn(context, b->id, id, title, fp, tp, !body,
+                                            sh_skin_stock(sh_skin_string(row, "fallback")));
+        }
+        mpj_free(extra);
+    }
+    sh_modserve_read_end();
 }
 
 void sh_modserve_each_served(sh_modserve_file_fn fn, void *context)

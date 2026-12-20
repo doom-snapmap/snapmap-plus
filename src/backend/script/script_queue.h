@@ -26,6 +26,7 @@ typedef enum sh_script_event_kind {
     SH_SCRIPT_EV_KILL,      /* any actor self died; other=attacker, third=inflictor, text=decl, extra[0]=damage_types, vec[0..2]=pos */
     SH_SCRIPT_EV_PROJ_IMPACT,/* projectile self collided; other=owner, third=victim, text=decl, vec[0..2]=point, vec[3..5]=normal, extra=body/surf/feat */
     SH_SCRIPT_EV_REMOVED,
+    SH_SCRIPT_EV_WEAPON_PROJECTILE, /* player self, projectile other, text = mod-relative projectile decl */
     SH_SCRIPT_EV_KINDS
 } sh_script_event_kind;
 

@@ -305,6 +305,7 @@ static const char *gate_name(int gate)
     return gate == SH_SCRIPT_GATE_PLAY ? "Play build" : gate == SH_SCRIPT_GATE_MAP_LOAD ? "map load" : "gate";
 }
 
+#include "../player_skin.h"
 #ifdef SH_SCRIPT_PURE
 
 static void hooks_log(const char *fmt, ...)
@@ -728,6 +729,7 @@ void sh_script_hooks_gate(int gate)
     if (!g_resolved) return;
     if (on_main() != 1) return;   /* both gates are main-thread gates; another caller is ignored */
     if (g_in_tick) return;        /* a gate cannot run inside the frame; never close under the runtime */
+    sh_skin_map_end();
     map_close(0);                 /* the departed map's entities are gone at a map gate */
     InterlockedExchange(&g_full_logged, 0);
     free(g_log_last);
@@ -855,6 +857,7 @@ void sh_script_hooks_after_spawn(void *entity, const char *const *names, int cou
 
 void sh_script_hooks_map_cancel(int aborting)
 {
+    sh_skin_map_end();
     g_script_warning = NULL;
     if (!g_open) return;
     if (g_in_tick) {
@@ -898,7 +901,7 @@ static void *own(const sig_result *r, int i)
  *   idAI2::Killed        (ai, inflictor, attacker, parms, ...): the death, once per entity.
  *   SetPainReaction      (ai, reaction, ms): a pain reaction started, with the last hit's decl and attacker.
  *   OnAnimNotify         (entity, message): an md6 row ae_notify "<message>" ran.
- *   idProjectile::Launch (projectile, owner, origin, axis, ...): a projectile a scripted mod's entity launched. */
+ *   idProjectile::Launch (projectile, owner, origin, axis, ...): a scripted entity's shot or a player's mod shot. */
 
 typedef void (*on_damage_fn)(void *entity, uint32_t attacker_spawn_id, float amount);
 typedef void (*damage_apply_fn)(void *ai, void *record);
@@ -1556,6 +1559,26 @@ static void anim_notify_detour(void *entity, const char *message)
     free(text);
 }
 
+/* The player and the projectile's entityDef can both be stock. Only the actual projectile decl
+ * identifies the mod allowed to steer this shot. Never claim the player or route via an ancestor. */
+static void player_projectile(void *player, void *projectile, const char *decl)
+{
+    int slot, claimed;
+    uint32_t id;
+    sh_script_handle self, shot;
+    if (sh_script_realm() != SH_API_REALM_SERVER) return;
+    slot = sh_script_hooks_owner_of(&decl, 1);
+    if (!sh_script_hook_subscribed(SH_SCRIPT_HOOK_WEAPON_PROJECTILE, slot)) return;
+    id = spawn_id_of(projectile);
+    if (id == SH_SCRIPT_SPAWN_ID_NONE || id == SH_SCRIPT_SPAWN_ID_WORLD) return;
+    if (sh_script_handles_find(id, &claimed) && claimed >= 0 && claimed != slot) return;
+    if (sh_script_combat_launched(id, NULL, NULL)) return;
+    self = handle_for(player);
+    if (!self) return;
+    shot = sh_script_combat_launch(id, self, slot);
+    if (shot) sh_script_weapon_projectile(slot, self, shot, relative_name(slot, decl));
+}
+
 static void launch_detour(void *projectile, void *owner, const float *origin, const float *axis, void *a5,
                           uint64_t a6, uint64_t a7, uint64_t a8)
 {
@@ -1586,6 +1609,16 @@ static void launch_detour(void *projectile, void *owner, const float *origin, co
 #endif
     }
     ((launch_fn)g_ch[CH_LAUNCH].tramp)(projectile, owner, origin, axis, a5, a6, a7, a8);
+    if (g_routing && owner && projectile && sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_PROJECTILE) &&
+        sh_script_api_kind(owner) == SH_SCRIPT_KIND_PLAYER) {
+        name = decl_name(read_ptr(projectile, SH_COMBAT_PROJ_DECL));
+        if (name) {
+            for (char *c = name; *c; ++c) if (*c == '\\') *c = '/';
+            player_projectile(owner, projectile, name);
+            free(name);
+        }
+        return;
+    }
     if (!self || mod < 0) return;
     id = spawn_id_of(projectile);
     if (id == SH_SCRIPT_SPAWN_ID_NONE) return;
@@ -1880,6 +1913,7 @@ int sh_script_hooks_install(const sig_result *results, size_t count, const uint8
     (void)sh_script_api_game_install(results, count, module_base);
     (void)sh_script_bind_install(module_base);
     (void)sh_script_player_install(module_base);
+    if (!sh_skin_install(module_base)) hooks_log("Player Skin: model hooks unavailable.");
     (void)sh_script_camera_install(module_base);
     (void)sh_script_weapon_install(module_base);
     (void)sh_script_hud_install(module_base);

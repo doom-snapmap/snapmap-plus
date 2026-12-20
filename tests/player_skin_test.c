@@ -1,0 +1,264 @@
+/* Exercise the model hooks on fake player records, with no game process. */
+#define SH_SKIN_PURE
+#include "../src/backend/player_skin.c"
+#include "attach_tags.h"
+
+#define BLUE "mods/skins123/player_skins/blue"
+#define HANDS "mods/skins123/blue.md6"
+#define GUN "mods/guns1234/rocket.md6"
+#define CLIP "md6/mods/guns1234/reload.md6anim"
+#define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); errors++; } } while (0)
+static int errors, client, warnings, sent, mods = 1;
+static unsigned char players[4][0x46000], body[0x4000], customization[0x200];
+static uint32_t ids[] = {10, 11, 12, 13};
+static int stock[8], custom[2], masks;
+static int outputs;
+void sh_skin_spawn_output(int uid, void *p) { CHECK(uid == 81 && p == players[0]); outputs++; }
+void backend_log(const char *msg) { if (strstr(msg, "unavailable")) warnings++; }
+int sh_skin_client(void) { return client; }
+int sh_skin_watch_respawn(void) { return 1; }
+int sh_script_hooks_on_game_thread(void) { return 1; }
+int sh_script_hooks_open(void) { return 0; }
+void sh_script_net_ensure_recv(void) {}
+void sh_modserve_skin_register(void) {}
+void *sh_modserve_observer_model(void *sync) { return sync; }
+void *sh_script_api_local_player(void) { return players[0]; }
+void *sh_script_net_slot_player(int slot) { return slot >= 0 && slot < 4 ? players[slot] : NULL; }
+int sh_script_net_slot_of(void *p)
+{
+    for (int i = 0; i < 4; i++) if (p == players[i]) return i;
+    return -1;
+}
+int sh_script_api_kind(void *p) { return sh_script_net_slot_of(p) < 0 ? SH_SCRIPT_KIND_OTHER : SH_SCRIPT_KIND_PLAYER; }
+static uint32_t spawn_id(void *p) { return ids[sh_script_net_slot_of(p)]; }
+const sh_script_engine *sh_script_api_engine(void)
+{
+    static const sh_script_engine e = { .spawn_id = spawn_id };
+    return &e;
+}
+void sh_skin_send(int peer, unsigned slot, uint32_t id, const char *key)
+{
+    (void)peer;
+    CHECK(slot < 4 && (client ? !key : key && id == ids[slot]));
+    sent++;
+}
+void *sh_modserve_engine_decl(const char *type, const char *name)
+{
+    return !strcmp(type, "md6Def") && !strcmp(name, HANDS) ? &custom[0] : NULL;
+}
+void *sh_modserve_body_model(const char *model)
+{
+    return !strcmp(model, "snapmapplus/bare_hands.md6") ? &custom[1] : NULL;
+}
+void sh_modserve_each_skin(int active, sh_modserve_skin_fn fn, void *ctx)
+{
+    if (!mods) return;
+    if (!active) fn(ctx, "aaaa1234", "red", "Red", NULL, "mods/aaaa1234/body", 0, 0);
+    fn(ctx, "skins123", "blue", "Blue \"Armor\"", HANDS, NULL, 0, 2);
+    fn(ctx, "skins123", "blue", "Blue \"Armor\"", HANDS, NULL, 0, 2);
+}
+static int parent(void *ctx, const void *model, const void **p)
+{
+    (void)ctx;
+    *p = strstr(model, "guns1234") ? "player/fp_hands.md6" : NULL;
+    return 1;
+}
+static const char *model_name(void *ctx, const void *model) { (void)ctx; return model; }
+
+static void cross_mod(void)
+{
+    const char *extra = "{\"attachmentTags\":[{\"md6Def\":\"mods/guns1234/tags.md6\","
+        "\"base\":\"player/fp_hands.md6\",\"props\":[\"" GUN "\"]}],"
+        "\"clipEvents\":[{\"md6Def\":\"mods/guns1234/events.md6\",\"base\":\"player/fp_hands.md6\","
+        "\"clips\":[\"" CLIP "\"]}]}";
+    for (int i = 0; i < 2; i++) {
+        sh_md6_registry r = {0};
+        CHECK(sh_md6_registry_add(&r, i ? SH_MD6_CLIP_EVENTS : SH_MD6_ATTACHMENT_TAGS,
+                                  "guns1234", "Weapons", extra, NULL, NULL) == 1);
+        sh_md6_row *row = sh_md6_registry_find(&r, i ? CLIP : GUN);
+        CHECK(row && !sh_at_host_matches(row->carrier, HANDS, parent, model_name, NULL));
+        CHECK(row && sh_at_host_matches_ex(row->carrier, HANDS, parent, model_name, NULL, sh_skin_is_hands));
+        CHECK(row && !sh_at_host_matches_ex(row->carrier, "monster.md6", parent, model_name, NULL, sh_skin_is_hands));
+        sh_md6_registry_free(&r);
+    }
+}
+
+static void select_model(void *p)
+{
+    CHECK(BYTE_AT(p, 0x45eb5) == 1);
+    CHECK(PTR(p, 0xb4c8) == slots[0].normal && PTR(p, 0xb4d0) == slots[0].classic);
+}
+static void rebuild(void *p) { CHECK(PTR(p, 0xb398) == slots[0].body); }
+static void update(void *p) { select_hook(p); rebuild_hook(p); }
+static void mask(void *render, void *bits)
+{
+    CHECK(render == body && bits == customization + 0x140);
+    masks++;
+}
+
+static unsigned char walk[0x1000], table[0x288], mock_def[0x80], mesh[0xb0], hand_anim[0x1000];
+#define VISIBLE(a) (*(uint64_t *)((a) + 0xee8))
+
+static void native_customization(void *p)
+{
+    CHECK(BYTE_AT(p, 0x45eb5) == 1);
+    VISIBLE(body) = VISIBLE(hand_anim) = VISIBLE(walk) = 0;
+    *(int *)((uint8_t *)p + 0xb438) = 3;
+}
+
+static void test_visibility(void *p)
+{
+    unsigned char parts[5][0x18] = {0};
+    void *list[] = {parts[0], parts[1], parts[2], parts[3], parts[4]};
+    const char *names[] = {"body_0", "face_0", "Head", "helmet_0", "armsMesh"};
+    for (int i = 0; i < 5; i++) PTR(parts[i], 0x10) = (void *)names[i];
+    PTR(mesh, 0x98) = list;
+    *(unsigned *)(mesh + 0xa0) = 5;
+    PTR(mock_def, 0x60) = mesh;
+    PTR(p, 0x17330) = hand_anim;
+    PTR(hand_anim, 0xe90) = mock_def;
+    slots[0].normal = mock_def;
+    slots[0].refresh = 0;
+    update_customization = native_customization;
+    customization_hook(p);
+    CHECK(!BYTE_AT(p, 0x45eb5) && !slots[0].refresh);
+    CHECK(!*(int *)(players[0] + 0xb438));
+    CHECK(VISIBLE(body) == 17 && VISIBLE(walk) == 31 && VISIBLE(hand_anim) == 31);
+    VISIBLE(body) = 0;
+    rebuild_hook(p);
+    CHECK(VISIBLE(body) == 17 && VISIBLE(walk) == 31);
+    PTR(players[1], 0xd180) = body;
+    skin_layers(players[1], &slots[0]);
+    CHECK(VISIBLE(body) == 31);
+    PTR(players[1], 0xd180) = NULL;
+    slots[0].mp_hands = 1;
+    VISIBLE(hand_anim) = 8;
+    skin_layers(p, &slots[0]);
+    CHECK(VISIBLE(hand_anim) == 8 && VISIBLE(body) == 17);
+    slots[0].mp_hands = 0;
+    slots[0].mp_body = 1;
+    VISIBLE(body) = 4;
+    skin_layers(p, &slots[0]);
+    CHECK(VISIBLE(hand_anim) == 31 && VISIBLE(body) == 4);
+    slots[0].mp_body = 0;
+    *(unsigned *)(mesh + 0xa0) = 64;
+    skin_visibility(walk, 0);
+    CHECK(VISIBLE(walk) == UINT64_MAX);
+    PTR(mesh, 0x98) = NULL;
+    PTR(p, 0x17330) = body;
+}
+
+static void *world(void *object) { return object; }
+static int swap_walk(void *p, void *model, void *web)
+{
+    CHECK(p == players[0] && web == &stock[5]);
+    PTR(walk, 0xe90) = model;
+    return 1;
+}
+static void clear(void *armor)
+{
+    CHECK(armor == players[0] + 0xb3a0);
+    *(int *)(players[0] + 0xb438) = 0;
+}
+static void dress(void *armor, void *w, void *model, int index, unsigned char body_on,
+                  unsigned char preview, void *hands)
+{
+    CHECK(armor == players[0]+0xb3a0 && w == *common_slot && model == walk && !index);
+    CHECK(body_on && !preview && hands == body);
+    *(int *)(players[0] + 0xb438) = 15;
+}
+
+static void test_walk(void *p)
+{
+    void *vt = table, *manager = &vt;
+    PTR(table, 0x280) = world;
+    common_slot = &manager;
+    clear_attachments = clear;
+    customize = dress;
+    set_model = swap_walk;
+    PTR(p, 0x3db0) = walk;
+    PTR(p, 0x44c48) = &stock[5];
+    PTR(walk, 0xe90) = &stock[0];
+    PTR(body, 0xe90) = mock_def;
+    PTR(body, 0x6d0) = slots[0].body;
+    BYTE_AT(p, 0xb512) = BYTE_AT(p, 0xb513) = 0;
+    *(int *)(players[0] + 0xb438) = 15;
+    locomotion(p, &slots[0]);
+    CHECK(PTR(walk, 0xe90) == mock_def && !*(int *)(players[0] + 0xb438));
+    test_visibility(p);
+    CHECK(sh_skin_input(3, p, NULL));
+    PTR(body, 0x6d0) = slots[0].body;
+    BYTE_AT(p, 0xb512) = BYTE_AT(p, 0xb513) = 0;
+    locomotion(p, &slots[0]);
+    CHECK(PTR(walk, 0xe90) == &stock[0] && *(int *)(players[0] + 0xb438) == 15);
+    common_slot = NULL;
+}
+
+int main(void)
+{
+    static const char map[] = "{\"entities\":[{\"uniqueId\":81,\"entityDef\":{\"inherit\":\"custom/player_skin\","
+        "\"state\":{\"edit\":{\"sh_props\":{\"sh_player_skin\":\"bare_hands\",\"sh_apply_on_spawn\":true}}}}}]}";
+    sh_skin_list list = {0};
+    sh_skin_list_read(&list, 0);
+    CHECK(list.count == 5 && sh_skin_find(&list, BLUE, NULL) == 3);
+    CHECK(sh_skin_find(&list, "blue", "skins123") == 3 && sh_skin_find(&list, "player_skins/blue", "skins123") == 3);
+    CHECK(sh_skin_find(&list, "blue", "aaaa1234") < 0 && sh_skin_find(&list, "unknown", NULL) < 0);
+    sh_skin_list_free(&list);
+    char *schema = sh_skin_schemas(sh_text("{\"other\":[]}"));
+    mpj *root = mpj_parse_decoded(schema, strlen(schema), 32);
+    CHECK(mpj_get(root, "other") && mpj_get(root, SH_SKIN_TILE) && strstr(schema, BLUE));
+    free(schema); mpj_free(root);
+    CHECK(sh_skin_pin(SH_SKIN_TILE "/apply") == 1 && sh_skin_pin(SH_SKIN_TILE "/all") == 2);
+    CHECK(sh_skin_pin(SH_SKIN_TILE "/reset") == 3 && !sh_skin_pin("snapmaps/action/logic/fire"));
+    ready = 1; select_hands = select_model; rebuild_body = rebuild; update_models = update; apply_mask = mask;
+    int offsets[] = {0xb4a8, 0xb4b8, 0xb4b0, 0xb4c0, 0xb4c8, 0xb4d0, 0xb388, 0xb398};
+    for (int i = 0; i < 4; i++)
+        for (int k = 0; k < 8; k++) PTR(players[i], offsets[k]) = &stock[k];
+    void *p = players[0];
+    PTR(p, 0x17330) = body; PTR(p, 0xd180) = body; PTR(body, 0x3db0) = body;
+    PTR(p, 0xb3a0) = customization;
+    CHECK(sh_skin_play(map, sizeof map - 1) && available.count == 4);
+    update_hook(p);
+    CHECK(!outputs && slots[0].spawn_output && !strcmp(sh_skin_current(p), "bare_hands") && slots[0].normal == &stock[2] && slots[0].body == &custom[1]);
+    slots[0].refresh = 0;
+    update_hook(p);
+    update_hook(p);
+    CHECK(outputs == 1);
+    CHECK(!BYTE_AT(p, 0x45eb5) && PTR(p, 0xb4c8) == &stock[4] && PTR(p, 0xb398) == &stock[7]);
+    CHECK(sh_skin_input(1, p, BLUE) && sent == 2);
+    CHECK(slots[0].normal == custom && slots[0].body == &stock[7] && BYTE_AT(p, 0xb512) && BYTE_AT(p, 0xb513));
+    CHECK(!strcmp(sh_skin_current(players[1]), "default") && !sh_skin_apply(p, "unknown", NULL));
+    CHECK(!strcmp(sh_skin_current(p), BLUE) && !sh_skin_apply(NULL, "default", NULL));
+    cross_mod();
+    for (int pin = 1; pin <= 3; pin += 2) {
+        CHECK(!sh_skin_input(pin, NULL, "praetor"));
+        CHECK(!sh_skin_input(pin, body, "praetor"));
+        CHECK(sent == 2 && !strcmp(sh_skin_current(p), BLUE));
+        CHECK(!strcmp(sh_skin_current(players[1]), "default"));
+    }
+    CHECK(sh_skin_input(2, NULL, "praetor") && sent == 6);
+    for (int i = 0; i < 4; i++) CHECK(!strcmp(sh_skin_current(players[i]), "praetor"));
+    CHECK(sh_skin_input(3, p, NULL) && !strcmp(sh_skin_current(players[3]), "praetor"));
+    update_hook(p);
+    CHECK(masks == 2 && !strcmp(sh_skin_current(p), "default"));
+    CHECK(sh_skin_input(2, body, "missing") && warnings == 4 && !strcmp(sh_skin_current(players[3]), "default"));
+    ids[0]++;
+    update_hook(p);
+    CHECK(!strcmp(sh_skin_current(p), "bare_hands"));
+    client = 1;
+    CHECK(!sh_skin_apply(p, "default", NULL));
+    sh_skin_receive(0, 0, ids[0]-1, BLUE);
+    update_hook(p);
+    CHECK(!strcmp(sh_skin_current(p), "bare_hands"));
+    sh_skin_receive(0, 0, ids[0], BLUE);
+    update_hook(p);
+    CHECK(!strcmp(sh_skin_current(p), BLUE));
+    sh_skin_map_end();
+    CHECK(!sh_skin_current(p) && !sh_skin_is_hands(HANDS) && !dirty && !requests);
+    mods = client = 0;
+    CHECK(sh_skin_play(map, sizeof map - 1) && available.count == 3);
+    CHECK(sh_skin_input(1, p, "praetor") && slots[0].normal == &stock[4]);
+    test_walk(p);
+    sh_skin_map_end();
+    return errors != 0;
+}

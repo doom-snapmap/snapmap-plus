@@ -398,6 +398,7 @@ Put your files in the top-level folders for their types. Snapmap+ decides how th
 
 | What the mod offers | How to include it | What travels with the map |
 |---|---|---|
+| Player skins | Choose the skin on a **Player Skin** node in **\*Custom**, or use its key in a script. | The selected models and their dependencies. |
 | Toybox objects, modules or encounter demons | Place an object or room, use a demon, or reference an asset in an entity edit. | Each object or asset the map uses, its dependencies and the mod's shared support. |
 | Changes to the game with nothing to place | Select **Use in this map** in the Mods tab or enter `sh_mods map add "<mod folder>"`. | The mod's whole-map changes. Choose **Remove from map** to turn them off. |
 | Only editor tweaks | Install the mod on your computer. | Nothing. The Mods tab says **Not used by maps**. |
@@ -609,6 +610,79 @@ for the local player on each machine.
 `enemy_target` checks living actors, team disposition and awareness before choosing a combat target.
 For a custom player weapon, set the pickup's `offensive_capabilities` string in `sh_props` to space-separated
 tags such as `RANGE_SHORT MELEE`. The kit reads it from the player with `ply:weapon_prop("offensive_capabilities")`.
+
+### Player skins
+
+Place **Player Skin** from **\*Custom**. Choose **Default Armor**, **Bare Hands**,
+**Praetor Suit**, or a skin from an installed mod. **Apply** affects the activating
+player. **Reset to Default** restores that player's armor. Both inputs ignore
+signals without a player, including timers and props. Use **Apply to All Players**
+to change everyone from a timer or map start. **On Applied** passes the original
+activator to the next wire only when the input succeeds.
+Enable **Apply On Spawn** to apply the selection at spawn and respawn. If several
+nodes enable it, the last one in map order supplies the spawn selection.
+
+To offer a skin, add a list like this to `mod.json`.
+
+```json
+{
+  "player_skins": [
+    {
+      "id": "doom3_marine",
+      "name": "DOOM 3 Marine",
+      "description": "Marine armor and gloves.",
+      "first_person": "meshes/skins/doom3_marine/fp_hands.md6",
+      "third_person": "entities/skins/doom3_marine/tp_body",
+      "fallback": "default"
+    }
+  ]
+}
+```
+
+Use a unique lowercase ID containing letters, digits, hyphens or underscores.
+The display name is required and the description is optional. Supply at least
+one side from this mod. First-person hands use an md6Def with the player hands
+skeleton. For third person, inherit `player_tp_body_mp` in an entityDef or give
+a compatible md6Def to use with the multiplayer animation web. An omitted side
+uses `default`, `bare_hands` or `praetor` as selected by `fallback`, which defaults
+to `default`. Keep the skeleton, attachment joints and sync animations compatible.
+Use the stock 91-joint multiplayer sync skeleton and include the head and torso
+for a complete third-person skin. Snapmap+ adapts the same mesh to the game's
+movement skeleton. Check the result in third person and during a Glory Kill.
+
+The node saves `edit.sh_props.sh_player_skin` as a key and
+`edit.sh_props.sh_apply_on_spawn` as a boolean. Selecting
+`mods/<salt>/player_skins/doom3_marine` includes the skin without **Use in this map**.
+A missing selection logs a warning and applies Default Armor. For a mod that
+also ships weapons, use `owns("entities/my_pickup")` or the weapon declaration
+in its entry script. Keep weapon-only assets reachable from that weapon.
+
+```lua
+on.player_spawn("suit", function(ply)
+  if not ply:set_skin("doom3_marine") then ply:reset_skin() end
+end)
+```
+
+### Player projectiles
+
+Use `on.weapon_projectile` to control a player's shot on the host. A projectile defined
+in `decls/projectile/bullets/grenade.decl` reaches the handler as `bullets/grenade`.
+On an idle game thread the handler runs immediately after native launch, before
+control returns to the caller. A launch inside another script or on a worker
+waits for the queue to drain. Both handles must still exist. Put any setting
+needed during native launch itself in the projectile decl. Each mod receives
+only its own projectile declarations. Hitscan shots have no projectile to control.
+
+```lua
+on.weapon_projectile("grenade_arc", function(player, shot, decl)
+  if decl == "bullets/grenade" then
+    shot:set_gravity(800)
+  end
+end)
+```
+
+The shot also supports `shot:steer(target, speed)` and `shot:explode()`. If you keep
+the shot for a later frame, check `shot:exists()` before using it.
 
 ### A scripted enemy
 

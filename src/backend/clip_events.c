@@ -4,6 +4,7 @@
  * editor is active). The carrier is found by name at the clip's first lookup in a Play (loaded on the main thread
  * through sh_modserve_engine_decl, find-only elsewhere through sh_modserve_engine_decl_held), kept for that Play and
  * checked by name before each use. */
+#include "player_skin.h"
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -59,7 +60,7 @@ static void *ce_carrier(void *model, void *anim, sh_md6_row **out)
     } __except (sh_md6_av_only(GetExceptionCode())) { row = NULL; }
     if (!row || sh_script_hooks_in_play() == 0) return NULL;
     c = sh_md6_model(row, SH_MD6_CLIP_EVENTS);
-    if (!c || !sh_at_host_matches(c, model, sh_md6_parent, ce_model_name, NULL)) return NULL;
+    if (!c || !sh_at_host_matches_ex(c, model, sh_md6_parent, ce_model_name, NULL, sh_skin_is_hands)) return NULL;
     *out = row;
     return c;
 }

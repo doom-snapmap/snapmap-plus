@@ -56,6 +56,22 @@ function Player:fp_hands() end
 ---@return Camera|SnapMapCamera|nil
 function Player:camera() end
 
+---Reads this player's selected skin.
+---Realm: server. Leaves behind: none.
+---@return string|nil # Canonical skin key, or nil for an unavailable player.
+function Player:skin() end
+
+---Replicates a stock key (default, bare_hands or praetor), mods/<salt>/player_skins/<id> or this mod's id or player_skins/<id>, keeping the current skin on failure.
+---Realm: server. Leaves behind: entity.
+---@param skin string
+---@return boolean # True if the host accepted the selection.
+function Player:set_skin(skin) end
+
+---Restores multiplayer armor and replicates the choice to peers.
+---Realm: server. Leaves behind: entity.
+---@return boolean # True if the host accepted the reset.
+function Player:reset_skin() end
+
 ---Pushes the player with a one-off impulse, changing its velocity.
 ---Realm: server. Leaves behind: entity.
 ---@param impulse Vec3
@@ -288,6 +304,11 @@ function UserCmd:button(button) end
 ---Lists players and identifies the player on this machine.
 ---@class Players
 player = {}
+
+---Lists stock skins and the skins available to this map.
+---Realm: server. Leaves behind: none.
+---@return table[] # An array of records with id (canonical key), name and mod (salt or nil for stock).
+function player.skins() end
 
 ---Returns a list of the players currently in the map.
 ---Realm: server. Leaves behind: none.

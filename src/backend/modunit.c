@@ -12,6 +12,7 @@
 #include "modsalt.h"
 #include "strkeys.h"
 #include "mp_json.h"
+#include "player_skin_def.h"
 #include "decl_tree.h"
 #include "../common/text.h"
 
@@ -42,6 +43,8 @@ static char *uw_key_run(const char *s, size_t n, size_t nl, const char *salt)
 {
     char *k;
     size_t i, len, last = 0, sl = strlen(salt), head = 6 + sl;
+    int skin = n >= 6 + nl + sizeof SH_SKIN_PATH - 1 &&
+               !_strnicmp(s + 6 + nl, SH_SKIN_PATH, sizeof SH_SKIN_PATH - 1);
     for (i = 0; i < n && uw_name_char((unsigned char)s[i]) && s[i] != '$'; i++) {}
     n = i;
     if (n <= 6 + nl) return NULL;
@@ -54,7 +57,7 @@ static char *uw_key_run(const char *s, size_t n, size_t nl, const char *salt)
     for (i = 6 + nl; i < n; i++) {
         int c = uw_lower((unsigned char)s[i]);
         if (c == '\\') c = '/';
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '_')) c = '_';
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '_' || (skin && c == '-'))) c = '_';
         k[len++] = (char)c;
         if (c == '/') last = len;
     }
@@ -166,6 +169,9 @@ typedef struct uw {
     size_t *outside, noutside, coutside;   /* tracing: the needs of the traced file the build does not hold */
     uw_ptr *ptrs;
     size_t nptrs, cptrs;
+    mpj *skin_extra;
+    uw_list skins;         /* ids reached in this walk, even when two skins share a model */
+    int weapon;
     uw_list looked;        /* requests asked of the game already (sorted) */
     uw_list strings;       /* #str_ keys the kept texts name (author spelling) */
     uint32_t *events;      /* the events the kept files post (a sound decl's, a script's), as a bank holds them */
@@ -1357,6 +1363,7 @@ static void uw_script_add_def(uw *w, uw_script *s, size_t j)
 }
 
 static long uw_object_file(const uw *w, const char *name, int *kind);
+static long uw_asset_file(const uw *w, const char *name, char **key);
 
 /* owns("<name>"): the object of that name, an entityDef, a Toybox row or a module, as a map places it. */
 static void uw_script_owns(uw *w, const char *s, size_t n, uw_script *sc)
@@ -1368,6 +1375,12 @@ static void uw_script_owns(uw *w, const char *s, size_t n, uw_script *sc)
     for (char *p = name; *p; p++) if (*p == 0x5c) *p = '/';
     uw_script_names(w, name, strlen(name), sc);
     if ((j = uw_object_file(w, name, &kind)) >= 0) uw_script_add_def(w, sc, (size_t)j);
+    else if (w->b->extra && strstr(w->b->extra, "\"player_skins\"")) {
+        char *key = NULL;
+        j = uw_asset_file(w, name, &key);
+        if (j >= 0 && uw_is(&w->b->files[j], "weapon")) uw_script_add_def(w, sc, (size_t)j);
+        free(key);
+    }
     free(name);
 }
 
@@ -1557,7 +1570,14 @@ static void uw_trace_bytes(uw *w, size_t i)
         }
     } else if (sh_mb_script_request(f->request, NULL, NULL) > 0) {
         for (k = 0; k < r->nrequires && !w->oom; k++) uw_require(w, r->requires[k].s, r->requires[k].n);
-        for (k = 0; k < r->nliterals && !w->oom; k++) uw_literal(w, r->literals[k].s, r->literals[k].n);
+        for (k = 0; k < r->nliterals && !w->oom; k++) {
+            /* owns declares reverse edges. A common weapon script must not
+             * pull all its other owners into the selected weapon's unit. */
+            size_t j = 0;
+            for (; j < r->nowns && strcmp(r->owns[j].s, r->literals[k].s); j++) {}
+            if (j == r->nowns || !w->b->extra || !strstr(w->b->extra, "\"player_skins\""))
+                uw_literal(w, r->literals[k].s, r->literals[k].n);
+        }
         for (k = 0; k < r->nliterals && !w->oom; k++) uw_literal_module(w, r->literals[k].s, r->literals[k].n);
         for (k = 0; k < r->nassets; k++) (void)uw_reach_request(w, r->assets[k].s);
         for (k = 0; k < r->nuses; k++) uw_uses(w, r->uses[k].s, r->uses[k].n);
@@ -1634,6 +1654,31 @@ static const ug_edges *ug_edges_of(uw *w, size_t i)
     return e;
 }
 
+static int uw_skin(uw *w, const char *id)
+{
+    const mpj *row = sh_skin_row(w->skin_extra, id);
+    if (!row) return 0;
+    if (!uw_list_add(w, &w->skins, id, strlen(id))) return 1;
+    for (int third = 0; third < 2; third++) {
+        const char *model = sh_skin_string(row, third ? "third_person" : "first_person");
+        if (!model) continue;
+        for (size_t i = 0; i < w->b->file_count; i++) {
+            const sh_mb_file *f = &w->b->files[i];
+            if (f->pname && !_stricmp(f->pname, model) &&
+                (uw_is(f, "md6Def") || (third && uw_is(f, "entityDef")))) uw_reach(w, i);
+        }
+    }
+    return 1;
+}
+
+static const char *uw_skin_id(const uw *w, const char *name)
+{
+    const char *id = sh_skin_id(w->salt, name);
+    if (id) return id;
+    if (!strncmp(name, SH_UNIT_ROOT_ASSET, sizeof SH_UNIT_ROOT_ASSET - 1)) name += sizeof SH_UNIT_ROOT_ASSET - 1;
+    return !strncmp(name, SH_SKIN_PATH, sizeof SH_SKIN_PATH - 1) ? name + sizeof SH_SKIN_PATH - 1 : NULL;
+}
+
 static void uw_visit(uw *w, size_t i)
 {
     const sh_mb_file *f = &w->b->files[i];
@@ -1654,6 +1699,14 @@ static void uw_visit(uw *w, size_t i)
         sh_mb_requests_free(req, n);
     }
     if (f->stock || f->absent || w->fail) return;
+    if (w->skin_extra && (r = w->g->refs[i]) != NULL) {
+        if (uw_is(f, "weapon")) w->weapon = 1;
+        for (k = 0; k < r->nkeys; k++) uw_skin(w, uw_skin_id(w, r->keys[k].s));
+        for (k = 0; k < r->nliterals; k++) {
+            const char *lit = r->literals[k].s, *id = uw_skin_id(w, lit);
+            if (id || sh_skin_stock(lit) < 0) uw_skin(w, id ? id : lit);
+        }
+    }
     if (w->full) {
         if (!uw_verify(w, i)) return;
         if ((r = w->g->refs[i]) != NULL) {
@@ -1784,7 +1837,7 @@ static int uw_index(uw *w)
             if (!r) break;
             s = &w->scripts[w->nscripts++];
             s->file = i;
-            s->dynamic = r->dynamic;
+            s->dynamic = r->dynamic && !(r->nowns && b->extra && strstr(b->extra, "\"player_skins\""));
             for (k = 0; k < r->nbinds; k++) uw_script_names(w, r->binds[k].s, r->binds[k].n, s);
             for (k = 0; k < r->nowns; k++) uw_script_owns(w, r->owns[k].s, r->owns[k].n, s);
             for (k = 0; k < r->nassets; k++) uw_script_asset(w, r->assets[k].s, s);
@@ -1848,6 +1901,36 @@ static char *uw_own_ns(const uw *w, const char *s)
     return out;
 }
 
+/* Carriers point at weapon props and clips, not the other way around.
+ * In a mixed pack follow that edge backwards from the weapon's closure. */
+static void uw_weapon_carriers(uw *w)
+{
+    static const char *const lists[] = { "attachment_tags", "animation_events" };
+    for (int l = 0; l < 2; l++) {
+        const mpj *list = mpj_get(w->skin_extra, lists[l]);
+        for (int k = 0; list && list->type == MPJ_ARR && k < list->n; k++) {
+            const mpj *entry = list->items[k];
+            if (entry->type != MPJ_STR) continue;
+            for (size_t i = 0; i < w->b->file_count; i++) {
+                const sh_mb_file *f = &w->b->files[i];
+                if (w->keep[i] || !uw_is(f, "md6Def") || !f->pname || _stricmp(f->pname, entry->text)) continue;
+                const ug_edges *edges = ug_edges_of(w, i);
+                for (size_t j = 0; edges && j < edges->n; j++) {
+                    size_t dep = edges->to[j];
+                    const sh_mb_file *target = &w->b->files[dep];
+                    const char *ext = strrchr(target->path, '.');
+                    /* Inherited stock motions and shared event sounds cannot
+                     * identify a weapon. Only its prop model or clip can. */
+                    if (!w->keep[dep] || target->stock ||
+                        (!uw_is(target, "md6Def") && (!ext || _stricmp(ext, ".bmd6anim")))) continue;
+                    uw_reach(w, i);
+                    break;
+                }
+            }
+        }
+    }
+}
+
 static void uw_drain(uw *w)
 {
     for (;;) {
@@ -1860,6 +1943,10 @@ static void uw_drain(uw *w)
         if (w->fail || w->oom) return;
         before = w->qtail;
         uw_banks(w);
+        if (w->weapon) {
+            uw_weapon_carriers(w);
+            w->weapon = 0;
+        }
         if (w->qtail == before) return;
     }
 }
@@ -2211,6 +2298,12 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
                 if (v->items[k] && v->items[k]->type == MPJ_STR && uw_names_kept(w, v->items[k]->text) &&
                     !mpj_push(kept, mpj_clone(v->items[k])))
                     w->oom = 1;
+        } else if (!strcmp(key, "player_skins") && v->type == MPJ_ARR) {
+            kept = mpj_new(MPJ_ARR);
+            for (k = 0; kept && k < v->n; k++) {
+                const char *id = sh_skin_string(v->items[k], "id");
+                if (id && uw_list_has(&w->skins, id) && !mpj_push(kept, mpj_clone(v->items[k]))) w->oom = 1;
+            }
         } else if (!strcmp(key, "hands_subwebs") && v->type == MPJ_ARR) {
             kept = mpj_new(MPJ_ARR);
             for (k = 0; kept && k < v->n; k++)
@@ -2828,6 +2921,7 @@ static int uw_open(uw *w, const sh_mb_bundle *b, const char *folder, const sh_un
     w->owned = t->owned;
     w->scripts = t->scripts; w->nscripts = t->nscripts;
     w->enums = t->enums; w->nenums = t->nenums;
+    w->skin_extra = sh_skin_extra(b->extra);
     w->keep = (unsigned char *)calloc(b->file_count + 1, 1);
     w->queue = (size_t *)calloc(b->file_count + 1, sizeof *w->queue);
     w->from = (long *)calloc(b->file_count + 1, sizeof *w->from);
@@ -2847,6 +2941,8 @@ static void uw_close(uw *w)
     free(w->event_file);
     free(w->queue);
     free(w->outside);
+    mpj_free(w->skin_extra);
+    uw_list_free(&w->skins);
     uw_list_free(&w->looked);
     uw_list_free(&w->strings);
     if (w->g) ug_release(w->g, w);
@@ -2952,7 +3048,7 @@ static void uw_seed_shared(uw *w)
         if (!w->scripts[i].ndefs || w->scripts[i].dynamic) uw_reach(w, w->scripts[i].file);
     for (i = 0; i < w->nenums; i++)
         if (!w->enums[i].ndefs) uw_reach(w, w->enums[i].file);
-    if (b->extra) {
+    if (b->extra && !w->skin_extra) {
         static const char *const lists[] = { "animation_events", "attachment_tags", NULL };
         mpj *extra = mpj_parse(b->extra, strlen(b->extra));
         int l, e;
@@ -2985,6 +3081,12 @@ static int uw_seed(uw *w, const char *name, sh_unit *out, int *absent)
         out->kind = SH_UNIT_SUPPORT;
         out->root = sh_text(SH_UNIT_ROOT_SUPPORT);
         if (sh_mb_placeable(w->b)) uw_seed_shared(w);
+        return 1;
+    }
+    const char *id = uw_skin_id(w, name);
+    if (id && uw_skin(w, id)) {
+        out->kind = SH_UNIT_ASSET;
+        out->root = sh_textf(SH_UNIT_ROOT_ASSET SH_SKIN_PATH "%s", id);
         return 1;
     }
     if (strncmp(name, SH_UNIT_ROOT_ASSET, al) && (root = uw_object_file(w, name, &out->kind)) >= 0) {
@@ -3585,6 +3687,13 @@ char *sh_unit_object_root(const sh_mb_bundle *b, const char *name)
     w.salt = b->id;
     w.sl = strlen(b->id);
     w.spell = b->spelled[0] ? b->spelled : b->id;
+    const char *id = uw_skin_id(&w, name);
+    if (id) {
+        mpj *extra = sh_skin_extra(b->extra);
+        char *root = sh_skin_row(extra, id) ? sh_textf(SH_UNIT_ROOT_ASSET SH_SKIN_PATH "%s", id) : NULL;
+        mpj_free(extra);
+        if (root) return root;
+    }
     i = uw_object_file(&w, name, &kind);
     return i >= 0 ? uw_author_name(&b->files[i]) : NULL;
 }

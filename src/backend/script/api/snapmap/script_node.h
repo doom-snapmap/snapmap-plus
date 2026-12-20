@@ -223,6 +223,7 @@ void sh_script_node_play_begin_ex(const char *json, size_t len, int install_hook
 /* Read an entity's merged sh_props bag (parent decl defaults < instance decl < map JSON by uniqueId).
  * Caller frees `out` with sh_node_prop_bag_free. Returns 1 if at least one property was found. */
 int  sh_script_node_entity_props(void *entity, sh_node_prop_bag *out);
+int  sh_script_node_fire_output(void *ent, int event, void *activator);
 #endif
 
 #ifdef __cplusplus

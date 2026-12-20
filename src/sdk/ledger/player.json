@@ -11600,6 +11600,13 @@
    "disposition": "wrapped"
   },
   {
+   "id": "player.idPlayer.skin",
+   "kind": "system",
+   "owner": "idPlayer",
+   "name": "l_set_skin",
+   "disposition": "wrapped"
+  },
+  {
    "id": "player.idPlayer.body_yaw",
    "kind": "system",
    "owner": "idPlayer",

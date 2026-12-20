@@ -170,6 +170,8 @@ void sh_script_touch_set_alive(int (*alive)(uint32_t spawn_id));
  *                        for any entity of the map
  *   SH_SCRIPT_EV_PROJECTILE self, other = the projectile, text = its decl, vec = origin and direction:
  *                        on.projectile(name, fn(self, p, decl, origin, dir))
+ *   SH_SCRIPT_EV_WEAPON_PROJECTILE self = player, other = projectile, text = its mod-relative decl:
+ *                        on.weapon_projectile(key, fn(player, projectile, decl)) for the decl's mod only
  * A damage record's vec is the hit direction. A record for an entity the mod does not drive is dropped at
  * delivery; spawns and removals are the handle table's (sh_script_handles_sweep). */
 
@@ -286,6 +288,8 @@ int sh_script_signal_post(const char *event, sh_script_handle self, sh_script_ha
 
 /* 1 when at least one running mod in the current map has a handler for `kind`. Any thread. */
 int sh_script_hook_active(int kind);
+/* The same check for one mod's hooks slot. Any thread. */
+int sh_script_hook_subscribed(int kind, int slot);
 
 /* Register an optional lazy-install callback invoked the first time a script adds a hook of `kind`. */
 void sh_script_set_hook_wanted(int kind, void (*wanted)(void));
@@ -489,6 +493,9 @@ int  sh_script_handle_exists(lua_State *L);
 /* Queue one event record to every running mod that registered at least one handler for engine-bus hook `kind`.
  * Thread-safe (safe to call from engine detours on worker threads). Returns the number of mods queued. */
 int sh_script_hook_post(int kind, const sh_script_event *ev);
+
+/* Dispatch a player shot only to its declaring mod, or defer if Lua is busy. */
+int sh_script_weapon_projectile(int slot, sh_script_handle player, sh_script_handle shot, const char *decl);
 
 /* Thread ID of the main game thread that owns the active Play script session, or 0 when inactive. Any thread. */
 uint32_t sh_script_owner_thread(void);

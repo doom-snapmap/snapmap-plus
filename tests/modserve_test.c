@@ -296,9 +296,11 @@ static void build_fixture(void)
             { PINK_INC, "PINKINC", -1, "file", PINK_INC, NULL, 'b' },
         };
         /* The NAV shadow path and the render program include are not namespaced; they are declared shadows. */
+        g_bundle_extra = "\"player_skins\":[{\"id\":\"blue\",\"name\":\"Blue\",\"first_person\":\"meshes/imp.md6\"}],";
         make_bundle(g_root, "alexpink", "alexpink", 'a',
                     "\"" SHADOW "\", \"" LIFT "\", \"" GRID "\", \"maps/game/snapmap/test/nav_owned.decl\", \"" PINK_INC "\"",
                     a, (int)(sizeof a / sizeof a[0]), "{\"validated\": true, \"installedAt\": 100}");
+        g_bundle_extra = NULL;
         hash64('a', g_hash_a);
     }
     {
@@ -1284,6 +1286,15 @@ static void test_plan_run(void)
     g_already = NULL;
 }
 
+static void count_skins(void *ctx, const char *salt, const char *id, const char *label,
+                        const char *fp, const char *tp, int mesh, int fallback)
+{
+    (void)mesh;
+    CHECK(!strcmp(salt, "alexpink") && !strcmp(id, "blue") && !strcmp(label, "Blue"));
+    CHECK(fp && !strcmp(fp, "mods/alexpink/imp.md6") && !tp && fallback == -1);
+    (*(int *)ctx)++;
+}
+
 static void test_bundles_for_names(void)
 {
     char out[4][SH_MODSERVE_HASH_HEX + 1];
@@ -1300,6 +1311,11 @@ static void test_bundles_for_names(void)
     CHECK(has_a && !has_a2 && has_b);
     CHECK(modserve_bundles_for_names(names, 3, out, 1) == 2);   /* counts past cap */
     CHECK(modserve_bundles_for_names(names + 1, 1, out, 4) == 0);   /* stock */
+    const char *key = "mods/alexpink/player_skins/blue";
+    CHECK(modserve_bundles_for_names(&key, 1, out, 4) == 1 && !strcmp(out[0], g_hash_a));
+    int skins = 0;
+    sh_modserve_each_skin(0, count_skins, &skins);
+    CHECK(skins == 1);
 }
 
 static void test_cost(void)

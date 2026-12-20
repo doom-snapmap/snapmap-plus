@@ -2,6 +2,7 @@
  * the engine's answer when it is a tag (int16 at +0x1C not -1); otherwise, for a registered mods/ prop whose
  * host model (props - 0x210) is in the carrier's chain, it asks again on the carrier's props table (carrier
  * + 0x210). The carrier is found by name on first use in a Play and checked by name before each use. */
+#include "player_skin.h"
 #include <windows.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -62,7 +63,7 @@ static void *at_carrier(const void *props, const char *prop, sh_md6_row **out)
     } __except (sh_md6_av_only(GetExceptionCode())) { row = NULL; }
     if (!row || sh_script_hooks_in_play() == 0) return NULL;
     c = sh_md6_model(row, SH_MD6_ATTACHMENT_TAGS);
-    if (!c || !sh_at_host_matches(c, (const uint8_t *)props - MODEL_PROPS, sh_md6_parent, at_model_name, NULL)) return NULL;
+    if (!c || !sh_at_host_matches_ex(c, (const uint8_t *)props - MODEL_PROPS, sh_md6_parent, at_model_name, NULL, sh_skin_is_hands)) return NULL;
     *out = row;
     return c;
 }

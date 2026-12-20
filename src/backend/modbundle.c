@@ -1,6 +1,7 @@
 /* modbundle.c -- bundle lifecycle, descriptor, stock ops, folder walk, build, tree hash and record. */
 #include "modbundle_internal.h"
 #include "mod_anim_events.h"
+#include "player_skin_def.h"
 
 /* ------------------------------------------------------ bundle helpers ---- */
 
@@ -1144,8 +1145,52 @@ static void mb_walk_dir(mb_walk *w, const wchar_t *top, const char *top_rel)
     free(stack);
 }
 
+/* The build has already translated author paths to engine names. Match the
+ * provided type as well as the name, which may be shared across decl kinds. */
+static void mb_skin_check(sh_mb_bundle *b)
+{
+    mpj *extra = sh_skin_extra(b->extra);
+    const mpj *list = extra ? mpj_get(extra, "player_skins") : NULL;
+    if (list && list->type != MPJ_ARR) mb_error(b, "mod.json player_skins must be an array");
+    for (int i = 0; list && !b->errors && i < list->n; i++) {
+        const mpj *row = list->items[i];
+        const char *id = sh_skin_string(row, "id"), *name = sh_skin_string(row, "name");
+        if (!id || strspn(id, "abcdefghijklmnopqrstuvwxyz0123456789_-") != strlen(id) ||
+            6 + strlen(b->id) + sizeof SH_SKIN_PATH + strlen(id) > SH_SKIN_KEY_CAP) {
+            mb_error(b, "mod.json player_skins entry %d needs a short id using a-z, 0-9, _ or -", i + 1);
+            break;
+        }
+        if (sh_skin_row(extra, id) != row) mb_error(b, "mod.json player_skins repeats id %s", id);
+        if (!name || !name[strspn(name, " \t\r\n")])
+            mb_error(b, "mod.json player_skins %s needs a name", id);
+        const mpj *desc = mpj_get(row, "description");
+        if (desc && desc->type != MPJ_STR) mb_error(b, "mod.json player_skins %s description must be text", id);
+        if (mpj_get(row, "fallback") && sh_skin_stock(sh_skin_string(row, "fallback")) < 0)
+            mb_error(b, "mod.json player_skins %s fallback must be default, bare_hands or praetor", id);
+        if (!mpj_get(row, "first_person") && !mpj_get(row, "third_person"))
+            mb_error(b, "mod.json player_skins %s needs first_person or third_person", id);
+        for (int third = 0; third < 2; third++) {
+            const char *field = third ? "third_person" : "first_person";
+            const char *model = sh_skin_string(row, field);
+            int found = 0;
+            if (!mpj_get(row, field)) continue;
+            for (size_t k = 0; model && k < b->file_count && !found; k++) {
+                const sh_mb_file *f = &b->files[k];
+                if (f->absent || f->cls == SH_MB_CLASS_EDITOR || !f->ptype || !f->pname ||
+                    _strnicmp(model, "mods/", 5) || _strnicmp(model + 5, b->id, strlen(b->id)) ||
+                    model[5 + strlen(b->id)] != '/' || _stricmp(f->pname, model)) continue;
+                found = !_stricmp(f->ptype, "md6Def") || (third && !_stricmp(f->ptype, "entityDef"));
+            }
+            if (!found) mb_error(b, "mod.json player_skins %s %s must name this mod's %s", id, field,
+                                 third ? "entityDef or md6Def" : "md6Def");
+        }
+    }
+    mpj_free(extra);
+}
+
 int sh_mb_placeable(const sh_mb_bundle *b)
 {
+    if (b && sh_skin_placeable(b->extra)) return 1;
     for (size_t i = 0; b && i < b->file_count; i++) {
         const sh_mb_file *f = &b->files[i];
         if ((f->is_module && !f->stock && !f->shadowed) ||
@@ -2497,6 +2542,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     }
     if (!out->errors && out->file_cache) mb_cache_load((mb_cache *)out->file_cache, out, root);
     if (!out->errors) mb_check_files(out, root, resolver, from_unit);
+    if (!out->errors) mb_skin_check(out);
 
     if (!out->errors) {
         int needed = mb_uses_campaign(out);

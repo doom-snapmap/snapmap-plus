@@ -42,6 +42,10 @@ Player physics, movement mode, view angles and the input record that on.before_p
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
+| `player.skins()` | `table[]` | server | none | Lists stock skins and the skins available to this map. |
+| `ply:skin()` | `string\|nil` | server | none | Reads this player's selected skin. |
+| `ply:set_skin(skin)` | `boolean` | server | entity | Replicates a stock key (default, bare_hands or praetor), mods/<salt>/player_skins/<id> or this mod's id or player_skins/<id>, keeping the current skin on failure. |
+| `ply:reset_skin()` | `boolean` | server | entity | Restores multiplayer armor and replicates the choice to peers. |
 | `player.all([opts])` | `player[]` | server | none | Returns a list of the players currently in the map. Options: `alive` (boolean) Filter by positive health, or omit for both living and dead players; `local_only` (boolean) Only the player on this machine, false by default. |
 | `player.local_player()` | `player\|nil` | shared | none | Returns this machine's local player, or nil when none is in the map. |
 | `ply:add_impulse(impulse [, opts])` | `boolean` | server | entity | Pushes the player with a one-off impulse, changing its velocity. Options: `point` (vec3) World point where the impulse acts, defaulting to the player origin; `body` (integer) Physics body index, zero by default. |

@@ -17,13 +17,14 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `ai:fire(projectile, origin, target)` | `projectile\|nil` | server | entity | Launches a projectile from a demon toward an entity or a position at the projectile's own speed. |
 | `ai:launch(projectile, origin, velocity)` | `projectile\|nil` | server | entity | Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved. |
 | `e:incoming_projectiles(size)` | `table` | server | none | Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive. |
-| `p:steer(target [, speed])` | `boolean\|nil` | server | entity | Turns a projectile this mod launched to fly toward a target. |
-| `p:explode()` | `boolean\|nil` | server | none | Detonates a projectile this mod launched at once. |
+| `p:steer(target [, speed])` | `boolean\|nil` | server | entity | Turns a projectile launched for this mod toward a target. |
+| `p:explode()` | `boolean\|nil` | server | none | Immediately detonates a projectile launched for this mod. |
 | `p:gravity()` | `number\|nil` | server | none | Returns the last gravity set on this projectile in game units per second squared, or nil if unset. |
-| `p:set_gravity(gravity)` | `boolean` | server | entity | Sets the downward acceleration of a projectile this mod launched. |
+| `p:set_gravity(gravity)` | `boolean` | server | entity | Sets the downward acceleration of a projectile launched for this mod. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
+| `on.weapon_projectile(key, fn(player, projectile, decl) [, opts])` |  | notify | server | Reports a live player shot owned by this mod just after native launch on an idle game thread, deferring nested or worker launches until the queue drains if both handles survive. |
 | `on.projectile_impact(key, fn(projectile, info) [, opts])` |  | notify | server | Calls the handler when a projectile collides with geometry or an entity, skipping sky and no-impact surfaces. |
 
 ## weapon/weapon

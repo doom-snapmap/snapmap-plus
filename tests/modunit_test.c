@@ -1746,6 +1746,101 @@ static void add_waw_weapon(const char *folder, const char *wname)
     mt_write(folder, rel, text);
 }
 
+/* All carriers reference the same event sound. A shared dependency
+ * must not pull in a different weapon's tags or models. */
+static void test_player_skins(const char *top)
+{
+    char folder[MAX_PATH * 2], dest[MAX_PATH * 2], ws[MAX_PATH * 2], desc[4096], list[1024] = "";
+    char tags[1024] = "", script[2048] = "api = 1\n";
+    sh_mb_bundle b, built = {0};
+    sh_unit units[4] = {0}, copy[2] = {0}, release = {0};
+    const char *roots[] = { "mods/" SALT "/player_skins/doom3_marine", "entities/w01_pickup",
+                            SH_UNIT_ROOT_SUPPORT, "asset/player_skins/doom3_marine" };
+    sh_unit_env env = make_env();
+    char *why = NULL;
+    src_ctx ctx = {0};
+    snprintf(folder, sizeof folder, "%s\\skins", top);
+    snprintf(ws, sizeof ws, "%s\\workshop\\" SALT "\\r-1234567890abcdef", top);
+    ctx.folder = folder;
+    for (int i = 0; i < 12; i++) {
+        char weapon[16], buf[256], path[128];
+        snprintf(weapon, sizeof weapon, "w%02d", i);
+        add_waw_weapon(folder, weapon);
+        snprintf(buf, sizeof buf, "%s\"decls/hands_subweb/waw_%s.decl\"", i ? "," : "", weapon);
+        strcat_s(list, sizeof list, buf);
+        snprintf(buf, sizeof buf, "%s\"meshes/%s/tags.md6\"", i ? "," : "", weapon);
+        strcat_s(tags, sizeof tags, buf);
+        snprintf(path, sizeof path, "meshes\\%s\\tags.md6.decl", weapon);
+        snprintf(buf, sizeof buf, "{ init { inherit \"player/fp_hands.md6\" } props { prop \"meshes/%s/view.md6\" { } } "
+            "events { anim \"md6/shared.md6anim\" { event \"ae_sound\" { args { \"decls/sound/common\" } } } } }", weapon);
+        mt_write(folder, path, buf);
+        snprintf(path, sizeof path, "decls\\sound\\%s\\shot.decl", weapon);
+        mt_write(folder, path, "{ }\n");
+        snprintf(path, sizeof path, "meshes\\%s\\view.md6.decl", weapon);
+        snprintf(buf, sizeof buf, "{ events { anim \"md6/stock.md6anim\" { event \"ae_sound\" { frame 0 "
+            "args { \"decls/sound/%s/shot\" } } } } }", weapon);
+        mt_write(folder, path, buf);
+        snprintf(buf, sizeof buf, "owns(\"decls/weapon/weapon/player/%s\")\n", weapon);
+        strcat_s(script, sizeof script, buf);
+    }
+    mt_write(folder, "decls\\sound\\common.decl", "{ }\n");
+    mt_write(folder, "scripts\\weapon.lua", script);
+    mt_write(folder, "meshes\\skin\\arms.md6.decl", "{ init { inherit \"player/fp_hands.md6\" } }");
+    mt_write(folder, "meshes\\skin\\suit.md6.decl", "{ init { inherit \"player/mp/tp_body_mp.md6\" } }");
+    mt_write(folder, "entities\\skin\\body.decl", "{ inherit = \"player_tp_body_mp\"; edit = { renderModelInfo = { model = \"meshes/skin/suit.md6\"; } } }");
+    const char *bad[] = { "{}", "[{}]", "[{\"id\":\"Mixed\",\"name\":\"A\",\"first_person\":\"meshes/skin/arms.md6\"}]",
+        "[{\"id\":\"s\",\"name\":\"A\"}]", "[{\"id\":\"s\",\"name\":\"A\",\"first_person\":\"entities/skin/body\"}]",
+        "[{\"id\":\"s\",\"name\":\"A\",\"third_person\":\"entities/missing\"}]",
+        "[{\"id\":\"s\",\"name\":\"A\",\"third_person\":\"entities/skin/body\",\"fallback\":\"invalid\"}]" };
+    for (int i = 0; i < (int)_countof(bad); i++) {
+        snprintf(desc, sizeof desc, "{\"name\":\"pack\",\"player_skins\":%s}", bad[i]);
+        mt_write(folder, "mod.json", desc);
+        CHECK(!sh_mb_build(folder, SALT, &g_game, &b) && strstr(sh_mb_first_cause(&b), "player_skins"));
+        sh_mb_free(&b);
+    }
+    snprintf(desc, sizeof desc, "{\"name\":\"pack\",\"hands_subwebs\":[%s],\"attachment_tags\":[%s],"
+             "\"animation_events\":[%s],\"player_skins\":[{\"id\":\"doom3_marine\",\"name\":\"DOOM 3 Marine\","
+             "\"first_person\":\"meshes/skin/arms.md6\",\"third_person\":\"entities/skin/body\"},"
+             "{\"id\":\"second\",\"name\":\"Other\",\"third_person\":\"meshes/skin/suit.md6\",\"fallback\":\"praetor\"}]}", list, tags, tags);
+    mt_write(folder, "mod.json", desc);
+    if (!build(folder, &b)) return;
+    CHECK(sh_mb_placeable(&b));
+    CHECK(sh_unit_of_many(&b, folder, roots, 4, &env, units, &why));
+    if (why) { fprintf(stderr, "skins: %s\n", why); free(why); why = NULL; }
+    const char *skin = units[0].manifest, *gun = units[1].manifest;
+    CHECK(skin && gun && !strcmp(units[0].hash, units[3].hash));
+    CHECK(skin && strstr(skin, "doom3_marine") && strstr(skin, "arms.md6") && strstr(skin, "suit.md6") &&
+          strstr(skin, "skin/body") && !strstr(skin, "second") && !strstr(skin, "weapon") && !strstr(skin, "sound") && !strstr(skin, "w01"));
+    CHECK(gun && strstr(gun, "weapon.lua") && strstr(gun, "w01/view") && strstr(gun, "w01/tags") && strstr(gun, "w01/shot") && strstr(gun, "sound/common") &&
+          strstr(gun, "animation_events") && strstr(gun, "attachment_tags") && !strstr(gun, "w02") && !strstr(gun, "skin"));
+    CHECK(units[2].empty);
+    if (skin && gun) {
+        const char *parts[] = { skin, gun };
+        size_t lens[] = { units[0].manifest_len, units[1].manifest_len };
+        for (int n = 1; n <= 2; n++) {
+            snprintf(dest, sizeof dest, "%s\\cache\\content\\served\\%s", top, units[n-1].hash);
+            mt_mkdirs_for(dest);
+            CHECK(sh_unit_compose(parts, lens, n, source_of, &ctx, SALT, "pack", &g_game, dest, &built, &why));
+            if (why) { fprintf(stderr, "skins compose: %s\n", why); free(why); why = NULL; }
+            CHECK(built.extra && strstr(built.extra, "doom3_marine") && !!strstr(built.extra, "attachment_tags") == (n == 2));
+            sh_mb_free(&built);
+        }
+        CHECK(sh_unit_release(&b, folder, &env, &release, &why));
+        mt_mkdirs_for(ws);
+        CHECK(sh_unit_materialize_release(release.manifest, release.manifest_len, source_of, &ctx, &g_game, ws, &built, &why));
+        CHECK(sh_unit_of_many(&built, ws, roots, 2, &env, copy, &why));
+        for (int i = 0; i < 2; i++) {
+            CHECK(!strcmp(copy[i].hash, units[i].hash));
+            sh_unit_free(&copy[i]);
+        }
+        sh_mb_free(&built);
+        sh_unit_free(&release);
+    }
+    for (int i = 0; i < 4; i++) sh_unit_free(&units[i]);
+    free(why);
+    sh_mb_free(&b);
+}
+
 /* Bug 2 tests:
  * 1) Non-release units carrying decls/hands_subweb/*.decl emit only their kept entries in unit.mod.hands_subwebs;
  *    units carrying none omit hands_subwebs; composing preserves registries.handsSubwebs and weapon needs.
@@ -1975,6 +2070,7 @@ int main(void)
     test_release(top);
     test_store(top);
     test_refs_and_view(top);
+    test_player_skins(top);
     test_hands_subwebs_and_recovery(top);
     test_unit_of_many_and_respelled(top);
     mt_remove_tree(top);

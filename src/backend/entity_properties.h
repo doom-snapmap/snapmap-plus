@@ -30,7 +30,7 @@ typedef struct sh_entity_prop_override {
 } sh_entity_prop_override;
 
 typedef struct sh_entity_prop_option {
-    char value[128], title_tag[128], desc_tag[128];
+    char value[256], title_tag[272], desc_tag[128];
     sh_entity_prop_override overrides[SH_EPROP_MAX_OVERRIDES];
     size_t override_count;
 } sh_entity_prop_option;

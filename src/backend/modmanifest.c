@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "modmanifest.h"
+#include "player_skin_def.h"
 #include "modregistry.h"   /* SH_MR_PIN: a ported demon's pinned type */
 #include "sha256.h"
 #include "modserve.h"
@@ -1169,6 +1170,22 @@ static void mm_names_add(mm_names *s, const char *lit, size_t lit_len, const mm_
         name = mm_decode(lit, lit_len);
         if (!name) return;
         if (!*name) { free(name); return; }
+    }
+    /* Seed the normal retail closure, including the centered variant.
+     * Entries already installed in the Snap archive cost no stock unit. */
+    if (frame->in_edit && frame->field_len == sizeof SH_SKIN_FIELD - 1 &&
+        !memcmp(frame->field, SH_SKIN_FIELD, sizeof SH_SKIN_FIELD - 1)) {
+        static const char *const models[][4] = {
+            { "player/fp_hands.md6", "player/fp_hands_d1.md6", "player/mp/tp_body_mp.md6", "player/tp_body.md6" },
+            { "zion/player/human/base/praetor.md6", "zion/player/human/base/praetor_d1.md6",
+              "player_tp_body_praetor", "zion/player/human/base/tp_body_praetor.md6" }
+        };
+        int stock = sh_skin_stock(name);
+        if (stock > 0) for (int i = 0; i < 4; i++) {
+            char *root = sh_text(models[stock - 1][i]);
+            if (!root) { s->failed = 1; break; }
+            mm_names_take(s, root);
+        }
     }
     mm_names_take(s, name);
     if (!s->failed && frame->in_edit && g_stock_field) {

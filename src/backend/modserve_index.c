@@ -1,6 +1,7 @@
 /* modserve_index.c -- index arena, bundle parsing, requirements, Script node row, conflicts and table. */
 #include "strcatalog.h"
 #include "modserve_internal.h"
+#include "player_skin_def.h"
 
 
 ms_index *volatile g_index;
@@ -939,6 +940,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
             }
         }
         b->file_count = x->nfiles - b->first_file;
+        if (sh_skin_placeable(b->extra)) b->placeable = 1;
         b->editor_only = (b->file_count > 0 || editor_member) && !b->req_text;
         for (i = b->first_file; i < b->first_file + b->file_count; ++i) {
             const ms_file *f = &x->files[i];

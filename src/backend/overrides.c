@@ -21,6 +21,8 @@
 #include "grid_room_asset.h"
 #include "navmesh.h"                /* baked AI navigation, served under the module's own names */
 #include "nav_bake.h"           /* navigation baked from the map's own marked volumes */
+#include "player_skin_tile.h"
+#include "player_skin_observer.h"
 #include "overrides_baked.h"        /* the built-in "*Custom"-tab default decls (Timeline tile, Unknown, Lift, Blocking) */
 #include "engine_build.h"
 #include "modserve.h"             /* installed mod bundles, after every product source */
@@ -469,6 +471,109 @@ int sh_overrides_repair_defaults(int (*visit)(void *, const char *), void *conte
     return offered;
 }
 
+/* Loading a definition with a missing child mesh can hang the native joint
+ * group parser. Validate and stage the bytes before registering a new name.
+ * On a later resource reload the same provider can recreate the stream. */
+static __declspec(thread) struct {
+    char mesh[1024];
+    unsigned char *data;
+    size_t length;
+} observer;
+
+static unsigned char *observer_mesh(const char *mesh, size_t *length)
+{
+    char request[1100];
+    if (strlen(mesh) > 980 || strstr(mesh, "..")) return NULL;
+    snprintf(request, sizeof request, "generated/basemodel/md6/%s", mesh);
+    int mode = sh_path_eq(mesh, "player/human/base/assets/mesh/arms.bmd6model") ? SKIN_BARE :
+               sh_path_eq(mesh, "player/human/base/assets/mesh/praetor.bmd6model") ? SKIN_PRAETOR : SKIN_CUSTOM;
+    size_t n = 0, m = 0, len = 0;
+    unsigned char *stock = sh_overrides_read_engine_resource(
+        "generated/basemodel/md6/characters/humans/mp_male/assets/mesh/mp_uac_striker.bmd6model", &n);
+    unsigned char *source = NULL;
+    if (mode != SKIN_PRAETOR && sh_modserve_open(request, &source, &m) == 0)
+        source = sh_overrides_read_engine_resource(request, &m);
+    unsigned char *data = skin_observer(stock, n, source, m, mode, &len);
+    if (stock) HeapFree(GetProcessHeap(), 0, stock);
+    if (source) HeapFree(GetProcessHeap(), 0, source);
+#ifdef SH_DIAG
+    char msg[1300];
+    snprintf(msg, sizeof msg, "Player Skin observer %s stock=%zu source=%zu result=%zu", request, n, m, len);
+    backend_log(msg);
+#endif
+    *length = len;
+    return data;
+}
+
+int sh_observer_prepare(const char *stem)
+{
+    if (observer.data || strlen(stem) > 950) return 0;
+    snprintf(observer.mesh, sizeof observer.mesh, "%s.bmd6model", stem);
+    observer.data = observer_mesh(observer.mesh, &observer.length);
+    return observer.data != NULL;
+}
+
+void sh_observer_finish(void)
+{
+    if (observer.data) HeapFree(GetProcessHeap(), 0, observer.data);
+    observer.data = NULL;
+}
+
+static ov_stream *skin_stream(const char *name)
+{
+    const char *mesh = sh_path_after_prefix(name, "generated/basemodel/md6/snapmapplus/observer/");
+    if (mesh) {
+        size_t len = 0;
+        unsigned char *data;
+        if (observer.data && sh_path_eq(observer.mesh, mesh)) {
+            data = observer.data;
+            len = observer.length;
+            observer.data = NULL;
+        } else data = observer_mesh(mesh, &len);
+        if (!data) return NULL;
+        ov_stream *stream = make_mem_stream(data, len, name, 1);
+        if (!stream) HeapFree(GetProcessHeap(), 0, data);
+        return stream;
+    }
+    const char *path = sh_path_after_prefix(name, "generated/decls/");
+    if (!path) path = sh_path_after_prefix(name, "decltree/");
+    if (!path) return NULL;
+    for (size_t i = 0; i < _countof(sh_skin_sources); i++) {
+        const sh_skin_source *s = &sh_skin_sources[i];
+        if (sh_path_eq(path, s->path))
+            return make_mem_stream((const unsigned char *)s->text, (long long)strlen(s->text), name, 0);
+    }
+    const char *walk = sh_path_after_prefix(path, "md6def/snapmapplus/observer/");
+    if (walk) {
+        size_t n = strlen(walk);
+        if (n <= 9 || n > 980 || !sh_path_eq(walk+n-9, ".md6.decl") || strstr(walk, "..") ||
+            strspn(walk, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./") != n) return NULL;
+        char *text = HeapAlloc(GetProcessHeap(), 0, n + 512);
+        if (!text) return NULL;
+        int len = snprintf(text, n+512, "{\n init {\n inherit \"zion/characters/humans/mp_male/mp_uac_striker.md6\"\n"
+            " mesh \"md6/snapmapplus/observer/%.*s.md6mesh\"\n }\n userProps { }\n jointGroups { }\n events { }\n"
+            " aliases { }\n props { }\n eyeInfoCollection 0 { }\n userChannelWeightGroupOverride {\n"
+            " \"MD6_WEIGHTGROUP_ALL\"\n }\n}", (int)n-9, walk);
+        ov_stream *s = make_mem_stream((const unsigned char *)text, len, name, 1);
+        if (!s) HeapFree(GetProcessHeap(), 0, text);
+        return s;
+    }
+    const char *model = sh_path_after_prefix(path, "entitydef/snapmapplus/body/");
+    if (model) {
+        size_t n = strlen(model);
+        if (n < 10 || !sh_path_eq(model + n - 5, ".decl") || n > 1024 ||
+            strspn(model, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./") != n) return NULL;
+        char *text = HeapAlloc(GetProcessHeap(), 0, n + 128);
+        if (!text) return NULL;
+        int len = snprintf(text, n + 128, "{ inherit = \"player_tp_body_mp\"; edit = { renderModelInfo = { model = \"%.*s\"; } } }",
+                           (int)n - 5, model);
+        ov_stream *s = make_mem_stream((const unsigned char *)text, len, name, 1);
+        if (!s) HeapFree(GetProcessHeap(), 0, text);
+        return s;
+    }
+    return NULL;
+}
+
 /* The baked default for `name`, or NULL if `name` is not a built-in. */
 static const ov_baked_decl_t *find_baked(const char *name)
 {
@@ -843,6 +948,8 @@ static void *ov_open_body(void *self, const char *name, unsigned char b1, unsign
         ov_stream *s = NULL;
         const char *src = NULL;
         __try {
+            s = skin_stream(name);
+            if (s) src = "Player Skin";
             const ov_baked_decl_t *baked = find_baked(name);
             if (s == NULL && baked != NULL) {
                 s = make_mem_stream((const unsigned char *)baked->text, (long long)baked->len, name, 0);

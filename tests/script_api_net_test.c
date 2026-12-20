@@ -18,6 +18,7 @@
 #include "script/script_runtime.h"
 #include "script/script_api_common.h"
 #include "script/api/net/script_api_net.h"
+#include "player_skin.h"
 #include "script/script_handles.h"
 
 static int g_fail = 0;
@@ -2023,6 +2024,49 @@ static void test_late_join(void)
     g_fake_is_host = 1; g_fake_local_peer = -1; g_fake_host_peer = 0;
 }
 
+static int skin_requests, skin_changes;
+static void receive_skin(int peer, unsigned slot, uint32_t id, const char *key)
+{
+    if (!key) {
+        CHECK(peer == 1);
+        skin_requests++;
+    } else {
+        CHECK(peer == 2 && slot == 3 && id == 37 && !strcmp(key, "praetor"));
+        skin_changes++;
+    }
+}
+
+static void test_skin_frames(void)
+{
+    uint8_t request[] = { 'S', 'H', SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_SKIN, 0, 255 };
+    uint8_t set[] = { 'S', 'H', SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_SKIN, 0, 3, 37, 0, 0, 0,
+                      'p', 'r', 'a', 'e', 't', 'o', 'r', 0 };
+    setup_fake_env();
+    sh_script_net_set_skin_receiver(receive_skin);
+    g_fake_is_mp = g_fake_is_host = 1;
+    g_fake_peer_count = 3;
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    CHECK(!sh_script_net_receive_raw(1, set, sizeof set));
+    CHECK(sh_script_net_receive_raw(1, request, sizeof request));
+    CHECK(!sh_script_net_receive_raw(-1, request, sizeof request));
+    g_fake_is_host = 0;
+    g_fake_host_peer = 2;
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    CHECK(!sh_script_net_receive_raw(2, request, sizeof request));
+    CHECK(!sh_script_net_receive_raw(1, set, sizeof set));
+    CHECK(!sh_script_net_receive_raw(2, set, sizeof set - 1));
+    CHECK(sh_script_net_receive_raw(2, set, sizeof set));
+    set[5] = 4;
+    CHECK(!sh_script_net_receive_raw(2, set, sizeof set));
+    set[5] = 3;
+    set[12] = 0;
+    CHECK(!sh_script_net_receive_raw(2, set, sizeof set));
+    CHECK(skin_requests == 1 && skin_changes == 1);
+    sh_script_net_set_skin_receiver(NULL);
+    sh_script_net_reset();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+}
+
 static void test_magazine_frames(void)
 {
     sh_mag_message m = { SH_MAG_RELOAD, { 1, 2, 3, 0, 4, 5 }, 0, 0 };
@@ -2241,6 +2285,7 @@ int main(void)
     test_entity_net_var_cap();
     test_late_join();
     test_join_all_mods();
+    test_skin_frames();
     test_magazine_frames();
     test_chat();
     if (g_fail) return 1;

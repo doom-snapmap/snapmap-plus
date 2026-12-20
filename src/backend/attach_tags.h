@@ -41,6 +41,9 @@ typedef const char *(*sh_at_name_fn)(void *context, const void *model);
  * which share an identical joint layout across default, alternate, and classic-centered hands modes. */
 int sh_at_host_matches(const void *carrier, const void *model,
                        sh_ce_parent_fn parent, sh_at_name_fn name, void *context);
+int sh_at_host_matches_ex(const void *carrier, const void *model,
+                          sh_ce_parent_fn parent, sh_at_name_fn name, void *context,
+                          int (*active_hands)(const char *));
 
 /* The tag-info lookup, build 13954591: `const void *f(const void *props, const char *prop, const char *tag)`.
  * `props` is the idList at host md6Def + 0x210 (0x148-byte rows, prop name char* at +0x10); the answer's int16 at

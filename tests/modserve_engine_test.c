@@ -133,6 +133,8 @@ static void test_reloaded_weapon_family(void)
     stock_weapon_text = NULL;
 }
 unsigned char *sh_overrides_read_engine_resource(const char *name, size_t *out_len) { (void)name; if (out_len) *out_len = 0; return NULL; }
+int sh_observer_prepare(const char *stem) { (void)stem; return 0; }
+void sh_observer_finish(void) {}
 static const char *fe_pending_default, *fe_pending_enemy_route;
 static int fe_repair_pending(const char **request, int (*visit)(void *, const char *), void *context, int *reads)
 {
