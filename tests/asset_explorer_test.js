@@ -51,7 +51,7 @@ class Element {
     child.parentNode = this;
   }
   replaceWith(child) { this.parentNode.insertBefore(child, this); this.remove(); }
-  replaceChildren(...items) { for (const old of this.children.slice()) old.remove(); this.append(...items); }
+  replaceChildren(...items) { for (const old of this.children.slice()) old.remove(); this.textContent = ''; this.append(...items); }
   setAttribute(k, v) { this.attributes[k] = String(v); }
   removeAttribute(k) { delete this.attributes[k]; }
   getAttribute(k) { return this.attributes[k] || null; }

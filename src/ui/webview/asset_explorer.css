@@ -14,8 +14,9 @@
 .ae-controls .btn.st-btn[aria-pressed="true"] { box-shadow: inset 0 -2px var(--accent); }
 .ae-controls .btn:focus-visible, .ae-footer .btn:focus-visible { outline-offset: -2px; }
 .ae-body, .ae-viewport { display: flex; min-height: 0; min-width: 0; flex: 1 1 0; position: relative; overflow: hidden; }
-.ae-header .tl-tool { flex: none; }
-.ae-header .tl-tool[aria-pressed=true], .ae-header .tl-tool[aria-expanded=true] {
+.ae-header > .btn.st-btn { flex: none; height: 28px; }
+.ae-header > .btn.st-btn .ui-icon, .ae-header .ab-split-main .ui-icon { width: 14px; height: 14px; }
+.ae-header > .btn.st-btn[aria-pressed=true], .ae-header > .btn.st-btn[aria-expanded=true] {
   background: var(--sel); border-color: var(--accent); color: var(--selText); }
 .ae-header .ab-split { position: relative; display: flex; flex: none; }
 .ae-header .ab-split-main { white-space: nowrap; }

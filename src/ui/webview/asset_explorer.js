@@ -144,14 +144,9 @@
     const viewport = node('div', 'ae-viewport'), drawer = node('aside', 'ae-drawer');
     const hud = node('div', 'ae-hud'), status = node('div', 'ae-status');
     const reticle = node('div', 'ae-reticle'), message = node('div', 'ae-message');
-    const options = node('section', 'ae-options'), help = tool('View settings', 'sliders', toggleHelp);
-    function toolbar(label, action) {
-      const el = button(label, action);
-      el.className = 'btn tl-tool';
-      return el;
-    }
-    const orbit = toolbar('Orbit', toOrbit), fly = toolbar('Fly', () => beginFlight());
-    const isolateButton = toolbar('Isolate', toggleIsolation), inspect = toolbar('Inspect', toggleDrawer);
+    const options = node('section', 'ae-options'), help = tool('View settings', 'settings', toggleHelp);
+    const orbit = button('Orbit', toOrbit, 'orbit'), fly = button('Fly', () => beginFlight(), 'navigation');
+    const isolateButton = button('Isolate', toggleIsolation, 'focus'), inspect = button('Inspect', toggleDrawer, 'sliders');
     const heading = node('strong', 'ae-title', a.title);
     const bar = row('ae-header', heading);
     const dismiss = tool('Close expanded viewer', 'x', close);
@@ -291,7 +286,11 @@
       setActive(fly, !previous && flying);
       setActive(isolateButton, previous);
       inspect.setAttribute('aria-expanded', String(!drawer.hidden));
-      inspect.textContent = !has ? 'Inspect' : 'Inspect (' + (selection.parts || selection.count.toLocaleString()) + ')';
+      const inspectLabel = !has ? 'Inspect' : 'Inspect (' + (selection.parts || selection.count.toLocaleString()) + ')';
+      if (inspect.textContent !== inspectLabel) {
+        inspect.textContent = '';
+        inspect.replaceChildren(icon('sliders'), inspectLabel);
+      }
       reticle.hidden = !navigating || !(locked || lockPending);
       refresh();
       panel.classList.toggle('ae-aim', flying || seeking || pickingPivot);
@@ -1075,7 +1074,7 @@
 
     const outputs = {
       place: ['Place in map', 'plus'], save: ['Save to mod', 'save'], toybox: ['Create Toybox entry', 'package'],
-      bmodel: ['Export BMODEL', 'download'], glb: ['Export GLB', 'download'], obj: ['Export OBJ', 'download']
+      bmodel: ['Export BMODEL', 'upload'], glb: ['Export GLB', 'upload'], obj: ['Export OBJ', 'upload']
     };
     function usesMod() { return ['place', 'save', 'toybox'].includes(outputKind); }
     function blockOutput() {

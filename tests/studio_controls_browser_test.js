@@ -36,7 +36,7 @@ async function check(page, theme, width) {
   console.log(theme, width, style.color, style.background);
 }
 
-async function checkExplorerChrome(page) {
+async function checkExplorerChrome(page, theme, width) {
   const result = await page.evaluate(() => {
     const host = document.createElement('div'), canvas = document.createElement('canvas');
     host.className = 'ab-model-view';
@@ -66,6 +66,13 @@ async function checkExplorerChrome(page) {
     const inspect = [...header.querySelectorAll('button')].find(b => b.textContent === 'Inspect');
     const orbit = [...header.querySelectorAll('button')].find(b => b.textContent === 'Orbit');
     const fly = [...header.querySelectorAll('button')].find(b => b.textContent === 'Fly');
+    const isolate = [...header.querySelectorAll('button')].find(b => b.textContent === 'Isolate');
+    const splitBox = header.querySelector('.ab-split');
+    const heights = [fly, orbit, isolate, inspect, splitBox, ...header.querySelectorAll('.icon-button')]
+      .map(el => Math.round(el.getBoundingClientRect().height));
+    const glyphs = [fly, orbit, isolate, inspect, splitBox.querySelector('.ab-split-main'),
+      header.querySelector('[aria-label="View settings"]'), close]
+      .map(el => el.querySelector('use')?.getAttribute('href'));
     const activeColors = el => {
       const s = getComputedStyle(el);
       return [s.backgroundColor, s.borderColor, s.color];
@@ -77,13 +84,24 @@ async function checkExplorerChrome(page) {
       inspect.getAttribute('aria-expanded') === 'true';
     const orbitColors = activeColors(orbit), flyColors = activeColors(fly), inspectColors = activeColors(inspect);
     const after = [rect(viewport), rect(canvas)];
-    close.click();
-    const restored = host.parentNode === document.body && !viewer.active();
-    host.remove();
-    return {reference, buttons, fits, restored, before, after, opened, snapActive, orbitColors, flyColors, inspectColors};
+    return {reference, buttons, fits, before, after, opened, snapActive, orbitColors, flyColors, inspectColors, heights, glyphs};
   });
-  assert(result.restored && result.fits && result.opened);
+  if (process.argv[2]) {
+    await page.locator('.ae-header').screenshot({
+      path: path.join(process.argv[2], 'explorer-header-' + theme + '-' + width + '.png')
+    });
+  }
+  const restored = await page.evaluate(() => {
+    const host = document.querySelector('.ab-model-view');
+    document.querySelector('.ae-header [aria-label="Close expanded viewer"]').click();
+    const ok = host.parentNode === document.body && !document.querySelector('.ae-overlay');
+    host.remove();
+    return ok;
+  });
+  assert(restored && result.fits && result.opened);
   assert.deepEqual(result.before, result.after);
+  assert.deepEqual(result.heights, [28, 28, 28, 28, 28, 28, 28]);
+  assert.deepEqual(result.glyphs, ['#icon-navigation', '#icon-orbit', '#icon-focus', '#icon-sliders', '#icon-plus', '#icon-settings', '#icon-x']);
   assert.deepEqual(result.orbitColors, result.snapActive);
   assert.deepEqual(result.inspectColors, result.snapActive);
   assert.notDeepEqual(result.flyColors, result.snapActive);
@@ -100,7 +118,7 @@ async function checkExplorerChrome(page) {
     for (const theme of ['dark', 'light']) {
       for (const width of [1120, 720]) {
         await check(page, theme, width);
-        await checkExplorerChrome(page);
+        await checkExplorerChrome(page, theme, width);
       }
     }
   } finally { await browser.close(); }
