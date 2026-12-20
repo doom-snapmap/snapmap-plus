@@ -780,9 +780,10 @@
         return;
       }
       if (previous) return;
-      const action = e.altKey ? 'remove' : (e.shiftKey || e.ctrlKey || e.metaKey) && selection?.count ? 'toggle' : 'replace';
+      const multi = !!(e.shiftKey || e.ctrlKey || e.metaKey || e.altKey);
+      const action = e.altKey ? 'remove' : multi && selection?.count ? 'toggle' : 'replace';
       const cmd = {...selectionArgs(args), op:'select', combine:action};
-      function commit(id) { mutate({...cmd, token:id}); }
+      function commit(id) { mutate({...cmd, token:id}, !multi); }
       if (token) { commit(token); return; }
 
       // A click before the first hover reply must resolve its own snapshot.
@@ -820,7 +821,7 @@
       if ((cmd === 'undo' || cmd === 'redo') && !selection[cmd]) return;
       mutate({op: 'edit', cmd});
     }
-    function mutate(args) {
+    function mutate(args, openInspect = false) {
       if (!ready || busy || previous) return;
       clearAim();
       busy = true;
@@ -847,6 +848,12 @@
         } else {
           for (const source of Object.keys(props.overrides))
             if (!selection.materials.includes(source)) delete props.overrides[source];
+        }
+        if (openInspect && selection.count) {
+          hideMenu();
+          options.hidden = true;
+          release();
+          drawer.hidden = false;
         }
         showDrawer();
         render();

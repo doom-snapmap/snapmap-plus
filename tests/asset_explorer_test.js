@@ -245,7 +245,11 @@ for (const [keyName, mode] of [['2','connected'],['3','triangle'],['1','object']
   tick(frames);
   click();
   assert.equal(requests.at(-1).combine, 'replace');
-  assert(drawer().hidden);
+  assert(!drawer().hidden, 'plain click opens Inspect and frees the cursor');
+  const countBeforeResume = requests.length;
+  click();
+  assert(drawer().hidden, 'clicking the viewport closes Inspect and resumes flight');
+  assert.equal(requests.length, countBeforeResume);
 }
 const last = [...state.eye];
 assert(key('Tab').defaultPrevented);
@@ -527,8 +531,11 @@ assert.equal(requests.at(-1).current, shown);
 assert.equal(previews.length, 1);
 click({clientX:423});
 assert.equal(requests.at(-1).token, shown);
+assert(!doc.querySelector('.ae-drawer').hidden);
 previews.shift()();
 assert.equal(painted, 0, 'late hover does not replace a clicked object');
+click({clientX:411});
+assert(doc.querySelector('.ae-drawer').hidden);
 const mark = requests.length;
 click({clientX:411});
 assert.equal(requests.at(-1).op, 'preview');
