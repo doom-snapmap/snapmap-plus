@@ -3,6 +3,24 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.21 -- 2026-12-20 (beta)
+
+**Explore campaign levels and switch player skins**
+
+Explore DOOM campaign levels in Assets to select, isolate, and place props directly into your map, and switch player hand and armor models during Play with the new Player Skin node. Mods can also display custom weapon HUDs, and the Mods tab now lists your subscribed Workshop mods.
+
+### New
+- In Assets under Brush models, choose Explore on a campaign world model to orbit or fly through the level, select whole props across material seams, and place or save them from the Inspect footer.
+- The Player Skin logic node in the Custom Toybox category switches players between Default Armor, Bare Hands, Praetor Suit, or custom mod skins on signal or on spawn, including in co-op.
+- Weapon and gameplay mods can display custom weapon and player status HUDs that sync ammo in co-op and restore the stock DOOM HUD when you switch back.
+- A Workshop mods section below Your mods in the Mods tab lets you inspect subscribed mods, open their folders, and unsubscribe directly.
+
+### Improved
+- Opening your first map, indexing large mod folders at startup, and placing your first modded or campaign asset finish much faster.
+- Publish update in the Workshop dialog stays disabled when your mod files, name, description, tags, and screenshots already match the published release.
+
+_Plus 1 smaller fix and internal change._
+
 ## v1.0.0-beta.20 -- 2026-12-18 (beta)
 
 **Smoother editing and faster returns from Play**
