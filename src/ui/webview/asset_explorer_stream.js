@@ -41,7 +41,7 @@
     var session = 0, revision = 0, isolated = false, epoch = 0, failed = false;
     var viewPending = false, uploadPending = false, latest = null, lastView = null, timer = 0;
     var lastRequest = 0;
-    var texturesDirty = false, progress = '', lastProgress = 0;
+    var texturesDirty = false;
     var drawing = [], redraw = false;
     var planes = new Float64Array(24);
 
@@ -64,8 +64,6 @@
       latest = lastView = null;
       coverage = lastRequest = 0;
       texturesDirty = true;
-      if (progress) io.progress('');
-      progress = '';
     }
     function configure(s, rev, iso) {
       if (session === s && revision === rev && isolated === iso) return;
@@ -202,7 +200,7 @@
     }
     function frame(pose, vp, hidden, height) {
       if (!session || failed) return 0;
-      var now = performance.now(), v = latest || lastView;
+      var v = latest || lastView;
       var flight = !!pose.fly && !isolated;
       var focal = !isolated && height && pose.fov ? Math.round(height / (2 * Math.tan(pose.fov / 2))) : 0;
       if (!v || v.flight !== flight || v.focal !== focal || !v.vp.every(function (x, i) { return x === vp[i]; })) {
@@ -226,12 +224,6 @@
       if (texturesDirty) {
         io.textures(drawing, resident);
         texturesDirty = false;
-      }
-      var msg = waiting || (!drawing.length && (viewPending || latest)) ? 'Loading detail' : '';
-      if (msg !== progress && (!waiting || now - lastProgress > 350)) {
-        io.progress(msg);
-        progress = msg;
-        lastProgress = now;
       }
       return latest || viewPending ? 0 : radius;
     }

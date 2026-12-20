@@ -118,7 +118,7 @@
   function create(adapter) {
     let current, destroyed = false;
     return {
-      open(fly) {
+      open(fly = false) {
         if (destroyed || current || !adapter.host.parentNode) return;
         current = dialog(adapter, ++nextSession, () => { current = null; });
         current.start(fly);
@@ -142,6 +142,7 @@
     const originalLabel = canvas.getAttribute('aria-label'), originalTitle = canvas.title;
     const overlay = node('div', 'modal-overlay ae-overlay'), panel = node('div', 'modal ae-modal');
     const viewport = node('div', 'ae-viewport'), drawer = node('aside', 'ae-drawer');
+    const drawerBody = node('div', 'ae-drawer-body');
     const hud = node('div', 'ae-hud'), status = node('div', 'ae-status');
     const reticle = node('div', 'ae-reticle'), message = node('div', 'ae-message');
     const options = node('section', 'ae-options'), help = tool('View settings', 'settings', toggleHelp);
@@ -152,6 +153,7 @@
     const dismiss = tool('Close expanded viewer', 'x', close);
     const stage = row('ae-body', viewport, drawer, options);
     const split = row('ab-split ab-split-btn');
+    const drawerFoot = row('tl-insp-foot ae-drawer-foot', row('ab-foot-row', split));
     const shapes = document.createElementNS(SVG, 'svg');
     const abort = new AbortController();
     const keySet = new Set();
@@ -200,10 +202,13 @@
       message.setAttribute('role', 'status');
       shapes.setAttribute('class', 'ae-geometry');
       shapes.setAttribute('aria-hidden', 'true');
+      panel.classList.toggle('ae-world', !!world);
       overlay.append(panel);
       panel.append(bar, stage);
+      drawer.append(drawerBody);
       if (world) {
-        bar.append(fly, orbit, isolateButton, inspect, split, help);
+        bar.append(fly, orbit, isolateButton, inspect, help);
+        drawer.append(drawerFoot);
         outputBar();
         canvas.title = '';
         canvas.setAttribute('aria-label', 'Level');
@@ -211,8 +216,7 @@
       bar.append(dismiss);
       host.parentNode.insertBefore(anchor, host);
       viewport.append(host, hud);
-      hud.append(shapes, reticle, message);
-      bar.insertBefore(status, dismiss);
+      hud.append(shapes, reticle, status, message);
       document.body.append(overlay);
       drawer.hidden = options.hidden = message.hidden = status.hidden = reticle.hidden = true;
       dialogs.open(overlay, {focus: canvas, onEscape: escape});
@@ -278,9 +282,9 @@
     function update() {
       if (end) return;
       const has = !!(selection && selection.count);
-      orbit.disabled = fly.disabled = !ready || busy;
+      orbit.disabled = fly.disabled = !ready || writing;
       inspect.disabled = !ready || writing;
-      isolateButton.disabled = !has || busy;
+      isolateButton.disabled = !has || writing;
       dismiss.disabled = writing;
       setActive(orbit, !previous && !flying && !seeking);
       setActive(fly, !previous && flying);
@@ -295,6 +299,7 @@
       refresh();
       panel.classList.toggle('ae-aim', seeking || pickingPivot);
       panel.classList.toggle('ae-captured', locked);
+      panel.classList.toggle('ae-resume', flying && !navigating && !seeking && !pickingPivot && !previous);
     }
 
 
@@ -532,7 +537,7 @@
       else if (test) aim(test.args.dir, test.x, test.y);
     }
     function aim(dir, x, y) {
-      if (!ready || busy || end || (previous && !pickingPivot)) return;
+      if (!ready || busy || end || (flying && !navigating) || (previous && !pickingPivot)) return;
       lastAim = latestAim = {args: shot(dir), id: ++hoverId, epoch: aimEpoch, x, y};
       if (!hoverReq && !hoverFrame) hoverFrame = requestAnimationFrame(hover);
     }
@@ -790,13 +795,11 @@
       busy = true;
       const ticket = pendingPick = ++hoverId;
       update();
-      progress('Finding target...');
       request({...cmd, op:'preview'}, (hit, err) => {
         if (ticket !== pendingPick) return;
         function finish(reason) {
           pendingPick = 0;
           busy = false;
-          progress('');
           update();
           if (reason) { clearAim(); notice(reason, true); }
           else commit(hit.token);
@@ -826,9 +829,7 @@
       busy = true;
       clearNote();
       update();
-      progress('Updating selection...');
       request({...args, revision: selection ? selection.revision : scene.revision}, (data, err) => {
-        progress('');
         busy = false;
         update();
         if (err || !data) { error(err || 'Could not update this selection.'); return; }
@@ -861,8 +862,9 @@
     }
     function closeDrawer() {
       pickingPivot = false;
+      hideMenu();
       drawer.hidden = true;
-      drawer.replaceChildren();
+      drawerBody.replaceChildren();
       update();
       canvas.focus();
     }
@@ -884,7 +886,7 @@
     function showDrawer() {
       update();
       if (drawer.hidden) return;
-      const scroll = drawer.scrollTop;
+      const scroll = drawerBody.scrollTop;
       const summary = row('ae-summary'), actions = row('ae-row');
       if (props) {
         const name = input('text', props.label, v => { props.label = v; });
@@ -903,7 +905,7 @@
         actions.append(redo);
       }
       if (actions.firstChild) summary.append(actions);
-      drawer.replaceChildren(summary);
+      drawerBody.replaceChildren(summary);
       if (!previous) {
         const modes = row('ae-controls');
         for (const [id, label] of [['object','Object'], ['connected','Surface'], ['triangle','Triangle']]) {
@@ -911,10 +913,10 @@
           setActive(item, pickMode === id);
           modes.append(item);
         }
-        drawer.append(section('Selection', modes));
+        drawerBody.append(section('Selection', modes));
       }
-      if (props) drawer.append(destinationPicker(), properties(), materials());
-      drawer.scrollTop = scroll;
+      if (props) drawerBody.append(destinationPicker(), properties(), materials());
+      drawerBody.scrollTop = scroll;
     }
     function queueGuides() {
       if (guideFrame || end) return;
@@ -1151,7 +1153,7 @@
           item.setAttribute('aria-checked', String(id === outputKind));
           menu.append(item);
         }
-        split.append(menu);
+        drawerFoot.append(menu);
         menu.querySelector('[aria-checked="true"]').focus();
       }
     }

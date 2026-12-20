@@ -1317,7 +1317,7 @@
       text:S.exWorld ? 'Explore' : 'Expand', onclick:function () {
         if (!S.explorer) return;
         if (!S.exWorld) S.inlineCam = Object.assign({}, S.cam, {target:S.cam.target.slice()});
-        S.explorer.open(S.exWorld);
+        S.explorer.open(false);
       }});
     S.ui.t_explore.hidden = !S.explorer;
     el.appendChild(S.ui.t_explore);
@@ -1959,7 +1959,7 @@
       },
       materialStatus:function (path) {
         var t = S.textures[lower(path)];
-        return !t || t.state === 'loading' ? 'Loading' : t.state === 'ok' ? '' : 'Unavailable';
+        return t && t.state !== 'loading' && t.state !== 'ok' ? 'Unavailable' : '';
       },
       getView:function () {
         var eye = camera(S, 1, 1).eye;

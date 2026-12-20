@@ -40,6 +40,7 @@ async function checkExplorerChrome(page, theme, width) {
   const result = await page.evaluate(() => {
     const host = document.createElement('div'), canvas = document.createElement('canvas');
     host.className = 'ab-model-view';
+    canvas.className = 'ab-model-canvas';
     host.append(canvas);
     document.body.append(host);
     const viewer = window.AssetExplorer.create({
@@ -47,10 +48,10 @@ async function checkExplorerChrome(page, theme, width) {
       invalidate() {}, setView() {}, highlight() {},
       getView() { return {eye:[0, -100, 50], dir:[0, 1, 0], distance:100, fov:1}; },
       request(args, cb) {
-        if (args.op === 'open') cb({revision:1, mins:[0, 0, 0], maxs:[80, 80, 120]});
+        if (args.op === 'open') cb({revision:1, mins:[0, 0, 0], maxs:[80, 80, 120], floor:[40, 40, 0], forward:[0, 1, 0]});
       }
     });
-    viewer.open(false);
+    viewer.open();
     const close = document.querySelector('.ae-header [aria-label="Close expanded viewer"]');
     const style = el => {
       const s = getComputedStyle(el);
@@ -60,6 +61,8 @@ async function checkExplorerChrome(page, theme, width) {
     const buttons = [...document.querySelectorAll('.ae-header .icon-button')].map(style);
     const header = close.closest('.ae-header');
     const fits = header.scrollWidth <= header.clientWidth;
+    const headerHasSplit = !!header.querySelector('.ab-split');
+    const headerHasStatus = !!header.querySelector('.ae-status');
     const rect = el => el.getBoundingClientRect().toJSON();
     const viewport = document.querySelector('.ae-viewport');
     const before = [rect(viewport), rect(canvas)];
@@ -67,10 +70,9 @@ async function checkExplorerChrome(page, theme, width) {
     const orbit = [...header.querySelectorAll('button')].find(b => b.textContent === 'Orbit');
     const fly = [...header.querySelectorAll('button')].find(b => b.textContent === 'Fly');
     const isolate = [...header.querySelectorAll('button')].find(b => b.textContent === 'Isolate');
-    const splitBox = header.querySelector('.ab-split');
-    const heights = [fly, orbit, isolate, inspect, splitBox, ...header.querySelectorAll('.icon-button')]
+    const heights = [fly, orbit, isolate, inspect, ...header.querySelectorAll('.icon-button')]
       .map(el => Math.round(el.getBoundingClientRect().height));
-    const glyphs = [fly, orbit, isolate, inspect, splitBox.querySelector('.ab-split-main'),
+    const glyphs = [fly, orbit, isolate, inspect,
       header.querySelector('[aria-label="View settings"]'), close]
       .map(el => el.querySelector('use')?.getAttribute('href'));
     const activeColors = el => {
@@ -78,13 +80,24 @@ async function checkExplorerChrome(page, theme, width) {
       return [s.backgroundColor, s.borderColor, s.color];
     };
     const snapActive = activeColors(document.getElementById('tlSnapBtn'));
+    const orbitCursor = getComputedStyle(canvas).cursor;
     inspect.click();
     const drawer = document.querySelector('.ae-drawer');
+    const splitBox = drawer.querySelector('.ae-drawer-foot .ab-split');
+    const splitHeight = Math.round(splitBox.getBoundingClientRect().height);
+    const splitGlyph = splitBox.querySelector('.ab-split-main use')?.getAttribute('href');
+    const inspectCursor = getComputedStyle(canvas).cursor;
     const opened = !drawer.hidden && getComputedStyle(drawer).position === 'absolute' &&
       inspect.getAttribute('aria-expanded') === 'true';
     const orbitColors = activeColors(orbit), flyColors = activeColors(fly), inspectColors = activeColors(inspect);
     const after = [rect(viewport), rect(canvas)];
-    return {reference, buttons, fits, before, after, opened, snapActive, orbitColors, flyColors, inspectColors, heights, glyphs};
+    fly.click();
+    viewer.escape();
+    const resumeClass = document.querySelector('.ae-modal').classList.contains('ae-resume');
+    const resumeCursor = getComputedStyle(canvas).cursor;
+    return {reference, buttons, fits, headerHasSplit, headerHasStatus, before, after, opened,
+      snapActive, orbitColors, flyColors, inspectColors, heights, glyphs,
+      splitHeight, splitGlyph, orbitCursor, inspectCursor, resumeClass, resumeCursor};
   });
   if (process.argv[2]) {
     await page.locator('.ae-header').screenshot({
@@ -99,9 +112,17 @@ async function checkExplorerChrome(page, theme, width) {
     return ok;
   });
   assert(restored && result.fits && result.opened);
+  assert.equal(result.headerHasSplit, false);
+  assert.equal(result.headerHasStatus, false);
   assert.deepEqual(result.before, result.after);
-  assert.deepEqual(result.heights, [28, 28, 28, 28, 28, 28, 28]);
-  assert.deepEqual(result.glyphs, ['#icon-navigation', '#icon-orbit', '#icon-focus', '#icon-sliders', '#icon-plus', '#icon-settings', '#icon-x']);
+  assert.deepEqual(result.heights, [28, 28, 28, 28, 28, 28]);
+  assert.deepEqual(result.glyphs, ['#icon-navigation', '#icon-orbit', '#icon-focus', '#icon-sliders', '#icon-settings', '#icon-x']);
+  assert.equal(result.splitHeight, 28);
+  assert.equal(result.splitGlyph, '#icon-plus');
+  assert.equal(result.orbitCursor, 'default');
+  assert.equal(result.inspectCursor, 'default');
+  assert.equal(result.resumeClass, true);
+  assert.equal(result.resumeCursor, 'default');
   assert.deepEqual(result.orbitColors, result.snapActive);
   assert.deepEqual(result.inspectColors, result.snapActive);
   assert.notDeepEqual(result.flyColors, result.snapActive);
