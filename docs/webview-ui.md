@@ -225,11 +225,13 @@ world radius, with separate near planes for Fly and Isolate.
 **Tab** switches between Fly and whole-level Orbit. **Home** resets the
 current mode. **F** or a double-click dives from Orbit. **Shift** speeds
 movement and panning. An unmodified click replaces the selection, releases
-flight and opens the Inspect overlay; Shift-click or Ctrl-click toggles and
-Alt-click subtracts without releasing flight or opening Inspect. **X** toggles
-Inspect without resizing the canvas, and clicking the viewport closes Inspect
-and resumes flight. **I** isolates, **H** hides and **U** or
-**Shift+H** restores. The output split button stays in the header.
+flight and opens the Inspect overlay; clicking the viewport resumes flight
+while keeping Inspect open so live selection stats update in place. Shift-click
+or Ctrl-click toggles and Alt-click subtracts without releasing flight or
+changing Inspect visibility. **X** toggles Inspect without resizing the canvas,
+and **Esc** releases active flight before closing Inspect. **I** isolates,
+**H** hides and **U** or **Shift+H** restores. The output split button stays in
+the header.
 
 The hover controller coalesces motion to one outstanding request. Native
 preview snapshots retain at most three face masks in the current world.

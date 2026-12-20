@@ -147,7 +147,8 @@ const adapter = {
       if (deferPreview) previews.push(() => cb(reply));
       else cb(reply);
     } else if (cmd.op === 'select' || cmd.op === 'edit') {
-      cb({hit: true, revision: ++revision, count: cmd.cmd === 'clear' ? 0 : 33, parts: 2,
+      const added = cmd.op === 'select' && cmd.combine === 'toggle';
+      cb({hit: true, revision: ++revision, count: cmd.cmd === 'clear' ? 0 : added ? 66 : 33, parts: added ? 3 : 2,
         mins: [-1, -1, -1], maxs: [1, 1, 1], materials: ['props/test'], undo: true, redo:true});
     }
   },
@@ -246,10 +247,18 @@ for (const [keyName, mode] of [['2','connected'],['3','triangle'],['1','object']
   click();
   assert.equal(requests.at(-1).combine, 'replace');
   assert(!drawer().hidden, 'plain click opens Inspect and frees the cursor');
+  assert.match(drawer().querySelector('.ae-meta').textContent, /33 triangles \/ 2 parts/);
   const countBeforeResume = requests.length;
   click();
-  assert(drawer().hidden, 'clicking the viewport closes Inspect and resumes flight');
+  assert(!drawer().hidden, 'clicking the viewport keeps Inspect open while resuming flight');
   assert.equal(requests.length, countBeforeResume);
+  tick(frames);
+  click({shiftKey:true});
+  assert.equal(requests.at(-1).combine, 'toggle');
+  assert(!drawer().hidden, 'Shift-click in flight keeps Inspect open');
+  assert.match(drawer().querySelector('.ae-meta').textContent, /66 triangles \/ 3 parts/, 'live stats update while flying');
+  key('x');
+  assert(drawer().hidden, 'X closes Inspect without interrupting flight');
 }
 const last = [...state.eye];
 assert(key('Tab').defaultPrevented);
@@ -276,10 +285,10 @@ canvas.fire('pointermove');
 tick(frames);
 assert.equal(requests.at(-1).mode, 'connected');
 assert(!drawer().hidden);
-// Clicking back on the 3D viewport while Inspect is open closes Inspect and resumes flight immediately.
+// Clicking back on the 3D viewport while Inspect is open keeps Inspect open and resumes flight immediately.
 const resumeCount = requests.length, beforeResumeEye = [...state.eye];
 click();
-assert(drawer().hidden);
+assert(!drawer().hidden);
 assert.equal(requests.length, resumeCount, 'recapturing the viewport does not trigger an unintended pick');
 key('w');
 tick(frames);
@@ -288,6 +297,15 @@ assert.notDeepEqual(state.eye, beforeResumeEye, 'flight resumes immediately afte
 win.fire('keyup', {key:'w'});
 tick(frames);
 key('Escape');
+assert(!drawer().hidden, 'first Escape releases flight capture while keeping Inspect open');
+const pausedCount = requests.length;
+key('w');
+tick(frames);
+assert.equal(requests.length, pausedCount, 'WASD does not move once flight capture is released');
+key('Escape');
+assert(drawer().hidden, 'second Escape closes Inspect');
+key('Escape');
+canvas.fire('pointermove');
 tick(frames);
 assert.equal(requests.at(-1).mode, 'object');
 assert(drawer().hidden);
@@ -370,7 +388,6 @@ assert.equal(doc.querySelector('.ae-message').textContent, 'Saved \\\\host\\shar
 key('Escape');
 assert(drawer().hidden);
 key('Escape');
-key('Escape');
 assert.equal(requests.at(-1).cmd, 'clear');
 assert.equal(explorer.active(), true);
 key('Escape');
@@ -423,6 +440,7 @@ click();
 tick(timers);
 assert.equal(requests.at(-1).op, 'select');
 assert.equal(requests.at(-1).token, orbitTarget);
+assert(!drawer().hidden);
 const orbitPicked = revision;
 floor = true;
 click();
@@ -432,11 +450,12 @@ tick(timers);
 tick(frames);
 assert.equal(revision, orbitPicked);
 assert(state.fly);
+assert(!drawer().hidden, 'diving into flight preserves an open Inspect panel');
 key('Tab');
 canvas.fire('pointermove');
 key('f');
 assert(state.fly);
-key('x');
+assert(!drawer().hidden);
 assert.equal(modPicker().title, 'Claws');
 press('Place in map');
 assert.equal(outputs.at(-1).destination, 'claw1234');
@@ -535,7 +554,7 @@ assert(!doc.querySelector('.ae-drawer').hidden);
 previews.shift()();
 assert.equal(painted, 0, 'late hover does not replace a clicked object');
 click({clientX:411});
-assert(doc.querySelector('.ae-drawer').hidden);
+assert(!doc.querySelector('.ae-drawer').hidden, 'resuming flight keeps Inspect open');
 const mark = requests.length;
 click({clientX:411});
 assert.equal(requests.at(-1).op, 'preview');

@@ -578,12 +578,13 @@ that the mesh, orientation or UVs are identical.
 
 For a cutout, open a campaign `_world.bmodel` in **Assets > Brush models** and
 choose **Explore**. Click the highlighted prop or surface to select it, free
-the cursor and open **Inspect**. **Shift-click** or **Ctrl-click** adds or
-toggles pieces while staying in flight with **Inspect** closed, and
-**Alt-click** removes a piece. Click the 3D viewport to close **Inspect** and
-resume flight, or press **X** to toggle **Inspect** directly. Press **1** for
-Object, **2** for a connected Surface of one material or **3** for Triangle,
-and use the bracket keys to adjust an object's region.
+the cursor and open **Inspect**. Click the 3D viewport to resume flight while
+keeping **Inspect** open so live triangle, part, dimension and material stats
+stay visible as you fly around. **Shift-click** or **Ctrl-click** adds or
+toggles pieces without leaving flight, **Alt-click** removes a piece, and **X**
+toggles **Inspect** at any time. Press **1** for Object, **2** for a connected
+Surface of one material or **3** for Triangle, and use the bracket keys to
+adjust an object's region.
 
 Everything selected in this level becomes **one static mesh**. Pieces keep
 their original spacing, even if they are far apart. Check the dimensions

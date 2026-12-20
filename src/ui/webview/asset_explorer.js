@@ -343,7 +343,7 @@
     }
     function capture() {
       if (!current() || !ready || !flying || navigating || busy) return;
-      drawer.hidden = options.hidden = true;
+      options.hidden = true;
       hideMenu();
       navigating = true;
       canvas.focus();
@@ -429,7 +429,6 @@
     function startFly(gesture) {
       seeking = false;
       flying = true;
-      drawer.hidden = true;
       clearNote();
       clearAim();
       update();
@@ -455,7 +454,6 @@
       }
       // Start near the overview focus only if two exact rays find a floor and enough headroom.
       seeking = true;
-      drawer.hidden = true;
       update();
       const pivot = plus(pose.eye, pose.dir, pose.distance);
       checkFloor({origin: plus(pivot, UP, EYE), dir: [0, 0, -1], distance: 4 * EYE}, gesture);
@@ -589,11 +587,12 @@
       clearTimeout(clickTimer);
       if (menu) { hideMenu(true); return; }
       if (!options.hidden) { options.hidden = true; help.focus(); return; }
-      if (!drawer.hidden) { toggleDrawer(); return; }
-      if (previous) { back(); return; }
-      if (pickMode !== 'object' || scale) { setPick('object'); return; }
       if (drag || navigating) { release(); return; }
       if (seeking) { toOrbit(); return; }
+      if (pickingPivot) { pickingPivot = false; update(); return; }
+      if (!drawer.hidden) { closeDrawer(); return; }
+      if (previous) { back(); return; }
+      if (pickMode !== 'object' || scale) { setPick('object'); return; }
       if (selection?.count) { edit('clear'); return; }
       if (!writing) close();
     }
@@ -860,6 +859,13 @@
         canvas.focus();
       });
     }
+    function closeDrawer() {
+      pickingPivot = false;
+      drawer.hidden = true;
+      drawer.replaceChildren();
+      update();
+      canvas.focus();
+    }
     function toggleDrawer() {
       if (writing) return;
       hideMenu();
@@ -869,12 +875,7 @@
         drawer.hidden = false;
         showDrawer();
       } else {
-        pickingPivot = false;
-        drawer.hidden = true;
-        drawer.replaceChildren();
-        update();
-        canvas.focus();
-        if (flying) capture();
+        closeDrawer();
       }
     }
     function section(title, ...items) {
