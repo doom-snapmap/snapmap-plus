@@ -192,12 +192,12 @@ Plain-text files in `entities/*.decl` starting with `type enemy`, `type entity`,
 The backend embeds 14 Lua libraries from `src/sdk/lua/` (generated into `src/backend/script/script_sdk_lua.c` by `node tools/gen_script_sdk.js`):
 
 - `local world = require("world")` - [event-driven volumes](authoring.md#watching-a-volume) (`volume_watcher`), lights (`set_light_color`, `light_on`, `light_off`, `light_toggle`) and physics (`impulse`, `set_velocity`).
-- `local hud = require("hud")` - retained HUD primitives (`panel`, `bar`, `reticle`, `world_marker`, `stock_element`) and cursor hit-test helpers (`cursor_hit_test`, `cursor_in_circle`) over `on.hud_paint` and `hud.*`.
+- `local hud = require("hud")` - [player and weapon HUDs](authoring.md#player-and-weapon-huds), virtual canvases, shared widget suppression, retained HUD primitives (`panel`, `bar`, `reticle`, `world_marker`, `stock_element`) and cursor hit-test helpers (`cursor_hit_test`, `cursor_in_circle`) over `on.hud_paint` and `hud.*`.
 - `local combat = require("combat")` - weapon-agnostic combat, melee arcs, and damage archetypes (`resolve_archetype`, `resolve_gore`, `damage_hit`, `cone_hits`, `swing`).
 - `local player_kit = require("player")` - third-person camera (`third_person_camera`), swimming volumes (`water_volume`), and action-RPG movement/combat helpers (`dodge`, `omni_roll`, `lock_on`, `parry_window`, `action_controller`).
 - `local weapon = require("weapon")` - scripted weapon (SWEP) kit supporting single-mode and multi-mod weapons (`weapon.register(def_name, spec)`, `weapon.damage_hit`).
 - `local enemy = require("enemy")` - enemy brain lifecycle binder (`enemy.bind(def, brain)`), supported by 9 Enemy SDK submodules:
-  - `enemy_archetype` (`ground`, `flight`, `ambush_stationary` presence and locomotion lifecycles),
+  - `enemy_archetype` (`ground`, `flight`, `stationary` or `turret`, `boss`, `ambush_stationary`),
   - `enemy_locomotion` (pluggable ground/perch locomotion driver),
   - `enemy_snapmap` (SnapMap encounter rules, facing, pursuit, Follow Path handoff; `enemy_placement` is an alias for brains requiring it under that name),
   - `enemy_target` (social relations, team-aware disposition, awareness, aim cones and [weapon tags](authoring.md#using-the-kits-with-the-engine-api)),
@@ -251,3 +251,55 @@ map-owned actor that selects this brain through its unique behavior. Ordinary
 * Client realms skip the brain. Use `client.bind(def)` to register local presentation
   such as a tick or HUD listener. Per-entity presentation callbacks under `client` use
   the ordinary listener API and inherit its realm availability.
+
+### Combat parents
+
+`enemy.ground_class(spec)`, `enemy.flight_class(spec)`, `enemy.stationary_class(spec)`
+and `enemy.boss_class(spec)` return ordinary classes. Extend them before binding.
+An override replaces the entire attack list. Each spawn has its own action and
+cooldowns in `state.fighter`. An existing class can opt in with an
+`enemy_archetype` descriptor and an `attacks` array. Without that array, existing
+ground and flight descriptors leave movement and attacks to the script.
+
+Distances use game units, angles use degrees and times use seconds.
+
+* Ground actors use native navigation to approach within `standoff`. The default
+  fits the first attack's range band, up to 64 units unless its minimum is higher.
+  `repath` (0.2) controls how often to reconsider a destination.
+  Defend limits movement to 512 units from home.
+  Follow Path, pain, stagger, sync and loss of the target cancel pending hits.
+* Flight requires a native air actor. `fly_offset` (64) sets origin height
+  relative to the target's center, `hover_band` (12) tolerates small changes,
+  and signed `orbit` adds lateral travel. The controller checks the floor,
+  ceiling, body sweep and spherical Defend radius. It stops when no safe goal
+  fits. `clearance` defaults to 8. On death it disables flight and sets the
+  ragdoll gravity multiplier to `fall_gravity` (1). Optional `death_damage`
+  and `death_effect` request a credited explosion. Removal alone never fires it.
+* A stationary mount keeps its placement, ignores ordinary movement orders
+  and tracks targets within `yaw_limit` of its original yaw and `pitch_limit`
+  of `pitch` (0). These are half angles. Tracking stops at the longest attack's
+  range unless you set `track_range`. Use a fixed movement graph. An optional
+  `ambush` table configures the existing `ambush_stationary` lifecycle.
+* A boss uses the ground rules. Set `phases = {{below = 0.5}}` to enter
+  phase 2 below half health. A row's optional `phase` selects one phase.
+* Optional `shield = {half_angle = 60, scale = 0}` multiplies incoming
+  damage before it lands. A `when(actor, hit, state)` predicate can lower the
+  shield. Unresolved directions, self hits and interrupted guards pass through.
+
+The first eligible row of `attacks` wins. Set `min_range`, `range` (96),
+`half_angle` (45), and optional `when(actor, target, state)`. A row commits
+for `duration` then observes its own `cooldown`. `animation` plays through
+to `idle_anim` when given. Set `windup`, one-based `frame` with `fps`, or a
+native frame channel in `cue`. A missing cue expires without a hit. `count`
+and `interval` control repeats. The controller checks sight, hostility,
+facing and `reach` again at contact. Attacks run before subclass think hooks.
+
+| Kind | Action |
+| --- | --- |
+| `melee` | Deal `amount` or a `damage` declaration with optional `impulse` and `archetype`. |
+| `charge`, `leap`, `dive` | Close for contact with a separate `reach` (96). Use an authored leap or charge clip with `root_motion = true` when the clip supplies travel. |
+| `projectile` | Fire `decl` at the opponent from `tag` or alternating `tags`. |
+| `trigger` | Ask native fire control to pull a ready weapon and release it when the action ends. |
+| `shockwave` | Apply the radius and knockback of `damage` around the actor. |
+| `summon` | Spawn `decl` at `tag` or alternating `tags` on the actor's team and register ownership. Bind scripted children with `helper = true`. |
+| `custom` | Call `execute(actor, target, hit_number, state)` on the same schedule. |

@@ -582,7 +582,7 @@ void *sh_site_patch_original(const sh_site_patch *p, const void *object)
         if ((uintptr_t)vt < (uintptr_t)p->vtables[mid].vtable) hi = mid;
         else lo = mid + 1;
     }
-    return p->vtables[0].original;   /* not reached: the trampoline is only in the slots listed */
+    return NULL;   /* shared trampolines probe several vslot sites until one owns object's vtable */
 }
 
 /* The entries patched so far, so a callee is patched once. */

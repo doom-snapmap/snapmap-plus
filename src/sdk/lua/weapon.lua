@@ -69,6 +69,7 @@ local function matches_def(actual, wanted)
 end
 
 local combat = require("combat")
+local hud_kit = require("hud")
 
 local function draw_default_reticle(h, cfg, ctx)
     if type(cfg) ~= "table" then cfg = {} end
@@ -167,7 +168,7 @@ function M.register(def_name, spec)
 
     local initial_heat = clamp01(tonumber(spec.initial_heat) or 0)
     local initial_charge = clamp01(tonumber(spec.initial_charge) or 0)
-    local hid_stock_reticle = false
+    local reticle_owner = {}
 
     -- Weak-keyed per-player mutable state so co-op players never share cooldowns,
     -- swap-button edges, active mod indices, heat/overheat, or charge meters.
@@ -241,10 +242,8 @@ function M.register(def_name, spec)
 
     local function sync_stock_reticle(is_equipped)
         if not want_hide_stock then return end
-        if hid_stock_reticle ~= is_equipped then
-            ui.hide_widget("reticle", is_equipped)
-            hid_stock_reticle = is_equipped
-        end
+        if is_equipped then hud_kit.suppress(reticle_owner, "reticle")
+        else hud_kit.unsuppress(reticle_owner, "reticle") end
     end
 
     local function apply_submeshes(ply, map)
@@ -627,7 +626,7 @@ function M.register(def_name, spec)
             end
             local s = state_of(ply)
             local active = ply:active_weapon()
-            local is_eq = matches_weapon(active)
+            local is_eq = matches_weapon(active) and (not ply.alive or ply:alive())
             s.equipped_state = is_eq
             sync_stock_reticle(is_eq)
             if not is_eq then return end

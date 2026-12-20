@@ -250,6 +250,15 @@ int main(void)
     setup_ui();
     test_hud_text();
     test_stock_restore();
+    run("api=1\n"
+        "local kit=require('hud')\n"
+        "assert(kit.suppress('panel',{'ammo','reticle'}))\n"
+        "assert(kit.suppress('weapon',{'WEAPONINFO','crosshair'}))\n"
+        "kit.unsuppress('panel'); assert(ui.stock_mask()==10)\n"
+        "kit.unsuppress('weapon','ammo'); assert(ui.stock_mask()==8)\n"
+        "kit.unsuppress('weapon'); assert(ui.stock_mask()==0)\n"
+        "print('claims released')\n");
+    CHECK(has(log_now(), "claims released"));
     sh_script_hud_test_font(&loads, load_font);
     refused("api=1\nui.measure_text('x',{font='unknown'})", "Unknown font");
     refused("api=1\nui.measure_text('x',2,true)", "options");

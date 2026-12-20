@@ -97,6 +97,18 @@ function S.class(spec)
   return setmetatable({spec = spec or {}}, Class)
 end
 
+-- Keep settings on the class until bind time. A derived class can replace an
+-- attack list or a distance without sharing timers with any of its siblings.
+local function parent(kind, spec)
+  local arch = require("enemy_archetype")[kind]()
+  return S.class({archetype = arch, attacks = {}}):extend(spec or {})
+end
+
+function S.ground_class(spec) return parent("ground", spec) end
+function S.flight_class(spec) return parent("flight", spec) end
+function S.stationary_class(spec) return parent("stationary", spec) end
+function S.boss_class(spec) return parent("boss", spec) end
+
 function Class:extend(extra)
   local spec = {}
   for k, v in pairs(self.spec) do spec[k] = v end
@@ -117,6 +129,16 @@ end
 
 local function generation(e)
   if e.spawn_id then return e:spawn_id() end
+end
+
+-- Use the generation record because a map actor can select the same behavior
+-- under a different definition. Only opted-in receivers affect the verdict.
+local guarding = false
+local function guard(e, hit)
+  local r = actors[e]
+  if r and r.driver and r.driver.shield and S.state(e) then
+    return r.driver:guard(e, hit, r.state)
+  end
 end
 
 function S.state(e)
@@ -189,6 +211,16 @@ function S.bind(def, spec)
   end
   local A = snapmap.install(spec.adapter)
   local arch, loco, fire = spec.archetype, spec.locomotion, spec.weapon
+  local driver = arch and arch.controller and arch:controller(A, spec, S)
+  if driver then
+    arch = driver.presence
+    loco = loco or driver.locomotion
+    if fire == nil then fire = not driver.fixed end
+    if driver.shield and not guarding then
+      on.before_damage("enemy.shield", guard)
+      guarding = true
+    end
+  end
   if fire == true then fire = require("enemy_weapon") end
   if spec.bind then spec.bind(def) end
   local hooks = on.enemy(def)
@@ -201,9 +233,10 @@ function S.bind(def, spec)
     end
     hosts[e], retired[e] = not spec.helper, nil
     local state = {}
-    actors[e] = {id = generation(e), state = state, adapter = A}
-    S.phase.begin(e, spec.phases)
+    actors[e] = {id = generation(e), state = state, adapter = A, driver = driver}
+    S.phase.begin(e, driver and driver.cfg.phases or spec.phases)
     snapmap.spawned(e)
+    if driver then driver:spawn(e, state) end
     if spec.init then spec.init(e, state) end
     if arch and arch.spawn then arch:spawn(e) end
     local list = spawn_listeners[def]
@@ -222,6 +255,7 @@ function S.bind(def, spec)
       if why == "path" then r.state.released, r.state.claiming = true, nil end
       if fire and fire.suspend then fire.suspend(e) end
       if loco and loco.suspend then loco:suspend(e, why) end
+      if driver then driver:interrupt(e, r.state, why) end
       if spec.suspend then spec.suspend(e, why, r.state) end
     elseif spec.resume then
       spec.resume(e, prev, r.state)
@@ -240,10 +274,22 @@ function S.bind(def, spec)
     local search = spec.native_search
     if type(search) == "function" then search = search(e, state) end
     if search == nil then search = not spec.think end
-    local target, goal = snapmap.control(A, e, state, search, spec.leave_combat, spec.manual_orders == "raw")
+    local air_home = driver and driver.flies and driver:flight_return(e)
+    if driver and (driver.fixed or air_home) then search = false end
+    local observer = driver and driver.observer or A
+    local target, goal = snapmap.control(observer, e, state, search, spec.leave_combat, spec.manual_orders == "raw")
     if state.changed_target and loco and loco.target_changed then loco:target_changed(e) end
     state.target = target
-    local home = not goal and not state.released and not state.claiming and snapmap.return_home(e)
+    if air_home and not goal and not state.released and driver:flight_return(e) then
+      local start = r.reason ~= "defend"
+      transition(e, r, "defend")
+      if start or not r.home_move or A.move_done(e) then
+        r.home_move = driver:recover_flight(e, air_home)
+      end
+      return
+    end
+    local home = not goal and not state.released and not state.claiming
+        and not (driver and driver.fixed) and snapmap.return_home(e)
     if home then
       local start = r.reason ~= "defend"
       transition(e, r, "defend")
@@ -271,19 +317,27 @@ function S.bind(def, spec)
       end
       return
     end
-    if goal and not spec.manual_orders then
+    if goal and not spec.manual_orders and not (driver and driver.fixed) then
       transition(e, r, "order")
       if not state.claiming then A.move_to(e, goal) end
       return
     end
     transition(e, r, nil)
+    if driver and (state.changed_target or (state.released and state.fighter.action)) then
+      driver:interrupt(e, state)
+    end
+    if driver and driver.fixed and not state.released then driver:hold(e, state) end
     if arch and arch.tick then
       arch:tick(e, target)
-      if arch.is_active and not arch:is_active(e) then return end
+      if arch.is_active and not arch:is_active(e) then
+        if driver then driver:interrupt(e, state) end
+        return
+      end
     end
     if not state.released then
       if loco then loco:tick(e, dt) end
       if fire then fire.tick(e, dt) end
+      if driver then driver:tick(e, dt, state) end
     end
     if spec.think then spec.think(e, dt, state)
     elseif target and spec.combat_think then spec.combat_think(e, dt, target, state)
@@ -309,10 +363,15 @@ function S.bind(def, spec)
       if not S.suspended(e) then spec.projectile(e, p, decl, origin, dir, S.state(e)) end
     end)
   end
-  if spec.frame then
-    for name in pairs(channels(spec.frame_events)) do
+  if spec.frame or (driver and next(driver.cues)) then
+    local frame_channels = channels(spec.frame_events)
+    if driver then for name in pairs(driver.cues) do frame_channels[name] = true end end
+    for name in pairs(frame_channels) do
       hooks.frame_event(def, name, function(e, args)
-        if not S.suspended(e) then spec.frame(e, name, args, S.state(e)) end
+        if S.suspended(e) then return end
+        local state = S.state(e)
+        if driver then driver:frame(e, name, state) end
+        if spec.frame then spec.frame(e, name, args, state) end
       end)
     end
   end
@@ -323,6 +382,7 @@ function S.bind(def, spec)
     local state = r.state
     if not r.dead then
       r.dead = true
+      if driver then driver:finish(e, removed, state) end
       retire(e)
       S.phase.cancel(e)
       if arch and arch.remove then arch:remove(e) end

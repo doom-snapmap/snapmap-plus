@@ -122,8 +122,9 @@ int sh_site_patch_call(sh_site_patch *p, uint8_t *call, unsigned stolen, unsigne
 /* Puts a vslot patch's slots back. Inline and callsite patches stay. */
 void sh_site_patch_restore(sh_site_patch *p);
 
-/* The function a trampoline continues to: for a vslot, the original of the object's vtable; otherwise the
- * trampoline into the stock function. */
+/* The function a trampoline continues to: for a vslot, the original of the object's vtable (or NULL when the object's
+ * vtable is not in this site, e.g. when a trampoline shared across sites probes each one); otherwise the trampoline
+ * into the stock function. */
 void *sh_site_patch_original(const sh_site_patch *p, const void *object);
 
 /* 1 when a trampoline called with this return address should run its hooks: always for vslot and inline patches,

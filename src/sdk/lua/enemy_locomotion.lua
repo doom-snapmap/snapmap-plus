@@ -218,6 +218,42 @@ local function solid(A, from, to, opts)
   return hit(A.trace(from, to, opts))
 end
 
+-- Constrain flight in three dimensions before submitting a native route. A
+-- floor or ceiling can conflict with the leash, so reject an empty interval.
+function L.flight_goal(A, e, desired, clearance)
+  local sm = require("enemy_snapmap")
+  local record = sm.of(e)
+  local home = record.behavior == "defend" and not record.order and record.home
+  local from = A.position(e)
+  local lo, hi = e:bounds()
+  if not from or not lo or not hi then return end
+  local goal = v(desired.x, desired.y, desired.z)
+  if home then
+    local delta = sub(goal, home)
+    if len(delta) > sm.DEFEND_RADIUS then
+      goal = add(home, mul(unit(delta), sm.DEFEND_RADIUS))
+    end
+  end
+  local pad = clearance or 8
+  local trace = A.trace_demon or A.trace or physics.trace
+  local opts = {ignore = e, mask = "MASK_DEMON", radius = math.max(-lo.x, hi.x, -lo.y, hi.y)}
+  local center = v(goal.x, goal.y, from.z + (lo.z + hi.z) * 0.5)
+  local low, high = -math.huge, math.huge
+  if home then
+    local dz = math.sqrt(math.max(0, sm.DEFEND_RADIUS^2 - (goal.x-home.x)^2 - (goal.y-home.y)^2))
+    low, high = home.z - dz, home.z + dz
+  end
+  local down = trace(center, v(goal.x, goal.y, math.min(from.z, goal.z) + lo.z - pad), opts)
+  local up = trace(center, v(goal.x, goal.y, math.max(from.z, goal.z) + hi.z + pad), opts)
+  if down and down.hit ~= false then low = math.max(low, down.position.z - lo.z + pad) end
+  if up and up.hit ~= false then high = math.min(high, up.position.z - hi.z - pad) end
+  if low > high then return end
+  goal.z = math.max(low, math.min(goal.z, high))
+  local route = trace(from, goal, {ignore = e, mask = opts.mask, mins = lo, maxs = hi})
+  if route and route.hit ~= false then return end
+  return goal
+end
+
 -- A holder that no longer lives holds nothing.
 local function live(A, who)
   if who == nil then return false end

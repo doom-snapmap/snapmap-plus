@@ -915,10 +915,10 @@ surface. The level, Isolate and output all show the same repairs. Open backs
 and wider gaps can remain. Clearing the selection restores the source.
 
 **X** toggles **Inspect** over the view. Review the dimensions, destination,
-pivot, collision and materials here. The split button in the header also lets
-you place, save or export directly. **Escape** backs out one step at a time,
-closing menus, Inspect and Isolate, resetting pick settings, releasing the
-cursor, clearing selection and finally closing the viewer.
+pivot, collision and materials here, and use the **Place in map** split button
+in the **Inspect** footer to place, save or export. **Escape** backs out one
+step at a time, closing menus, Inspect and Isolate, resetting pick settings,
+releasing the cursor, clearing selection and finally closing the viewer.
 
 Choose an existing local mod, **Extracted Assets** or **Create new mod...**.
 **Place in map** saves or reuses the static mesh in that destination, then starts

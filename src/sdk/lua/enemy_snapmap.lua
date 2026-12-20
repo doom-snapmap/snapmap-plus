@@ -247,6 +247,14 @@ function P.acquire(A, e)
   -- enemy() can already be nil for noTarget or a removed handle. Keep the
   -- last selection until its pursuit and native focus have been retired.
   local list = target.relations(A, e, target.FIND)
+  if A.prefer_target then
+    local preferred = {}
+    for _, row in ipairs(list) do
+      if A.prefer_target(e, row.entity) then preferred[#preferred + 1] = row end
+    end
+    -- Retain perception for ambush detection when no target is in arc.
+    if #preferred > 0 then list = preferred end
+  end
   local cur, confirmed, present = nil, {}, false
   for _, r in ipairs(list) do
     if r.entity == old then present = true end

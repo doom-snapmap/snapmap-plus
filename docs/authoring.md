@@ -577,14 +577,16 @@ or variations of the same object. A matching material name alone cannot prove
 that the mesh, orientation or UVs are identical.
 
 For a cutout, open a campaign `_world.bmodel` in **Assets > Brush models** and
-choose **Explore**. Click the highlighted prop or surface to select it, free
-the cursor and open **Inspect**. Click the 3D viewport to resume flight while
-keeping **Inspect** open so live triangle, part, dimension and material stats
-stay visible as you fly around. **Shift-click** or **Ctrl-click** adds or
-toggles pieces without leaving flight, **Alt-click** removes a piece, and **X**
-toggles **Inspect** at any time. Press **1** for Object, **2** for a connected
-Surface of one material or **3** for Triangle, and use the bracket keys to
-adjust an object's region.
+choose **Explore**. The viewer opens in whole-level **Orbit**; press **Tab** or
+double-click a surface to enter **Fly**. Click the highlighted prop or surface to
+select it, free the cursor and open **Inspect**, where **Place in map** sits in
+the bottom footer. Click the 3D viewport to resume flight while keeping
+**Inspect** open so live triangle, part, dimension and material stats stay
+visible as you fly around. **Shift-click** or **Ctrl-click** adds or toggles
+pieces without leaving flight, **Alt-click** removes a piece, and **X** toggles
+**Inspect** at any time. Press **1** for Object, **2** for a connected Surface of
+one material or **3** for Triangle, and use the bracket keys to adjust an
+object's region.
 
 Everything selected in this level becomes **one static mesh**. Pieces keep
 their original spacing, even if they are far apart. Check the dimensions
@@ -782,6 +784,35 @@ spawn's state. Pass the actor as `attacker` to `combat.damage_hit` or `combat.sw
 The engine bridge applies the current damage factor once. Use `enemy.scale_damage` for
 predictions only. See [Enemy lifecycle](engine-api.md#enemy-lifecycle) for control and cleanup.
 
+### Starting with a combat parent
+
+Choose `enemy.ground_class` for a pursuer, `enemy.flight_class` for a flyer,
+`enemy.stationary_class` for a mount or `enemy.boss_class` for a ground boss.
+Give the actor an appropriate movement graph and its own behavior. The following
+guard closes to striking distance. Its armored sibling takes one quarter of
+incoming damage from the front. Both hit on the sixth frame of a 20 fps swing.
+
+```lua
+api = 1
+local enemy = require("enemy")
+local Guard = enemy.ground_class({
+  standoff = 56, idle_anim = "idle",
+  attacks = {
+    {kind = "melee", animation = "swing", range = 90, amount = 15,
+     frame = 6, fps = 20, duration = 0.65, cooldown = 0.3},
+  },
+})
+Guard:bind("guard")
+Guard:extend({shield = {half_angle = 55, scale = 0.25}}):bind("armored_guard")
+```
+
+Use the node names from your own animation web. For a volley, set
+`kind = "projectile"`, `decl = "bolt"`, `tags = {"left", "right"}`,
+`count = 2` and `interval = 0.15`. Supply a projectile and both muzzle tags.
+For a mount, use the same attacks with `yaw_limit` and `pitch_limit`. Add
+`ambush = {emerge_radius = 320}` for a pop-up mount. See the
+[combat parent options](engine-api.md#combat-parents) for timing and movement.
+
 ## What the build checks
 
 Every file is checked when the mod is built (a Refresh, or the first scan of a folder): its folder and kind, every
@@ -795,3 +826,61 @@ limits is reported: the product fits every mod into them.
 A converter (Doomforge) writes this same folder: it composes the game's own layout and translates it as its last
 step (snaphak-re `doomforge/doom2016/modfolder/authoring.py`), checking that the product's reading of every text gives
 back the bytes the converter meant the game to read.
+
+## Player and weapon HUDs
+
+A pickup can bring its own display. Equipping the weapon activates it with
+any player skin. The skin still controls only the body and hands.
+
+```lua
+local hud = require("hud")
+local card = hud.weapon_hud({
+    key = "rifle", weapon = "weapon/player/rifle", channel = "rifle",
+    theme = {title = "RIFLE", accent = {0.3, 1, 1, 1}},
+    reticle = {size = 14, thickness = 1}
+})
+local status = hud.player_hud({
+    hide_stock = {"health"}, bindings = {score = function(p) return 10 end},
+    draw = function(ctx, c, h)
+        local x,y = c:anchor("bottom_left", 30, -64)
+        c:text(x,y,ctx.health .. " HP   " .. ctx.armor .. " ARMOR")
+    end
+})
+```
+
+Use one weapon name, a list in `weapons`, or `resolve(player, active_weapon)`
+returning a recipe or true for a match. The weapon card hides `weaponinfo`
+while equipped and alive. A `reticle`, `crosshair` or `draw_reticle` also hides
+the stock reticle. Supply `hide_stock` to replace that list, or false to
+overlay only. The optional `theme` takes title, background, color, accent,
+anchor, dx and dy. A reticle can specify a material, size, thickness and color.
+
+Use `draw(ctx, canvas, h)` and `draw_reticle(ctx, canvas, h)` to replace
+either default. Both controllers expose player, alive, weapon, loaded,
+capacity, reserve, reloading, recipe, extra and the results of
+`bindings` functions called with (player, ctx). A pool may have no capacity
+or reserve. Player panels also read health, max_health, armor and max_armor.
+Use `:enable()`, `:disable()`, `:set_enabled(bool)`, `:is_enabled()` and
+`:remove()` on either handle. Removing a controller releases its widgets.
+
+Register matching weapon controllers on both peers. The host sends changed
+magazine and reload state and the result of `extra(player, recipe, weapon)`
+to each remote owner on `channel .. "_state"`. Choose a unique stable channel
+per controller. Return small network-safe tables. Derive moving counters from
+timestamps where possible. Set `sync=false` for local presentation only.
+
+`hud.canvas(h, {height=720, max_aspect=16/9, padding=0})` uses virtual units.
+The centered safe area narrows on 16:10 and stays centered on wider displays.
+Use `c:anchor(point, dx, dy)` or `hud.anchor(c, point, dx, dy)`. Choose
+top_left, top_center, top_right, center_left, center, center_right,
+bottom_left, bottom_center or bottom_right. Positive offsets go right and down.
+Use colon calls for rect, outline, bar, text, image, image_rot, line, circle
+and arc with the same arguments as the paint functions. `c:measure(text, opts)`
+returns virtual width and height.
+
+For manual visibility, use `hud.suppress(owner, widgets)` with a unique
+owner key and a widget name or list. Repeating a claim is harmless.
+`hud.unsuppress(owner, widgets)` releases a subset. Omit widgets to release
+all of that owner's claims. `hud.is_suppressed(name)` checks this mod's
+kit claims. Other mods have their own masks. Avoid mixing raw
+`ui.hide_widget` calls with kit claims on the same bit.

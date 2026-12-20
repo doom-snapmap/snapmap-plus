@@ -66,6 +66,296 @@ M.WIDGETS = {
     ALL              = 0x7FFFFFFF,
 }
 
+-- require() caches the kit in this mod's Lua state. Each native mask bit
+-- therefore has one set of owners, including aliases and the "all" group.
+local claims = {}
+local aliases = { ammo = "weaponinfo", crosshair = "reticle" }
+local function canonical(name)
+    name = name:lower()
+    return aliases[name] or name
+end
+
+local function each_widget(names, visit)
+    if type(names) == "string" then names = { names } end
+    for _, name in ipairs(names) do
+        name = canonical(name)
+        if name == "all" then
+            for widget, bit in pairs(M.WIDGETS) do
+                if bit > 0 and bit < M.WIDGETS.ALL then visit(widget:lower()) end
+            end
+        else
+            visit(name)
+        end
+    end
+end
+
+function M.suppress(owner, widgets)
+    assert(owner ~= nil, "hud.suppress needs an owner")
+    local ok = true
+    each_widget(widgets, function(name)
+        if not claims[name] then
+            if ui.hide_widget(name, true) == false then ok = false; return end
+            claims[name] = {}
+        end
+        claims[name][owner] = true
+    end)
+    return ok
+end
+
+function M.unsuppress(owner, widgets)
+    local function release(name)
+        local set = claims[name]
+        if not set or not set[owner] then return end
+        set[owner] = nil
+        if not next(set) then
+            ui.hide_widget(name, false)
+            claims[name] = nil
+        end
+    end
+    if widgets then each_widget(widgets, release)
+    else for name in pairs(claims) do release(name) end end
+end
+
+function M.is_suppressed(widget)
+    local hidden = true
+    each_widget(widget, function(name) if not claims[name] then hidden = false end end)
+    return hidden
+end
+
+if on.map_end then
+    on.map_end(function()
+        for name in pairs(claims) do ui.hide_widget(name, false) end
+        claims = {}
+    end)
+end
+
+local Canvas = {}
+Canvas.__index = Canvas
+local anchors = {
+    top_left={0,0}, top_center={.5,0}, top_right={1,0},
+    center_left={0,.5}, center={.5,.5}, center_right={1,.5},
+    bottom_left={0,1}, bottom_center={.5,1}, bottom_right={1,1}
+}
+
+function M.canvas(h, opts)
+    opts = opts or {}
+    local height = opts.height or 720
+    assert(height > 0 and h.width > 0 and h.height > 0, "hud.canvas needs positive dimensions")
+    local scale = h.height / height
+    local width = h.width / scale
+    local safe = math.min(width, height * (opts.max_aspect or 16/9))
+    local pad = math.max(0, math.min(opts.padding or 0, safe/2, height/2))
+    return setmetatable({ h=h, width=width, height=height, scale=scale,
+        left=(width-safe)/2+pad, right=(width+safe)/2-pad, top=pad, bottom=height-pad }, Canvas)
+end
+
+function M.anchor(c, point, dx, dy)
+    local a = assert(anchors[point], "Unknown HUD anchor")
+    return c.left + a[1]*(c.right-c.left) + (dx or 0), c.top + a[2]*(c.bottom-c.top) + (dy or 0)
+end
+Canvas.anchor = M.anchor
+
+local function scaled(opts, key, scale)
+    local out = {}
+    for k,v in pairs(opts or {}) do out[k] = v end
+    out[key] = (out[key] or 1) * scale
+    return out
+end
+function Canvas:rect(x,y,w,h,color)
+    local s = self.scale
+    return self.h.rect(x*s,y*s,w*s,h*s,color)
+end
+function Canvas:bar(x,y,w,h,fraction,fill,bg)
+    local s = self.scale
+    return self.h.bar(x*s,y*s,w*s,h*s,fraction,fill,bg)
+end
+function Canvas:image(x,y,w,h,material,color,uv)
+    local s = self.scale
+    return self.h.image(x*s,y*s,w*s,h*s,material,color,uv)
+end
+function Canvas:image_rot(x,y,w,h,angle,material,color,uv)
+    local s = self.scale
+    return self.h.image_rot(x*s,y*s,w*s,h*s,angle,material,color,uv)
+end
+function Canvas:outline(x,y,w,h,t,color)
+    local s = self.scale
+    return self.h.outline(x*s,y*s,w*s,h*s,(t or 1)*s,color)
+end
+function Canvas:line(x,y,x2,y2,t,color)
+    local s = self.scale
+    return self.h.line(x*s,y*s,x2*s,y2*s,(t or 1)*s,color)
+end
+function Canvas:text(x,y,text,opts)
+    local s = self.scale
+    return self.h.text(x*s,y*s,tostring(text),scaled(opts,"scale",s))
+end
+function Canvas:measure(text,opts)
+    local s = self.scale
+    local w,h = ui.measure_text(tostring(text),scaled(opts,"scale",s))
+    return w/s,h/s
+end
+function Canvas:circle(x,y,r,opts)
+    local s = self.scale
+    return self.h.circle(x*s,y*s,r*s,scaled(opts,"thickness",s))
+end
+function Canvas:arc(x,y,r,a,b,opts)
+    local s = self.scale
+    return self.h.arc(x*s,y*s,r*s,a,b,scaled(opts,"thickness",s))
+end
+
+local function match(spec, p, active)
+    if not active then return end
+    if spec.resolve then return spec.resolve(p, active) end
+    local names = spec.weapons or spec.weapon
+    if type(names) == "string" then names = { names } end
+    for k,v in pairs(names or {}) do
+        local name = type(k) == "number" and v or k
+        if active == name or active:match("^mods/[^/]+/(.+)$") == name then
+            return type(k) == "number" or v
+        end
+    end
+end
+
+local function sample(p, active, spec, recipe)
+    local loaded, capacity, reserve = p:weapon_magazine()
+    local hands = p:hands_state() or {}
+    local busy = hands.pending_action == "reload" or (hands.node or ""):find("^reload")
+        or (hands.state or ""):find("^reloading")
+    return {weapon=active, loaded=loaded or p:weapon_ammo(), capacity=capacity, reserve=reserve,
+        reloading=not not busy, extra=spec.extra and spec.extra(p, recipe, active) or {}}
+end
+
+-- Compare values, not Lua table identities. Retain an independent snapshot
+-- because an author may update a nested counter in place between ticks.
+local function copy(value, depth)
+    if type(value) ~= "table" then return value end
+    assert(depth > 0, "HUD state exceeds net table depth")
+    local result = {}
+    for k,v in pairs(value) do result[k] = copy(v, depth-1) end
+    return result
+end
+local function same(a,b)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    for k,v in pairs(a) do if not same(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
+local function replicate(key, spec, controller)
+    local channel = (spec.channel or key) .. "_state"
+    if net.is_client() then
+        local listener = net.on(channel, function(_, data)
+            controller.remote = data.weapon and data or nil
+        end, {from="host", args={"table"}})
+        return function() listener:remove() end
+    end
+    local sent = {}
+    on.tick(key, function()
+        if not net.is_multiplayer() then sent = {}; return end
+        local current = {}
+        for _, p in ipairs(player.all()) do
+            if p ~= player.local_player() then
+                local active = p:alive() and p:active_weapon()
+                local recipe = controller:is_enabled() and match(spec, p, active)
+                local old = sent[p]
+                local data = recipe and sample(p, active, spec, recipe) or nil
+                if not same(old, data) and net.send(p, channel, data or {}) then
+                    old = copy(data, 4)
+                end
+                current[p] = old
+            end
+        end
+        sent = current
+    end)
+    return function()
+        for p in pairs(sent) do if p:exists() then net.send(p, channel, {}) end end
+        on.unhook("tick", key)
+    end
+end
+
+local white = {1,1,1,1}
+local function default_card(ctx, c, theme)
+    local x,y = c:anchor(theme.anchor or "bottom_right", theme.dx or -220, theme.dy or -86)
+    c:rect(x,y,196,62,theme.background or {0,0,0,.7})
+    c:text(x+10,y+6,theme.title or ctx.weapon:match("[^/]+$"),{color=theme.color or white})
+    local count = ctx.loaded and tostring(ctx.loaded) or ""
+    if ctx.reserve then count = count .. " | " .. ctx.reserve end
+    if ctx.reloading then count = "RELOADING" end
+    if count ~= "" then c:text(x+10,y+29,count,{color=theme.accent or white,scale=1.4}) end
+end
+local function default_sight(c, cfg)
+    if type(cfg) ~= "table" then cfg = {} end
+    local x,y = c:anchor("center")
+    local color, size = cfg.color or white, cfg.size or 20
+    if cfg.material then
+        c:image(x-size/2,y-size/2,size,size,cfg.material,color)
+    else
+        c:line(x-size/2,y,x+size/2,y,cfg.thickness,color)
+        c:line(x,y-size/2,x,y+size/2,cfg.thickness,color)
+    end
+end
+
+local function controller(spec, scoped)
+    local key = alloc_key(scoped and "weapon_hud" or "player_hud", spec.key)
+    local sight = spec.draw_reticle or spec.reticle or spec.crosshair
+    local hide = spec.hide_stock
+    if hide == nil then
+        hide = scoped and {"weaponinfo"} or {}
+        if sight then hide[#hide+1] = "reticle" end
+    end
+    local handle, enabled, removed = {}, spec.enabled ~= false, false
+    function handle:is_enabled() return enabled and not removed end
+    function handle:set_enabled(value)
+        enabled = not not value
+        if not enabled then M.unsuppress(self) end
+    end
+    function handle:enable() self:set_enabled(true) end
+    function handle:disable() self:set_enabled(false) end
+    local stop
+    if scoped and spec.sync ~= false then stop = replicate(key, spec, handle) end
+    function handle:remove()
+        if removed then return end
+        removed = true
+        M.unsuppress(self)
+        on.unhook("hud_paint", key)
+        if stop then stop() end
+    end
+    handle.unregister = handle.remove
+    on.hud_paint(key, function(h)
+        if not handle:is_enabled() then return end
+        local p = player.local_player()
+        if not p then M.unsuppress(handle); return end
+        local alive, active = p:alive(), p:active_weapon()
+        local recipe = scoped and alive and match(spec, p, active)
+        if scoped and not recipe then M.unsuppress(handle); return end
+        local remote = handle.remote
+        local ctx
+        if remote and remote.weapon == active then
+            ctx = copy(remote,4)
+        else
+            ctx = sample(p,active,spec,recipe)
+        end
+        ctx.player, ctx.alive, ctx.recipe = p, alive, recipe
+        if not scoped then
+            ctx.health, ctx.max_health = p:health(), p:max_health()
+            ctx.armor = p:get("playerHealth.components[1].cur")
+            ctx.max_armor = p:get("playerHealth.components[1].max")
+        end
+        for name, fn in pairs(spec.bindings or {}) do ctx[name] = fn(p,ctx) end
+        local canvas = M.canvas(h,spec.canvas)
+        if hide then M.suppress(handle,hide) end
+        if spec.draw then spec.draw(ctx,canvas,h)
+        elseif scoped then default_card(ctx,canvas,spec.theme or {}) end
+        if type(sight) == "function" then sight(ctx,canvas,h)
+        elseif sight then default_sight(canvas,sight) end
+    end)
+    return handle
+end
+
+function M.weapon_hud(spec) return controller(spec,true) end
+function M.player_hud(spec) return controller(spec,false) end
+
 -- Hit-test a screen-space rectangle against the live Play-mode cursor (or explicit cx, cy).
 -- Returns inside (boolean), cursor_x, cursor_y, cursor_active.
 function M.cursor_hit_test(x, y, w, h, cx, cy)
@@ -240,7 +530,7 @@ end
 function M.reticle(spec)
     spec = spec or {}
     local key = alloc_key("hud:reticle", spec.key)
-    local hid_stock = false
+    local owner = {}
     local state = {
         gap = spec.gap ~= nil and spec.gap or 6,
         length = tonumber(spec.length) or 10,
@@ -267,13 +557,8 @@ function M.reticle(spec)
 
     local function sync_stock(showing)
         if not state.hide_stock then return end
-        if showing and not hid_stock then
-            ui.hide_widget("reticle", true)
-            hid_stock = true
-        elseif not showing and hid_stock then
-            ui.hide_widget("reticle", false)
-            hid_stock = false
-        end
+        if showing then M.suppress(owner, "reticle")
+        else M.unsuppress(owner, "reticle") end
     end
 
     local handle = {}

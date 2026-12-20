@@ -169,6 +169,10 @@ static void synthetic(void)
     CHECK(((void *const *)(g_img + ai.vt))[1] != tramp_marker);       /* other slots */
     object = g_img + ai.vt;                                            /* an object: its first qword is the vtable */
     CHECK(sh_site_patch_original(&p, &object) == orig_ai);
+    {
+        const void *outside = g_img + entity.vt;
+        CHECK(sh_site_patch_original(&p, &outside) == NULL);           /* unowned vtable returns NULL for multi-site probes */
+    }
     CHECK(sh_site_patch_from(&p, (void *)0x1234));                     /* not a callsite: every caller */
     CHECK(sh_site_patch_vslot(&p, "idActor", 2, 1, NULL, tramp_marker));     /* placed already */
     sh_site_patch_restore(&p);
