@@ -23,6 +23,7 @@
 #define EXPORT_PATH_MAX        1024
 #define EXPORT_NAME_MAX        768
 #define EXPORT_CHANNELS_MAX    8
+#define GLB_METERS_PER_UNIT    0.01905f   /* glTF 2.0 linear unit is 1 m; 1 DOOM unit = 19.05 mm */
 
 /* ===================================================================================== small helpers */
 
@@ -858,6 +859,7 @@ static void gl_attributes(gltf *g, int bake_axes, uint32_t count, float *pos, fl
         }
         for (int k = 0; k < 3; ++k) {
             if (!isfinite(p[k])) p[k] = 0;
+            p[k] *= GLB_METERS_PER_UNIT;
             if (p[k] < mn[k]) mn[k] = p[k];
             if (p[k] > mx[k]) mx[k] = p[k];
         }
@@ -955,9 +957,9 @@ static int gl_surfaces(gltf *g, const sh_export_model *m, int bake_axes, const m
                         float dx = 0.0f, dy = 0.0f, dz = 0.0f;
                         if (gv >= sf->blend_vbase && gv - sf->blend_vbase < sf->blend_nv) {
                             const float *dp = sf->blend_pos + ((size_t)bi * sf->blend_nv + (gv - sf->blend_vbase)) * 3u;
-                            dx = isfinite(dp[0]) ? dp[0] : 0.0f;
-                            dy = isfinite(dp[1]) ? dp[1] : 0.0f;
-                            dz = isfinite(dp[2]) ? dp[2] : 0.0f;
+                            dx = (isfinite(dp[0]) ? dp[0] : 0.0f) * GLB_METERS_PER_UNIT;
+                            dy = (isfinite(dp[1]) ? dp[1] : 0.0f) * GLB_METERS_PER_UNIT;
+                            dz = (isfinite(dp[2]) ? dp[2] : 0.0f) * GLB_METERS_PER_UNIT;
                         }
                         bpos[li * 3u] = dx; bpos[li * 3u + 1u] = dy; bpos[li * 3u + 2u] = dz;
                         if (dx < bmn[0]) bmn[0] = dx; if (dx > bmx[0]) bmx[0] = dx;
@@ -1109,19 +1111,24 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
     if (ok) ok = gl_surfaces(&g, m, bake_axes, &textures, mesh_of);
     if (!ok) goto fail;
 
-    /* Breakable piece convex hull meshes (piece-local coordinates). */
+    /* Breakable piece convex hull meshes (piece-local coordinates, scaled to glTF meters). */
     for (int pi = 0; pi < np; pi++) {
         const sh_export_piece *pc = &m->pieces[pi];
         piece_mesh[pi] = -1;
         if (!pc->hull_nv || !pc->hull_ni || !pc->hull_pos || !pc->hull_idx || !pc->hull_prim) continue;
+        float *hpos = (float *)malloc((size_t)pc->hull_nv * 3u * sizeof(float));
+        if (!hpos) goto fail;
         float mn[3] = { INFINITY, INFINITY, INFINITY }, mx[3] = { -INFINITY, -INFINITY, -INFINITY };
         for (uint32_t vi = 0; vi < pc->hull_nv; vi++)
             for (int k = 0; k < 3; k++) {
-                float f = pc->hull_pos[vi * 3u + k];
+                float f = pc->hull_pos[vi * 3u + k] * GLB_METERS_PER_UNIT;
+                if (!isfinite(f)) f = 0.0f;
+                hpos[vi * 3u + k] = f;
                 if (f < mn[k]) mn[k] = f;
                 if (f > mx[k]) mx[k] = f;
             }
-        int a_pos = gl_accessor(&g, pc->hull_pos, pc->hull_nv, 5126, "VEC3", 3, 0, 34962, mn, mx);
+        int a_pos = gl_accessor(&g, hpos, pc->hull_nv, 5126, "VEC3", 3, 0, 34962, mn, mx);
+        free(hpos);
         int a_ix = gl_accessor(&g, pc->hull_idx, pc->hull_ni, 5125, "SCALAR", 1, 0, 34963, NULL, NULL);
         char pname[48];
         _snprintf_s(pname, sizeof pname, _TRUNCATE, "piece_%d_hull", pi);
@@ -1146,10 +1153,14 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
             if (done[j]) continue;
             int p = m->parent[j];
             if (p >= 0 && p < nj && p != j && !done[p]) continue;
-            float q[4];
+            float q[4], jt[3] = {
+                m->jt[j * 3] * GLB_METERS_PER_UNIT,
+                m->jt[j * 3 + 1] * GLB_METERS_PER_UNIT,
+                m->jt[j * 3 + 2] * GLB_METERS_PER_UNIT
+            };
             double local[12];
             quat_norm(m->jq + j * 4, q);
-            trs_matrix(q, m->js + j * 3, m->jt + j * 3, local);
+            trs_matrix(q, m->js + j * 3, jt, local);
             if (p >= 0 && p < nj && p != j) mat_mul34(world + p * 12, local, world + j * 12);
             else memcpy(world + j * 12, local, sizeof local);
             done[j] = 1; progress = 1;
@@ -1158,9 +1169,13 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
     }
     for (int j = 0; j < nj; j++) {   /* a joint in a parent cycle hangs from the root with its local transform */
         if (done[j]) continue;
-        float q[4];
+        float q[4], jt[3] = {
+            m->jt[j * 3] * GLB_METERS_PER_UNIT,
+            m->jt[j * 3 + 1] * GLB_METERS_PER_UNIT,
+            m->jt[j * 3 + 2] * GLB_METERS_PER_UNIT
+        };
         quat_norm(m->jq + j * 4, q);
-        trs_matrix(q, m->js + j * 3, m->jt + j * 3, world + j * 12);
+        trs_matrix(q, m->js + j * 3, jt, world + j * 12);
     }
 
     /* root */
@@ -1172,7 +1187,7 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
     for (int t = 0; t < nt; t++) if (tag_joint[t] < 0) kids[nk++] = first_tag + t;
     for (int pi = 0; pi < np; pi++) kids[nk++] = first_piece + pi;
     gl_children(&g.nodes, kids, nk);
-    sh_text_append_str(&g.nodes, ",\"extras\":{\"doomName\":");
+    sh_text_append_str(&g.nodes, ",\"extras\":{\"doomUnits\":\"meters\",\"doomName\":");
     sh_asset_json_string(&g.nodes, m->name);
     sh_text_append_str(&g.nodes, ",\"doomType\":");
     sh_asset_json_string(&g.nodes, m->type);
@@ -1190,13 +1205,17 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
     }
     /* joints */
     for (int j = 0; j < nj; j++) {
-        float q[4];
+        float q[4], jt[3] = {
+            m->jt[j * 3] * GLB_METERS_PER_UNIT,
+            m->jt[j * 3 + 1] * GLB_METERS_PER_UNIT,
+            m->jt[j * 3 + 2] * GLB_METERS_PER_UNIT
+        };
         nk = 0;
         for (int c = 0; c < nj; c++) if (c != j && m->parent[c] == j && done[c]) kids[nk++] = first_joint + c;
         for (int t = 0; t < nt; t++) if (tag_joint[t] == j) kids[nk++] = first_tag + t;
         gl_node_name(&g, m->joint[j]);
         quat_norm(m->jq + j * 4, q);
-        tb_vec(&g.nodes, "translation", m->jt + j * 3, 3);
+        tb_vec(&g.nodes, "translation", jt, 3);
         tb_vec(&g.nodes, "rotation", q, 4);
         tb_vec(&g.nodes, "scale", m->js + j * 3, 3);
         gl_children(&g.nodes, kids, nk);
@@ -1204,10 +1223,14 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
     }
     /* attach tags: empties */
     for (int t = 0; t < nt; t++) {
-        float q[4];
+        float q[4], tt[3] = {
+            m->tags[t].trans[0] * GLB_METERS_PER_UNIT,
+            m->tags[t].trans[1] * GLB_METERS_PER_UNIT,
+            m->tags[t].trans[2] * GLB_METERS_PER_UNIT
+        };
         gl_node_name(&g, m->tags[t].name);
         quat_norm(m->tags[t].rot, q);
-        tb_vec(&g.nodes, "translation", m->tags[t].trans, 3);
+        tb_vec(&g.nodes, "translation", tt, 3);
         tb_vec(&g.nodes, "rotation", q, 4);
         sh_text_append_str(&g.nodes, ",\"extras\":{\"doomAttachTag\":true,\"joint\":");
         sh_asset_json_string(&g.nodes, m->tags[t].parent);
@@ -1217,15 +1240,21 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
     for (int pi = 0; pi < np; pi++) {
         const sh_export_piece *pc = &m->pieces[pi];
         char pname[48];
-        float q[4];
+        float q[4], pt[3] = {
+            pc->trans[0] * GLB_METERS_PER_UNIT,
+            pc->trans[1] * GLB_METERS_PER_UNIT,
+            pc->trans[2] * GLB_METERS_PER_UNIT
+        };
+        float pb[6];
+        for (int k = 0; k < 6; ++k) pb[k] = pc->bounds[k] * GLB_METERS_PER_UNIT;
         _snprintf_s(pname, sizeof pname, _TRUNCATE, "piece_%d", pi);
         gl_node_name(&g, pname);
         mat3_to_quat(pc->rot, q);
-        tb_vec(&g.nodes, "translation", pc->trans, 3);
+        tb_vec(&g.nodes, "translation", pt, 3);
         tb_vec(&g.nodes, "rotation", q, 4);
         if (piece_mesh[pi] >= 0) tb_printf(&g.nodes, ",\"mesh\":%d", piece_mesh[pi]);
         tb_printf(&g.nodes, ",\"extras\":{\"doomBreakablePiece\":%d", pi);
-        tb_vec(&g.nodes, "bounds", pc->bounds, 6);
+        tb_vec(&g.nodes, "bounds", pb, 6);
         sh_text_append_str(&g.nodes, "}}");
     }
 
@@ -1244,7 +1273,17 @@ static int write_glb(xctx *c, const sh_export_model *m, int flags, const char *r
                 const char *path_str = tr->path == 0 ? "rotation" : tr->path == 1 ? "scale" : "translation";
                 int comps = tr->path == 0 ? 4 : 3;
                 const char *vtype = tr->path == 0 ? "VEC4" : "VEC3";
-                int a_out = gl_accessor(&g, tr->values, tr->nkeys, 5126, vtype, comps, 0, 0, NULL, NULL);
+                float *scaled_vals = NULL;
+                const float *out_vals = tr->values;
+                if (tr->path == 2) {
+                    scaled_vals = (float *)malloc((size_t)tr->nkeys * 3u * sizeof(float));
+                    if (!scaled_vals) { free(ch.p); free(sp.p); goto fail; }
+                    for (size_t vi = 0; vi < (size_t)tr->nkeys * 3u; ++vi)
+                        scaled_vals[vi] = tr->values[vi] * GLB_METERS_PER_UNIT;
+                    out_vals = scaled_vals;
+                }
+                int a_out = gl_accessor(&g, out_vals, tr->nkeys, 5126, vtype, comps, 0, 0, NULL, NULL);
+                free(scaled_vals);
                 if (nsp++) { sh_text_append(&sp, ",", 1); sh_text_append(&ch, ",", 1); }
                 tb_printf(&sp, "{\"input\":%d,\"interpolation\":\"LINEAR\",\"output\":%d}", a_in, a_out);
                 tb_printf(&ch, "{\"sampler\":%d,\"target\":{\"node\":%d,\"path\":\"%s\"}}",

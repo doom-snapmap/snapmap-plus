@@ -1087,7 +1087,10 @@ static void check_glb(void)
         CHECK(px && pw == 8 && ph == 8 && pch == 4 && px[0] == 255 && px[1] == 0 && px[2] == 0 && px[3] == 255);
         free(px);
     }
-    CHECK(has(js, "\"count\":4,\"type\":\"VEC3\",\"min\":[0,0,-1],\"max\":[1,0,") && has(js, "\"count\":6,\"type\":\"SCALAR\""));
+    CHECK(has(js, "\"doomUnits\":\"meters\"") &&
+          has(js, "\"count\":4,\"type\":\"VEC3\",\"min\":[0,0,-0.01905") &&
+          has(js, "\"max\":[0.01905") &&
+          has(js, "\"count\":6,\"type\":\"SCALAR\""));
     {
         char want[64];
         _snprintf_s(want, sizeof want, _TRUNCATE, "\"buffers\":[{\"byteLength\":%zu}]", bl);
@@ -1112,8 +1115,10 @@ static void check_glb(void)
     check_opaque(js);
     CHECK(has(js, "\"rotation\":[-0.707106781,0,0,0.707106781]"));
     CHECK(has(js, "{\"name\":\"origin\",\"translation\":[0,0,0],\"rotation\":[0,0,0,1],\"scale\":[1,1,1],\"children\":["));
-    CHECK(has(js, "{\"name\":\"child\",\"translation\":[0,0,10],\"rotation\":[0,0,0,1],\"scale\":[1,1,1],\"children\":["));
-    CHECK(has(js, "{\"name\":\"muzzle\",\"translation\":[1,2,3],\"rotation\":[0,0,0.707106"));
+    CHECK(has(js, "{\"name\":\"child\",\"translation\":[0,0,0.1905") &&
+          has(js, "\"rotation\":[0,0,0,1],\"scale\":[1,1,1],\"children\":["));
+    CHECK(has(js, "{\"name\":\"muzzle\",\"translation\":[0.01905") &&
+          has(js, "\"rotation\":[0,0,0.707106"));
     CHECK(has(js, "\"extras\":{\"doomAttachTag\":true,\"joint\":\"child\"}"));
     CHECK(has(js, "\"skins\":[{\"name\":\"md6/test/assets/mesh/rig.md6skl\",\"inverseBindMatrices\":"));
     CHECK(has(js, "\"count\":2,\"type\":\"MAT4\""));
@@ -1131,7 +1136,7 @@ static void check_glb(void)
         float m[32];
         memcpy(m, bin + offset, 128);
         CHECK(m[0] == 1 && m[5] == 1 && m[10] == 1 && m[15] == 1 && m[12] == 0 && m[14] == 0);
-        CHECK(m[16 + 14] == -10.0f && m[16 + 12] == 0 && m[16 + 15] == 1);
+        CHECK(fabsf(m[16 + 14] + 0.1905f) < 1e-6f && m[16 + 12] == 0 && m[16 + 15] == 1);
     } else CHECK(!"inverse binds");
     free(js); free(f);
 
@@ -1625,7 +1630,7 @@ static void check_mesh_pair(const char *glb_path, const char *obj_path, int skin
             for (unsigned a = 0; a < 3; ++a) {
                 unsigned b = skinned && a ? 3 - a : a;
                 float sign = skinned && a == 2 ? -1.f : 1.f;
-                CHECK(fabsf(q[k][a] - sign * p[3*v+b]) < 1e-6f);
+                CHECK(fabsf(q[k][a] * 0.01905f - sign * p[3*v+b]) < 1e-6f);
                 CHECK(fabsf(normal[k][a] - sign * n[3*v+b]) < 1e-6f);
             }
         }
