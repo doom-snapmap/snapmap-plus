@@ -197,13 +197,21 @@ local function attack(row, fixed)
   a.kind = a.kind or "melee"
   a.min_range, a.range = a.min_range or 0, a.range or 96
   a.reach = a.reach or (moving[a.kind] and 96 or a.range)
+  if a.frames then
+    assert(not (a.cue or a.windup or a.frame or a.count or a.interval) and #a.frames > 0,
+      "Use frames and fps alone to schedule a volley")
+    for i, f in ipairs(a.frames) do
+      assert(f % 1 == 0 and f >= (a.frames[i-1] or 1), "List positive hit frames in order")
+    end
+    a.frame, a.count = a.frames[1], #a.frames
+  end
   a.windup = a.windup or 0
   if a.frame then
     assert(a.fps and a.fps > 0 and a.frame >= 1, "Give the hit frame a positive frame rate")
     a.windup = (a.frame - 1) / a.fps
   end
   a.count, a.interval = a.count or 1, a.interval or 0
-  local last = a.windup + (a.count - 1) * a.interval
+  local last = a.frames and (a.frames[a.count] - 1) / a.fps or a.windup + (a.count - 1) * a.interval
   a.duration = a.duration or (last + 0.25)
   a.cooldown = a.cooldown or 0
   assert(a.min_range >= 0 and a.range >= a.min_range and a.reach >= 0, "Check the attack range")
@@ -414,7 +422,11 @@ function Driver:advance(e, state, t)
   local a = action.attack
   while s.action == action and action.hits < a.count and t >= action.next_hit do
     action.hits = action.hits + 1
-    action.next_hit = action.next_hit + a.interval
+    if a.frames and action.hits < a.count then
+      action.next_hit = action.started + (a.frames[action.hits + 1] - 1) / a.fps
+    else
+      action.next_hit = action.next_hit + a.interval
+    end
     self:impact(e, action, state)
   end
   if s.action == action and t >= action.ends then
@@ -500,7 +512,7 @@ function Driver:tick(e, dt, state)
           if moving[a.kind] then A.stop(e) end
           return
         end
-        s.action = {attack=a, target=target, hits=0, ends=t+a.duration,
+        s.action = {attack=a, target=target, hits=0, started=t, ends=t+a.duration,
           next_hit=a.cue and math.huge or t+a.windup}
         s.ready[a] = t + a.duration + a.cooldown
         self:advance(e, state, t)

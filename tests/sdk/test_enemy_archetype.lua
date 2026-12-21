@@ -95,6 +95,28 @@ assert(not shield(a,{attacker=foe}))
 assert(arch.ground({traversals=false}).traversals==false and arch.flight({perch=true}).perch)
 assert(arch.turret==arch.stationary)
 
+do
+  local salvo = {kind="projectile", decl="shot", tags={"left","right"},
+                 frames={2,4,4,10}, fps=10, range=100}
+  enemy.ground_class({attacks={salvo}}):bind("salvo")
+  local shooter = actor("salvo")
+  shooter:spawn(foe)
+  shooter:think(0)
+  shooter:think(0.11)
+  assert(#shooter.shots == 1)
+  shooter:think(0.21)
+  assert(#shooter.shots == 3 and shooter.shots[2][2] == "right")
+  shooter:think(0.57)
+  assert(#shooter.shots == 3)
+  shooter:think(0.02)
+  assert(#shooter.shots == 4)
+  shooter.hooks.remove(shooter)
+  for _,frames in ipairs({{}, {0}, {3,2}, {1.5}}) do
+    salvo.frames = frames
+    assert(not pcall(function() enemy.ground_class({attacks={salvo}}):bind("bad") end))
+  end
+end
+
 local ceiling = 64
 function physics.trace(p,q,opts)
   assert(opts.ignore)

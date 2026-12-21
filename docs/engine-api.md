@@ -291,7 +291,9 @@ The first eligible row of `attacks` wins. Set `min_range`, `range` (96),
 for `duration` then observes its own `cooldown`. `animation` plays through
 to `idle_anim` when given. Set `windup`, one-based `frame` with `fps`, or a
 native frame channel in `cue`. A missing cue expires without a hit. `count`
-and `interval` control repeats. The controller checks sight, hostility,
+and `interval` control repeats. For uneven spacing, use `frames = {3, 8, 15, 20}`
+and `fps` alone. List one positive frame per hit in ascending order. Equal
+frames fire together. The controller checks sight, hostility,
 facing and `reach` again at contact. Attacks run before subclass think hooks.
 
 | Kind | Action |
