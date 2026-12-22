@@ -323,6 +323,7 @@ $tests += @{ name = "clip_events_test"; src = 'clip_events_test.c ..\src\backend
 $tests += @{ name = "clip_events_sigs_test"; src = 'clip_events_sigs_test.c ..\src\backend\x64_len.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 # Attachment tags (attach_tags_rule.c): the namespace test, the md6Def props reader, the build's rows and every
 # entry it leaves out with its warning, the per-Play registry and the chain rule it reuses from clip events.
+$tests += @{ name = "player_hud_test"; src = 'player_hud_test.c ..\src\backend\player_hud.c ..\src\backend\mp_json.c ..\src\backend\config_json.c'; arg = "" }
 $tests += @{ name = "player_skin_test"; src = 'player_skin_test.c ..\src\backend\attach_tags_rule.c ..\src\backend\clip_events_rule.c ..\src\backend\md6_registry.c ..\src\backend\mp_json.c ..\src\backend\config_json.c'; arg = "" }
 $tests += @{ name = "attach_tags_test"; src = 'attach_tags_test.c ..\src\backend\attach_tags_rule.c ..\src\backend\clip_events_rule.c ..\src\backend\md6_registry.c ..\src\backend\mp_json.c'; arg = "" }
 # Additive first-person hands animWeb subWeb composer (hands_subweb.c).
@@ -517,7 +518,7 @@ foreach ($test in $tests) {
         if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
     }
     if ($test.src -match '\\modbundle\.c(?: |$)') {
-        foreach ($file in @('clip_events_rule.c', 'attach_tags_rule.c', 'md6_registry.c', 'hands_subweb.c')) {
+        foreach ($file in @('clip_events_rule.c', 'attach_tags_rule.c', 'md6_registry.c', 'hands_subweb.c', 'modfont.c', 'snappack_bimage.c')) {
             $path = "..\src\backend\$file"
             if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
         }
@@ -542,6 +543,10 @@ foreach ($test in $tests) {
             $path = "..\src\backend\script\api\ai\$file"
             if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
         }
+    }
+    if ($test.src -match '\\script_api_ui_hud\.c(?: |$)') {
+        $path = '..\src\backend\script\api\ui\script_hud_state.c'
+        if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
     }
     if ($test.src -match '\\script_api_weapon\.c(?: |$)') {
         # The weapon kit registers its gameplay handlers according to net.is_client().
@@ -614,7 +619,7 @@ foreach ($t in $tests) {
     $hash = (-join ($sha.ComputeHash([System.Text.Encoding]::ASCII.GetBytes($flags)) | ForEach-Object { $_.ToString("x2") })).Substring(0, 12)
     $setDir = Join-Path $cache $hash
     $t.objs = @()
-    foreach ($src in @($t.src -split '\s+' | Where-Object { $_ })) {
+    foreach ($src in @($t.src -split '\s+' | Where-Object { $_ } | Select-Object -Unique)) {
         # Name the object by its path so same-named files in different folders cannot collide.
         $stem = ($src -replace '^(\.\.\\)+', '' -replace '[\\/:]', '_') -replace '\.(c|cpp)$', ''
         $unit = Join-Path $setDir ($stem + ".obj")

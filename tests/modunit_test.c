@@ -13,6 +13,7 @@
 #include "modauthor.h"
 #include "modbundle.h"
 #include "modunit.h"
+#include "modfont.h"
 #include "mod_test_util.h"
 
 #define SALT "pk7salt1"
@@ -1748,6 +1749,168 @@ static void add_waw_weapon(const char *folder, const char *wname)
 
 /* All carriers reference the same event sound. A shared dependency
  * must not pull in a different weapon's tags or models. */
+static char *hud_source(void *ctx, const char *path)
+{
+    return sh_mb_payload_path(ctx, path);
+}
+
+static void test_hud_units(const char *top)
+{
+    char folder[MAX_PATH*2], dest[MAX_PATH*2], path[MAX_PATH*2], sys[MAX_PATH];
+    snprintf(folder,sizeof folder,"%s\\hud",top);
+    mt_write(folder,"mod.json","{\"name\":\"visor\",\"player_huds\":[{\"id\":\"visor\",\"name\":\"Visor\","
+             "\"script\":\"scripts/huds/visor.lua\"},{\"id\":\"other\",\"name\":\"Other\",\"script\":\"scripts/other.lua\"}],"
+             "\"crosshairs\":[{\"id\":\"mark\",\"name\":\"Aim\",\"material\":\"materials/hud/mark\",\"size\":48}],"
+             "\"fonts\":[{\"id\":\"pixel\",\"file\":\"fonts/sheet.json\",\"name\":\"Pixel\"}]}");
+    mt_write(folder,"scripts\\huds\\visor.lua","api=1\nlocal lib=require('display')\n");
+    mt_write(folder,"scripts\\lib\\display.lua","return {font='test_face'}");
+    mt_write(folder,"scripts\\other.lua","api=1\n");
+    mt_write(folder,"materials\\hud\\mark.decl","{\nstageprogram guiblend\ntransmap images/mark.tga\n}");
+    mt_write(folder,"images\\mark.bimage","picture");
+    mt_write(folder,"fonts\\sheet.json","{\"texture\":\"fonts/sheet.tga\",\"atlas_width\":2,\"atlas_height\":1,"
+             "\"line_height\":12,\"baseline\":9,\"glyphs\":{\"0\":{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"advance\":4},"
+             "\"49\":{\"x\":1,\"y\":0,\"w\":1,\"h\":1,\"advance\":2}}}");
+    snprintf(path,sizeof path,"%s\\fonts\\sheet.tga",folder);
+    BYTE tga[] = {0,0,2,0,0,0,0,0,0,0,0,0,2,0,1,0,32,40, 0,0,255,64, 0,255,0,255};
+    FILE *fp = NULL;
+    CHECK(!fopen_s(&fp,path,"wb"));
+    if (fp) { CHECK(fwrite(tga,1,sizeof tga,fp)==sizeof tga); fclose(fp); }
+    GetWindowsDirectoryA(sys,sizeof sys);
+    snprintf(path,sizeof path,"%s\\fonts\\test_face.ttf",folder);
+    strcat_s(sys,sizeof sys,"\\Fonts\\arial.ttf");
+    CHECK(CopyFileA(sys,path,FALSE));
+    /* A CFF OpenType face is optional on an English-only Windows image. */
+    GetWindowsDirectoryA(sys,sizeof sys);
+    strcat_s(sys,sizeof sys,"\\Fonts\\SourceHanSansJP-Normal.otf");
+    int has_otf = GetFileAttributesA(sys) != INVALID_FILE_ATTRIBUTES;
+    if (has_otf) {
+        snprintf(path,sizeof path,"%s\\fonts\\jp.otf",folder);
+        CHECK(CopyFileA(sys,path,FALSE));
+    }
+    static const BYTE png[] = {
+        137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,
+        0,2,0,0,0,1,8,6,0,0,0,244,34,127,138,0,0,0,
+        17,73,68,65,84,120,156,99,248,207,192,224,192,240,159,225,63,0,
+        13,61,3,62,214,111,187,98,0,0,0,0,73,69,78,68,174,66,
+        96,130
+    };
+    snprintf(path,sizeof path,"%s\\fonts\\sheet.png",folder);
+    CHECK(!fopen_s(&fp,path,"wb"));
+    if (fp) { CHECK(fwrite(png,1,sizeof png,fp)==sizeof png); fclose(fp); }
+    mt_write(folder,"fonts\\png_font.json","{\"texture\":\"fonts/sheet.png\",\"atlas_width\":2,\"atlas_height\":1,"
+             "\"line_height\":12,\"glyphs\":{\"A\":{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"advance\":4}}}");
+    sh_mb_bundle b = {0}, composed = {0};
+    if (!build(folder,&b)) { sh_mb_free(&b); return; }
+    CHECK(sh_mb_placeable(&b));
+    char *error = NULL;
+    CHECK(sh_mb_write(&b, folder, &error));
+    free(error);
+    snprintf(path,sizeof path,"%s\\mod.json",folder);
+    sh_mb_bundle cached = {0};
+    CHECK(sh_mb_load(path,&cached));
+    CHECK(cached.extra && !strcmp(b.extra,cached.extra) && !strcmp(b.hash,cached.hash));
+    sh_mb_free(&cached);
+    mpj *extra = hud_extra(b.extra);
+    if (has_otf) {
+        sh_custom_font *jp = sh_font_load(hud_row(extra,HUD_FONT,"jp"),SALT);
+        CHECK(jp && jp->count == 191 && sh_font_lookup(jp,65)->w > 0);
+        sh_font_release(jp);
+    }
+    const mpj *face = hud_row(extra,HUD_FONT,"test_face");
+    CHECK(mpj_str_is(mpj_get(face,"name"),"Test Face"));
+    sh_custom_font *f = sh_font_load(face,SALT);
+    CHECK(f && f->count == 191 && sh_font_lookup(f,255) && sh_font_lookup(f,65)->advance>0 && f->ascent>0);
+    sh_font_release(f);
+    f = sh_font_load(hud_row(extra,HUD_FONT,"pixel"),SALT);
+    CHECK(f && f->count == 2 && sh_font_lookup(f,48)->advance == 4 && sh_font_lookup(f,49)->s1 == 0.5f);
+    sh_font_release(f);
+    mpj_free(extra);
+    const char *sheets[] = { "images/__sh_fonts/test_face.bimage", "images/__sh_fonts/pixel.bimage",
+                             "images/__sh_fonts/png_font.bimage" };
+    for (int i = 0; i < 3; i++) {
+        char *file = hud_source(folder,sheets[i]);
+        size_t n = 0;
+        BYTE *bytes = file ? sh_mb_read_file(file,SIZE_MAX,&n) : NULL;
+        CHECK(bytes && n >= 70 && bytes[32] == 3 && bytes[4] == 7);
+        if (bytes && n >= 70 && i) CHECK(bytes[62]==255 && bytes[64]==0 && bytes[65]==64 && n==70);
+        if (bytes && !i) {
+            int partial = 0;
+            for (size_t j = 65; j < n; j+=4) partial |= bytes[j] > 0 && bytes[j] < 255;
+            CHECK(n == 62+4*1024*1024 && partial && !bytes[65]);
+        }
+        free(bytes); free(file);
+    }
+    sh_unit u[4] = {0};
+    const char *roots[] = {"mods/" SALT "/player_huds/visor","mods/" SALT "/crosshairs/mark","asset/fonts/pixel",SH_UNIT_ROOT_SUPPORT};
+    const char *parts[4];
+    size_t lengths[4];
+    for (int i = 0; i < 4; i++) {
+        CHECK(unit(&b,folder,roots[i],u+i));
+        parts[i] = u[i].manifest; lengths[i] = u[i].manifest_len;
+        if (!parts[i]) goto done;
+        CHECK(!strstr(parts[i],"other.lua"));
+    }
+    CHECK(kept(&b,u,"scripts/huds/visor.lua") && kept(&b,u,"scripts/lib/display.lua") &&
+          kept(&b,u,"images/__sh_fonts/test_face.bimage") && strstr(parts[0],"Test Face") && !strstr(parts[0],"Pixel"));
+    CHECK(kept(&b,u+1,"materials/hud/mark.decl") && kept(&b,u+1,"images/mark.bimage") && !strstr(parts[1],"fonts"));
+    CHECK(kept(&b,u+2,"materials/__sh_fonts/pixel.decl") && !strstr(parts[2],"visor.lua"));
+    CHECK(!strstr(parts[3],"visor.lua") && !strstr(parts[3],"__sh_fonts"));
+    char *why = NULL;
+    snprintf(dest,sizeof dest,"%s\\hud-composed",top);
+    CHECK(sh_unit_compose(parts,lengths,4,hud_source,folder,SALT,"visor",&g_game,dest,&composed,&why));
+    if (why) { fprintf(stderr,"hud compose: %s\n",why); free(why); }
+    CHECK(composed.extra && strstr(composed.extra,"test_face") && strstr(composed.extra,"pixel"));
+    sh_mb_free(&composed);
+    sh_unit_env env = make_env();
+    sh_unit release = {0}, copy = {0};
+    unsigned char *view = NULL;
+    why = NULL;
+    CHECK(sh_unit_view(&b, folder, roots, 1, &view, &why) && view);
+    if (view) {
+        CHECK(keep_at(&b,view,"scripts/huds/visor.lua")==1 && keep_at(&b,view,"scripts/other.lua")==0);
+        CHECK(keep_at(&b,view,"images/__sh_fonts/test_face.bimage")==1 && keep_at(&b,view,"images/__sh_fonts/pixel.bimage")==0);
+    }
+    free(view);
+    free(why); why = NULL;
+    CHECK(sh_unit_release(&b,folder,&env,&release,&why));
+    snprintf(dest,sizeof dest,"%s\\workshop\\" SALT "\\r-ff1234567890abcd",top);
+    mt_mkdirs_for(dest);
+    if (release.manifest) {
+        CHECK(sh_unit_materialize_release(release.manifest,release.manifest_len,hud_source,folder,&g_game,dest,&composed,&why));
+        if (why) { fprintf(stderr,"hud release: %s\n",why); free(why); why = NULL; }
+        CHECK(unit(&composed,dest,roots[0],&copy) && !strcmp(copy.hash,u[0].hash));
+        sh_unit_free(&copy);
+        sh_mb_free(&composed);
+    }
+    sh_unit_free(&release);
+    sh_mb_bundle again;
+    if (build(folder,&again)) CHECK(!strcmp(b.hash,again.hash));
+    sh_mb_free(&again);
+    char *file = hud_source(folder,sheets[1]);
+    snprintf(path,sizeof path,"%s\\fonts\\sheet.bimage",folder);
+    CHECK(file && CopyFileA(file,path,FALSE));
+    free(file);
+    mt_write(folder,"fonts\\bim.json","{\"texture\":\"fonts/sheet.bimage\",\"atlas_width\":2,\"atlas_height\":1,"
+             "\"line_height\":12,\"glyphs\":{\"65\":{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"advance\":4}}}");
+    if (build(folder,&again)) {
+        mpj *result = hud_extra(again.extra);
+        CHECK(hud_row(result,HUD_FONT,"bim"));
+        mpj_free(result);
+    }
+    sh_mb_free(&again);
+    mt_write(folder,"fonts\\sheet.bimage","truncated");
+    CHECK(!sh_mb_build(folder,SALT,&g_game,&again) && strstr(sh_mb_first_cause(&again),"bim.json"));
+    sh_mb_free(&again);
+    snprintf(path,sizeof path,"%s\\fonts\\bim.json",folder);
+    CHECK(DeleteFileA(path));
+done:
+    for (int i = 0; i < 4; i++) sh_unit_free(u+i);
+    sh_mb_free(&b);
+    mt_write(folder,"fonts\\sheet.json","{\"texture\":\"../outside.png\"}");
+    CHECK(!sh_mb_build(folder,SALT,&g_game,&b) && strstr(sh_mb_first_cause(&b),"sheet.json"));
+    sh_mb_free(&b);
+}
+
 static void test_player_skins(const char *top)
 {
     char folder[MAX_PATH * 2], dest[MAX_PATH * 2], ws[MAX_PATH * 2], desc[4096], list[1024] = "";
@@ -2071,6 +2234,7 @@ int main(void)
     test_store(top);
     test_refs_and_view(top);
     test_player_skins(top);
+    test_hud_units(top);
     test_hands_subwebs_and_recovery(top);
     test_unit_of_many_and_respelled(top);
     mt_remove_tree(top);

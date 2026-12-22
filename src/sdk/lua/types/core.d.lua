@@ -17,6 +17,471 @@
 ---A colour: { red, green, blue, alpha }, each from 0 to 1.
 ---@alias Color number[]
 
+---Current local Player HUD selection.
+---@class HudConfig
+---@field theme string
+---@field theme_key string
+---@field theme_salt string
+---@field crosshair string
+---@field crosshair_key string
+---@field crosshair_salt string
+---@field crosshair_material string
+---@field crosshair_size number
+---@field font string
+---@field font_key string
+---@field font_salt string
+
+---Local HUD powerup.
+---@class HudPowerup
+---@field decl string
+---@field name string
+---@field icon string|nil
+---@field is_powerup boolean
+---@field remaining_ms integer
+---@field duration_ms number
+---@field fraction number
+---@field indefinite boolean
+---@field paused boolean
+
+---Local HUD keys by color.
+---@class HudKeysByColor
+---@field red integer
+---@field green integer
+---@field blue integer
+---@field yellow integer
+---@field gray integer
+
+---Local HUD security.
+---@class HudSecurity
+---@field blue boolean
+---@field red boolean
+---@field yellow boolean
+---@field automap boolean
+---@field show boolean
+
+---Local HUD keys.
+---@class HudKeys
+---@field cards HudKeysByColor
+---@field skulls HudKeysByColor
+---@field classic_flags integer
+---@field security HudSecurity
+
+---Local HUD equipment.
+---@class HudEquipment
+---@field available boolean
+---@field decl string|nil
+---@field name string|nil
+---@field icon string|nil
+---@field quick_icon string|nil
+---@field charges integer
+---@field max_charges integer
+---@field progress number
+---@field ready boolean
+
+---Local HUD channel.
+---@class HudChannel
+---@field warning number
+---@field damage number
+
+---Local HUD channels.
+---@class HudChannels
+---@field fire HudChannel
+---@field radiation HudChannel
+---@field lava HudChannel
+---@field bio HudChannel
+---@field xenon HudChannel
+
+---Local HUD hazards.
+---@class HudHazards
+---@field active boolean
+---@field active_type string|nil
+---@field warning number
+---@field damage number
+---@field channels HudChannels
+
+---Local HUD damage.
+---@class HudDamage
+---@field seq integer
+---@field hp_loss number
+---@field armor_loss number
+---@field ouch boolean
+---@field blocked boolean
+---@field self_damage boolean
+---@field has_yaw boolean
+---@field yaw_deg number
+---@field age_ms integer
+---@field alpha number
+
+---Local HUD hit confirm.
+---@class HudHitConfirm
+---@field active boolean
+---@field critical boolean
+---@field weakspot boolean
+---@field headshot boolean
+---@field age_ms integer
+---@field alpha number
+
+---Local HUD vitals.
+---@class HudVitals
+---@field health number
+---@field max_health number
+---@field armor number
+---@field max_armor number
+---@field alive boolean
+---@field sprinting boolean
+---@field stamina number
+---@field stamina_recharging boolean
+---@field jumping boolean
+---@field jump_count integer
+---@field max_jumps integer
+---@field gliding boolean
+---@field glide_frac number
+---@field invulnerable boolean
+---@field invulnerable_ms integer
+---@field god_mode boolean
+---@field infinite_health boolean
+---@field attack_held_s number
+---@field powerups HudPowerup[]
+---@field keys HudKeys
+---@field equipment HudEquipment
+---@field hazards HudHazards
+---@field damage_indicators HudDamage[]
+---@field hit_confirm HudHitConfirm
+
+---Local HUD slot.
+---@class HudSlot
+---@field slot integer
+---@field decl string|nil
+---@field icon string|nil
+---@field count integer
+---@field uses_ammo boolean
+---@field low boolean
+---@field empty boolean
+---@field owned boolean
+---@field equipped boolean
+
+---Local HUD wedge.
+---@class HudWedge
+---@field index integer
+---@field decl string|nil
+---@field icon string|nil
+---@field ammo integer
+---@field owned boolean
+---@field active boolean
+---@field selected boolean
+
+---Local HUD wheel.
+---@class HudWheel
+---@field open boolean
+---@field page integer
+---@field hovered_index integer
+---@field hovered_decl string|nil
+---@field wedges HudWedge[]
+
+---Local HUD pool.
+---@class HudPool
+---@field count integer
+---@field max integer
+---@field owned boolean
+
+---Local HUD ammo.
+---@class HudAmmo
+---@field decl string
+---@field label string|nil
+---@field count integer
+---@field max integer
+
+---Local HUD ammo pools.
+---@class HudAmmoPools
+---@field bullets HudPool
+---@field shells HudPool
+---@field rockets HudPool
+---@field cells HudPool
+---@field bfg HudPool
+---@field fuel HudPool
+---@field list HudAmmo[]
+
+---Native weapon data before the kit merges published values.
+---@class HudWeapon
+---@field decl string|nil
+---@field title string|nil
+---@field icon string|nil
+---@field count integer
+---@field max integer
+---@field low boolean
+---@field uses_ammo boolean
+---@field insufficient boolean
+---@field empty boolean
+---@field no_reserve boolean
+---@field infinite boolean
+---@field reloading boolean
+---@field zoom number
+---@field spread number
+---@field hostile_target boolean
+---@field lock_target boolean
+---@field lock_frac number
+---@field heat number
+---@field cooling_frac number
+---@field charge_frac number
+---@field gauge_count integer
+---@field gauge_max integer
+---@field special_mask integer
+---@field mod_decl string|nil
+---@field mod_name string|nil
+---@field mod_icon string|nil
+---@field slots HudSlot[]
+---@field wheel HudWheel
+---@field ammo_pools HudAmmoPools
+
+---Local HUD corner.
+---@class HudCorner
+---@field active boolean
+---@field kind integer
+---@field kind_name string
+---@field label string
+---@field value string
+---@field numeric number|nil
+---@field color number[]
+
+---Local HUD corners.
+---@class HudCorners
+---@field top_left HudCorner
+---@field top_right HudCorner
+---@field bottom HudCorner
+
+---Local HUD countdown.
+---@class HudCountdown
+---@field active boolean
+---@field kind string|nil
+---@field remaining_ms integer
+
+---Local HUD match.
+---@class HudMatch
+---@field state string|nil
+---@field play_time_ms integer
+---@field par_time_ms integer
+---@field waiting boolean
+---@field over_par boolean
+---@field corners HudCorners
+---@field countdown HudCountdown
+
+---Local HUD objective.
+---@class HudObjective
+---@field id integer
+---@field mode string
+---@field text string
+---@field sub_text string
+---@field icon integer
+---@field icon_material string|nil
+---@field color number[]
+---@field has_bar boolean
+---@field progress number
+---@field current number|nil
+---@field goal number|nil
+---@field remaining_ms integer|nil
+---@field formatted_value string|nil
+---@field center_bar boolean
+
+---Local HUD main.
+---@class HudMain
+---@field active boolean
+---@field id integer
+---@field title string
+---@field sub_text string
+---@field sub_count integer
+
+---Local HUD sub.
+---@class HudSub
+---@field id integer
+---@field text string
+---@field current integer
+---@field goal integer
+---@field progress number
+---@field completed boolean
+
+---Local HUD capture.
+---@class HudCapture
+---@field active boolean
+---@field contested boolean
+---@field progress number
+---@field owner_team integer
+---@field capturing_team integer
+
+---Local HUD objectives.
+---@class HudObjectives
+---@field items HudObjective[]
+---@field main HudMain
+---@field subs HudSub[]
+---@field capture HudCapture
+
+---Local HUD poi.
+---@class HudPoi
+---@field id integer
+---@field x number
+---@field y number
+---@field z number
+---@field icon integer
+---@field icon_material string|nil
+---@field label string
+---@field color number[]
+---@field distance_m number
+---@field show_distance boolean
+---@field show_offscreen boolean
+---@field visible_only boolean
+---@field show_compass boolean
+---@field occluded boolean|nil
+---@field alpha number
+
+---Local HUD speaker.
+---@class HudSpeaker
+---@field entity_index integer
+---@field kind string
+---@field label string
+---@field emblem string|nil
+---@field sound string|nil
+---@field subtitle string|nil
+---@field is_global boolean
+---@field elapsed_ms integer
+
+---Local HUD voice comm.
+---@class HudVoiceComm
+---@field active boolean
+---@field speaker string|nil
+---@field face integer
+---@field sound string|nil
+
+---Local HUD popup.
+---@class HudPopup
+---@field active boolean
+---@field message string
+---@field elapsed_ms integer
+---@field remaining_ms integer
+---@field duration_ms integer
+
+---Local HUD transmission.
+---@class HudTransmission
+---@field active boolean
+---@field speaker string
+---@field face integer
+---@field face_name string
+---@field message string
+---@field incoming_intro boolean
+---@field encrypted boolean
+---@field decryption_mode string
+---@field elapsed_ms integer
+---@field remaining_ms integer
+---@field duration_ms integer
+
+---Local HUD codex banner.
+---@class HudCodexBanner
+---@field active boolean
+---@field header string
+---@field title string
+---@field subtitle string
+---@field image string|nil
+---@field remaining_ms integer
+---@field modal_open boolean
+
+---Local HUD callout.
+---@class HudCallout
+---@field active boolean
+---@field header string
+---@field subheader string
+---@field text string
+---@field color number[]
+---@field remaining_ms integer
+
+---Local HUD ticker.
+---@class HudTicker
+---@field text string
+---@field remaining_ms integer
+---@field self boolean
+
+---Local HUD pickup.
+---@class HudPickup
+---@field text string
+---@field item_decl string|nil
+---@field icon string|nil
+---@field amount integer
+---@field age_ms integer
+
+---Local HUD kill.
+---@class HudKill
+---@field victim string
+---@field points integer
+---@field xp integer
+---@field age_ms integer
+
+---Local HUD comms.
+---@class HudComms
+---@field speakers HudSpeaker[]
+---@field voice_comm HudVoiceComm
+---@field popup HudPopup
+---@field transmission HudTransmission
+---@field codex_banner HudCodexBanner
+---@field callout HudCallout
+---@field ticker HudTicker[]
+---@field pickups HudPickup[]
+---@field kills HudKill[]
+
+---Snapshot of the local HUD before widget suppression.
+---@class HudState
+---@field frame integer
+---@field time_ms integer
+---@field active_hud HudConfig
+---@field vitals HudVitals
+---@field stock_weapon HudWeapon
+---@field match HudMatch
+---@field objectives HudObjectives
+---@field pois HudPoi[]
+---@field comms HudComms
+
+---A local HUD impulse. The payload depends on kind.
+---@class HudEvent
+---@field kind string
+---@field time_ms integer
+---@field seq integer|nil
+---@field hp_loss number|nil
+---@field armor_loss number|nil
+---@field ouch boolean|nil
+---@field blocked boolean|nil
+---@field self_damage boolean|nil
+---@field has_yaw boolean|nil
+---@field yaw_deg number|nil
+---@field critical boolean|nil
+---@field weakspot boolean|nil
+---@field headshot boolean|nil
+---@field decl string|nil
+---@field victim string|nil
+---@field points integer|nil
+---@field xp integer|nil
+---@field item_decl string|nil
+---@field text string|nil
+---@field icon string|nil
+---@field amount integer|nil
+---@field is_weapon boolean|nil
+---@field type_mask integer|nil
+---@field entity_index integer|nil
+---@field kind_name string|nil
+---@field label string|nil
+---@field emblem string|nil
+---@field sound string|nil
+---@field subtitle string|nil
+---@field is_global boolean|nil
+---@field message string|nil
+---@field duration_ms integer|nil
+---@field speaker string|nil
+---@field face integer|nil
+---@field face_name string|nil
+---@field encrypted boolean|nil
+---@field decryption_mode string|nil
+---@field incoming_intro boolean|nil
+---@field header string|nil
+---@field title string|nil
+---@field show_type integer|nil
+---@field subheader string|nil
+---@field color number[]|nil
+
 ---One of DOOM's own names, as native() makes it; a call that takes a name accepts it in place of this mod's.
 ---@class GameName
 

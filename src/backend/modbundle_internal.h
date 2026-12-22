@@ -109,7 +109,11 @@ typedef struct mb_walk {
     const sh_mb_resolver *r;/* whether DOOM holds a path; may be NULL */
     int outside;            /* walking a folder that is none of the mod's: every file is refused */
     int authored;           /* an author's folder, not a unit's composition: its shader files are ignored */
+    mpj *font_files;
 } mb_walk;
+
+void mb_hud_compile(mb_walk *w);
+void mb_hud_check(sh_mb_bundle *b);
 
 typedef struct mb_req_index { const char **req; size_t n; } mb_req_index;
 

@@ -150,6 +150,9 @@ enum sh_script_hook_kind {
     SH_SCRIPT_HOOK_WIRE,
     SH_SCRIPT_HOOK_SAVE,
     SH_SCRIPT_HOOK_RESTORE,
+    SH_SCRIPT_HOOK_PLAYER_HUD_CHANGED,
+    SH_SCRIPT_HOOK_HUD_EVENT,
+    SH_SCRIPT_HOOK_HUD_COLLECT,
     SH_SCRIPT_HOOK_BEFORE_INPUT_EVENT,
     SH_SCRIPT_HOOK_WEAPON_PROJECTILE,
     SH_SCRIPT_HOOK_PROJECTILE_IMPACT,
@@ -599,7 +602,7 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   771
+#define SH_API_ROW_COUNT   777
 #define SH_API_PLACE_COUNT 55
 
 /* Sorted by form, place and name in byte order. */

@@ -61,7 +61,7 @@ static const struct { const char *type; const char *folder; } MA_NAMED[] = {
 
 static const char MA_FOLDERS_SENTENCE[] =
     "materials, images, meshes, collision, animations, effects, environments, particles, entities, sounds, audio, movies, "
-    "scripts, map-modules, virtual-textures, atlases, decls and native";
+    "scripts, fonts, map-modules, virtual-textures, atlases, decls and native";
 
 const char sh_ma_retired_rules[] =
     "The rules/ folder is no longer supported. Move whole-map files into the mod's top-level folders, "
@@ -125,7 +125,7 @@ int sh_ma_shader_file(const char *path)
 int sh_ma_folder(const char *name, size_t n)
 {
     static const char *const top[] = { "materials", "images", "meshes", "collision", "animations", "effects", "environments", "particles",
-                                       "entities", "sounds", "audio", "movies", "scripts", "map-modules", "virtual-textures",
+                                       "entities", "sounds", "audio", "movies", "scripts", "fonts", "map-modules", "virtual-textures",
                                        "atlases", "programs", "decls", "native", NULL };
     size_t i;
     for (i = 0; top[i]; ++i)
@@ -142,7 +142,7 @@ int sh_ma_folder(const char *name, size_t n)
     "effects/ for effects "                                                                                            \
     "(effects/imp_sparks.decl), particles/ for particle systems (particles/imp_smoke.decl), sounds/ for sounds and "   \
     "their banks (sounds/imp.bnk), audio/ for plain sound files and speech (audio/imp_line.wav), scripts/ for Lua "    \
-    "scripts (scripts/imp.lua), movies/ for Flash movies "                                                             \
+    "scripts (scripts/imp.lua), fonts/ for TTF, OTF or bitmap fonts, movies/ for Flash movies "                       \
     "(movies/imp_hud.bswf), map-modules/ for SnapMap modules "                                                         \
     "(map-modules/imp_arena.decl), virtual-textures/ for a texture board (virtual-textures/imp.pages), environments/ " \
     "for environments (environments/imp_fog.decl), atlases/decals/ for decal atlases a converter writes "              \
@@ -367,7 +367,7 @@ int sh_ma_request(const char *salt, const char *path, char **request, char **cau
         return 0;
     }
     ma_fail(cause, "%s: '%s' is not one of a mod's folders; a mod's files go in materials, images, meshes, collision, "
-            "animations, effects, environments, particles, entities, sounds, audio, movies, scripts, map-modules, "
+            "animations, effects, environments, particles, entities, sounds, audio, movies, scripts, fonts, map-modules, "
             "virtual-textures, atlases, decls or native", path, p);
     free(p);
     return 0;

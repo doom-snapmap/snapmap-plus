@@ -20,6 +20,7 @@
 #include "grid_room_native.h"
 #include "modserve.h"
 #include "player_skin.h"
+#include "player_hud.h"
 #include "near_page.h"
 #include "script/script_hooks.h"
 #include "script/api/snapmap/script_node.h"
@@ -279,7 +280,7 @@ failed:
 /* Read the played map's entity sh_props, Script node names, and variable names
  * from the JSON of the map being converted. sh_props load for every Play (so
  * Weapon Pickups, Give Weapon actions, and custom entities work with or without
- * Lua scripts); Relay/Logic_Fire hooks commit for scripts and Player Skin wires. */
+ * Lua scripts); Relay/Logic_Fire hooks commit for scripts and built-in player relays. */
 static void nav_script_nodes(const void *build_map)
 {
     char *json = NULL;
@@ -287,7 +288,8 @@ static void nav_script_nodes(const void *build_map)
     int scripts_open = sh_script_hooks_open();
     if (!sh_apply_engine_map_json(build_map, &json, &len)) json = NULL;
     int skins = sh_skin_play(json, len);
-    sh_script_node_play_begin_ex(json, len, scripts_open || skins);
+    int hud = sh_player_hud_play(json, len);
+    sh_script_node_play_begin_ex(json, len, scripts_open || skins || hud);
     sh_script_weapon_play_begin();
     free(json);
 }

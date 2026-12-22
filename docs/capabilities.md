@@ -1201,7 +1201,7 @@ entity/weapon/enemy/logic-node archetypes (`entities/x.decl`: `type prop`, `ligh
 `audio/`, `type speech`) are written in plain fields. The build compiles each into the game's own decls (a mistake
 fails the build with one sentence) and the server serves what the game reads; scripts play effects at a point or on
 an entity (`play_effect`), lay an environment over the view (`set_environment`, `clear_environment`), recolour an
-entity's colour regions (`demon:recolour`), and call the 762-call Engine API across 13 modules plus 15 embedded Lua
+entity's colour regions (`demon:recolour`), and call the 776-call Engine API across 13 modules plus 15 embedded Lua
 Domain Kits (`world`, `hud`, `combat`, `player`, `weapon`, `enemy` and its `enemy_*` submodules; see
 [engine-api.md](engine-api.md)).
 

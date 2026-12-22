@@ -3,10 +3,11 @@
 #ifndef SH_PLAYER_SKIN_TILE_H
 #define SH_PLAYER_SKIN_TILE_H
 #include "player_skin_def.h"
+#include "player_hud_tile.h"
 
-typedef struct sh_skin_source {
+typedef struct sh_player_source {
     const char *type, *name, *path, *text;
-} sh_skin_source;
+} sh_player_source;
 
 #define SKIN_ENTITY(id, text) { "entityDef", id, "entitydef/" id ".decl", text }
 #define SKIN_EDITOR(id, text) { "snapEditorEntityDef", id, "snapeditorentitydef/" id ".decl", text }
@@ -16,7 +17,7 @@ typedef struct sh_skin_source {
         "displayNameTag = \"#str_sh_skin_" pin "\"; displayDescriptionTag = \"#str_sh_skin_" pin "_desc\"; " \
         "entityDef = \"" SH_SKIN_TILE "/" pin "\"; } }")
 
-static const sh_skin_source sh_skin_sources[] = {
+static const sh_player_source sh_player_sources[] = {
     { "md6Def", "snapmapplus/bare_hands.md6", "md6def/snapmapplus/bare_hands.md6.decl",
       "{\n init {\n inherit \"player/mp/tp_body_mp.md6\"\n mesh \"md6/player/human/base/assets/mesh/arms.md6mesh\"\n }\n"
       " userProps { }\n jointGroups { }\n events { }\n aliases { }\n props { }\n"
@@ -42,9 +43,12 @@ static const sh_skin_source sh_skin_sources[] = {
         "path = \"displayName\"; displayNameTag = \"#str_snapproperty_variable_name\"; "
         "descriptionTag = \"#str_snapproperty_variable_name_desc\"; inspector = \"display_name_inspector\"; } } } } "
         "inputs = { num = 3; item[0] = \"" SH_SKIN_TILE "/apply\"; item[1] = \"" SH_SKIN_TILE "/all\"; "
-        "item[2] = \"" SH_SKIN_TILE "/reset\"; } outputs = { num = 1; item[0] = \"" SH_SKIN_TILE "/applied\"; } } }")
+        "item[2] = \"" SH_SKIN_TILE "/reset\"; } outputs = { num = 1; item[0] = \"" SH_SKIN_TILE "/applied\"; } } }"),
+    HUD_TILE_SOURCES
 };
 
+#undef HUD_TILE_SOURCES
+#undef HUD_ACTION
 #undef SKIN_ACTION
 #undef SKIN_EDITOR
 #undef SKIN_ENTITY

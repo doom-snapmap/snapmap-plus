@@ -1044,6 +1044,31 @@ int sh_entity_props_read(void *entity, const char *salt, const char *def, const 
 }
 
 #include "player_skin.h"
+#include "player_hud.h"
+
+static void ep_hud_catalog(void)
+{
+    static const char *const tags[] = { "#str_sh_hud_theme", "#str_sh_hud_cross", "#str_sh_hud_font" };
+    sh_hud_list lists[HUD_KINDS] = {0};
+    sh_player_hud_catalog(lists, 0);
+    for (int k = 0; k < HUD_KINDS; k++) {
+        sh_entity_prop_def field = { .entity_def = SH_HUD_TILE, .type = SH_EPROP_ENUM, .default_str = "default" };
+        strcpy_s(field.key, sizeof field.key, hud_fields[k]);
+        strcpy_s(field.title_tag, sizeof field.title_tag, tags[k]);
+        field.options = calloc(lists[k].count, sizeof *field.options);
+        if (!field.options) continue;
+        for (size_t i = 0; i < lists[k].count; i++) {
+            sh_entity_prop_option *opt = &field.options[field.option_count++];
+            strcpy_s(opt->value, sizeof opt->value, lists[k].items[i].key);
+            strcpy_s(opt->title_tag, sizeof opt->title_tag, lists[k].items[i].tag);
+        }
+        if (!catalog_push_or_replace(&g_catalog, &field)) free(field.options);
+    }
+    sh_entity_prop_def spawn = { .entity_def = SH_HUD_TILE, .key = SH_HUD_SPAWN, .type = SH_EPROP_BOOL,
+                                 .title_tag = "#str_sh_hud_spawn" };
+    (void)catalog_push_or_replace(&g_catalog, &spawn);
+    sh_player_hud_free(lists);
+}
 
 static void ep_skin_catalog(void)
 {
@@ -1343,6 +1368,7 @@ static void detour_obj_props_populate(void *prop_editor, void *panel)
 
         ep_reload_catalog();
         if (ep_ieq(sedef_name, SH_SKIN_TILE)) ep_skin_catalog();
+        if (ep_ieq(sedef_name, SH_HUD_TILE)) ep_hud_catalog();
         nmatch = sh_entity_prop_catalog_find(&g_catalog, sedef_name, matches, EP_MAX_SESSION_ROWS);
         if (nmatch == 0) {
             if (g_session.active && g_session.prop_editor == prop_editor) ep_session_clear();

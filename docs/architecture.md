@@ -787,7 +787,8 @@ engine root:
 | `animations/` (`.bmd6anim`) | `cooked/anim/md6/mods/<salt>/<rest>` |
 | `images/` (`.bimage`); `atlases/decals|lights|transparency/` | `generated/image/`; `generated/decalatlas|lightatlas|transsortatlas/` + `mods/<salt>/<rest>` |
 | `movies/` (`.bswf`, `.bimage`) | `generated/swf/mods/<salt>/<rest>` |
-| `scripts/`, `scripts/lib/` (`.lua`) | `mods/<salt>/scripts/<rest>` |
+| `fonts/` (TTF, OTF or JSON with a bitmap sheet) | `mods/<salt>/fonts/<id>` selects a generated material and image under `mods/<salt>/__sh_fonts/` |
+| `scripts/`, `scripts/huds/`, `scripts/crosshairs/`, `scripts/lib/` (`.lua`) | `mods/<salt>/scripts/<rest>` |
 | `programs/`, `decls/renderprog/`, and under `native/` DOOM's shader paths (`decls/renderprogs/`, `generated/decls/renderprog/`, `generated/renderprogs/`, `generated/spirv/`) | nothing: a folder's shader files are not read (`sh_ma_shader_file`, see [Render programs](#render-programs)); the rows of `MA_ROWS` name the program files of builds made before |
 | `map-modules/` (any), `map-modules/palettes/<p>/`, a `.baas_*` | `maps/modules/mods/<salt>/<rest>`, `maps/modules/palettes/<p>/mods/<salt>/<rest>`, `generated/maps/modules/mods/<salt>/<rest>` |
 | `virtual-textures/` (`.mega2`, `.pages`) | `virtualtextures/mods/<salt>/<rest>` |
@@ -2741,8 +2742,8 @@ for the engine-capability facility once it carries hook rows.
 
 ### Mod scripts
 
-A mod may carry Lua scripts: `scripts/*.lua` (entry files)
-and `scripts/lib/*.lua` (loaded only by `require`). Each mod runs in a sandbox
+A mod can carry Lua entry files in `scripts/`, `scripts/huds/` and
+`scripts/crosshairs/`. Only `require` loads `scripts/lib/*.lua`. Each mod runs in a sandbox
 on the host or in the joiner's presentation realm. The Play gate establishes
 the game thread as the owner of those states. Hooks that need an immediate
 answer can enter Lua on that thread. On another thread the engine keeps its
@@ -2799,8 +2800,8 @@ last five off when mod scripts are). A failed install never stops another
 feature.
 
 - **In the build.** A script is a carried file of kind `script` (provides type
-  `script`): `scripts/<name>.lua` or
-  `scripts/lib/<name>.lua`, `<name>` of `[A-Za-z0-9_-]`; a `.lua` anywhere else
+  `script`): `scripts/<name>.lua`, `scripts/huds/<name>.lua`,
+  `scripts/crosshairs/<name>.lua` or `scripts/lib/<name>.lua`, `<name>` of `[A-Za-z0-9_-]`; a `.lua` anywhere else
   is refused. It is hashed into the build like every file and the engine never
   opens it. `modbundle.c` checks each one: UTF-8 text without a NUL byte, not
   compiled Lua (no count or size: a mod carries as many scripts as it has, of
@@ -7204,6 +7205,60 @@ and `tests/apply_dispatch_test.c` drive both.
 
 A missing `EditorObjectPick` signature logs `PICK: origin handle SKIPPED` and leaves the engine's
 pick alone.
+
+## Player HUD across Play
+
+The `custom/player_hud` relay uses the same Toybox registration and Logic Fire
+dispatch as Player Skin. The editor and Companion read three catalogs and a
+spawn toggle. The saved `sh_props` keys name virtual assets under `player_huds/`,
+`crosshairs/` and `fonts/`. A script or material anchors each choice in the
+serving index. Its unit takes the matching catalog row and follows the entry
+script, required libraries, materials and images. A catalog entry script is
+excluded from the mod's shared support. Stock choices have no mod owner.
+
+`modfont.c` registers outline faces in process memory for the duration of the
+build. GDI measures a 48-pixel em and supplies grayscale coverage for U+0020
+through U+007E and U+00A0 through U+00FF. The 1024-square RGBA8 atlas has two
+transparent pixels around each glyph. Bitmap descriptors share the same
+metrics reader. The build manifest retains the discovered rows and metrics,
+including the baseline and kerning. A release or composition carries those
+metrics and the generated files. Peers need no local copy of the source face.
+
+The host owns four slots keyed by spawn ID. Reliable subop `0x14` sends a slot,
+the network ID and three terminated keys. Clients can request a snapshot.
+The main thread matches received keys to a live spawn before painting.
+A map without a Lua VM can use the frame hook for spawn rules, widget masks
+and built-in reticles. Local changes reach `on.player_hud_changed` before
+`on.hud_paint`. A separate mask owner lets scripts keep their own widget
+claims. The render thread holds font references while draining its copy of
+the frame. Play close clears the front buffer before releasing the catalog.
+
+### HUD sampling and composition
+
+The local `idPlayerHud::InternalUpdate` chain restores only bits held by
+the previous update, calls the original and samples the work buffer and
+both element masks before suppression. Inventory, player, challenge and
+menu data have independent lifetimes. The readers bound list lengths,
+check managed references and copy strings into owned buffers. After the
+copy, the mask pass clears the matching display flags. GUI 26 and world
+text have separate owners.
+
+The native observers write copied values into a 256-entry ring. A full
+ring drops its oldest entry. Each entry belongs to a map generation and
+local spawn. Damage uses the existing application chain and subtracts
+nested losses separately for HP and armor. The script thread detaches a
+batch with the latest complete sample, releases the lock, updates display
+history and delivers the impulses in order. A new spawn discards the old
+history. No producer enters Lua.
+
+Each mod has its own Lua state. The kit uses `on.hud_collect` to publish
+plain values before any mod paints. The script thread copies a bounded
+tree with the publishing salt, then reconstructs independent Lua tables
+for each paint callback. Only the publisher resolves a local material
+name. Consumers use a native handle for the canonical result. The chosen
+theme owns its slots, with a single fallback renderer elected in mod
+order. The wire carries weapon packets only to the relevant remote player.
+Theme state and drawing callbacks remain local.
 
 ## Player skins across Play
 

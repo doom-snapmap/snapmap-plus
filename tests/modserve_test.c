@@ -17,6 +17,7 @@
 
 #include "modserve.h"
 #include "modauthor.h"
+#include "modfont.h"
 #include "decl_tree.h"
 #include "modmanifest.h"
 #include "modbundle.h"
@@ -296,7 +297,8 @@ static void build_fixture(void)
             { PINK_INC, "PINKINC", -1, "file", PINK_INC, NULL, 'b' },
         };
         /* The NAV shadow path and the render program include are not namespaced; they are declared shadows. */
-        g_bundle_extra = "\"player_skins\":[{\"id\":\"blue\",\"name\":\"Blue\",\"first_person\":\"meshes/imp.md6\"}],";
+        g_bundle_extra = "\"crosshairs\":[{\"id\":\"ring\",\"name\":\"Ring\",\"material\":\"materials/skin\"}],"
+                         "\"player_skins\":[{\"id\":\"blue\",\"name\":\"Blue\",\"first_person\":\"meshes/imp.md6\"}],";
         make_bundle(g_root, "alexpink", "alexpink", 'a',
                     "\"" SHADOW "\", \"" LIFT "\", \"" GRID "\", \"maps/game/snapmap/test/nav_owned.decl\", \"" PINK_INC "\"",
                     a, (int)(sizeof a / sizeof a[0]), "{\"validated\": true, \"installedAt\": 100}");
@@ -927,7 +929,7 @@ static void test_index_and_isolation(void)
     CHECK(log_has("MODS: mod alexpink: builds ") && log_has("each map serves the build it declares"));
     CHECK(!log_has("superseded"));
     CHECK(log_has("MODS: index built in ") && log_has("(6 bundles, "));
-    CHECK(sh_modserve_lookup("generated/decls/entitydef/mods/ivyneste/thing.decl", NULL) != NULL);
+    CHECK(sh_modserve_lookup("generated/decls/entitydef/mods/ivyneste/thing.decl", NULL));
     CHECK(sh_modserve_bundle_state(g_hash_a, NULL) == 1);
     {
         char cause[200];
@@ -1316,6 +1318,10 @@ static void test_bundles_for_names(void)
     int skins = 0;
     sh_modserve_each_skin(0, count_skins, &skins);
     CHECK(skins == 1);
+    key = "mods/alexpink/crosshairs/ring";
+    CHECK(modserve_bundles_for_names(&key, 1, out, 4) == 1 && !strcmp(out[0], g_hash_a));
+    const char *stock_hud[] = {"custom/player_hud","minimal","hidden","dot","tt_supermolot_bold"};
+    CHECK(!modserve_bundles_for_names(stock_hud, 5, out, 4));
 }
 
 static void test_cost(void)
@@ -8539,6 +8545,90 @@ static int hs_stock_exists(void *ctx, const char *req)
            !_stricmp(req, SH_HS_TARGET_SP) || !_stricmp(req, SH_HS_TARGET_SP_D1) ? 1 : 0;
 }
 
+static int hud_stock_exists(void *ctx, const char *req)
+{
+    (void)ctx;
+    return !_stricmp(req,"generated/decls/renderprog/guiblend.decl");
+}
+
+static int hud_script_check(const char *file, int entry, const char *text, size_t len,
+                            int *line, char **what, char **todo)
+{
+    (void)line; (void)what; (void)todo;
+    return entry && strstr(file, ".lua") && len >= 5 && !memcmp(text,"api=1",5);
+}
+
+static void count_hud(void *ctx, const char *salt, int kind, const mpj *row)
+{
+    CHECK(!strcmp(salt,"visor123"));
+    if (kind == HUD_FONT) {
+        sh_custom_font *f = sh_font_load(row,salt);
+        CHECK(f && f->count == 1 && sh_font_lookup(f,'A'));
+        sh_font_release(f);
+    }
+    *(int *)ctx |= 1 << kind;
+}
+
+/* A real build with no entities and no top-level scripts. Each choice
+ * alone must locate the bundle before the map has any active rows. */
+static void test_hud_modserve(void)
+{
+    char root[MAX_PATH], dir[MAX_PATH], path[MAX_PATH], out[1][65], *why = NULL;
+    int mode = sh_modserve_scope_mode_get(), on = sh_modserve_scope_enabled();
+    strcpy_s(root,sizeof root,g_root);
+    char *slash = strrchr(root,'\\');
+    if (slash) *slash = 0;
+    strcat_s(root,sizeof root,"\\hudmods");
+    snprintf(dir,sizeof dir,"%s\\visor",root);
+    snprintf(path,sizeof path,"%s\\scripts\\huds",dir); mkdirs(path);
+    snprintf(path,sizeof path,"%s\\scripts\\crosshairs",dir); mkdirs(path);
+    snprintf(path,sizeof path,"%s\\fonts",dir); mkdirs(path);
+    snprintf(path,sizeof path,"%s\\mod.json",dir);
+    hs_write_str(path,"{\"name\":\"Visor\",\"player_huds\":[{\"name\":\"Mask\",\"id\":\"mask\","
+                      "\"script\":\"scripts/huds/mask.lua\"}],\"crosshairs\":[{\"name\":\"Ring\",\"id\":\"ring\","
+                      "\"script\":\"scripts/crosshairs/ring.lua\"}]}");
+    snprintf(path,sizeof path,"%s\\scripts\\huds\\mask.lua",dir);
+    hs_write_str(path,"api=1\nprint('mask')\n");
+    snprintf(path,sizeof path,"%s\\scripts\\crosshairs\\ring.lua",dir);
+    hs_write_str(path,"api=1\nprint('ring')\n");
+    snprintf(path,sizeof path,"%s\\fonts\\pixel.json",dir);
+    hs_write_str(path,"{\"texture\":\"fonts/pixel.tga\",\"atlas_width\":1,\"atlas_height\":1,"
+                      "\"line_height\":2,\"glyphs\":{\"A\":{\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"advance\":1}}}");
+    snprintf(path,sizeof path,"%s\\fonts\\pixel.tga",dir);
+    const char grey[] = {0,0,3,0,0,0,0,0,0,0,0,0,1,0,1,0,8,32,127};
+    write_file(path,grey,sizeof grey);
+    sh_mb_bundle b = {0};
+    sh_mb_resolver res = {0};
+    res.stock = hud_stock_exists;
+    sh_mb_set_script_check(hud_script_check);
+    CHECK(sh_mb_build(dir,"visor123",&res,&b));
+    sh_mb_set_script_check(NULL);
+    if (b.errors) { fprintf(stderr,"%s\n",b.first_cause); sh_mb_free(&b); return; }
+    CHECK(sh_mb_write(&b,dir,&why));
+    free(why);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root)==1);
+    sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    sh_modserve_scope_set(NULL,0,1);
+    int kinds = 0;
+    sh_modserve_each_hud(0,count_hud,&kinds);
+    CHECK(kinds == 7);
+    const char *names[] = {"mods/visor123/player_huds/mask","mods/visor123/crosshairs/ring","mods/visor123/fonts/pixel"};
+    for (int k = 0; k < 3; k++)
+        CHECK(modserve_bundles_for_names(names+k,1,out,1)==1 && !strcmp(out[0],b.hash));
+    sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    CHECK(!sh_modserve_script_files("visor123",NULL,NULL));
+    const char *pins[] = {b.hash};
+    sh_modserve_scope_set(pins,1,1);
+    kinds = 0;
+    sh_modserve_each_hud(1,count_hud,&kinds);
+    CHECK(kinds == 7 && sh_modserve_script_files("visor123",NULL,NULL)==2);
+    sh_modserve_scope_mode(mode);
+    sh_modserve_scope_set(NULL,0,0);
+    sh_modserve_scope_enable(on);
+    sh_mb_free(&b);
+}
+
 static void test_hands_subweb_modserve(void)
 {
     char top[MAX_PATH], root[MAX_PATH], dir_a[MAX_PATH], dir_b[MAX_PATH], p[MAX_PATH];
@@ -9819,6 +9909,7 @@ int main(void)
     test_store_root_utf8();
     test_placed_captions();
     test_plan_cycle();
+    test_hud_modserve();
     test_hands_subweb_modserve();
     test_audit_107_serving();
     test_stock_restore_not_root_attributed();

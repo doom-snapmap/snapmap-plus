@@ -1,6 +1,7 @@
 /* modserve.c -- serving, lookup, open/cache, direct actors, queries and refresh. */
 #include "modserve_internal.h"
 #include "player_skin_def.h"
+#include "player_hud_def.h"
 #include "modunit.h"
 
 /* ------------------------------------------------------------------ serve */
@@ -2011,6 +2012,36 @@ int sh_modserve_bundle_state(const char *bundle_hash, char **cause)
 /* The served file a placed name (lowercase) resolves to: an entityDef of that name, else any served decl of
  * that name, else a module instance's moduleName (a snapModule decl is a raw file named by its own path).
  * -1 when no admitted bundle provides it. */
+static int ms_hud_anchor(const ms_index *x, const ms_bundle *b, int kind, const mpj *row)
+{
+    if (!row) return -1;
+    char buf[SH_HUD_KEY_CAP];
+    const char *script = hud_string(row, "script");
+    const char *mat = hud_material(row, kind, b->id, buf, sizeof buf);
+    for (int i = b->first_file; i < b->first_file + b->file_count; i++) {
+        const ms_file *f = x->files + i;
+        if (f->withdrawn) continue;
+        if (script ? !_stricmp(f->request, script) :
+            mat && f->pname && (ms_is_type(f->ptype, "material") || ms_is_type(f->ptype, "material2")) &&
+            !_stricmp(f->pname, mat)) return i;
+    }
+    return -1;
+}
+
+static int ms_hud_file(const ms_index *x, int b, const char *name)
+{
+    const ms_bundle *bundle = x->bundles + b;
+    for (int k = 0; k < HUD_KINDS; k++) {
+        const char *id = hud_id(bundle->id, name, k, 0);
+        if (!id) continue;
+        mpj *root = hud_extra(bundle->extra);
+        int file = ms_hud_anchor(x, bundle, k, hud_row(root, k, id));
+        mpj_free(root);
+        return file;
+    }
+    return -1;
+}
+
 /* A skin is a virtual asset. Anchor the placement to a real file of this
  * build but report the original key so the slicer walks both sides. */
 static int ms_skin_file(const ms_index *x, int b, const char *name)
@@ -2048,14 +2079,16 @@ static int ms_placed_keys(const char *lower, char *keys[3])
 static int ms_name_file(const ms_index *x, const char *lower)
 {
     int f = ms_provider(x, "entitydef", lower), k, m, nm;
-    if (strstr(lower, "/" SH_SKIN_PATH)) {
+    if (strstr(lower, "/" SH_SKIN_PATH) || strstr(lower, "/player_huds/") ||
+        strstr(lower, "/crosshairs/") || strstr(lower, "/fonts/")) {
         for (int i = 0; i < x->nbundles; i++) {
             if (!x->bundles[i].admitted) continue;
-            int skin = ms_skin_file(x, i, lower);
-            if (skin >= 0) {
-                const ms_file *f = &x->files[skin];
-                int winner = f->served ? skin : f->alt_of;
-                if (winner >= 0 && (winner == skin || ms_scoped(x, winner) == skin)) return winner;
+            int anchor = ms_skin_file(x, i, lower);
+            if (anchor < 0) anchor = ms_hud_file(x, i, lower);
+            if (anchor >= 0) {
+                const ms_file *f = &x->files[anchor];
+                int winner = f->served ? anchor : f->alt_of;
+                if (winner >= 0 && (winner == anchor || ms_scoped(x, winner) == anchor)) return winner;
             }
         }
     }
@@ -2123,7 +2156,7 @@ int ms_bundle_carries(const ms_index *x, int b, const char *lower)
     int k, m, hit = 0;
     char *keys[3];
     const ms_bundle *bd = &x->bundles[b];
-    if (ms_skin_file(x, b, lower) >= 0) return 1;
+    if (ms_skin_file(x, b, lower) >= 0 || ms_hud_file(x, b, lower) >= 0) return 1;
     int model = ms_placed_keys(lower, keys);
     for (m = 0; m < model; ++m) ms_lower(keys[m]);
     for (k = bd->first_file; !hit && k < bd->first_file + bd->file_count; ++k) {
@@ -2652,6 +2685,29 @@ int sh_modserve_each_bundle_registries(sh_modserve_registries_fn fn, void *conte
     }
     sh_modserve_read_end();
     return n;
+}
+
+void sh_modserve_each_hud(int active, sh_modserve_hud_fn fn, void *ctx)
+{
+    sh_modserve_read_begin();
+    const ms_index *x = g_index;
+    for (int i = 0; x && i < x->nbundles; i++) {
+        const ms_bundle *b = x->bundles + i;
+        if (!b->admitted || !b->id || (b->rank < 0 && (!b->root_build ||
+            (active && sh_modserve_scope_enabled())))) continue;
+        mpj *root = hud_extra(b->extra);
+        for (int k = 0; root && k < HUD_KINDS; k++) {
+            const mpj *list = mpj_get(root, hud_catalogs[k]);
+            for (int j = 0; list && list->type == MPJ_ARR && j < list->n; j++) {
+                int file = ms_hud_anchor(x, b, k, list->items[j]);
+                if (file < 0) continue;
+                int winner = x->files[file].served ? file : x->files[file].alt_of;
+                if (!active || (winner >= 0 && ms_scoped(x, winner) == file)) fn(ctx, b->id, k, list->items[j]);
+            }
+        }
+        mpj_free(root);
+    }
+    sh_modserve_read_end();
 }
 
 void sh_modserve_each_skin(int active, sh_modserve_skin_fn fn, void *context)

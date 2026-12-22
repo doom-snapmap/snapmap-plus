@@ -420,7 +420,7 @@ var SnapmapDecl = (function () {
           return logicNode(e.entries, cls, inherit);
       }
       if (cls) return /^idSnapMapLogic_Relay$/i.test(cls);
-      return marker || /^custom\/player_skin$/i.test(inherit || '') || /^(?:snapmaps\/)?logic\/relay/i.test(inherit || '');
+      return marker || /^custom\/player_(?:skin|hud)$/i.test(inherit || '') || /^(?:snapmaps\/)?logic\/relay/i.test(inherit || '');
     }
 
     function schemaFieldsFromExtra(extraSchema) {

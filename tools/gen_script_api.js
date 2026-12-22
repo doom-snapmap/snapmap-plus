@@ -1955,6 +1955,22 @@ function genStubs(t, mod) {
   return L.join('\n').replace(/\n+$/, '') + '\n';
 }
 
+// Use the same field names and optional values for author tools and LuaLS.
+function genHudTypes(t) {
+  const out = ['// HUD values from src/sdk/api/schema.json. Run tools/gen_script_api.js to update.', ''];
+  for (const x of t.schema.types.filter((y) => y.name.startsWith('hud_') && y.shape)) {
+    out.push('/** ' + x.doc + ' */', 'export interface ' + x.lua + ' {');
+    for (const f of x.shape.slice(1, -1).split(',')) {
+      const [key, ty] = f.split(':').map((s) => s.trim());
+      const types = ty.split('|');
+      const present = types.filter((part) => part !== 'nil').map((part) => part === 'integer' ? 'number' : part);
+      out.push('  ' + key + (types.includes('nil') ? '?' : '') + ': ' + present.join(' | ') + ';');
+    }
+    out.push('}', '');
+  }
+  return out.join('\n');
+}
+
 function genMerged(t) {
   const row = (r) => {
     const o = { name: r.name, form: r.form, module: r.module, part: r.part };
@@ -2015,6 +2031,7 @@ function outputs(root, opts) {
   const t = load(root, opts);
   const script = path.join('src', 'backend', 'script');
   const files = new Map();
+  files.set(path.join('src', 'sdk', 'hud.d.ts'), genHudTypes(t));
   files.set(path.join(script, 'script_api_table.gen.h'), genTableH(t));
   files.set(path.join(script, 'script_api_table.gen.c'), genTableC(t));
   files.set(path.join(script, 'script_api_policy.gen.c'), genPolicyC(t));

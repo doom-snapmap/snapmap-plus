@@ -2105,6 +2105,7 @@ static void want_3p_hooks(void)
 
 /* ---- FilterUserCmd detour -> on.before_player_input(player, cmd) ---- */
 
+static void (*g_attack_observer)(void *, int);
 static void (*g_move_command_observer)(void *, int);
 
 static int clamp_i8(int v) { return v < -127 ? -127 : (v > 127 ? 127 : v); }
@@ -2113,6 +2114,11 @@ static void detour_filter_ucmd(void *player, uint8_t *cmd)
 {
     ((filter_ucmd_fn)g_tramp_filter)(player, cmd);
     if (!cmd || !sh_script_hooks_on_game_thread()) return;
+    if (g_attack_observer) {
+        __try {
+            g_attack_observer(player, !cmd[SH_UCMD_INHIBITED_OFF] && (cmd[SH_UCMD_BUTTONS_OFF] & 1));
+        } __except (EXCEPTION_EXECUTE_HANDLER) { }
+    }
     if (g_move_command_observer) g_move_command_observer(player, !cmd[SH_UCMD_INHIBITED_OFF] &&
                          (cmd[SH_UCMD_FORWARD_OFF] || cmd[SH_UCMD_RIGHT_OFF]));
     if (!sh_script_on_owner_thread()) return;
@@ -2204,6 +2210,12 @@ static void want_input_hook(void)
         hook_unpatch(g_tramp_filter);
         g_tramp_filter = NULL;
     }
+}
+
+void sh_script_player_observe_attack(void (*observer)(void *, int))
+{
+    want_input_hook();
+    if (g_filter_hooked) g_attack_observer = observer;
 }
 
 int sh_script_player_observe_move_command(void (*observer)(void *, int))

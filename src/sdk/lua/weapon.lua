@@ -615,6 +615,44 @@ function M.register(def_name, spec)
         end)
     end
 
+    -- A manual publisher takes precedence over derived meters. Hashing the
+    -- declaration keeps a SWEP's channel stable across registration orders.
+    local telemetry
+    if on.hud_collect and hud_kit.publish_weapon and spec.hud~=false then
+        local id = 0
+        for i=1,#def_name do id = (id*31+def_name:byte(i)) & 0x7fffffff end
+        local opts = type(spec.hud)=="table" and spec.hud or {}
+        local function derived(ply,active)
+            local s = state_of(ply)
+            tick_meters_from_clock(s,false)
+            local mod = current_mod(s) or {}
+            local data = {title=opts.title or mod.title or spec.title,icon=opts.icon or mod.icon or spec.icon}
+            if mod.heat_per_shot or spec.heat_per_shot or spec.initial_heat then
+                data.mode,data.heat,data.overheated = "heat",s.heat,s.overheated
+                data.cooldown_frac = s.overheated and 1-s.heat or 0
+            elseif mod.charge_rate or spec.charge_rate or spec.initial_charge then
+                data.mode,data.charges,data.max_charges = "charge",s.charge>=1 and 1 or 0,1
+                data.progress,data.ready = s.charge,s.charge>=1
+            else
+                local clip,size,reserve = ply:weapon_magazine()
+                if clip and size and size>0 then
+                    data.mode,data.clip,data.clip_size,data.reserve = "magazine",clip,size,reserve or 0
+                    local hands = ply:hands_state() or {}
+                    data.reloading = hands.pending_action=="reload" or (hands.node or ""):find("^reload")~=nil
+                else
+                    data.count,data.max = ply:weapon_ammo()
+                    data.mode = data.count and "pool" or "none"
+                end
+            end
+            return data
+        end
+        telemetry = hud_kit.publish_weapon({[def_name]=spec},{
+            resolve=function(_,active) if matches_weapon(active) then return spec end end,
+            channel=opts.channel or "sw"..id, state=opts.state or derived, automatic=true,
+            viewmodel=opts.viewmodel, cursor=opts.cursor, exclusive_cursor=opts.exclusive_cursor
+        })
+    end
+
     -- HUD paint: custom reticle, stock reticle hide/restore sync, and spec.draw_hud
     local need_hud = (spec.draw_hud ~= nil) or has_any_reticle or want_hide_stock
     if need_hud then
@@ -628,7 +666,8 @@ function M.register(def_name, spec)
             local active = ply:active_weapon()
             local is_eq = matches_weapon(active) and (not ply.alive or ply:alive())
             s.equipped_state = is_eq
-            sync_stock_reticle(is_eq)
+            local sight = not hud_kit.legacy_sight or hud_kit.legacy_sight(hud)
+            sync_stock_reticle(is_eq and sight)
             if not is_eq then return end
 
             tick_meters_from_clock(s, false)
@@ -645,6 +684,7 @@ function M.register(def_name, spec)
             }
 
             local ret = (mod and mod.reticle ~= nil) and mod.reticle or spec.reticle
+            if not sight then ret=false end
             if type(ret) == "function" then
                 ret(hud, ply, ctx, handle)
             elseif ret == true or type(ret) == "table" then
@@ -658,6 +698,7 @@ function M.register(def_name, spec)
     end
 
     function handle:unregister()
+        if telemetry then telemetry:remove() end
         for _, s in pairs(pstate) do
             s.equipped_state = false
         end

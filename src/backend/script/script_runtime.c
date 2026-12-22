@@ -3517,12 +3517,19 @@ static void list_free(shs_list *l)
     l->n = l->cap = 0;
 }
 
+static int entry_path(const char *path)
+{
+    if (!_strnicmp(path, "huds/", 5)) path += 5;
+    else if (!_strnicmp(path, "crosshairs/", 11)) path += 11;
+    return !strchr(path, '/') && !strchr(path, '\\');
+}
+
 static void list_cb(void *ctx, const char *relpath)
 {
     shs_list *l = (shs_list *)ctx;
     size_t n = relpath ? strlen(relpath) : 0;
     l->total++;
-    if (n < 5 || strchr(relpath, '/') || strchr(relpath, '\\')) return;
+    if (n < 5 || !entry_path(relpath)) return;
     if (_stricmp(relpath + n - 4, ".lua") != 0) return;
     list_keep(l, relpath);
 }
@@ -4814,7 +4821,7 @@ int sh_script_check_files(const char *salt, const char *name, const sh_script_so
         t = text;
         if (len >= 4 && memcmp(text, "\x1bLua", 4) == 0) {
             check_line(fn, context, mod, file, 0, "the file is compiled Lua, not script text", "Put the .lua source text in the file");
-        } else if (!strchr(files.names[i], '/') && !sh_script_api_declared(text, len, &version, &line)) {
+        } else if (entry_path(files.names[i]) && !sh_script_api_declared(text, len, &version, &line)) {
             check_line(fn, context, mod, file, line, "the file does not start with an api line such as \"api = 1\"",
                        "Add \"api = 1\" as its first line");
         } else {

@@ -452,6 +452,18 @@ static void placed_names(void)
     int failed = 0, has_imp = 0, has_skin = 0, has_cap = 0, has_vis = 0, has_module = 0, has_other = 0, has_key = 0;
     printf("-- placed names\n");
     {
+        const char map[] = "{\"entities\":[{\"entityDef\":{\"inherit\":\"custom/player_hud\","
+            "\"state\":{\"edit\":{\"sh_props\":{\"sh_player_hud\":\"mods/visual01/player_huds/visor\","
+            "\"sh_player_crosshair\":\"mods/visual02/crosshairs/mark\",\"sh_player_font\":\"mods/visual03/fonts/face\"}}}}}]}";
+        int hits = 0;
+        n = sh_modmanifest_placed_names(map,sizeof map - 1,&names,&failed);
+        for (i = 0; i < n; i++)
+            if (!strcmp(names[i],"mods/visual01/player_huds/visor") || !strcmp(names[i],"mods/visual02/crosshairs/mark") ||
+                !strcmp(names[i],"mods/visual03/fonts/face")) hits++;
+        CHECK(!failed && hits == 3);
+        sh_modmanifest_names_free(names,n);
+    }
+    {
         const char map[] = "{\"entities\":[{\"entityDef\":{\"inherit\":\"custom/player_skin\","
             "\"state\":{\"edit\":{\"sh_props\":{\"sh_player_skin\":\"bare_hands\"}}}}},"
             "{\"edit\":{\"sh_props\":{\"sh_player_skin\":\"praetor\"}}},"

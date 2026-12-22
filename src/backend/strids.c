@@ -81,7 +81,7 @@ typedef struct strids_bundle {
     sh_json_object pairs;
     unsigned char *edit;
     int has_edits;
-    mpj *skins;
+    mpj *player_catalogs;
     strids_tab *tabs;
     size_t ntabs;
 } strids_bundle;
@@ -190,15 +190,15 @@ static int strids_table(unsigned char **array, uint32_t *count)
     return *count <= capacity && capacity <= INT_MAX && (!*count || *array);
 }
 
-char *sh_strids_label(const char *tag)
+static char *label_by_id(uint32_t hash, const char *tag)
 {
     unsigned char *base;
-    uint32_t hash, count, lo = 0, hi;
+    uint32_t count, lo = 0, hi;
     char *text = NULL;
-    if (!tag || !g_table_desc || !g_hash) return NULL;
+    if (!g_table_desc || !g_hash) return NULL;
     __try {
         if (!strids_table(&base, &count)) return NULL;
-        hash = g_hash(tag);
+        if (tag) hash = g_hash(tag);
         hi = count;
         while (lo < hi) {
             uint32_t mid = lo + (hi - lo) / 2;
@@ -209,11 +209,14 @@ char *sh_strids_label(const char *tag)
             const unsigned char *row = base + (size_t)lo * 32;
             const char *key = *(const char *const *)(row + 8), *value = *(const char *const *)(row + 16);
             if (*(const uint32_t *)row != hash) break;
-            if (key && value && !_stricmp(key, tag)) { text = _strdup(value); break; }
+            if (key && value && (!tag || !_stricmp(key, tag))) { text = _strdup(value); break; }
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { return NULL; }
     return text;
 }
+
+char *sh_strids_label(const char *tag) { return tag ? label_by_id(0, tag) : NULL; }
+char *sh_strids_label_id(unsigned int id) { return id ? label_by_id(id, NULL) : NULL; }
 
 /* Archive readers run off the game thread. Publish owned strings only after
  * the dictionary is stable, so readers never touch engine pointers or hashes. */
@@ -800,7 +803,7 @@ static void free_bundles(void)
         free(b->edit);
         sh_json_object_free(&b->pairs);
         for (size_t j = 0; j < b->ntabs; ++j) free(b->tabs[j].tag);
-        mpj_free(b->skins);
+        mpj_free(b->player_catalogs);
         free(b->tabs);
     }
     g_bundles_n = 0;
@@ -898,7 +901,7 @@ static void prepare_bundle(void *context, const char *id, const char *hash, int 
     if (!id) id = "";
     if (!extra || !sh_json_parse_object(extra, strlen(extra), STRIDS_BUNDLE_JSON_DEPTH, &root)) goto done;
     strings = sh_json_object_get(&root, "strings");
-    if (!strings && sh_json_object_get(&root, "player_skins")) strings = "{}";
+    if (!strings && (sh_json_object_get(&root, "player_skins") || hud_has_catalog(extra))) strings = "{}";
     if (!strings) goto done;
     if (!decode_pairs(strings, strlen(strings), &pairs)) {
         char line[256];
@@ -924,16 +927,18 @@ static void prepare_bundle(void *context, const char *id, const char *hash, int 
     b->pairs = pairs;
     memset(&pairs, 0, sizeof pairs);
     if (!place) strids_tab_labels(b, &root);
-    b->skins = sh_skin_extra(extra);
-    const mpj *skins = mpj_get(b->skins, "player_skins");
-    if (skins && skins->type == MPJ_ARR && skins->n) {
-        strids_tab *tabs = realloc(b->tabs, (b->ntabs + skins->n) * sizeof *tabs);
+    b->player_catalogs = hud_has_catalog(extra) ? hud_extra(extra) : sh_skin_extra(extra);
+    for (int k = 0; k <= HUD_KINDS; k++) {
+        const char *kind = k == HUD_KINDS ? "player_skins" : hud_catalogs[k];
+        const mpj *list = mpj_get(b->player_catalogs, kind);
+        if (!list || list->type != MPJ_ARR || !list->n) continue;
+        strids_tab *tabs = realloc(b->tabs, (b->ntabs + list->n) * sizeof *tabs);
         if (!tabs) { g_pass_failed = 1; goto done; }
         b->tabs = tabs;
-        for (int i = 0; i < skins->n; i++) {
-            const char *key = sh_skin_string(skins->items[i], "id"), *label = sh_skin_string(skins->items[i], "name");
+        for (int i = 0; i < list->n; i++) {
+            const char *key = hud_string(list->items[i], "id"), *label = hud_string(list->items[i], "name");
             if (!key || !label) continue;
-            char *tag = sh_textf("#str_sh_skin_%s_%s", id, key);
+            char *tag = sh_textf("#str_sh_%s_%s_%s", k == HUD_KINDS ? "skin" : kind, id, key);
             if (!tag) { g_pass_failed = 1; goto done; }
             b->tabs[b->ntabs++] = (strids_tab){tag, label};
         }

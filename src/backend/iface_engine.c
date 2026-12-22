@@ -55,6 +55,7 @@
 #include "editor_settings.h"
 #include "sdk_logic_node.h"
 #include "player_skin.h"
+#include "player_hud.h"
 #include "../common/text.h"
 
 /* Editor layout. */
@@ -556,7 +557,7 @@ static int slot_settings(sh_iface *self, sh_settings_call *call)
         bounds_on = sh_map_bounds_overrides(&ms.bounds) ? 1 : 0;
         map_mod = sh_editor_settings_snapshot_json(1, NULL);
         ed_mod  = sh_editor_settings_snapshot_json(0, NULL);
-        schemas = sh_skin_schemas(sh_sdk_logic_node_all_schemas_json());
+        schemas = sh_player_hud_schemas(sh_skin_schemas(sh_sdk_logic_node_all_schemas_json()));
         comments = sh_map_settings_decl_comments_json(NULL);
         call->out = sh_iface_textf(
             "{\"mapOpen\":%s,\"mapRenderUnlocked\":%s,\"mapBoundsUnlocked\":%s,"

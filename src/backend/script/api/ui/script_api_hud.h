@@ -15,6 +15,8 @@
 #include <stdint.h>
 #include <string.h>
 #include "../../../signatures.h"
+#include "script_hud_state.h"
+#include "../../../player_hud.h"
 #include "../player/script_api_camera.h"
 
 #ifdef __cplusplus
@@ -31,6 +33,7 @@ enum sh_hud_op_kind {
     SH_HUD_OP_LINE,
     SH_HUD_OP_CIRCLE,
     SH_HUD_OP_ARC,
+    SH_HUD_OP_QUAD,
     SH_HUD_OP_MOVIE
 };
 
@@ -48,10 +51,13 @@ typedef struct sh_hud_op {
     float    end_deg;             /* ARC end angle in degrees */
     int      segments;            /* CIRCLE / ARC tessellation segments */
     void    *font;                /* named idFont, or NULL for the console family */
+    sh_custom_font *custom;
+    float    shear_x, shear_y, tracking;
+    float    quad[4][4];           /* perimeter order, each corner x,y,s,t */
     int      align;
     uint64_t movie;
     int      movie_ms;
-    char     text[160];           /* material name for IMAGE/IMAGE_ROT, text string for TEXT */
+    char     text[SH_HUD_KEY_CAP];           /* material name for IMAGE/IMAGE_ROT, text string for TEXT */
 } sh_hud_op;
 
 /* 48-byte idDrawVert matching idRenderModelGui::DrawStretchPic / AllocTris. */
@@ -136,9 +142,14 @@ static inline const uint8_t *sh_hud_font_loader(const uint8_t *site)
 
 typedef void *(*sh_hud_load_font_fn)(void *, const char *, int, int);
 #ifdef SH_SCRIPT_PURE
+void sh_script_hud_register_test_custom_font(sh_custom_font *font);
+void sh_script_hud_test_config(const sh_player_hud_config *cfg);
+void sh_script_hud_test_glyph(const sh_hud_op *op, float origin, float baseline, float x, float y,
+                              float w, float h, float out[4][4]);
 void sh_script_hud_test_font(void *list, sh_hud_load_font_fn load);
 void sh_script_hud_test_world(int error, int load, int recovery, int world, int session);
 void sh_script_hud_test_update(void *hud, void (*restore)(void *), int suppressed);
+void sh_script_hud_test_native_visor(int ready);
 #else
 int sh_script_hud_install(const uint8_t *module_base);
 #endif
@@ -167,9 +178,10 @@ int sh_script_hud_install(const uint8_t *module_base);
 #define SH_HUD_GUI_VIRT_OFF           0x4ECCu /* float virtualW (+0x4ECC), virtualH (+0x4ED0) */
 
 /* idPlayer embeds its HUD in both images (build 13954591). */
-#define SH_HUD_PLAYER_HUD_OFF         0xE768u
-#define SH_HUD_PLAYER_ELEMENTS_OFF    0x340u  /* uint32 hudElements */
-#define SH_HUD_PLAYER_SPECIAL_OFF     0x344u  /* uint32 specialHudElements */
+#define SH_HUD_PLAYER_HUD_OFF           0xE768u
+#define SH_HUD_PLAYER_APPLIED_STATE_OFF 0x334u  /* int32 appliedHudState */
+#define SH_HUD_PLAYER_ELEMENTS_OFF      0x340u  /* uint32 hudElements */
+#define SH_HUD_PLAYER_SPECIAL_OFF       0x344u  /* uint32 specialHudElements */
 
 /* Verified build 13954591 idCommonLocal -> idCursor offsets (identical VK & GL;
  * idCommonLocal::Frame passes common + 0x108D0 to idCursor::ProcessEvent / Render). */

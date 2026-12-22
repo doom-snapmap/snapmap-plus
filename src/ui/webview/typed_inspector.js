@@ -1396,6 +1396,23 @@ var SnapmapTypedInspector = (function () {
   return {
     // Until the backend supplies installed skins, keep an existing key
     // selectable even if its mod has been removed.
+    playerHudSchema: function (text, schema) {
+      var saved = parseShPropsEntries(text || '').values;
+      var fields = schema ? schema.properties : [
+        {key: 'sh_player_hud', label: 'HUD Theme', type: 'enum', defaultValue: 'default'},
+        {key: 'sh_player_crosshair', label: 'Crosshair', type: 'enum', defaultValue: 'default'},
+        {key: 'sh_player_font', label: 'HUD Font', type: 'enum', defaultValue: 'default'},
+        {key: 'sh_apply_on_spawn', label: 'Apply On Spawn', type: 'bool', defaultValue: false}
+      ];
+      return {label: 'Player HUD', properties: fields.map(function (field) {
+        if (field.type !== 'enum') return field;
+        var options = field.options || [{value: 'default', label: 'Default'}];
+        var key = saved[field.key];
+        if (typeof key === 'string' && key && !options.some(function (o) { return o.value === key; }))
+          options = options.concat([{value: key, label: key + (schema ? ' (unavailable)' : '')}]);
+        return Object.assign({}, field, {options: options});
+      })};
+    },
     playerSkinSchema: function (text, schema) {
       var fields = schema ? schema.properties : [
         { key: 'sh_player_skin', type: 'enum', label: 'Skin', defaultValue: 'default', options: [

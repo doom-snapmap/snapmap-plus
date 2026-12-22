@@ -851,9 +851,9 @@ mpj *mb_read_manifest(const wchar_t *root, const char *salt)
     return doc;
 }
 
-static int mb_load_root(sh_mb_bundle *out, const mpj *root, const mpj *block, int unbuilt)
+static int mb_load_root(sh_mb_bundle *out, mpj *root, const mpj *block, int unbuilt)
 {
-    static const char *const bkeys[] = { "build", "built", "campaign_cvars", "cause", "classes", "edits", "editor", "files", "format",
+    static const char *const bkeys[] = { "build", "built", "campaign_cvars", "cause", "classes", "edits", "editor", "files", "fonts", "format",
                                          "map_rules", "registries", "rules", "salt", "scripts", "shadows", "spelled", "stock", "tree",
                                          "units_of", "warnings", NULL };
     const mpj *v, *files, *stock, *bundle, *sh;
@@ -904,6 +904,13 @@ static int mb_load_root(sh_mb_bundle *out, const mpj *root, const mpj *block, in
         return 0;
     }
     if (!mb_is_hex64(bundle)) { mb_error(out, MB_BLOCK_EDITED); return 0; }
+    /* Restore the catalog hashed by the builder, including discovered faces.
+     * The author document keeps only its original source references. */
+    v = mpj_get(block, "fonts");
+    if (v && (v->type != MPJ_ARR || !mpj_set(root, "fonts", mpj_clone(v)))) {
+        mb_error(out, MB_BLOCK_EDITED);
+        return 0;
+    }
     if (!mb_descriptor_root(out, root, block, 0)) return 0;
     v = mpj_get(block, "spelled");
     if (v && (v->type != MPJ_STR || !sh_salt_valid(v->text, v->len))) { mb_error(out, MB_BLOCK_EDITED); return 0; }
@@ -1923,6 +1930,10 @@ char *mb_block_text(const sh_mb_bundle *b, int inline_source)
     mb_puts(&o, ",\"registries\":");
     mb_puts(&o, b->registries ? b->registries : "{}");
     if (b->edits) { mb_puts(&o, ",\"edits\":"); mb_puts(&o, b->edits); }
+    if (b->extra && strstr(b->extra, "\"fonts\"")) {
+        char *fonts = mb_extra_member(b, "fonts");
+        if (fonts) { mb_puts(&o, ",\"fonts\":"); mb_puts(&o, fonts); free(fonts); }
+    }
     if (b->scripts) { mb_puts(&o, ",\"scripts\":"); mb_puts(&o, b->scripts); }
     if (b->spelled[0]) { mb_puts(&o, ",\"spelled\":"); mb_put_jcstr(&o, b->spelled); }
     if (b->units_of_count) {

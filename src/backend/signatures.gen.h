@@ -335,6 +335,20 @@ typedef enum sh_sig_id {
     SH_SIG_HandsSwitchOnEmpty,
     SH_SIG_HandsThrowItem,
     SH_SIG_HandsWebChangeState,
+    SH_SIG_HudCallout,
+    SH_SIG_HudCodex,
+    SH_SIG_HudEligible,
+    SH_SIG_HudFlags,
+    SH_SIG_HudFlash,
+    SH_SIG_HudHealth,
+    SH_SIG_HudKill,
+    SH_SIG_HudOrigin,
+    SH_SIG_HudPickup,
+    SH_SIG_HudPlay,
+    SH_SIG_HudPlayerName,
+    SH_SIG_HudPopup,
+    SH_SIG_HudStop,
+    SH_SIG_HudTransmission,
     SH_SIG_IdFileCompare,
     SH_SIG_IdFileReadString,
     SH_SIG_IdFileWriteString,
@@ -939,6 +953,16 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_HandsCanZoom 16
 #define SH_SIG_STEAL_HandsPerformMelee 17
 #define SH_SIG_STEAL_HandsThrowItem 18
+#define SH_SIG_STEAL_HudCallout 21
+#define SH_SIG_STEAL_HudCodex 21
+#define SH_SIG_STEAL_HudFlags 14
+#define SH_SIG_STEAL_HudFlash 16
+#define SH_SIG_STEAL_HudKill 17
+#define SH_SIG_STEAL_HudPickup 14
+#define SH_SIG_STEAL_HudPlay 20
+#define SH_SIG_STEAL_HudPopup 18
+#define SH_SIG_STEAL_HudStop 20
+#define SH_SIG_STEAL_HudTransmission 21
 #define SH_SIG_STEAL_ImageAtlasClear 16
 #define SH_SIG_STEAL_ImageAtlasCtor 16
 #define SH_SIG_STEAL_InteractableSpawn 19
@@ -975,6 +999,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_ParticleWriteVerts 19
 #define SH_SIG_STEAL_PlayerApplyWeaponCustomization 15
 #define SH_SIG_STEAL_PlayerGetCameraView 16
+#define SH_SIG_STEAL_PlayerHudInternalUpdate 15
 #define SH_SIG_STEAL_PlayerHudUpdateHudInfo 14
 #define SH_SIG_STEAL_PlayerJump 19
 #define SH_SIG_STEAL_PlayerKilled 15
@@ -1061,6 +1086,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_StridsSortBody 16
 #define SH_SIG_STEAL_SwfTextOnKeyCall 15
 #define SH_SIG_STEAL_TagInfoLookup 15
+#define SH_SIG_STEAL_UiNotify 15
 #define SH_SIG_STEAL_UpdatePlayerWeaponSpread 14
 #define SH_SIG_STEAL_VfAmbientRead 15
 #define SH_SIG_STEAL_VfAnimationPurge 15

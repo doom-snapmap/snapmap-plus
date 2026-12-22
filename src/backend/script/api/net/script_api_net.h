@@ -42,6 +42,7 @@ struct lua_State;
 #define SH_NET_PRODUCT_MAX_BODY      32u
 #define SH_NET_SUBOP_INPUT_MODS      0x11u  /* scope 0 client -> host physical modifier key bitmask (6 bytes) */
 #define SH_NET_SUBOP_MAGAZINE        0x12u  /* scope 0 reload event or host inventory result */
+#define SH_NET_SUBOP_HUD             0x14u  /* scope 0 host HUD or join snapshot request */
 #define SH_NET_SUBOP_SKIN            0x13u  /* scope 0 host skin or join snapshot request */
 
 #define SH_NET_MOD_LSHIFT            0x01u
@@ -336,6 +337,9 @@ const uint8_t *sh_net_product_body(const uint8_t *pkt, size_t len, size_t *body_
 /* Where received product frames go (modlobby.c); NULL drops them. Runs inside the receive call. */
 typedef void (*sh_net_product_fn)(int sender_peer, const uint8_t *body, size_t len);
 void sh_script_net_set_product_receiver(sh_net_product_fn fn);
+struct sh_hud_keys;
+typedef void (*sh_net_hud_fn)(int peer, unsigned slot, uint32_t id, const struct sh_hud_keys *keys);
+void sh_script_net_set_hud_receiver(sh_net_hud_fn fn);
 typedef void (*sh_net_skin_fn)(int peer, unsigned slot, uint32_t id, const char *key);
 void sh_script_net_set_skin_receiver(sh_net_skin_fn fn);
 

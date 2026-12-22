@@ -18,6 +18,7 @@
 #include "../render/render_colour.h"
 
 #ifndef SH_SCRIPT_PURE
+#include "script_hud_live.h"
 #include "../../../backend_log.h"
 #include "../../../engine_globals.h"
 #include "../../../entity.h"
@@ -62,6 +63,17 @@ static float          g_screen_h = 1080.0f;
 static float          g_render_w = 1920.0f;
 static float          g_render_h = 1080.0f;
 static int            g_hud_registered;
+static sh_hud_keys    previous_keys = { { "default", "default", "default" } };
+#ifdef SH_SCRIPT_PURE
+static sh_custom_font *test_font;
+static const sh_player_hud_config test_defaults = { { { "default", "default", "default" } }, "", 0 };
+static const sh_player_hud_config *test_config = &test_defaults;
+void sh_script_hud_register_test_custom_font(sh_custom_font *font) { test_font = font; }
+void sh_script_hud_test_config(const sh_player_hud_config *cfg) { test_config = cfg ? cfg : &test_defaults; }
+static const sh_player_hud_config *local_config(void) { return test_config; }
+#else
+static const sh_player_hud_config *local_config(void) { return sh_player_hud_local(); }
+#endif
 static volatile LONG64 g_last_hud_tick_ms;
 
 /* Stock HUD widget override masks (applied at end of idPlayerHud::InternalUpdate).
@@ -83,10 +95,35 @@ static uint32_t       g_stock_special_hide;
 static uint32_t       g_stock_special_show;
 static volatile LONG  g_stock_restore_pending;
 
+typedef struct sh_hud_native_weapon {
+    int  active;
+    char owner[SH_SCRIPT_SALT_CAP];
+    char title[128];
+    char primary_text[64];
+    char icon[SH_HUD_KEY_CAP];
+    int  bar_pct;
+    int  uses_ammo;
+    int  low;
+    int  empty;
+    int  infinite;
+} sh_hud_native_weapon;
+
+static sh_hud_native_weapon g_native_weapon;
+#ifdef SH_SCRIPT_PURE
+static int g_test_native_visor_ready;
+void sh_script_hud_test_native_visor(int ready) { g_test_native_visor_ready = ready; }
+#else
+static uint8_t g_coop_forced_mask;
+static uint8_t g_coop_left_forced_mask;
+static int     g_native_was_active;
+static int     g_swf_visor_ready;
+#endif
+
 /* Only the game thread touches the applied override. Keep the original
  * values for both forced-on and forced-off bits, scoped to one spawn. */
 static struct {
     uint32_t spawn, elements, special, mask, special_mask;
+    int32_t hud_state;
 } g_applied;
 
 /* RestoreState dereferences gameLocal->currGameSpawnInfo even when the
@@ -142,23 +179,84 @@ static void *local_hud(uint32_t *spawn)
     return *spawn == SH_SCRIPT_SPAWN_ID_NONE ? NULL : (uint8_t *)player + SH_HUD_PLAYER_HUD_OFF;
 }
 
-static void apply_live_masks(void *hud)
+#ifndef SH_SCRIPT_PURE
+static int hud_suppressed_by_menu_or_pause(void);
+static volatile LONG sample_requested;
+int sh_hud_observing(void) { return InterlockedCompareExchange(&sample_requested,0,0) != 0; }
+#endif
+
+int sh_hud_local_spawn(uint32_t *spawn)
+{
+    __try {
+#ifndef SH_SCRIPT_PURE
+        if (hud_suppressed_by_menu_or_pause()) return 0;
+#endif
+        return local_hud(spawn) != NULL;
+    } __except (UI_FAULT) { return 0; }
+}
+
+/* Only undo our bits. RestoreState also resets native timers, so reserve
+ * that call for owner release and teardown. */
+static void restore_producer_bits(void *hud)
+{
+    if (!g_applied.mask && !g_applied.special_mask) return;
+    __try {
+        uint32_t spawn;
+        if (!hud || hud != local_hud(&spawn)) return;
+        int32_t state = UI_FIELD(hud, SH_HUD_PLAYER_APPLIED_STATE_OFF, int32_t);
+        if (spawn == g_applied.spawn && state == g_applied.hud_state) {
+            uint32_t *el = &UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t);
+            uint32_t *sp = &UI_FIELD(hud, SH_HUD_PLAYER_SPECIAL_OFF, uint32_t);
+            *el = (*el & ~g_applied.mask) | (g_applied.elements & g_applied.mask);
+            *sp = (*sp & ~g_applied.special_mask) | (g_applied.special & g_applied.special_mask);
+        }
+        memset(&g_applied, 0, sizeof g_applied);
+    } __except (UI_FAULT) { }
+}
+
+/* Restoring producer bits also restores the corresponding presentation
+ * flags. Clear only the copied show bytes in this update, after sampling.
+ * Never touch the active selector screen, modal GUIs or world text. */
+static void hide_work_widgets(uint8_t *work, uint32_t hide, uint32_t special)
+{
+    static const struct { unsigned bit, offset; } flags[] = {
+        {1,0x1b0}, {1,0x1b1}, {2,0x2c8}, {2,0x2c9}, {4,0x544}, {4,0x545},
+        {8,0x100}, {0x800,0xe6c}, {0x1000,0x600}, {0x2000,0x107c},
+        {0x8000,0x4d8}, {0x10000,0x718}, {0x80000,0x1090}, {0x80000,0x1091},
+        {0x400000,0x10dc}, {0x800000,0x10e9}, {0x4000000,0xe88}, {0x8000000,0x5f0}
+    };
+    if (!work) return;
+    for (int i=0; i<_countof(flags); ++i)
+        if (hide & flags[i].bit) work[flags[i].offset] = 0;
+    if ((special & 0xfe) == 0xfe) work[0x630] = 0;
+    if (special & 0x100) work[0x6a0] = 0;
+}
+
+static void apply_update_masks(void *hud, void *work)
 {
     uint32_t hide, show, sp_hide, sp_show, spawn;
     sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
     if (!(hide | show | sp_hide | sp_show)) return;
     __try {
         if (!hud || hud != local_hud(&spawn)) return;
+        int32_t state = UI_FIELD(hud, SH_HUD_PLAYER_APPLIED_STATE_OFF, int32_t);
         uint32_t *el = &UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t);
         uint32_t *sp = &UI_FIELD(hud, SH_HUD_PLAYER_SPECIAL_OFF, uint32_t);
-        if (spawn != g_applied.spawn) memset(&g_applied, 0, sizeof g_applied);
+        if (spawn != g_applied.spawn || state != g_applied.hud_state)
+            memset(&g_applied, 0, sizeof g_applied);
         g_applied.spawn = spawn;
+        g_applied.hud_state = state;
         g_applied.elements = (g_applied.elements & g_applied.mask) | (*el & ~g_applied.mask);
         g_applied.special = (g_applied.special & g_applied.special_mask) | (*sp & ~g_applied.special_mask);
         g_applied.mask |= hide | show;
         g_applied.special_mask |= sp_hide | sp_show;
         *el = (*el & ~hide) | show;
         *sp = (*sp & ~sp_hide) | sp_show;
+        hide_work_widgets(work,hide,sp_hide);
+        if (hide & 0x20000u) {
+            ((uint8_t *)hud)[0x738u + 0x1708u] = 0;
+            UI_FIELD(hud, 0x738u + 0x170cu, int32_t) = 0;
+        }
     } __except (UI_FAULT) { }
 }
 
@@ -180,20 +278,22 @@ static void restore_live_masks(void *updating, int suppressed)
             InterlockedExchange(&g_stock_restore_pending, 1);
             return;
         }
-        if (spawn == g_applied.spawn) {
+        int32_t state = UI_FIELD(hud, SH_HUD_PLAYER_APPLIED_STATE_OFF, int32_t);
+        if (spawn == g_applied.spawn && state == g_applied.hud_state) {
             uint32_t *el = &UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t);
             uint32_t *sp = &UI_FIELD(hud, SH_HUD_PLAYER_SPECIAL_OFF, uint32_t);
 #ifdef SH_SCRIPT_PURE
             if (g_fn_hud_restore_state) g_fn_hud_restore_state(hud);
 #else
-            if (g_fn_hud_restore_state && hud_game && *hud_game) g_fn_hud_restore_state(hud);
+            if (g_fn_hud_restore_state && hud_game && *hud_game)
+                g_fn_hud_restore_state(hud);
 #endif
             *el = (*el & ~g_applied.mask) | (g_applied.elements & g_applied.mask);
             *sp = (*sp & ~g_applied.special_mask) | (g_applied.special & g_applied.special_mask);
         }
         memset(&g_applied, 0, sizeof g_applied);
         /* No update follows a synchronous owner removal. Other mods keep their masks. */
-        if (!updating) apply_live_masks(hud);
+        if (!updating) apply_update_masks(hud,NULL);
     } __except (UI_FAULT) {
         InterlockedExchange(&g_stock_restore_pending, 1);
     }
@@ -204,7 +304,10 @@ void sh_script_hud_test_update(void *hud, void (*restore)(void *), int suppresse
 {
     g_fn_hud_restore_state = restore;
     restore_live_masks(hud, suppressed);
-    if (!suppressed) apply_live_masks(hud);
+    if (!suppressed) {
+        restore_producer_bits(hud);
+        apply_update_masks(hud,NULL);
+    }
 }
 
 void sh_script_hud_test_font(void *list, sh_hud_load_font_fn load)
@@ -288,6 +391,8 @@ void sh_script_hud_clear_owner(const char *salt)
             memset(ow, 0, sizeof *ow);
             cleared = hud_recompute_stock_masks_locked();
         }
+        if (g_native_weapon.active && salt && !_stricmp(g_native_weapon.owner, salt))
+            memset(&g_native_weapon, 0, sizeof g_native_weapon);
     }
     ReleaseSRWLockExclusive(&g_hud_lock);
     if (cleared) restore_live_masks(NULL, 0);
@@ -363,12 +468,18 @@ int sh_script_hud_read_gui_size(const void *gui, float *out_w, float *out_h)
 
 void sh_script_hud_reset(void)
 {
+    sh_hud_state_reset();
+#ifndef SH_SCRIPT_PURE
+    InterlockedExchange(&sample_requested,0);
+#endif
+    previous_keys = (sh_hud_keys){ { "default", "default", "default" } };
     g_nstage = 0;
     g_nd3d_stage = 0;
     InterlockedExchange(&g_cursor_enabled, 0);
     AcquireSRWLockExclusive(&g_hud_lock);
     g_nfront = 0;
     g_nd3d_front = 0;
+    memset(&g_native_weapon, 0, sizeof g_native_weapon);
     free(g_stock_owners);
     g_stock_owners = NULL;
     g_stock_capacity = 0;
@@ -379,6 +490,9 @@ void sh_script_hud_reset(void)
     memset(&g_applied, 0, sizeof g_applied);
     InterlockedExchange(&g_stock_restore_pending, 0);
 #ifndef SH_SCRIPT_PURE
+    g_coop_forced_mask = 0;
+    g_coop_left_forced_mask = 0;
+    g_native_was_active = 0;
     sh_nav_preview_play_clear();
 #endif
 }
@@ -633,56 +747,105 @@ void sh_script_hud_set_glyph_provider(sh_hud_glyph_advance_fn fn, float line_h)
     g_test_glyph_line_h = (line_h > 0.0f) ? line_h : 16.0f;
 }
 
-static void measure_family(void *family, const char *text, float scale, int proportional,
-                                float *out_w, float *out_h)
+/* Both passes advance over Unicode codepoints. A malformed byte falls back
+ * to its Latin-1 value, retaining older byte strings without reading past NUL. */
+static uint32_t next_glyph(const unsigned char **text)
 {
-    float char_w = 8.0f, char_h = 16.0f;
+    const unsigned char *p = *text;
+    unsigned lead = *p++;
+    *text = p;
+    if (lead < 0xc2 || lead > 0xf4) return lead;
+    int n = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+    unsigned cp = lead & (0x7f >> (n+1));
+    for (int j = 0; j < n; j++) {
+        if ((*p & 0xc0) != 0x80) return lead;
+        cp = cp*64 + (*p++ & 63);
+    }
+    if ((n == 2 && cp < 0x800) || (n == 3 && cp < 0x10000) ||
+        cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return lead;
+    *text = p;
+    return cp;
+}
+
+static const sh_font_glyph *custom_glyph(const sh_custom_font *f, uint32_t cp)
+{
+    const sh_font_glyph *g = sh_font_lookup(f,cp);
+    return g || cp == ' ' ? g : sh_font_lookup(f,'?');
+}
+
+static float custom_advance(const sh_hud_op *op, const sh_font_glyph *g)
+{
+    if (!(op->flags & SH_HUD_FLAG_PROPORTIONAL)) g = sh_font_lookup(op->custom,'M');
+    return g ? g->advance : op->custom->line_height*0.5f;
+}
+
+static void measure_family(const sh_hud_op *op, const char *text, float *out_w, float *out_h)
+{
+    float char_w = 8.0f, char_h = 16.0f, scale = op->scale;
     float max_w = 0.0f, cur_w = 0.0f;
-    int lines = 1;
+    int lines = 1, proportional = (op->flags & SH_HUD_FLAG_PROPORTIONAL) != 0;
+    uint32_t prev = 0;
     const unsigned char *p = (const unsigned char *)text;
     if (out_w) *out_w = 0.0f;
     if (out_h) *out_h = 0.0f;
     if (!text || !text[0]) return;
     if (scale < 0.25f) scale = 0.25f;
     if (scale > 8.0f) scale = 8.0f;
+    if (op->custom) char_h = op->custom->line_height;
 #ifndef SH_SCRIPT_PURE
-    engine_font_char_size(&char_w, &char_h);
+    else engine_font_char_size(&char_w, &char_h);
 #else
-    if (g_test_glyph_fn) char_h = g_test_glyph_line_h;
+    else if (g_test_glyph_fn) char_h = g_test_glyph_line_h;
 #endif
     while (*p) {
-        if (p[0] == '^' && p[1] != '\0' && (unsigned char)(p[1] - '0') < 0x41u) {
-            p += 2;
-            continue;
-        }
-        if (*p == '\n') {
+        if (p[0] == '^' && p[1] && (unsigned char)(p[1]-'0') < 0x41u) { p += 2; continue; }
+        uint32_t ch = next_glyph(&p);
+        if (ch == '\n') {
             if (cur_w > max_w) max_w = cur_w;
             cur_w = 0.0f;
             lines++;
-            p++;
+            prev = 0;
             continue;
         }
-        if (proportional) {
-            float adv = char_w;
-            if (g_test_glyph_fn) {
-                adv = g_test_glyph_fn((uint32_t)*p);
-            }
+        float adv = char_w;
+        if (op->custom) {
+            const sh_font_glyph *g = custom_glyph(op->custom,ch);
+            adv = custom_advance(op,g);
+            if (g && proportional) adv += sh_font_kern(op->custom,prev,g->code);
+            prev = g ? g->code : 0;
+        } else if (proportional) {
+            if (g_test_glyph_fn) adv = g_test_glyph_fn(ch);
 #ifndef SH_SCRIPT_PURE
-            else {
-                float eadv = 0.0f;
-                if (engine_font_measure_glyph(family, (uint32_t)*p, &eadv)) adv = eadv;
-            }
+            else engine_font_measure_glyph(op->font,ch,&adv);
 #endif
-            cur_w += adv * scale;
-        } else {
-            cur_w += char_w * scale;
         }
-        p++;
+        cur_w += (adv + op->tracking)*scale;
     }
     if (cur_w > max_w) max_w = cur_w;
     if (out_w) *out_w = max_w;
     if (out_h) *out_h = (float)lines * char_h * scale;
 }
+
+static void glyph_corners(const sh_hud_op *op, float origin, float baseline, float x, float y,
+                          float w, float h, float s1, float t1, float s2, float t2, float out[4][4])
+{
+    for (int i = 0; i < 4; i++) {
+        int right = i == 1 || i == 2, bottom = i >= 2;
+        float gx = right ? x+w : x, gy = bottom ? y+h : y;
+        out[i][0] = gx + op->shear_x*(baseline-gy);
+        out[i][1] = gy + op->shear_y*(gx-origin);
+        out[i][2] = right ? s2 : s1;
+        out[i][3] = bottom ? t2 : t1;
+    }
+}
+
+#ifdef SH_SCRIPT_PURE
+void sh_script_hud_test_glyph(const sh_hud_op *op, float origin, float baseline, float x, float y,
+                              float w, float h, float out[4][4])
+{
+    glyph_corners(op,origin,baseline,x,y,w,h,0,0,1,1,out);
+}
+#endif
 
 /* ============================================================ stock HUD masks */
 
@@ -791,12 +954,16 @@ void sh_script_hud_set_cursor_pos(float x, float y)
 
 void sh_script_hud_measure_text(const char *text, float scale, int proportional, float *w, float *h)
 {
-    measure_family(NULL, text, scale, proportional, w, h);
+    sh_hud_op op = {0};
+    op.scale = scale;
+    if (proportional) op.flags = SH_HUD_FLAG_PROPORTIONAL;
+    measure_family(&op, text, w, h);
 }
 
 static void parse_rgba(lua_State *L, int idx, float out[4])
 {
     int i;
+    idx = lua_absindex(L,idx);
     out[0] = out[1] = out[2] = out[3] = 1.0f;
     if (lua_type(L, idx) != LUA_TTABLE) return;
     for (i = 0; i < 4; i++) {
@@ -958,6 +1125,48 @@ static int l_hud_image_rot(lua_State *L)
     return ui_bool(L, g_nstage > before);
 }
 
+static float quad_number(lua_State *L, int index, int n)
+{
+    lua_rawgeti(L,index,n+1);
+    float v = (float)sh_script_api_check_number(L,-1,"hud.quad","coordinate");
+    lua_pop(L,1);
+    if (!isfinite(v)) sh_script_refuse(L,"hud.quad needs finite coordinates");
+    return v;
+}
+
+static int l_hud_quad(lua_State *L)
+{
+    if (!g_painting || g_nstage >= SH_HUD_OP_MAX) return ui_bool(L,0);
+    ui_opts(L,3,SH_API_PART_UI_HUD,"quad");
+    luaL_checktype(L,1,LUA_TTABLE);
+    if (lua_rawlen(L,1) != 8) return sh_script_refuse(L,"hud.quad needs four x,y pairs");
+    sh_hud_op op = {0};
+    op.kind = SH_HUD_OP_QUAD;
+    parse_rgba(L,2,op.rgba);
+    if (ui_field(L,3,"material")) {
+        const char *mat = image_material(L,-1,"hud.quad");
+        if (!mat || !mat[0] || strlen(mat) >= sizeof op.text) return ui_bool(L,0);
+        strcpy_s(op.text,sizeof op.text,mat);
+        lua_pop(L,1);
+    }
+    float uv[8] = {0,0,1,1};
+    int count = 4;
+    if (ui_field(L,3,"uv")) {
+        luaL_checktype(L,-1,LUA_TTABLE);
+        count = (int)lua_rawlen(L,-1);
+        if (count != 4 && count != 8) return sh_script_refuse(L,"Use a UV rectangle or four s,t pairs");
+        for (int i = 0; i < count; i++) uv[i] = quad_number(L,-1,i);
+        lua_pop(L,1);
+    }
+    static const int rect[] = {0,1,2,1,2,3,0,3};
+    for (int i = 0; i < 8; i++) {
+        op.quad[i/2][i%2] = quad_number(L,1,i);
+        op.quad[i/2][2+i%2] = uv[count == 4 ? rect[i] : i];
+    }
+    g_stage[g_nstage++] = op;
+    return ui_bool(L,1);
+}
+
 static int l_hud_line(lua_State *L)
 {
     int before = g_nstage;
@@ -1041,44 +1250,98 @@ static int l_hud_arc(lua_State *L)
     return ui_bool(L, g_nstage > before);
 }
 
+static sh_custom_font *resolve_custom(lua_State *L, const char *family)
+{
+    char key[SH_HUD_KEY_CAP];
+    if (strncmp(family,"mods/",5)) {
+        const char *id = !strncmp(family,"fonts/",6) ? family+6 : family;
+        if (snprintf(key,sizeof key,"mods/%s/fonts/%s",hud_owner_key(L),id) >= (int)sizeof key) return NULL;
+        family = key;
+    }
+#ifdef SH_SCRIPT_PURE
+    return test_font && !strcmp(family,test_font->key) ? test_font : NULL;
+#else
+    return sh_player_hud_font(family);
+#endif
+}
+
+#ifndef SH_SCRIPT_PURE
+static void *resolve_font_info(void *font, void **out_mat, float *out_inv_w, float *out_inv_h);
+#endif
+
+static const char *stock_font_resource(const char *family)
+{
+    static const struct { const char *key, *res; } map[] = {
+        { "tt_supermolot",           "tt supermolot" },
+        { "tt_supermolot_bold",      "tt supermolot bold" },
+        { "tt_supermolot_light",     "tt supermolot light" },
+        { "tt_supermolot_thin",      "tt supermolot thin" },
+        { "tt_supermolot_thin_mono", "tt supermolot thin mono" },
+        { "eurostileconreg",         "eurostileconreg" },
+        { "square721_cn_tl",         "square721 cn tl" },
+        { "square721_ex_tl",         "square721 ex tl" },
+        { "pragmatica_book",         "pragmatica book" },
+        { "venacti_rg",              "venacti rg" },
+        { "idakagi_semibold",        "tt supermolot" },
+        { "korataki_rg",             "tt supermolot bold" },
+        { "microgrammadbolext",      "square721 ex tl" },
+        { "uniwars_rg",              "tt supermolot bold" },
+        { "zero_threes",             "tt supermolot thin mono" },
+        { "dflihei_bd",              "dflihei-bd" },
+        { "v7gothic_medium_p",       "v7gothic-medium-p" },
+        { "vd_logog_medium_p",       "vd-logog-medium-p" },
+        { "tt supermolot",           "tt supermolot" },
+        { "tt supermolot bold",      "tt supermolot bold" },
+        { "tt supermolot light",     "tt supermolot light" },
+        { "tt supermolot thin",      "tt supermolot thin" },
+        { "tt supermolot thin mono", "tt supermolot thin mono" },
+        { "square721 cn tl",         "square721 cn tl" },
+        { "square721 ex tl",         "square721 ex tl" },
+        { "pragmatica book",         "pragmatica book" },
+        { "venacti rg",              "venacti rg" },
+    };
+    if (!family || !family[0]) return NULL;
+    for (size_t n = 0; n < _countof(map); n++)
+        if (!_stricmp(family, map[n].key)) return map[n].res;
+    return NULL;
+}
+
 static int text_options(lua_State *L, int i, sh_hud_op *op)
 {
-    static const char *const families[] = {
-        "idakagi_semibold",
-        "korataki_rg",
-        "microgrammadbolext",
-        "uniwars_rg",
-        "zero_threes",
-        "dflihei_bd",
-        "v7gothic_medium_p",
-        "vd_logog_medium_p",
-        "eurostileconreg",
-        "pragmatica_book",
-        "square721_cn_tl",
-        "square721_ex_tl",
-        "tt_supermolot",
-        "venacti_rg"
-    };
-    ui_opts(L, i, SH_API_PART_UI_HUD, i == 2 ? "measure_text" : "text");
-    const char *family = ui_str(L, i, "font", NULL);
-    op->scale = (float)ui_num(L, i, "scale", 1);
+    ui_opts(L,i,SH_API_PART_UI_HUD,i == 2 ? "measure_text" : "text");
+    const char *family = ui_str(L,i,"font",NULL);
+    const char *override = local_config()->keys.value[HUD_FONT];
+    int forced = ui_flag(L,i,"allow_override",1) && strcmp(override,"default");
+    if (forced) family = override;
+    op->scale = (float)ui_num(L,i,"scale",1);
     if (op->scale < 0.25f) op->scale = 0.25f;
     if (op->scale > 8) op->scale = 8;
-    op->align = ui_align(L, ui_str(L, i, "align", "left"));
-    opt_color(L, i, op->rgba);
-    if (ui_flag(L, i, "proportional", family != NULL)) op->flags |= SH_HUD_FLAG_PROPORTIONAL;
-    if (!family) return 1;
-    size_t n = 0;
-    while (n < _countof(families) && _stricmp(family, families[n])) ++n;
-    if (n == _countof(families)) return sh_script_refuse(L, "Unknown font %s, use a shipped family", family);
+    op->align = ui_align(L,ui_str(L,i,"align","left"));
+    op->tracking = (float)ui_num(L,i,"tracking",0);
+    op->shear_x = (float)ui_num(L,i,"shear_x",0);
+    op->shear_y = (float)ui_num(L,i,"shear_y",0);
+    opt_color(L,i,op->rgba);
+    const char *stock = NULL;
+    if (family) {
+        if (!forced || !strncmp(family,"mods/",5)) op->custom = resolve_custom(L,family);
+        if (!op->custom) stock = stock_font_resource(family);
+    }
+    if (ui_flag(L,i,"proportional",stock || op->custom)) op->flags |= SH_HUD_FLAG_PROPORTIONAL;
+    if (!stock) return 1;
 #ifdef SH_SCRIPT_PURE
-    if (!g_load_font) { op->font = (void *)families[n]; return 1; }
+    if (!g_load_font) { op->font = (void *)stock; return 1; }
+    if (g_font_list && g_load_font) op->font = g_load_font(g_font_list,stock,1,0);
+#else
+    if (g_font_list && g_load_font) {
+        __try {
+            void *f = g_load_font(g_font_list,stock,1,0);
+            if (!f || !resolve_font_info(f,NULL,NULL,NULL))
+                f = g_load_font(g_font_list,"eurostileconreg",1,0);
+            op->font = f;
+        } __except (UI_FAULT) { op->font = NULL; }
+    }
 #endif
-    if (!g_font_list || !g_load_font) return 0;
-    __try {
-        op->font = g_load_font(g_font_list, families[n], 1, 0);
-    } __except (UI_FAULT) { return 0; }
-    return op->font != NULL;
+    return 1;
 }
 
 static int l_hud_text(lua_State *L)
@@ -1091,6 +1354,26 @@ static int l_hud_text(lua_State *L)
     const char *s = ui_string(L, 3);
     if (!*s || strlen(s) >= sizeof op.text || !text_options(L, 4, &op)) return ui_bool(L, 0);
     strcpy_s(op.text, sizeof op.text, s);
+    if (ui_field(L,4,"shadow")) {
+        int idx = lua_gettop(L);
+        if (!lua_isboolean(L,idx) && !lua_istable(L,idx)) return sh_script_refuse(L,"Use a boolean or table for shadow");
+        if (lua_toboolean(L,idx)) {
+            if (g_nstage > SH_HUD_OP_MAX-2) return ui_bool(L,0);
+            sh_hud_op shadow = op;
+            shadow.x += (float)ui_num(L,idx,"x",1.5);
+            shadow.y += (float)ui_num(L,idx,"y",1.5);
+            if (ui_field(L,idx,"color")) {
+                luaL_checktype(L,-1,LUA_TTABLE);
+                parse_rgba(L,-1,shadow.rgba);
+                lua_pop(L,1);
+            } else {
+                memset(shadow.rgba,0,sizeof shadow.rgba);
+                shadow.rgba[3] = 0.65f;
+            }
+            g_stage[g_nstage++] = shadow;
+        }
+        lua_pop(L,1);
+    }
     g_stage[g_nstage++] = op;
     return ui_bool(L, 1);
 }
@@ -1101,11 +1384,56 @@ static int l_hud_measure_text(lua_State *L)
     const char *s = ui_string(L, 1);
     float w, h;
     if (!text_options(L, 2, &op)) return ui_nil(L);
-    measure_family(op.font, s, op.scale, op.flags & SH_HUD_FLAG_PROPORTIONAL, &w, &h);
+    measure_family(&op,s,&w,&h);
     lua_pushnumber(L, w);
     lua_pushnumber(L, h);
     return 2;
 }
+
+static int push_player_hud(lua_State *L, void *ctx)
+{
+    const sh_player_hud_config *cfg = ctx ? ctx : local_config();
+    static const char *const fields[] = { "theme", "crosshair", "font" };
+    lua_createtable(L,0,11);
+    for (int k = 0; k < HUD_KINDS; k++) {
+        const char *key = cfg->keys.value[k];
+        const char *id = strrchr(key,'/');
+        const char *end = !strncmp(key,"mods/",5) ? strchr(key+5,'/') : NULL;
+        char name[32];
+        lua_pushstring(L,id ? id+1 : key); lua_setfield(L,-2,fields[k]);
+        snprintf(name,sizeof name,"%s_key",fields[k]);
+        lua_pushstring(L,key); lua_setfield(L,-2,name);
+        snprintf(name,sizeof name,"%s_salt",fields[k]);
+        if (end) lua_pushlstring(L,key+5,(size_t)(end-key-5));
+        else lua_pushliteral(L,"");
+        lua_setfield(L,-2,name);
+    }
+    lua_pushstring(L,cfg->material ? cfg->material : ""); lua_setfield(L,-2,"crosshair_material");
+    lua_pushnumber(L,cfg->size); lua_setfield(L,-2,"crosshair_size");
+    return 1;
+}
+
+void sh_hud_push_config(lua_State *L) { push_player_hud(L, NULL); }
+
+static int l_ui_hud_state(lua_State *L)
+{
+#ifndef SH_SCRIPT_PURE
+    if (!InterlockedExchange(&sample_requested,1)) {
+        want_stock_hud_hook();
+        sh_hud_observe_start();
+    }
+#endif
+    return sh_hud_push_state(L);
+}
+
+static int l_hud_material(lua_State *L)
+{
+    lua_pushstring(L, sh_script_check_name(L, 1, "ui.hud_material", 1, NULL));
+    return 1;
+}
+
+static int l_player_hud(lua_State *L) { return push_player_hud(L,NULL); }
+static int l_active_player_hud(lua_State *L) { return push_player_hud(L,NULL); }
 
 int sh_ui_queue_movie(uint64_t id, int time, int flag)
 {
@@ -1248,6 +1576,49 @@ static int l_hud_stock_mask(lua_State *L)
     return 4;
 }
 
+static int l_hud_set_native_weapon(lua_State *L)
+{
+    const char *owner = hud_owner_key(L);
+    if (lua_isnoneornil(L, 1)) {
+        AcquireSRWLockExclusive(&g_hud_lock);
+        if (!g_native_weapon.owner[0] || !_stricmp(g_native_weapon.owner, owner))
+            memset(&g_native_weapon, 0, sizeof g_native_weapon);
+        ReleaseSRWLockExclusive(&g_hud_lock);
+        return ui_bool(L, 1);
+    }
+    ui_opts(L, 1, SH_API_PART_UI_HUD, "set_native_weapon_hud");
+    sh_hud_native_weapon nw = {0};
+    nw.active = 1;
+    strncpy_s(nw.owner, sizeof nw.owner, owner, _TRUNCATE);
+    const char *title = ui_str(L, 1, "title", "");
+    const char *primary = ui_str(L, 1, "primary_text", "");
+    strncpy_s(nw.title, sizeof nw.title, title ? title : "", _TRUNCATE);
+    strncpy_s(nw.primary_text, sizeof nw.primary_text, primary ? primary : "", _TRUNCATE);
+    if (ui_field(L, 1, "icon")) {
+        const char *mat = image_material(L, -1, "ui.set_native_weapon_hud");
+        if (mat && mat[0]) strncpy_s(nw.icon, sizeof nw.icon, mat, _TRUNCATE);
+        lua_pop(L, 1);
+    }
+    int pct = (int)(ui_num(L, 1, "bar_pct", 100.0) + 0.5);
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    nw.bar_pct = pct;
+    nw.uses_ammo = ui_flag(L, 1, "uses_ammo", 1);
+    nw.low = ui_flag(L, 1, "low", 0);
+    nw.empty = ui_flag(L, 1, "empty", 0);
+    nw.infinite = ui_flag(L, 1, "infinite", 0);
+#ifdef SH_SCRIPT_PURE
+    if (!g_test_native_visor_ready) return ui_bool(L, 0);
+#else
+    want_stock_hud_hook();
+    if (!g_stock_hud_hooked || !g_swf_visor_ready) return ui_bool(L, 0);
+#endif
+    AcquireSRWLockExclusive(&g_hud_lock);
+    g_native_weapon = nw;
+    ReleaseSRWLockExclusive(&g_hud_lock);
+    return ui_bool(L, 1);
+}
+
 static int l_hud_set_cursor(lua_State *L)
 {
     int enabled;
@@ -1300,6 +1671,7 @@ static int push_hud_ctx(lua_State *L, void *ctx)
     lua_pushnumber(L, sw); lua_setfield(L, -2, "width");
     lua_pushnumber(L, sh); lua_setfield(L, -2, "height");
     sh_script_api_fill(L, SH_API_NS_HUD);
+    sh_hud_push_layers(L);
     return 1;
 }
 
@@ -1420,17 +1792,137 @@ static int l_draw3d_arrow(lua_State *L)
     return ui_bool(L, 1);
 }
 
+/* The built-in relay owns a separate mask claim. Clearing it leaves every
+ * script's widget claims intact. Minimal falls back to native vitals
+ * and ammo until a local sample is available. */
+static void player_hud_changed(const sh_player_hud_config *cfg)
+{
+    const char *theme = cfg->keys.value[HUD_THEME], *cross = cfg->keys.value[HUD_CROSS];
+    int hidden = !strcmp(theme,"hidden"), minimal = !strcmp(theme,"minimal");
+    uint32_t mask = hidden ? 0x7fffffffu : minimal ? 0x7ff77ff4u : 0;
+    if (strcmp(cross,"default")) mask |= 8;
+#ifndef SH_SCRIPT_PURE
+    if (mask) want_stock_hud_hook();
+#endif
+    AcquireSRWLockExclusive(&g_hud_lock);
+    sh_hud_mask_owner *owner = hud_find_owner_locked("@hud", mask != 0);
+    if (owner) {
+        owner->hide = mask;
+        owner->sp_hide = hidden || minimal ? 0x7ffu : 0;
+        if (!mask) memset(owner,0,sizeof *owner);
+        hud_recompute_stock_masks_locked();
+    }
+    ReleaseSRWLockExclusive(&g_hud_lock);
+    previous_keys = cfg->keys;
+    if (sh_script_hook_active(SH_SCRIPT_HOOK_PLAYER_HUD_CHANGED))
+        sh_script_hook_dispatch(SH_SCRIPT_HOOK_PLAYER_HUD_CHANGED,push_player_hud,NULL,(void *)cfg);
+}
+
+static void player_reticle(const sh_player_hud_config *cfg)
+{
+    const char *key = cfg->keys.value[HUD_CROSS];
+    if (!strcmp(key,"default") || !strcmp(key,"hidden") || g_nstage >= SH_HUD_OP_MAX) return;
+    float x, y;
+    AcquireSRWLockShared(&g_hud_lock);
+    x = g_screen_w*0.5f; y = g_screen_h*0.5f;
+    ReleaseSRWLockShared(&g_hud_lock);
+    const float white[4] = {1,1,1,1};
+    if (!strcmp(key,"dot")) push_rect_op(x-2,y-2,4,4,white);
+    else if (!strcmp(key,"cross")) {
+        push_rect_op(x-8,y-1,16,2,white);
+        push_rect_op(x-1,y-8,2,16,white);
+    } else if (!strcmp(key,"chevron")) {
+        for (int side = -1; side <= 1 && g_nstage < SH_HUD_OP_MAX; side += 2) {
+            sh_hud_op op = {0};
+            op.kind = SH_HUD_OP_LINE; op.scale = 2;
+            op.x = x; op.y = y-4; op.w = x+side*8; op.h = y+4;
+            memcpy(op.rgba,white,sizeof white);
+            g_stage[g_nstage++] = op;
+        }
+    } else {
+        sh_hud_op op = {0};
+        memcpy(op.rgba,white,sizeof white);
+        if (!strcmp(key,"circle")) {
+            op.kind = SH_HUD_OP_CIRCLE; op.x = x; op.y = y;
+            op.w = 8; op.scale = 2; op.segments = 24;
+        } else {
+            if (!cfg->material || !*cfg->material || strlen(cfg->material) >= sizeof op.text) return;
+            op.kind = SH_HUD_OP_IMAGE; op.s2 = op.t2 = 1;
+            op.w = op.h = cfg->size;
+            op.x = x-op.w*0.5f; op.y = y-op.h*0.5f;
+            strcpy_s(op.text,sizeof op.text,cfg->material);
+        }
+        g_stage[g_nstage++] = op;
+    }
+}
+
+/* Without a kit publisher the built-in node can run on an empty map. */
+static void compact_numbers(const sh_hud_state *s)
+{
+    float w, h;
+    AcquireSRWLockShared(&g_hud_lock);
+    w = g_screen_w; h = g_screen_h;
+    ReleaseSRWLockShared(&g_hud_lock);
+    float scale = fminf(w/1280,h/720);
+    for (int ammo=0; ammo<=1 && g_nstage<SH_HUD_OP_MAX; ammo++) {
+        if (ammo && !s->stock_weapon.uses_ammo) break;
+        sh_hud_op op = {0};
+        op.kind = SH_HUD_OP_TEXT;
+        op.scale = 1.5f * scale;
+        op.align = ammo;
+        op.x = w/2 + (ammo ? 610 : -610)*scale;
+        op.y = h-55*scale;
+        op.rgba[0]=.34f; op.rgba[1]=.84f; op.rgba[2]=.98f; op.rgba[3]=1;
+        if (!ammo) snprintf(op.text,sizeof op.text,"%.0f  %.0f",s->vitals.health,s->vitals.armor);
+        else if (s->stock_weapon.infinite) strcpy_s(op.text,sizeof op.text,"INF");
+        else snprintf(op.text,sizeof op.text,"%d",s->stock_weapon.count);
+        g_stage[g_nstage++] = op;
+    }
+}
+
 void sh_script_hud_tick(void)
 {
+    const sh_player_hud_config *cfg = local_config();
+    int minimal = !strcmp(cfg->keys.value[HUD_THEME],"minimal");
 #ifndef SH_SCRIPT_PURE
     InterlockedExchange64(&g_last_hud_tick_ms, (LONG64)GetTickCount64());
+    if (minimal || !strcmp(cfg->keys.value[HUD_THEME],"hidden") ||
+        sh_script_hook_active(SH_SCRIPT_HOOK_HUD_EVENT) || sh_script_hook_active(SH_SCRIPT_HOOK_HUD_COLLECT)) {
+        InterlockedExchange(&sample_requested,1);
+        want_stock_hud_hook();
+        sh_hud_observe_start();
+    }
 #endif
-    if (sh_script_hook_active(SH_SCRIPT_HOOK_HUD_PAINT)) {
+    if (memcmp(&previous_keys,&cfg->keys,sizeof previous_keys)) player_hud_changed(cfg);
+    sh_hud_begin_paint();
+    const sh_hud_state *compact = minimal ? sh_hud_current() : NULL;
+    if (minimal) {
+        AcquireSRWLockExclusive(&g_hud_lock);
+        sh_hud_mask_owner *owner = hud_find_owner_locked("@hud",0);
+        if (owner && (owner->hide & 3) != (compact ? 3u : 0u)) {
+            owner->hide = (owner->hide & ~3u) | (compact ? 3u : 0u);
+            hud_recompute_stock_masks_locked();
+        }
+        ReleaseSRWLockExclusive(&g_hud_lock);
+    }
+    int paint = sh_script_hook_active(SH_SCRIPT_HOOK_HUD_PAINT);
+    const char *key = cfg->keys.value[HUD_CROSS];
+    int hidden = !strcmp(cfg->keys.value[HUD_THEME], "hidden");
+    int reticle = !hidden && strcmp(key,"default") && strcmp(key,"hidden");
+    if (paint || reticle || compact) {
+#ifndef SH_SCRIPT_PURE
+        if (reticle || compact) want_hud_hook();
+#endif
         g_nstage = 0;
         g_nd3d_stage = 0;
-        g_painting = 1;
-        sh_script_hook_dispatch(SH_SCRIPT_HOOK_HUD_PAINT, push_hud_ctx, NULL, NULL);
-        g_painting = 0;
+        if (paint) {
+            g_painting = 1;
+            sh_script_hook_dispatch(SH_SCRIPT_HOOK_HUD_PAINT, push_hud_ctx, NULL, NULL);
+            g_painting = 0;
+        }
+        if (hidden) g_nstage = 0;
+        if (compact && !sh_hud_kit_present()) compact_numbers(compact);
+        if (reticle) player_reticle(cfg);
         AcquireSRWLockExclusive(&g_hud_lock);
         g_nfront = g_nstage;
         if (g_nfront > 0) memcpy(g_front, g_stage, (size_t)g_nfront * sizeof(sh_hud_op));
@@ -1611,6 +2103,14 @@ typedef void (*draw_small_str_fn)(void *gui, float x, float y, const char *text,
 typedef const sh_hud_glyph_info *(*font_get_glyph_fn)(void *font, uint32_t ch);
 typedef void (*player_hud_update_fn)(void *hud, void *render_state);
 typedef unsigned char (*player_bool_fn)(void *player);
+typedef void *(*menu_screen_by_index_fn)(void *mgr, int index);
+typedef void *(*swf_nested_fn)(void *sprite, void *out_val, const char *c1, const char *c2,
+                               const char *c3, const char *c4, const char *c5, const char *c6);
+typedef void *(*swf_inst_fn)(void *swf_val);
+typedef void (*swf_set_text_fn)(void *text_inst, const char *str);
+typedef void (*swf_dtor_fn)(void *swf_val);
+typedef void (*swf_vis_fn)(void *sprite, char visible, char update);
+typedef void (*swf_observe_fn)(void *obj);
 
 static debug_hud_render_fn      g_orig_hud_render;
 static draw_stretch_pic_fn      g_fn_stretch_pic;
@@ -1621,6 +2121,16 @@ static font_get_glyph_fn        g_fn_get_glyph;
 static player_hud_update_fn     g_fn_hud_internal_update;
 static player_bool_fn           g_fn_is_in_game_menu;
 static player_bool_fn           g_fn_should_show_cursor;
+static menu_screen_by_index_fn  g_fn_menu_screen_by_index;
+static swf_nested_fn            g_fn_swf_nested;
+static swf_inst_fn              g_fn_swf_text_inst;
+static swf_set_text_fn          g_fn_swf_set_text;
+static swf_dtor_fn              g_fn_swf_val_dtor;
+static swf_vis_fn               g_fn_swf_set_vis;
+static const uint8_t           *g_hud_module_base;
+static sh_site_patch            g_patch_weapon_widget;
+static sh_site_patch            g_patch_coop_screen;
+static sh_site_patch            g_patch_coop_left_screen;
 
 static void **g_debug_hud_ptr_addr;
 static void  *g_expected_hud_render;
@@ -1785,81 +2295,118 @@ static void emit_gui_tris(void *gui, void *mat, const sh_hud_draw_vert *verts, i
     gui_expand_bounds(gui, verts, nverts);
 }
 
-static void draw_font_line(void *gui, void *family, int prop, float x, float y, const char *line,
-                                        const float rgba[4], float scale)
+static void draw_quad(void *gui, void *mat, const float q[4][4], uint32_t color)
 {
-    void *font, *mat = NULL;
-    float inv_w = 0.0f, inv_h = 0.0f, char_w = 8.0f, char_h = 16.0f;
-    float s, baseline, cur_x = x;
+    if (!mat) return;
+    if (g_fn_stretch_pic_quad) {
+        UI_FIELD(gui,SH_HUD_GUI_COLOR_OFF,uint32_t) = color;
+        g_fn_stretch_pic_quad(gui,q[0],q[1],q[2],q[3],mat,0.0f);
+    } else {
+        static const uint16_t indices[] = {0,1,2,0,2,3};
+        sh_hud_draw_vert v[4];
+        for (int i = 0; i < 4; i++) {
+            fill_vert(v+i,q[i][0],q[i][1],color);
+            v[i].st[0] = q[i][2]; v[i].st[1] = q[i][3];
+        }
+        emit_gui_tris(gui,mat,v,4,indices,6);
+    }
+}
+
+static void draw_font_line(void *gui, const sh_hud_op *op, float x, float y, const char *line, void *atlas)
+{
+    int prop = (op->flags & SH_HUD_FLAG_PROPORTIONAL) != 0;
+    void *font = NULL, *mat = atlas;
+    float inv_w = 0, inv_h = 0, char_w = 8, char_h = 16, scale = op->scale, s = scale;
+    float baseline, cursor = x;
+    uint32_t prev = 0, color = pack_rgba(op->rgba);
+    if (op->custom) {
+        baseline = y + op->custom->ascent*scale;
+    } else {
+        font = op->font ? op->font : g_default_font_addr ? *g_default_font_addr : NULL;
+        if (!font || !g_fn_get_glyph || !resolve_font_info(font,&mat,&inv_w,&inv_h)) {
+            g_fn_small_str(gui,x,y,line,op->rgba,1,scale);
+            return;
+        }
+        engine_font_char_size(&char_w,&char_h);
+        s *= engine_font_scale();
+        baseline = y + char_h*scale;
+    }
+    UI_FIELD(gui,SH_HUD_GUI_COLOR_OFF,uint32_t) = color;
     const unsigned char *p = (const unsigned char *)line;
-    if (!g_fn_get_glyph || (!family && !g_default_font_addr) || !g_fn_stretch_pic) {
-        g_fn_small_str(gui, x, y, line, rgba, 1, scale);
-        return;
-    }
-    font = family ? family : *g_default_font_addr;
-    if (!font || !resolve_font_info(font, &mat, &inv_w, &inv_h)) {
-        g_fn_small_str(gui, x, y, line, rgba, 1, scale);
-        return;
-    }
-    engine_font_char_size(&char_w, &char_h);
-    s = engine_font_scale() * scale;
-    baseline = y + char_h * scale;
-    *(uint32_t *)((uint8_t *)gui + SH_HUD_GUI_COLOR_OFF) = pack_rgba(rgba);
     while (*p) {
-        const sh_hud_glyph_info *g;
-        if (p[0] == '^' && p[1] != '\0' && (unsigned char)(p[1] - '0') < 0x41u) {
-            p += 2;
-            continue;
-        }
-        g = g_fn_get_glyph(font, (uint32_t)*p);
-        if (g) {
-            if (g->width > 0 && g->height > 0) {
-                float s1 = ((float)g->s - 0.5f) * inv_w;
-                float t1 = ((float)g->t - 0.5f) * inv_h;
-                float s2 = ((float)((uint32_t)g->s + (uint32_t)g->width) + 0.5f) * inv_w;
-                float t2 = ((float)((uint32_t)g->t + (uint32_t)g->height) + 0.5f) * inv_h;
-                float gx = cur_x + (float)g->left * s;
-                float gy = baseline - (float)g->top * s;
-                float gw = ((float)g->width + 1.0f) * s;
-                float gh = ((float)g->height + 1.0f) * s;
-                g_fn_stretch_pic(gui, gx, gy, 0.0f, gw, gh, s1, t1, s2, t2, mat);
-            }
-            cur_x += prop ? (float)g->x_skip * s : char_w * scale;
+        if (p[0] == '^' && p[1] && (unsigned char)(p[1]-'0') < 0x41u) { p += 2; continue; }
+        uint32_t ch = next_glyph(&p);
+        float gx, gy, gw, gh, s1, t1, s2, t2;
+        if (op->custom) {
+            const sh_font_glyph *g = custom_glyph(op->custom,ch);
+            if (g && prop) cursor += sh_font_kern(op->custom,prev,g->code)*scale;
+            prev = g ? g->code : 0;
+            gx = cursor;
+            cursor += (custom_advance(op,g)+op->tracking)*scale;
+            if (!g || !g->w || !g->h) continue;
+            gx += g->x_off*s; gy = y + g->y_off*s;
+            gw = g->w*s; gh = g->h*s;
+            s1 = g->s1; t1 = g->t1; s2 = g->s2; t2 = g->t2;
         } else {
-            cur_x += char_w * scale;
+            const sh_hud_glyph_info *g = g_fn_get_glyph(font,ch);
+            gx = cursor;
+            cursor += (prop && g ? g->x_skip*s : char_w*scale) + op->tracking*scale;
+            if (!g || !g->width || !g->height) continue;
+            s1 = (g->s-0.5f)*inv_w; t1 = (g->t-0.5f)*inv_h;
+            s2 = (g->s+g->width+0.5f)*inv_w; t2 = (g->t+g->height+0.5f)*inv_h;
+            gx += g->left*s; gy = baseline-g->top*s;
+            gw = (g->width+1.0f)*s; gh = (g->height+1.0f)*s;
         }
-        p++;
+        if (op->shear_x || op->shear_y) {
+            float q[4][4];
+            glyph_corners(op,x,baseline,gx,gy,gw,gh,s1,t1,s2,t2,q);
+            draw_quad(gui,mat,q,color);
+        } else g_fn_stretch_pic(gui,gx,gy,0,gw,gh,s1,t1,s2,t2,mat);
     }
 }
 
 static void draw_text_multiline(void *gui, const sh_hud_op *op)
 {
-    float char_w = 8.0f, char_h = 16.0f, cur_y = op->y;
+    float char_h = 16, cur_y = op->y;
     const char *p = op->text;
-    int prop = (op->flags & SH_HUD_FLAG_PROPORTIONAL) != 0;
-    engine_font_char_size(&char_w, &char_h);
+    void *atlas = NULL;
+    sh_hud_op fallback;
+    if (op->custom) {
+        const sh_script_engine *e = sh_script_api_engine();
+        atlas = e && e->decl ? e->decl("material",op->custom->material) : NULL;
+        if (!atlas) {
+            fallback = *op;
+            fallback.custom = NULL;
+            op = &fallback;
+        }
+    }
+    if (op->custom) char_h = op->custom->line_height;
+    else engine_font_char_size(NULL,&char_h);
     while (*p) {
-        const char *nl = strchr(p, '\n');
+        const char *nl = strchr(p,'\n');
         char buf[sizeof op->text];
-        size_t len = nl ? (size_t)(nl - p) : strlen(p);
-        memcpy(buf, p, len);
+        size_t len = nl ? (size_t)(nl-p) : strlen(p);
+        memcpy(buf,p,len);
         buf[len] = '\0';
         if (len) {
             float x = op->x;
             if (op->align) {
                 float width;
-                measure_family(op->font, buf, op->scale, prop, &width, NULL);
-                x -= op->align == 1 ? width : width * 0.5f;
+                measure_family(op,buf,&width,NULL);
+                x -= op->align == 1 ? width : width*0.5f;
             }
-            if (prop || op->font) draw_font_line(gui, op->font, prop, x, cur_y, buf, op->rgba, op->scale);
-            else g_fn_small_str(gui, x, cur_y, buf, op->rgba, 1, op->scale);
+            if (op->custom || op->font || op->tracking || op->shear_x || op->shear_y ||
+                (op->flags & SH_HUD_FLAG_PROPORTIONAL))
+                draw_font_line(gui,op,x,cur_y,buf,atlas);
+            else g_fn_small_str(gui,x,cur_y,buf,op->rgba,1,op->scale);
         }
         if (!nl) break;
-        cur_y += char_h * op->scale;
-        p = nl + 1;
+        cur_y += char_h*op->scale;
+        p = nl+1;
     }
 }
 
+/* Clip a projected line to the viewport. */
 static int clip_2d_segment(float *x0, float *y0, float *x1, float *y1, float w, float h)
 {
     float dx = *x1 - *x0, dy = *y1 - *y0;
@@ -1967,7 +2514,10 @@ static int hud_suppressed_by_menu_or_pause(void)
         void *lp = fn ? sh_entity_local_player() : NULL;
         if (fn && lp) {
             __try {
-                if (fn(lp) != 0) return 1;
+                if (fn(lp) != 0) {
+                    void *modal = UI_FIELD(lp,0xe620+8*26,void *);
+                    if (!modal || UI_FIELD(modal,8,int)<0 || !UI_FIELD(lp,0xc45a,uint8_t)) return 1;
+                }
             } __except (av_only(GetExceptionCode())) {
                 /* ignore */
             }
@@ -2007,6 +2557,9 @@ static void detour_debug_hud_render(void *debug_hud, void *gui)
     if (n_ops > SH_HUD_OP_MAX) n_ops = SH_HUD_OP_MAX;
     if (n_d3d > SH_DRAW3D_MAX) n_d3d = SH_DRAW3D_MAX;
     if (n_ops > 0) memcpy(g_render_ops, g_front, (size_t)n_ops * sizeof(sh_hud_op));
+    /* A map can close after this copy and before the renderer drains it. */
+    for (int j = 0; j < n_ops; j++)
+        if (g_render_ops[j].custom) InterlockedIncrement(&g_render_ops[j].custom->refs);
     if (n_d3d > 0) memcpy(g_render_d3d, g_d3d_front, (size_t)n_d3d * sizeof(sh_draw3d_line));
     ReleaseSRWLockShared(&g_hud_lock);
     if (n_ops <= 0 && n_d3d <= 0) return;
@@ -2036,6 +2589,9 @@ static void detour_debug_hud_render(void *debug_hud, void *gui)
                 } else if (op->kind == SH_HUD_OP_RECT && white_mat) {
                     *(uint32_t *)((uint8_t *)gui + SH_HUD_GUI_COLOR_OFF) = pack_rgba(op->rgba);
                     g_fn_stretch_pic(gui, op->x, op->y, 0.0f, op->w, op->h, 0.0f, 0.0f, 1.0f, 1.0f, white_mat);
+                } else if (op->kind == SH_HUD_OP_QUAD) {
+                    void *mat = !op->text[0] ? white_mat : e && e->decl ? e->decl("material", op->text) : NULL;
+                    draw_quad(gui,mat,op->quad,pack_rgba(op->rgba));
                 } else if (op->kind == SH_HUD_OP_IMAGE && e && e->decl) {
                     void *mat = e->decl("material", op->text);
                     if (mat) {
@@ -2085,6 +2641,7 @@ static void detour_debug_hud_render(void *debug_hud, void *gui)
             /* keep renderer safe */
         }
     }
+    for (int j = 0; j < n_ops; j++) sh_font_release(g_render_ops[j].custom);
 }
 
 static int hud_local_player_dead_or_incap(void)
@@ -2108,12 +2665,226 @@ static int hud_local_player_dead_or_incap(void)
 
 static void detour_player_hud_internal_update(void *hud, void *render_state)
 {
+    uint32_t hide;
+    sh_script_hud_stock_masks(&hide,NULL,NULL,NULL);
     int suppress = hud_suppressed_by_menu_or_pause() ||
-                   (sh_script_hud_op_count() == 0 && hud_local_player_dead_or_incap());
+                   (hide != 0x7fffffff && !sh_script_hud_op_count() && hud_local_player_dead_or_incap());
     if (hud) restore_live_masks(hud, suppress);
-    if (hud && !suppress) apply_live_masks(hud);
+    if (!suppress) restore_producer_bits(hud);
     ((player_hud_update_fn)g_tramp_hud_update)(hud, render_state);
-    if (hud && !suppress) apply_live_masks(hud);
+    __try {
+        uint32_t spawn;
+        if (sh_hud_observing() && hud && render_state && hud == local_hud(&spawn))
+            sh_hud_sample(hud, render_state, spawn, UI_FIELD(hud, 0x340, uint32_t), UI_FIELD(hud, 0x344, uint32_t));
+    } __except (UI_FAULT) { }
+    if (hud && !suppress) {
+        apply_update_masks(hud,render_state);
+        if (render_state && !(hide & 2u)) {
+            sh_hud_native_weapon nw;
+            AcquireSRWLockShared(&g_hud_lock);
+            nw = g_native_weapon;
+            ReleaseSRWLockShared(&g_hud_lock);
+            if (nw.active) {
+                __try {
+                    uint32_t spawn;
+                    if (hud == local_hud(&spawn) && (UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t) & 2u) != 0) {
+                        uint8_t *rs = (uint8_t *)render_state;
+                        uint8_t *row = rs + 0x278u;
+                        const sh_script_engine *e = sh_script_api_engine();
+                        rs[0x2c8u] = 1;
+                        rs[0x2c9u] = 1;
+                        UI_FIELD(rs, 0xe48u, void *) = NULL;
+                        UI_FIELD(row, 0x04u, int32_t) = nw.empty ? 0 : (nw.bar_pct > 0 ? nw.bar_pct : 1);
+                        UI_FIELD(row, 0x08u, int32_t) = 100;
+                        UI_FIELD(row, 0x0cu, int32_t) = 0;
+                        row[0x10u] = nw.low ? 1 : 0;
+                        row[0x11u] = nw.uses_ammo ? 1 : 0;
+                        row[0x12u] = 0;
+                        row[0x13u] = nw.empty ? 1 : 0;
+                        row[0x14u] = 0;
+                        if (nw.icon[0] && e && e->decl) {
+                            void *mat = e->decl("material", nw.icon);
+                            if (mat) UI_FIELD(row, 0x20u, void *) = mat;
+                        }
+                    }
+                } __except (UI_FAULT) { }
+            }
+        }
+    }
+}
+
+static int swf_write_nested_text(void *sprite, const char *c1, const char *c2,
+                                 const char *c3, const char *c4, const char *text)
+{
+    union { uint64_t align; unsigned char bytes[16]; } val;
+    void *inst;
+    if (!sprite || !text || !g_fn_swf_nested || !g_fn_swf_text_inst || !g_fn_swf_set_text || !g_fn_swf_val_dtor)
+        return 0;
+    memset(&val, 0, sizeof val);
+    inst = g_fn_swf_text_inst(g_fn_swf_nested(sprite, &val, c1, c2, c3, c4, NULL, NULL));
+    g_fn_swf_val_dtor(&val);
+    if (!inst) return 0;
+    g_fn_swf_set_text(inst, text);
+    ((uint8_t *)inst)[0x118u] = 1;
+    return 1;
+}
+
+static void *local_weapon_info_screen(void)
+{
+    uint32_t spawn;
+    void *hud = local_hud(&spawn);
+    if (!hud || !g_fn_menu_screen_by_index) return NULL;
+    uint8_t *p = (uint8_t *)hud - SH_HUD_PLAYER_HUD_OFF;
+    void *m_hud = UI_FIELD(p, 0x14058u, void *);
+    void *m_weap = m_hud ? UI_FIELD(m_hud, 0x930u, void *) : NULL;
+    return m_weap ? g_fn_menu_screen_by_index(m_weap, 0) : NULL;
+}
+
+static void detour_weapon_info_widget_observe(void *widget)
+{
+    swf_observe_fn orig = (swf_observe_fn)sh_site_patch_original(&g_patch_weapon_widget, widget);
+    void *w_scr = NULL;
+    sh_hud_native_weapon nw = {0};
+    int is_equipped = 0, active = 0;
+    __try {
+        if (widget && !hud_suppressed_by_menu_or_pause()) {
+            w_scr = local_weapon_info_screen();
+            if (w_scr && widget == UI_FIELD(w_scr, 0x230u, void *)) {
+                uint32_t hide = 0;
+                sh_script_hud_stock_masks(&hide, NULL, NULL, NULL);
+                AcquireSRWLockShared(&g_hud_lock);
+                nw = g_native_weapon;
+                ReleaseSRWLockShared(&g_hud_lock);
+                is_equipped = 1;
+                active = nw.active && !(hide & 2u);
+                if (active || g_native_was_active)
+                    ((uint8_t *)widget)[0x1b0u] = 1;
+            }
+        }
+    } __except (UI_FAULT) { is_equipped = 0; active = 0; }
+    if (orig) orig(widget);
+    if (!is_equipped || !w_scr) return;
+    __try {
+        if (active) {
+            void *wsprite = UI_FIELD(widget, 0x08u, void *);
+            if (wsprite) {
+                if (!swf_write_nested_text(wsprite, "display", "ammo", "info", "txtVal", nw.primary_text))
+                    swf_write_nested_text(wsprite, "display", "ammo", "txtVal", NULL, nw.primary_text);
+                if (!swf_write_nested_text(wsprite, "displayGhost", "ammo", "info", "txtVal", nw.primary_text))
+                    swf_write_nested_text(wsprite, "displayGhost", "ammo", "txtVal", NULL, nw.primary_text);
+            }
+            for (int g = 0; g < 2; g++) {
+                void *slot_w = UI_FIELD(w_scr, g ? 0x228u : 0x218u, void *);
+                void *ssprite = slot_w ? UI_FIELD(slot_w, 0x08u, void *) : NULL;
+                if (ssprite) {
+                    if (!swf_write_nested_text(ssprite, "txtVal", "text", NULL, NULL, nw.title))
+                        swf_write_nested_text(ssprite, "txtVal", NULL, NULL, NULL, nw.title);
+                    if (!swf_write_nested_text(ssprite, "txtValShadow", "text", NULL, NULL, nw.title))
+                        swf_write_nested_text(ssprite, "txtValShadow", NULL, NULL, NULL, nw.title);
+                }
+            }
+            g_native_was_active = 1;
+        } else if (g_native_was_active) {
+            g_native_was_active = 0;
+            for (int g = 0; g < 2; g++) {
+                void *slot_w = UI_FIELD(w_scr, g ? 0x228u : 0x218u, void *);
+                void **vt = slot_w ? *(void ***)slot_w : NULL;
+                if (vt && vt[3]) ((swf_observe_fn)vt[3])(slot_w);
+            }
+        }
+    } __except (UI_FAULT) { }
+}
+
+static void sync_swf_widget_hide(void *screen, unsigned off, int should_hide, int allow_restore,
+                                 uint8_t *forced_mask, uint8_t bit)
+{
+    void *w = UI_FIELD(screen, off, void *);
+    void *sp = w ? UI_FIELD(w, 0x08u, void *) : NULL;
+    if (!sp || !g_fn_swf_set_vis) return;
+    if (should_hide) {
+        if (((uint8_t *)sp)[0x41u] != 0) {
+            *forced_mask |= bit;
+            g_fn_swf_set_vis(sp, 0, 1);
+        }
+    } else if ((*forced_mask & bit) != 0) {
+        *forced_mask &= (uint8_t)~bit;
+        if (allow_restore) g_fn_swf_set_vis(sp, 1, 1);
+    }
+}
+
+static void detour_coop_screen_observe(void *screen)
+{
+    swf_observe_fn orig = (swf_observe_fn)sh_site_patch_original(&g_patch_coop_screen, screen);
+    if (orig) orig(screen);
+    if (!screen || !g_fn_swf_set_vis || hud_suppressed_by_menu_or_pause()) return;
+    __try {
+        uint32_t spawn, hide = 0, sp_hide = 0;
+        void *hud = local_hud(&spawn);
+        if (!hud) return;
+        uint8_t *p = (uint8_t *)hud - SH_HUD_PLAYER_HUD_OFF;
+        void *m_coop = UI_FIELD(p, 0x14060u, void *);
+        if (!m_coop || screen != UI_FIELD(m_coop, 0x908u, void *)) return;
+        sh_script_hud_stock_masks(&hide, NULL, &sp_hide, NULL);
+        const sh_hud_state *s = sh_hud_current();
+        int all = (hide == 0x7fffffffu);
+        int hide_obj = all || ((hide & (0x80000u | 0x4000000u)) != 0);
+        int hide_comms = all || ((hide & 0x100u) != 0) || ((sp_hide & 0x100u) != 0);
+        int has_obj = !s || s->objectives.n_items > 0 || s->objectives.main.active ||
+                      s->objectives.n_subs > 0 || s->objectives.capture.active;
+        sync_swf_widget_hide(screen, 0x1c8u, all, 1, &g_coop_forced_mask, 0x01u);
+        sync_swf_widget_hide(screen, 0x1d0u, hide_obj, has_obj, &g_coop_forced_mask, 0x02u);
+        sync_swf_widget_hide(screen, 0x1d8u, hide_comms, s && s->comms.popup.active, &g_coop_forced_mask, 0x04u);
+        sync_swf_widget_hide(screen, 0x1e0u, all, 1, &g_coop_forced_mask, 0x08u);
+        sync_swf_widget_hide(screen, 0x1e8u, hide_obj, has_obj, &g_coop_forced_mask, 0x10u);
+        sync_swf_widget_hide(screen, 0x200u, hide_comms, s && s->comms.transmission.active, &g_coop_forced_mask, 0x20u);
+        sync_swf_widget_hide(screen, 0x208u, hide_comms, s && s->comms.codex_banner.active, &g_coop_forced_mask, 0x40u);
+    } __except (UI_FAULT) { }
+}
+
+static void detour_coop_left_screen_observe(void *screen)
+{
+    swf_observe_fn orig = (swf_observe_fn)sh_site_patch_original(&g_patch_coop_left_screen, screen);
+    if (orig) orig(screen);
+    if (!screen || !g_fn_swf_set_vis || !g_fn_menu_screen_by_index || hud_suppressed_by_menu_or_pause()) return;
+    __try {
+        uint32_t spawn, hide = 0;
+        void *hud = local_hud(&spawn);
+        if (!hud) return;
+        uint8_t *p = (uint8_t *)hud - SH_HUD_PLAYER_HUD_OFF;
+        void *m_coop = UI_FIELD(p, 0x14060u, void *);
+        void *m_left = m_coop ? UI_FIELD(m_coop, 0x910u, void *) : NULL;
+        if (!m_left || screen != g_fn_menu_screen_by_index(m_left, 0)) return;
+        sh_script_hud_stock_masks(&hide, NULL, NULL, NULL);
+        const sh_hud_state *s = sh_hud_current();
+        int all = (hide == 0x7fffffffu);
+        int has_match = !s || s->match.countdown.active || s->match.corners.top_left.active ||
+                        s->match.corners.top_right.active || s->match.corners.bottom.active;
+        int has_obj = !s || s->objectives.n_items > 0 || s->objectives.main.active ||
+                      s->objectives.n_subs > 0 || s->objectives.capture.active;
+        int has_sec = !s || s->vitals.keys.security.show;
+        sync_swf_widget_hide(screen, 0x1b8u, all || ((hide & (0x400u | 0x800u)) != 0), has_match, &g_coop_left_forced_mask, 0x01u);
+        sync_swf_widget_hide(screen, 0x1c0u, all || ((hide & 0x80000u) != 0), has_obj, &g_coop_left_forced_mask, 0x02u);
+        sync_swf_widget_hide(screen, 0x1c8u, all || ((hide & 0x80000u) != 0), has_obj, &g_coop_left_forced_mask, 0x04u);
+        sync_swf_widget_hide(screen, 0x1d0u, all || ((hide & 0x800000u) != 0), has_sec, &g_coop_left_forced_mask, 0x08u);
+    } __except (UI_FAULT) { }
+}
+
+static void want_swf_hud_hooks(void)
+{
+    static int attempted;
+    if (attempted || !g_hud_module_base) return;
+    attempted = 1;
+    sh_rtti_build(g_hud_module_base, (uintptr_t)g_hud_module_base);
+    if (sh_site_patch_vslot(&g_patch_weapon_widget, "idMenuWidget_Hud_WeaponInfo", 7, 0, NULL,
+                            (void *)detour_weapon_info_widget_observe) &&
+        g_fn_menu_screen_by_index && g_fn_swf_nested && g_fn_swf_text_inst &&
+        g_fn_swf_set_text && g_fn_swf_val_dtor) {
+        g_swf_visor_ready = 1;
+    }
+    (void)sh_site_patch_vslot(&g_patch_coop_screen, "idMenuScreen_Hud_Coop", 7, 0, NULL,
+                              (void *)detour_coop_screen_observe);
+    (void)sh_site_patch_vslot(&g_patch_coop_left_screen, "idMenuScreen_Hud_Coop_Left", 7, 0, NULL,
+                              (void *)detour_coop_left_screen_observe);
 }
 
 static unsigned char detour_player_is_in_game_menu(void *player)
@@ -2157,6 +2928,7 @@ static void want_hud_hook(void)
 
 static void want_stock_hud_hook(void)
 {
+    want_swf_hud_hooks();
     if (g_stock_hud_hooked || !g_fn_hud_internal_update) return;
     g_tramp_hud_update = hook_prepare((void *)g_fn_hud_internal_update,
                                       (void *)detour_player_hud_internal_update,
@@ -2204,6 +2976,13 @@ int sh_script_hud_install(const uint8_t *module_base)
 {
     sig_result r_ov, r_dr, r_sp, r_ss, r;
     if (!module_base) return 0;
+    g_hud_module_base = module_base;
+    g_fn_menu_screen_by_index = (menu_screen_by_index_fn)ui_sig(module_base, SH_SIG_MenuScreenByIndex);
+    g_fn_swf_nested = (swf_nested_fn)ui_sig(module_base, SH_SIG_SwfNestedValue);
+    g_fn_swf_text_inst = (swf_inst_fn)ui_sig(module_base, SH_SIG_SwfTextInstance);
+    g_fn_swf_set_text = (swf_set_text_fn)ui_sig(module_base, SH_SIG_SwfSetText);
+    g_fn_swf_val_dtor = (swf_dtor_fn)ui_sig(module_base, SH_SIG_SwfValueDestroy);
+    g_fn_swf_set_vis = (swf_vis_fn)ui_sig(module_base, SH_SIG_SwfSpriteSetVisible);
     if (sh_sig_resolve_id(module_base, SH_SIG_GuiDrawStretchPic, &r_sp) == SIG_OK)
         g_fn_stretch_pic = (draw_stretch_pic_fn)r_sp.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_GuiDrawSmallStringExt, &r_ss) == SIG_OK)
@@ -2264,6 +3043,9 @@ int sh_script_hud_install(const uint8_t *module_base)
     sh_ui_input_register(module_base);
     sh_ui_movie_register(module_base);
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_HUD_PAINT, want_hud_hook);
+    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_HUD_EVENT, want_stock_hud_hook);
+    sh_script_set_hook_wanted(SH_SCRIPT_HOOK_HUD_COLLECT, want_stock_hud_hook);
+    sh_hud_observe(module_base);
     return (g_fn_stretch_pic && g_fn_small_str && g_debug_hud_ptr_addr) ? 1 : 0;
 }
 

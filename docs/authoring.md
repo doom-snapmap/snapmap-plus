@@ -19,6 +19,7 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `entities/` | entity definitions (`.decl`), including [Archetype Compiler](engine-api.md#snapmap-archetype-compilers) files (`type prop`, `type light`, `type trigger`, `type volume`, `type weapon`, `type pickup`, `type fx_emitter`, `type door`, `type hazard`, `type entity`, `type enemy`, and `type logic_node`) | entityDef |
 | `sounds/` | sound definitions (`.decl`), Wwise banks (`.bnk`, in `sounds/` itself) and plain sound files (`.wav`) | sound |
 | `audio/` | plain sound files (`.wav`) a script plays, and lines of speech (`.decl` beginning `type speech`), which Snapmap+ records as `audio/<name>.wav` when it builds the mod | |
+| `fonts/` | custom HUD fonts (`.ttf`, `.otf` compiled to bitmap atlases on Refresh, or pre-baked `.json` glyph atlases) | |
 | `scripts/` | Lua scripts using the [DOOM 2016 Engine API and Domain Kits](engine-api.md) (`.lua`), and in `scripts/lib/` the ones loaded with `require` | |
 | `movies/` | Flash movies (`.bswf`) and their atlases | swf |
 | `map-modules/` | SnapMap modules and the files the game opens beside them | snapModule |
@@ -398,6 +399,7 @@ Put your files in the top-level folders for their types. Snapmap+ decides how th
 
 | What the mod offers | How to include it | What travels with the map |
 |---|---|---|
+| HUD themes, crosshairs and fonts | Choose each item on a **Player HUD** node in **\*Custom**. | The selected scripts, materials, glyph metrics and images with their dependencies. |
 | Player skins | Choose the skin on a **Player Skin** node in **\*Custom**, or use its key in a script. | The selected models and their dependencies. |
 | Toybox objects, modules or encounter demons | Place an object or room, use a demon, or reference an asset in an entity edit. | Each object or asset the map uses, its dependencies and the mod's shared support. |
 | Changes to the game with nothing to place | Select **Use in this map** in the Mods tab or enter `sh_mods map add "<mod folder>"`. | The mod's whole-map changes. Choose **Remove from map** to turn them off. |
@@ -732,6 +734,90 @@ on.player_spawn("suit", function(ply)
 end)
 ```
 
+### Player HUD
+
+Place **Player HUD** from **\*Custom**. Choose **HUD Theme**, **Crosshair** and
+**HUD Font** independently. **Apply** and **Reset to Default** target the player
+who triggered the signal. With no player activator they target everyone.
+**Apply to All Players** always targets everyone. **Apply On Spawn** also runs
+the node for each player on spawn and respawn. Wire **On Applied** to the next
+action. The host sends each player's selection to joining clients.
+
+Built-in choices need no external mod. Minimal keeps health, ammo and the
+weapon reticle. No HUD hides the stock widgets. A crosshair choice can hide
+the weapon reticle or draw a dot, cross, circle or chevron. A font choice
+overrides Lua HUD text unless the call sets `allow_override = false`.
+
+Add any of these arrays to `mod.json`. Each selection includes its files
+with the map or prefab without a separate **Use in this map** step.
+
+```json
+{
+  "name": "Visor",
+  "player_huds": [
+    {"id": "visor", "name": "Visor", "script": "scripts/huds/visor.lua"}
+  ],
+  "crosshairs": [
+    {"id": "ring", "name": "Ring", "material": "materials/hud/ring", "size": 48}
+  ],
+  "fonts": [
+    {"id": "panel", "name": "Panel Bold", "file": "fonts/panel.ttf"}
+  ]
+}
+```
+
+Use a `script` such as `scripts/crosshairs/ring.lua` for a dynamic crosshair.
+A material crosshair draws at screen center with a default size of 48 pixels.
+Choose lowercase IDs with letters, digits, underscores or hyphens.
+A `.ttf`, `.otf` or `.json` directly in `fonts/` gets an entry automatically.
+For example, `fonts/small_digits.ttf` appears as **Small Digits**. Give an
+explicit entry to change the ID or label.
+
+A theme script runs for every player when the map includes it. Test the
+local selection before painting. Here `scripts/huds/visor.lua` draws a sloped
+panel. Replace `visor123` with your mod's salt.
+
+```lua
+api = 1
+on.hud_paint("visor", function(hud)
+  if ui.player_hud().theme_key ~= "mods/visor123/player_huds/visor" then return end
+  local w = ui.measure_text("READY", {font = "panel", tracking = 1})
+  hud.quad({24, 40, 56+w, 28, 64+w, 92, 32, 104}, {0, 0.15, 0.2, 0.8})
+  hud.text(36, 42, "READY", {
+    font = "panel", tracking = 1, shear_x = 0.15, shear_y = -0.08, shadow = true
+  })
+end)
+```
+
+`ui.player_hud()` and `ui.active_player_hud()` return the same fields.
+`theme`, `crosshair` and `font` hold short IDs. Each also has a full
+`_key` and a `_salt` field. Built-ins have an empty salt. The table includes
+`crosshair_material` and `crosshair_size`. Register a handler with
+`on.player_hud_changed("visor", function(cfg) ... end)` to react to a change
+before the next paint. Use the same font, tracking, scale and override options
+for drawing and measurement. Width includes tracking on every advance.
+Shear and shadow affect the painted corners only. See the [UI API](api/ui.md).
+
+For a bitmap font, put a PNG, TGA or DOOM `.bimage` in `fonts/` beside
+a descriptor such as `fonts/digits.json`. Coordinates start at the top left.
+Use a character or its decimal Unicode value as the glyph key. The keys
+`"0"` and `"48"` both mean the digit zero. Offsets are measured from the
+pen's horizontal position and the top of the line. Optional kerning entries
+are arrays of two codepoints and a pixel adjustment.
+
+```json
+{
+  "name": "Digits",
+  "texture": "fonts/digits.png",
+  "atlas_width": 64, "atlas_height": 48,
+  "line_height": 48, "baseline": 38,
+  "glyphs": {
+    "0": {"x": 0, "y": 0, "w": 28, "h": 36, "y_off": 2, "advance": 30},
+    "49": {"x": 32, "y": 0, "w": 22, "h": 36, "x_off": 3, "y_off": 2, "advance": 30}
+  }
+}
+```
+
 ### Player projectiles
 
 Use `on.weapon_projectile` to control a player's shot on the host. A projectile defined
@@ -845,6 +931,129 @@ step (snaphak-re `doomforge/doom2016/modfolder/authoring.py`), checking that the
 back the bytes the converter meant the game to read.
 
 ## Player and weapon HUDs
+
+### Publishing weapons and abilities
+
+Use `require("hud")` or `require("sdk.hud")` in an API 1 script. Both names
+load the same kit in your mod. Publish the numbers a theme needs once per
+equipped weapon. The host calls `state(player, active_decl, entry)` for each
+wielder. Return nil to yield. Assign each publisher a distinct channel of up
+to 14 characters. Changed values travel to the owning co-op client. Keep
+the whole packet, including `extra`, within the [net limits](api/net.md).
+
+```lua
+api = 1
+local hud = require("hud")
+hud.publish_weapon({["weapon/rifle"] = {name = "Rifle"}}, {
+    channel = "rifle",
+    state = function(ply, decl, entry)
+        local n, capacity, reserve = ply:weapon_magazine()
+        if not n then return end
+        return {
+            mode = "magazine", title = entry.name, icon = "materials/hud/rifle",
+            clip = n, clip_size = capacity, reserve = reserve or 0
+        }
+    end
+})
+```
+
+| Mode | Values to provide |
+| --- | --- |
+| `magazine` | `clip`, `clip_size`, `reserve`, optionally `reserve_max`, `reloading` and `reload_frac` |
+| `pool` | `count`, `max`, optionally `infinite` |
+| `heat` | `heat`, `overheated`, `cooldown_frac` |
+| `charge` | `charges`, `max_charges`, `progress`, `active`, `ready` |
+| `none` | `title` and an optional `icon` |
+
+Fractions run from zero to one. The default adapter uses an amber accent at
+one quarter remaining and a red pulse at zero or on overheat. Set `low`,
+`empty` or `status_text` to supply your own status. Add an `aux` table with
+`kind="meter"` and `value`, or `kind="pips"` or `"alt_pool"` with `count`
+and `max`. It can also have a label, icon and state. The publisher resolves
+its material names. Pass the resulting `s.weapon.icon` straight to
+`c:image`, including in a theme from a different mod. Use `native(name)`
+for a game material when publishing.
+
+`weapon.register` supplies basic telemetry automatically. Give its spec a
+`hud` table with a `state` function to customize it, or use `hud=false` to
+opt out. An explicit publisher takes priority. A publisher's optional
+`viewmodel(ctx)` runs locally while held, including with the HUD hidden.
+The context includes `player`, `decl`, `entry`, `packet` and `snapshot`.
+An explicit Player HUD crosshair takes priority over the weapon's
+`cursor(ctx, c, tokens)`. Use `exclusive_cursor=true` or a function of
+`ctx` returning true for a functional cursor that must take precedence
+over a theme's crosshair.
+
+Register a local ability provider to share a gadget with all themes. It
+can read locally replicated gameplay state. Return nil while unavailable.
+Spatial overlays keep their callbacks in the registering mod.
+
+```lua
+local hud = require("hud")
+hud.register_ability("boost", function(ply, s)
+    local v = s.vitals
+    return {label="BOOST", slot=1, progress=v.stamina, ready=v.stamina>=1}
+end)
+hud.register_overlay("target", {
+    layer = "world",
+    draw = function(c, s, tokens)
+        local target = s.pois[1]
+        if not target or target.occluded then return end
+        local x, y, visible = c:world_to_screen(physics.vec3(target.x, target.y, target.z))
+        if visible then c:circle(x, y, 9, {color=tokens.accent or {1,1,1,1}}) end
+    end
+})
+```
+
+### Selecting a theme
+
+The kit matches the registered ID and the owning mod's salt against the
+Player HUD selection. Each selected theme gets private state. Events reach
+`on_event` before `update`, which receives elapsed seconds. Snapshot and
+event times use milliseconds. This theme replaces the weapon readout alone.
+
+```lua
+api = 1
+local hud = require("hud")
+hud.register_theme("visor", {
+    virtual_size = {640, 480}, safe_frame_16_9 = true,
+    safe_insets = {right=12, bottom=12},
+    tokens = {accent={0.3,0.8,0.7,1}},
+    init = function(state) state.flash = 0 end,
+    on_event = function(ev, s, state)
+        if ev.kind == "weapon_pickup" then state.flash = 0.4 end
+    end,
+    update = function(dt, s, state) state.flash = math.max(0, state.flash-dt) end,
+    slots = {
+        weapon = function(c, s, state)
+            local w = s.weapon
+            local x, y = c:anchor("bottom_right", 0, -34)
+            if w.icon then c:image(x-188, y, 48, 24, w.icon) end
+            c:text(x, y, w.title, {align="right", scale=1+state.flash, color=c.tokens.accent})
+        end
+    }
+})
+```
+
+Slots are `vitals`, `weapon`, `abilities`, `crosshair`, `objectives`, `poi`,
+`match`, `comms` and `weapon_wheel`. The kit releases each slot's stock
+widgets when the theme changes. The interactive stock wheel stays visible
+unless the selected theme draws an open wheel. The canvas centers a virtual
+frame, defaulting to 1280 by 720. Its full display extends from `-c.ox`
+to `c.full_width-c.ox` and from `-c.oy` to `c.full_height-c.oy`. Use
+`c:quad` for four corners in virtual coordinates. World overlays draw
+before the slots and reticle overlays after the selected sight.
+
+The default theme keeps stock weapon displays. A custom packet drives the
+native 3D Praetor weapon visor (`ui.set_native_weapon_hud`) when available,
+falling back to the 2D Praetor readout otherwise. Abilities have their own
+fallback cells. Minimal shows compact health, armor and ammo, retains the
+sight, objectives and native wheel, and drops overlays. Hidden clears the
+HUD. Map world text and the modal Codex remain independent. Each registration
+returns a handle with `:remove()`. Legacy weapon cards yield their drawing
+when the kit supplies a weapon display.
+
+### Retained cards and panels
 
 A pickup can bring its own display. Equipping the weapon activates it with
 any player skin. The skin still controls only the body and hands.

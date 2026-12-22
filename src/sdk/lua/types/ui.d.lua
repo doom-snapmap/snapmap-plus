@@ -215,6 +215,8 @@ function Movie:on(name, fn) end
 ---@class Hud
 ---@field width number The view's width in pixels.
 ---@field height number The view's height in pixels.
+---@field salt string The painting mod's namespace.
+---@field layers table Ordered, independent copies of this frame's HUD contributions.
 local Hud = {}
 
 ---Fills a rectangle of the view with a colour.
@@ -275,6 +277,14 @@ function Hud.image(x, y, w, h, material, color, uv) end
 ---@return boolean
 function Hud.image_rot(x, y, w, h, angle_deg, material, color, uv) end
 
+---Draws a solid or textured quadrilateral from clockwise corners starting at the top left.
+---Realm: client. Leaves behind: hud.
+---@param points number[] Four corners in perimeter order as eight alternating x and y coordinates.
+---@param color? Color Tint, opaque white by default.
+---@param opts? { material?: string|GameName, uv?: number[] }
+---@return boolean
+function Hud.quad(points, color, opts) end
+
 ---Draws a 2D line segment tessellated directly into GUI triangles.
 ---Realm: client. Leaves behind: hud.
 ---@param x1 number Start x in pixels.
@@ -311,7 +321,7 @@ function Hud.arc(cx, cy, radius, start_deg, end_deg, opts) end
 ---@param x number Left edge of the text in pixels.
 ---@param y number Top edge of the text in pixels.
 ---@param text string What to write; supports newlines and nothing is drawn when empty.
----@param opts? { color?: Color, scale?: number, proportional?: boolean, font?: string, align?: string }
+---@param opts? { color?: Color, scale?: number, proportional?: boolean, font?: string, shear_x?: number, shear_y?: number, shadow?: boolean|table, tracking?: number, allow_override?: boolean, align?: string }
 ---@return boolean
 function Hud.text(x, y, text, opts) end
 
@@ -329,10 +339,31 @@ ui = {}
 ---Measures the rendered width and height of a string in HUD pixels.
 ---Realm: client. Leaves behind: none.
 ---@param text string The string to measure; skips colour escape codes and handles newlines.
----@param opts? { color?: Color, scale?: number, proportional?: boolean, font?: string, align?: string }
+---@param opts? { color?: Color, scale?: number, proportional?: boolean, font?: string, tracking?: number, allow_override?: boolean, align?: string }
 ---@return number width # Rendered width in HUD pixels.
 ---@return number height # Rendered height in HUD pixels.
 function ui.measure_text(text, opts) end
+
+---Reads the local player's Player HUD settings, using default for missing choices and an empty salt for built-ins.
+---Realm: client. Leaves behind: none.
+---@return HudConfig # Local theme, crosshair and font ids, each with a _key and _salt field, plus crosshair_material and crosshair_size.
+function ui.player_hud() end
+
+---Reads the local player's Player HUD settings, using default for missing choices and an empty salt for built-ins.
+---Realm: client. Leaves behind: none.
+---@return HudConfig # Local theme, crosshair and font ids, each with a _key and _salt field, plus crosshair_material and crosshair_size.
+function ui.active_player_hud() end
+
+---Reads the last completed local HUD frame before widget suppression, with durations in milliseconds and fractions ranging from zero to one.
+---Realm: client. Leaves behind: none.
+---@return HudState|nil # A fresh HudState with frame, time_ms, active_hud, vitals, stock_weapon, match, objectives, pois and comms. Absent outside active, unpaused local Play.
+function ui.hud_state() end
+
+---Resolves a HUD icon in the publisher's namespace so a receiving theme can draw the returned name with native(path).
+---Realm: client. Leaves behind: none.
+---@param material string|GameName Mod material or native game name.
+---@return string
+function ui.hud_material(material) end
 
 ---Projects a 3D world position onto the HUD view, returning nil when behind the camera.
 ---Realm: client. Leaves behind: none.
@@ -364,6 +395,12 @@ function ui.hide_widget(name, hidden) end
 ---@return integer special_hide
 ---@return integer special_show
 function ui.stock_mask() end
+
+---Drives the stock 3D Praetor weapon visor with custom weapon telemetry while the Default HUD theme is active.
+---Realm: client. Leaves behind: hud.
+---@param opts? { title?: string, primary_text?: string, icon?: string|GameName, bar_pct?: number, uses_ammo?: boolean, low?: boolean, empty?: boolean, infinite?: boolean } Custom weapon display fields for the stock 3D Praetor weapon visor, or nil to release the override.
+---@return boolean
+function ui.set_native_weapon_hud(opts) end
 
 ---Enables or disables the Play-mode interactive cursor without mutating DirectInput state.
 ---Realm: client. Leaves behind: hud.
@@ -434,6 +471,27 @@ function ui.movie(name) end
 ---@return HudElement|nil
 ---@return string|nil
 function ui.hud_element(name, opts) end
+
+---Delivers the local player's updated ui.player_hud() table before painting a changed selection.
+---Realm: client. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(cfg: table)
+---@param opts? table Priority, class or entityDef filter.
+function on.player_hud_changed(key, handler, opts) end
+
+---Delivers copied local impulses before HUD paint, each with time_ms and a kind of damage_taken, hit_confirmed, kill_feed, pickup, weapon_pickup, notification, speaker_start, speaker_stop, popup_message, transmission, codex_notify or callout.
+---Realm: client. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(ev: HudEvent)
+---@param opts? table Priority, class or entityDef filter.
+function on.hud_event(key, handler, opts) end
+
+---Collects plain HUD tables from each mod after events and before painting, where publish(table) stamps the caller's salt and copies values for this frame only.
+---Realm: client. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(salt: string, publish: function)
+---@param opts? table Priority, class or entityDef filter.
+function on.hud_collect(key, handler, opts) end
 
 ---Calls the handler for every key, button, character and mouse event of this machine before the game's menus and bindings see it; returning false keeps it from them.
 ---Realm: client. Handlers combine: filter.

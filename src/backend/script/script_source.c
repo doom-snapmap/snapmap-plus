@@ -278,15 +278,20 @@ static int rel_cmp(const void *a, const void *b)
 int sh_script_source_set_folder(const char *salt, const char *name, const char *scripts_dir)
 {
     src_mod *m;
-    char *lib;
+    static const char *const folders[] = {"lib", "huds", "crosshairs"};
     int i;
     if (!scripts_dir) return 0;
     for (i = 0; i < g_nsrc; i++)
         if (!_stricmp(g_src[i].salt, salt)) { mod_free(&g_src[i]); g_src[i] = g_src[--g_nsrc]; break; }
     if (!(m = mod_add(salt, name))) return 0;
     read_dir(m, scripts_dir, "");
-    if ((lib = sh_textf("%s\\lib", scripts_dir)) != NULL) read_dir(m, lib, "lib/");
-    free(lib);
+    for (i = 0; i < _countof(folders); i++) {
+        char *dir = sh_textf("%s\\%s", scripts_dir, folders[i]);
+        char *prefix = sh_textf("%s/", folders[i]);
+        if (dir && prefix) read_dir(m, dir, prefix);
+        free(prefix);
+        free(dir);
+    }
     qsort(m->f, (size_t)m->n, sizeof *m->f, rel_cmp);
     return 1;
 }

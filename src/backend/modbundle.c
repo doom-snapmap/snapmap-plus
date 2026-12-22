@@ -2,6 +2,7 @@
 #include "modbundle_internal.h"
 #include "mod_anim_events.h"
 #include "player_skin_def.h"
+#include "player_hud_def.h"
 
 /* ------------------------------------------------------ bundle helpers ---- */
 
@@ -1036,6 +1037,12 @@ void mb_walk_file(mb_walk *w, const char *child, unsigned long long size)
         free(path_lower);
         return;
     }
+    if (w->authored && mb_starts(path_lower, "fonts/")) {
+        if (!w->font_files) w->font_files = mpj_new(MPJ_ARR);
+        if (!mpj_push(w->font_files, mpj_new_str(path_lower))) mb_error(w->b, "out of memory");
+        free(path_lower);
+        return;
+    }
     if (!sh_ma_request(w->b->id, path_lower, &req_lower, &cause)) {
         if (cause) mb_error(w->b, "%s", cause);
         free(cause);
@@ -1190,7 +1197,7 @@ static void mb_skin_check(sh_mb_bundle *b)
 
 int sh_mb_placeable(const sh_mb_bundle *b)
 {
-    if (b && sh_skin_placeable(b->extra)) return 1;
+    if (b && (sh_skin_placeable(b->extra) || hud_placeable(b->extra))) return 1;
     for (size_t i = 0; b && i < b->file_count; i++) {
         const sh_mb_file *f = &b->files[i];
         if ((f->is_module && !f->stock && !f->shadowed) ||
@@ -2381,7 +2388,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     size_t len = 0, effective_len = 0;
     long long prev_built = 0;
     mpj *rootj = NULL;
-    mb_walk w;
+    mb_walk w = {0};
 
     if (!out) return 0;
     memset(out, 0, sizeof *out);
@@ -2507,6 +2514,9 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     w.editor_native = 0;
     w.authored = !from_unit;
     mb_walk_top(&w);
+    if (!out->errors) mb_hud_compile(&w);
+    mpj_free(w.font_files);
+    w.font_files = NULL;
     if (!from_unit && effective && !out->errors) {
         wchar_t *native = mb_file_wpath(root, "editor/native");
         DWORD attr = native ? GetFileAttributesW(native) : INVALID_FILE_ATTRIBUTES;
@@ -2543,6 +2553,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     if (!out->errors && out->file_cache) mb_cache_load((mb_cache *)out->file_cache, out, root);
     if (!out->errors) mb_check_files(out, root, resolver, from_unit);
     if (!out->errors) mb_skin_check(out);
+    if (!out->errors) mb_hud_check(out);
 
     if (!out->errors) {
         int needed = mb_uses_campaign(out);

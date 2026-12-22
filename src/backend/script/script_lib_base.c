@@ -432,6 +432,11 @@ static int sb_require(lua_State *L)
     const char *name = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &n) : NULL;
     char *rel;
     int status;
+    if (name && n == 7 && !memcmp(name, "sdk.hud", 7)) {
+        lua_pushliteral(L, "hud");
+        lua_replace(L, 1);
+        name = lua_tolstring(L, 1, &n);
+    }
     if (!name || !n)
         return sh_script_refuse(L, "\"require\" needs the name of a file in scripts\\lib, as require(\"fsm\") for scripts\\lib\\fsm.lua");
     for (i = 0; i < n; i++) {

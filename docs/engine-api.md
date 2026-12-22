@@ -138,7 +138,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`player`](api/player.md) | `camera`, `player` | 51 | 14 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `hud`, `world` | 54 | 1 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 16 | 6 |
-| [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 58 | 1 |
+| [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 64 | 4 |
 | [`weapon`](api/weapon.md) | `combat`, `weapon` | 69 | 19 |
 
 <!-- api-reference:end -->
@@ -186,6 +186,23 @@ Plain-text files in `entities/*.decl` starting with `type enemy`, `type entity`,
 - `type speech` (`sdk_speech.c`, in `sounds/` or `audio/`) bakes a text-to-speech line into a cached 16-bit PCM `.wav` at Refresh time, played from scripts via `audio.play_speech("name")`.
 
 ---
+
+## Local HUD frames
+
+`ui.hud_state()` returns an independent copy of the local Play snapshot,
+or nil when unavailable. Read `vitals`, `stock_weapon`, `match`,
+`objectives`, `pois`, `comms`, `frame`, `time_ms` and `active_hud` on
+that copy. The [HUD declarations](../src/sdk/hud.d.ts) list each field.
+The [UI reference](api/ui.md) describes the calls.
+
+`on.hud_event` receives damage, hit, kill, pickup, notification, speaker,
+popup, transmission, Codex and callout events before collection and paint.
+Events have `kind` and `time_ms` plus their specific payload. Damage yaw
+is positive to the left when `has_yaw` is true. Use `hp_loss` for health
+reactions and `armor_loss` for armor reactions. The kit supplies merged
+`weapon` and `abilities` values to [theme slots](authoring.md#selecting-a-theme).
+Use [weapon and ability publishers](authoring.md#publishing-weapons-and-abilities)
+to contribute data from another mod.
 
 ## Lua Domain Kits
 

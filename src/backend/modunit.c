@@ -13,6 +13,7 @@
 #include "strkeys.h"
 #include "mp_json.h"
 #include "player_skin_def.h"
+#include "player_hud_def.h"
 #include "decl_tree.h"
 #include "../common/text.h"
 
@@ -43,8 +44,12 @@ static char *uw_key_run(const char *s, size_t n, size_t nl, const char *salt)
 {
     char *k;
     size_t i, len, last = 0, sl = strlen(salt), head = 6 + sl;
-    int skin = n >= 6 + nl + sizeof SH_SKIN_PATH - 1 &&
+    int catalog = n >= 6 + nl + sizeof SH_SKIN_PATH - 1 &&
                !_strnicmp(s + 6 + nl, SH_SKIN_PATH, sizeof SH_SKIN_PATH - 1);
+    for (int k = 0; !catalog && k < HUD_KINDS; k++) {
+        size_t m = strlen(hud_catalogs[k]);
+        catalog = n > 6+nl+m && s[6+nl+m] == '/' && !_strnicmp(s+6+nl,hud_catalogs[k],m);
+    }
     for (i = 0; i < n && uw_name_char((unsigned char)s[i]) && s[i] != '$'; i++) {}
     n = i;
     if (n <= 6 + nl) return NULL;
@@ -57,7 +62,7 @@ static char *uw_key_run(const char *s, size_t n, size_t nl, const char *salt)
     for (i = 6 + nl; i < n; i++) {
         int c = uw_lower((unsigned char)s[i]);
         if (c == '\\') c = '/';
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '_' || (skin && c == '-'))) c = '_';
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '/' || c == '.' || c == '_' || (catalog && c == '-'))) c = '_';
         k[len++] = (char)c;
         if (c == '/') last = len;
     }
@@ -169,6 +174,8 @@ typedef struct uw {
     size_t *outside, noutside, coutside;   /* tracing: the needs of the traced file the build does not hold */
     uw_ptr *ptrs;
     size_t nptrs, cptrs;
+    mpj *hud_extra;
+    uw_list hud[HUD_KINDS];
     mpj *skin_extra;
     uw_list skins;         /* ids reached in this walk, even when two skins share a model */
     int weapon;
@@ -1654,6 +1661,30 @@ static const ug_edges *ug_edges_of(uw *w, size_t i)
     return e;
 }
 
+static int uw_hud(uw *w, int kind, const char *id)
+{
+    const mpj *row = hud_row(w->hud_extra, kind, id);
+    if (!row) return 0;
+    if (!uw_list_add(w, &w->hud[kind], id, strlen(id))) return 1;
+    char buf[SH_HUD_KEY_CAP];
+    const char *material = hud_material(row, kind, w->salt, buf, sizeof buf);
+    const char *script = hud_string(row, "script");
+    if (script) uw_reach_request(w, script);
+    if (material) uw_reach_name(w, material, strlen(material));
+    return 1;
+}
+
+static int uw_hud_entry(const uw *w, size_t file)
+{
+    const char *request = w->b->files[file].request;
+    for (int k = 0; k < HUD_FONT; k++) {
+        const mpj *list = mpj_get(w->hud_extra, hud_catalogs[k]);
+        for (int j = 0; list && list->type == MPJ_ARR && j < list->n; j++)
+            if (mpj_str_is(mpj_get(list->items[j], "script"), request)) return 1;
+    }
+    return 0;
+}
+
 static int uw_skin(uw *w, const char *id)
 {
     const mpj *row = sh_skin_row(w->skin_extra, id);
@@ -1699,6 +1730,16 @@ static void uw_visit(uw *w, size_t i)
         sh_mb_requests_free(req, n);
     }
     if (f->stock || f->absent || w->fail) return;
+    if (w->hud_extra && (r = w->g->refs[i]) != NULL) {
+        for (int kind = 0; kind < HUD_KINDS; kind++) {
+            for (k = 0; k < r->nkeys; k++)
+                uw_hud(w, kind, hud_id(w->salt, r->keys[k].s, kind, 0));
+            for (k = 0; k < r->nliterals; k++) {
+                const char *lit = r->literals[k].s, *id = hud_id(w->salt, lit, kind, 1);
+                if (id || kind == HUD_FONT) uw_hud(w, kind, id ? id : lit);
+            }
+        }
+    }
     if (w->skin_extra && (r = w->g->refs[i]) != NULL) {
         if (uw_is(f, "weapon")) w->weapon = 1;
         for (k = 0; k < r->nkeys; k++) uw_skin(w, uw_skin_id(w, r->keys[k].s));
@@ -2320,6 +2361,27 @@ static void uw_mod_share(uw *w, ub *o, int kind, int *empty)
         if ((kept->type == MPJ_OBJ || kept->type == MPJ_ARR) && !kept->n && v->n) { mpj_free(kept); continue; }
         if (!mpj_set(share, key, kept)) w->oom = 1;
     }
+    /* Scripts and materials retain their salt-free author spelling. Font
+     * rows come from the build, including discovered ids and glyph metrics. */
+    if (share && w->hud_extra) {
+        mpj *compiled = mpj_parse(w->b->extra, strlen(w->b->extra));
+        if (!compiled) w->oom = 1;
+        for (int h = 0; h < HUD_KINDS; h++) {
+            const char *key = hud_catalogs[h];
+            const mpj *list = mpj_get(h == HUD_FONT ? compiled : root, key);
+            if (!list || list->type != MPJ_ARR) continue;
+            mpj *rows = mpj_new(MPJ_ARR);
+            for (k = 0; rows && k < list->n; k++) {
+                const char *id = hud_string(list->items[k], "id");
+                if ((kind == SH_UNIT_RELEASE || (id && uw_list_has(&w->hud[h], id))) &&
+                    !mpj_push(rows, mpj_clone(list->items[k]))) w->oom = 1;
+            }
+            if (!rows) w->oom = 1;
+            else if (!rows->n) mpj_free(rows);
+            else if (!mpj_set(share, key, rows)) w->oom = 1;
+        }
+        mpj_free(compiled);
+    }
     if (!share) w->oom = 1;
     else ub_value(o, share);
     *empty = share && !share->n;
@@ -2922,6 +2984,7 @@ static int uw_open(uw *w, const sh_mb_bundle *b, const char *folder, const sh_un
     w->scripts = t->scripts; w->nscripts = t->nscripts;
     w->enums = t->enums; w->nenums = t->nenums;
     w->skin_extra = sh_skin_extra(b->extra);
+    w->hud_extra = hud_extra(b->extra);
     w->keep = (unsigned char *)calloc(b->file_count + 1, 1);
     w->queue = (size_t *)calloc(b->file_count + 1, sizeof *w->queue);
     w->from = (long *)calloc(b->file_count + 1, sizeof *w->from);
@@ -2942,6 +3005,8 @@ static void uw_close(uw *w)
     free(w->queue);
     free(w->outside);
     mpj_free(w->skin_extra);
+    mpj_free(w->hud_extra);
+    for (int k = 0; k < HUD_KINDS; k++) uw_list_free(&w->hud[k]);
     uw_list_free(&w->skins);
     uw_list_free(&w->looked);
     uw_list_free(&w->strings);
@@ -3045,7 +3110,8 @@ static void uw_seed_shared(uw *w)
             uw_reach(w, i);
     }
     for (i = 0; i < w->nscripts; i++)
-        if (!w->scripts[i].ndefs || w->scripts[i].dynamic) uw_reach(w, w->scripts[i].file);
+        if ((!w->scripts[i].ndefs || w->scripts[i].dynamic) && !uw_hud_entry(w, w->scripts[i].file))
+            uw_reach(w, w->scripts[i].file);
     for (i = 0; i < w->nenums; i++)
         if (!w->enums[i].ndefs) uw_reach(w, w->enums[i].file);
     if (b->extra && !w->skin_extra) {
@@ -3082,6 +3148,14 @@ static int uw_seed(uw *w, const char *name, sh_unit *out, int *absent)
         out->root = sh_text(SH_UNIT_ROOT_SUPPORT);
         if (sh_mb_placeable(w->b)) uw_seed_shared(w);
         return 1;
+    }
+    for (int h = 0; w->hud_extra && h < HUD_KINDS; h++) {
+        const char *key = hud_id(w->salt, name, h, 1);
+        if (key && uw_hud(w, h, key)) {
+            out->kind = SH_UNIT_ASSET;
+            out->root = sh_textf(SH_UNIT_ROOT_ASSET "%s/%s", hud_catalogs[h], key);
+            return 1;
+        }
     }
     const char *id = uw_skin_id(w, name);
     if (id && uw_skin(w, id)) {
@@ -3687,6 +3761,14 @@ char *sh_unit_object_root(const sh_mb_bundle *b, const char *name)
     w.salt = b->id;
     w.sl = strlen(b->id);
     w.spell = b->spelled[0] ? b->spelled : b->id;
+    for (int h = 0; h < HUD_KINDS; h++) {
+        const char *key = hud_id(b->id, name, h, 1);
+        if (!key) continue;
+        mpj *extra = hud_extra(b->extra);
+        char *root = hud_row(extra, h, key) ? sh_textf(SH_UNIT_ROOT_ASSET "%s/%s", hud_catalogs[h], key) : NULL;
+        mpj_free(extra);
+        if (root) return root;
+    }
     const char *id = uw_skin_id(&w, name);
     if (id) {
         mpj *extra = sh_skin_extra(b->extra);

@@ -306,6 +306,8 @@ static const char *gate_name(int gate)
 }
 
 #include "../player_skin.h"
+#include "../player_hud.h"
+#include "api/ui/script_api_hud.h"
 #ifdef SH_SCRIPT_PURE
 
 static void hooks_log(const char *fmt, ...)
@@ -397,6 +399,7 @@ static int           g_resolved;
 static int           g_open;             /* states this map opened */
 static int           g_started;          /* the runtime had a tick this map */
 static int           g_in_tick;
+static int           g_hud_started;      /* a built-in HUD can run without a script VM */
 static int           g_close_pending;    /* CancelMapChange during the tick: close after it */
 static int           g_close_pending_handlers;
 static uint32_t      g_frame;
@@ -558,9 +561,15 @@ static void client_warning(void)
 static void map_close(int run_end_handlers)
 {
     g_script_warning = NULL;
-    if (!g_open) return;
+    g_hud_started = 0;
+    if (!g_open) {
+        sh_player_hud_map_end();
+        g_close_pending = 0;
+        return;
+    }
     InterlockedExchange(&g_routing, 0);
     sh_script_map_close(run_end_handlers);
+    sh_player_hud_map_end();
     sh_site_patch_restore(&g_proj_collide_site);
     reset_presentation();
     sh_script_set_realm(SH_API_REALM_SERVER);
@@ -612,7 +621,7 @@ static void run_tick(void)
     if (on_main() != 1) return;
     memset(&s, 0, sizeof s);
     s.open = g_open;
-    if (!s.open && !g_script_warning) return;
+    if (!s.open && !g_script_warning && !sh_player_hud_running()) return;
     s.in_tick = g_in_tick;
     s.on_main = 1;
     s.is_client = sh_script_hooks_tick_client(is_client());
@@ -620,6 +629,17 @@ static void run_tick(void)
     s.in_play = editor_inactive();
     if (g_script_warning && !s.in_tick && s.is_client == 1 && s.loading == 0 && s.in_play == 1)
         client_warning();
+    if (!s.open && g_hud_started && !s.in_tick && (s.loading == 1 || s.in_play == 0)) {
+        map_close(0);
+        return;
+    }
+    if (sh_player_hud_running() && !s.in_tick && s.loading == 0 && s.in_play == 1 && s.is_client >= 0) {
+        g_in_tick = g_hud_started = 1;
+        sh_player_hud_frame();
+        if (!s.open && !g_close_pending) sh_script_hud_tick();
+        g_in_tick = 0;
+        if (g_close_pending) { map_close(g_close_pending_handlers); return; }
+    }
     if (!s.open) return;
     s.started = g_started;
     d = sh_script_tick_decide(&s);
@@ -721,6 +741,11 @@ static int commit_tick(const char *phase)
     }
     hooks_log("SCRIPTS: frame hook installed at %p (%s)", g_tick_target, phase);
     return 1;
+}
+
+int sh_player_hud_start_tick(void)
+{
+    return g_resolved && commit_tick("Player HUD");
 }
 
 void sh_script_hooks_gate(int gate)
@@ -859,7 +884,6 @@ void sh_script_hooks_map_cancel(int aborting)
 {
     sh_skin_map_end();
     g_script_warning = NULL;
-    if (!g_open) return;
     if (g_in_tick) {
         g_close_pending = 1;
         g_close_pending_handlers = 0;
@@ -1402,12 +1426,15 @@ static float damage_player(int which, void *player, void *inflictor, void *attac
     }
     if (which == CH_DEMON_DAMAGE)
         return apply(player, inflictor, attacker, parms, scale, direction, hit);
+    sh_hud_hit_scope hud_hit = {0};
+    sh_hud_hit_begin(&hud_hit, player, attacker, inflictor);
     if (g_routing) {
         if (attacker) source = sh_script_hit_recipient(spawn_id_of(attacker), &ev.other);
         ev.self = sh_script_hooks_handle_of(player, &victim);
     }
     if ((source < 0 && victim < 0 && !current.outer) || !player_vitality(player, &current.before)) {
-        dealt = apply(player, inflictor, attacker, parms, scale, direction, hit);
+        __try { dealt = apply(player, inflictor, attacker, parms, scale, direction, hit); }
+        __finally { sh_hud_hit_end(&hud_hit, player, !AbnormalTermination()); }
         after_damage_notify(player, inflictor, attacker, parms, scale, direction, hit, dealt);
         return dealt;
     }
@@ -1421,6 +1448,7 @@ static float damage_player(int which, void *player, void *inflictor, void *attac
     t_player_hit = &current;
     __try { dealt = apply(player, inflictor, attacker, parms, scale, direction, hit); }
     __finally {
+        sh_hud_hit_end(&hud_hit, player, !AbnormalTermination());
         t_player_hit = current.outer;
         if (!AbnormalTermination() && player_vitality(player, &after)) {
             ev.amount = sh_script_player_hit_loss(&current, after);
@@ -1952,6 +1980,7 @@ int sh_script_hooks_install(const sig_result *results, size_t count, const uint8
     (void)sh_script_api_game_install(results, count, module_base);
     (void)sh_script_bind_install(module_base);
     (void)sh_script_player_install(module_base);
+    sh_player_hud_install();
     if (!sh_skin_install(module_base)) hooks_log("Player Skin: model hooks unavailable.");
     (void)sh_script_camera_install(module_base);
     (void)sh_script_weapon_install(module_base);

@@ -771,7 +771,7 @@ int sh_mb_script_request(const char *request, const char **name, size_t *name_le
     if (name_len) *name_len = 0;
     n = request ? strlen(request) : 0;
     if (n < 4 || !mb_ieq_n(request + n - 4, 4, ".lua")) return 0;
-    /* mods/<salt>/scripts/<name>.lua or mods/<salt>/scripts/lib/<name>.lua */
+    /* Entry scripts may also live under huds/ or crosshairs/. Only lib/ is require-only. */
     if (_strnicmp(request, "mods/", 5) != 0) return SH_MB_SCRIPT_MISPLACED;
     slash = strchr(request + 5, '/');
     if (!slash || slash == request + 5 || _strnicmp(slash + 1, "scripts/", 8) != 0) return SH_MB_SCRIPT_MISPLACED;
@@ -780,7 +780,11 @@ int sh_mb_script_request(const char *request, const char **name, size_t *name_le
     at = request + n - 4;
     len = (size_t)(at - p);
     if (!len) return SH_MB_SCRIPT_MISPLACED;
-    for (i = 0; i < len; i++) if (!mb_script_name_char(p[i])) return SH_MB_SCRIPT_MISPLACED;
+    for (i = 0; i < len; i++) {
+        if (kind == SH_MB_SCRIPT_ENTRY && p[i] == '/' && i && i+1 < len && p[i-1] != '/' &&
+            ((i == 4 && !_strnicmp(p, "huds", 4)) || (i == 10 && !_strnicmp(p, "crosshairs", 10)))) continue;
+        if (!mb_script_name_char(p[i])) return SH_MB_SCRIPT_MISPLACED;
+    }
     if (name) *name = p;
     if (name_len) *name_len = len;
     return kind;
@@ -791,7 +795,12 @@ char *sh_mb_script_file_name(const char *request)
     const char *name = NULL;
     size_t len = 0;
     int kind = sh_mb_script_request(request, &name, &len);
-    if (kind > 0) return sh_textf("scripts\\%s%.*s.lua", kind == SH_MB_SCRIPT_LIB ? "lib\\" : "", (int)len, name);
+    if (kind > 0) {
+        char *path = sh_textf("scripts\\%s%.*s.lua", kind == SH_MB_SCRIPT_LIB ? "lib\\" : "", (int)len, name);
+        char *slash = path ? strchr(path, '/') : NULL;
+        if (slash) *slash = '\\';
+        return path;
+    }
     return sh_text(request ? request : "");
 }
 

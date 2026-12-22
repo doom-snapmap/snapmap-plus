@@ -99,6 +99,7 @@ typedef struct sh_script_player_engine {
     const struct sh_skin_list *(*skin_available)(void);
 } sh_script_player_engine;
 
+void sh_script_player_observe_attack(void (*observer)(void *, int));
 int sh_script_player_observe_move_command(void (*observer)(void *, int));
 int sh_script_player_ground_speed(void *player, int *ground, float *speed);
 int sh_script_player_crouch_state(void *player, int *value);

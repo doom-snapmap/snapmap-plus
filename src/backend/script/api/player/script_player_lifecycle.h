@@ -3,6 +3,7 @@
 #ifndef SH_SCRIPT_PLAYER_LIFECYCLE_H
 #define SH_SCRIPT_PLAYER_LIFECYCLE_H
 #include "../weapon/script_api_weapon.h"
+#include "../../../player_hud.h"
 
 static struct {
     uint32_t id;
@@ -51,6 +52,7 @@ static void respawn(void *player, unsigned char flag)
     typedef void (*fn)(void *, unsigned char);
     ((fn)sh_hook_site_original(SH_API_SITE_PLAYER_RESPAWN, NULL))(player, flag);
     sh_skin_spawn(player);
+    sh_player_hud_spawn(player);
     if (watching_player(SH_SCRIPT_HOOK_PLAYER_SPAWN)) report_spawn(player, 1, flag);
 }
 

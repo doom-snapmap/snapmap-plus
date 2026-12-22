@@ -4,6 +4,7 @@
 #define B1_STRIDS_BAKED_H
 
 #include <stddef.h>
+#include "player_hud_def.h"
 
 typedef struct { const char *id; const char *text; } strid_baked_t;
 
@@ -25,6 +26,23 @@ static const strid_baked_t g_strids_baked[] = {
      * matching decls. */
     { "sh_category_1",    "*Custom" },
     { "sh_timeline",      "Timeline" },
+    { "sh_player_hud", "Player HUD" },
+    { "sh_player_hud_desc", "Changes the HUD theme, crosshair, and HUD font of the player who activates it, or of every player." },
+    { "sh_hud_theme", "HUD Theme" },
+    { "sh_hud_cross", "Crosshair" },
+    { "sh_hud_font", "HUD Font" },
+    { "sh_hud_spawn", "Apply On Spawn" },
+    { "sh_hud_apply", "Apply" },
+    { "sh_hud_apply_desc", "Changes the activating player's HUD, or every player's HUD if no player activated it." },
+    { "sh_hud_all", "Apply to All Players" },
+    { "sh_hud_all_desc", "Changes every player's HUD." },
+    { "sh_hud_reset", "Reset to Default" },
+    { "sh_hud_reset_desc", "Restores the default HUD, crosshair and font." },
+    { "sh_hud_applied", "On Applied" },
+    { "sh_hud_applied_desc", "Fires when the HUD settings are applied." },
+#define HUD_LABEL(k,id,name) { "sh_" #k "_" #id, name },
+    HUD_STOCK(HUD_LABEL)
+#undef HUD_LABEL
     { "sh_player_skin", "Player Skin" },
     { "sh_player_skin_desc", "Changes the appearance of a player or all players." },
     { "sh_skin_apply", "Apply" },

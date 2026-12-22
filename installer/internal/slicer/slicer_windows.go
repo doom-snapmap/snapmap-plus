@@ -3,7 +3,7 @@
 package slicer
 
 /*
-#cgo LDFLAGS: -static -lbcrypt -lshell32 -lole32 -luuid
+#cgo LDFLAGS: -static -lbcrypt -lshell32 -lole32 -luuid -lgdi32 -lwindowscodecs
 #include <stdlib.h>
 #include "../../../src/migrator/unit_slicer.h"
 */

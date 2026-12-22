@@ -758,6 +758,8 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
 
   function lookupLogicNodeSchema(inherit, declText) {
     if (!inherit) return null;
+    if (String(inherit).toLowerCase() === 'custom/player_hud' && typeof SnapmapTypedInspector !== 'undefined')
+      return SnapmapTypedInspector.playerHudSchema(declText, logicNodeSchemas['custom/player_hud']);
     if (String(inherit).toLowerCase() === 'custom/player_skin' && typeof SnapmapTypedInspector !== 'undefined')
       return SnapmapTypedInspector.playerSkinSchema(declText, logicNodeSchemas['custom/player_skin']);
     if (Object.prototype.hasOwnProperty.call(logicNodeSchemas, inherit)) return logicNodeSchemas[inherit];

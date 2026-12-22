@@ -142,8 +142,11 @@ static void check_image(const char *path)
 
 /* Source census: every file that prepares a detour and its call count, so a detour added or removed fails until
  * this table agrees (declare the detour on its signature in src/sdk/sigs as well). */
-static const char *const dirs[] = { "backend", "fault_shield", "backend\\script\\api\\weapon" };
+static const char *const dirs[] = { "backend", "fault_shield", "backend\\script\\api\\weapon", "backend\\script\\api\\ui" };
 static const struct { const char *file; int calls; } CENSUS[] = {
+    { "backend\\script\\api\\ui\\script_api_ui_hud.c", 3 },
+    { "backend\\script\\api\\ui\\script_api_ui_movie.c", 1 },
+    { "backend\\script\\api\\ui\\script_hud_events.c", 4 },
     { "backend\\ai_gore.c", 4 }, { "backend\\script\\api\\weapon\\script_weapon_hooks.c", 21 },
     { "backend\\algo.c", 1 }, { "backend\\apply_engine.c", 1 }, { "backend\\commands.c", 2 },
     { "backend\\actor_cleanup.c", 3 },

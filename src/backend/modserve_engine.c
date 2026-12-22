@@ -782,10 +782,10 @@ void sh_modserve_skin_register(void)
     sh_process_heap_scope heap = {0};
     if (!g_bound || !sh_process_heap_enter(&g_heap, &heap)) return;
     __try {
-        for (size_t i = 0; i < _countof(sh_skin_sources); i++) {
-            const sh_skin_source *s = &sh_skin_sources[i];
+        for (size_t i = 0; i < _countof(sh_player_sources); i++) {
+            const sh_player_source *s = &sh_player_sources[i];
             if (!me_skin_source(s->type, s->name, s->path))
-                me_log("Player Skin source unavailable: %s", s->path);
+                me_log("Player relay source unavailable: %s", s->path);
         }
     } __finally {
         sh_process_heap_leave(&heap);

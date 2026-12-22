@@ -381,7 +381,10 @@ At an adjusted speed, **Copy Lua snippet** also shows the equivalent
 
 Entity State reserves the four `sh_*` logic fields and the contents of
 `sh_props` for custom logic nodes on `idSnapMapLogic_Relay`. An explicit class
-takes precedence over hints in a standalone declaration.
+takes precedence over hints in a standalone declaration. For `custom/player_hud`,
+the inspector shows independent theme, crosshair and font pickers and an
+**Apply On Spawn** checkbox. Missing catalog keys remain visible as unavailable
+so editing another field preserves the saved choice.
 
 Entity defs set the Entity State **Inherit**
 field through its ordinary save path. **Copy & reference** holds the path and

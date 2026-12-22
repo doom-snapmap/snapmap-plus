@@ -9,6 +9,16 @@
 
 int sh_skin_install(const uint8_t *base) { (void)base; return 1; }
 void sh_skin_map_end(void) {}
+int sh_player_hud_running(void) { return 0; }
+void sh_player_hud_frame(void) {}
+void sh_player_hud_map_end(void) {}
+void sh_player_hud_install(void) {}
+void sh_script_hud_tick(void) {}
+static int hud_depth, hud_hits;
+void sh_hud_hit_begin(sh_hud_hit_scope *h, void *p, void *a, void *i)
+{ (void)h; (void)p; (void)a; (void)i; hud_depth++; }
+void sh_hud_hit_end(sh_hud_hit_scope *h, void *p, int ok)
+{ (void)h; (void)p; hud_depth--; hud_hits += ok; }
 
 /* The gate fixture links the script runtime without the weapon bindings. */
 uint64_t sh_weapon_damage_begin(void *parms, const void *trace)
@@ -481,6 +491,7 @@ int main(void)
     CHECK(gate(SH_SCRIPT_GATE_PLAY));
     CHECK(sh_script_hooks_open() && g_prepared == 1 && g_committed == 1 && g_routing);
     test_player_hit();
+    CHECK(hud_hits && hud_depth == 0);
     CHECK(log_has("SCRIPTS: 1 mod(s) with scripts prepared at the Play build"));
     CHECK(gate(SH_SCRIPT_GATE_PLAY));        /* a second Play reuses the hook */
     CHECK(sh_script_hooks_open() && g_prepared == 1);

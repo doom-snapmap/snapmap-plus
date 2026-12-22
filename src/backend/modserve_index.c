@@ -2,6 +2,7 @@
 #include "strcatalog.h"
 #include "modserve_internal.h"
 #include "player_skin_def.h"
+#include "player_hud_def.h"
 
 
 ms_index *volatile g_index;
@@ -723,6 +724,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     mpj_cursor c;
     const char *v, *ve, *files_v = NULL, *files_e = NULL, *stock_v = NULL, *stock_e = NULL, *req_v = NULL, *req_e = NULL;
     const char *block_v = NULL, *block_e = NULL, *shadows_v = NULL, *shadows_e = NULL, *retired = NULL;
+    const char *fonts = NULL, *fonts_end = NULL;
     const char *editor_member = NULL, *editor_end = NULL;
     char **shadows = NULL, *salt = NULL, *name = NULL, *state_cause = NULL;
     int nshadows = 0, cshadows = 0, i, k, members = 0, block_object = 0, script_node = 0;
@@ -773,6 +775,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         else if (!strcmp(key, "requirements")) { req_v = v; req_e = ve; }
         else if (!strcmp(key, SH_MB_BLOCK_KEY)) { block_v = v; block_e = ve; }
         else if (!strcmp(key, "author") || !strcmp(key, "homepage")) continue;
+        else if (!strcmp(key, "fonts")) { fonts = v; fonts_end = ve; }
         else if (!strcmp(key, "editor")) { editor_member = ks; editor_end = ve; }
         else {
             /* Everything else is the author's, kept for the readers of
@@ -828,6 +831,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
                 if (!strcmp(key, "format")) { if (!mpj_parse_num(v, ve, &manifest_format)) manifest_format = -1; }
                 else if (!strcmp(key, "salt")) manifest_salt = ms_jstr(x, v, ve, 32);
                 else if (!strcmp(key, "build")) b->hash = ms_jstr(x, v, ve, 64);
+                else if (!strcmp(key, "fonts")) { fonts = v; fonts_end = ve; }
                 else if (!strcmp(key, "files")) { files_v = v; files_e = ve; }
                 else if (!strcmp(key, "stock")) { stock_v = v; stock_e = ve; }
                 else if (!strcmp(key, "shadows")) { shadows_v = v; shadows_e = ve; }
@@ -877,6 +881,12 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         }
     }
     /* Editor IDs are literal even when they begin with an asset folder such as "materials/". */
+    /* These rows are compiled and already use engine names. */
+    if (fonts) {
+        ms_text_put(&extra, members++ ? "," : "{", 1);
+        ms_text_put(&extra, "\"fonts\":", 8);
+        ms_text_put(&extra, fonts, (size_t)(fonts_end - fonts));
+    }
     if (editor_member) {
         ms_text_put(&extra, members++ ? "," : "{", 1);
         ms_text_put(&extra, editor_member, (size_t)(editor_end - editor_member));
@@ -940,7 +950,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
             }
         }
         b->file_count = x->nfiles - b->first_file;
-        if (sh_skin_placeable(b->extra)) b->placeable = 1;
+        if (sh_skin_placeable(b->extra) || hud_placeable(b->extra)) b->placeable = 1;
         b->editor_only = (b->file_count > 0 || editor_member) && !b->req_text;
         for (i = b->first_file; i < b->first_file + b->file_count; ++i) {
             const ms_file *f = &x->files[i];

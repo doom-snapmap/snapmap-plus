@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           41
+#define SH_MB_RULES           42
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -470,8 +470,8 @@ int  sh_mb_check_request(const char *request, char **cause);
  * generated/swf/. */
 int  sh_mb_extension_allowed(const char *request);
 
-/* A script is a carried text file of kind "script": assets/mods/<salt>/scripts/<name>.lua (an entry file run at
- * map start) or scripts/lib/<name>.lua (loaded only by `require`), <name> of [A-Za-z0-9_-]. The engine never
+/* A script is a carried text file of kind "script": mods/<salt>/scripts/<name>.lua (also in the huds/ and
+ * crosshairs/ subfolders) or scripts/lib/<name>.lua (loaded only by `require`), <name> of [A-Za-z0-9_-]. The engine never
  * opens one; the runtime reads built bytes through the serving index (modserve.h sh_modserve_script_files). */
 
 /* Scripts are checked at build: UTF-8 text without NUL, not compiled Lua, and compiled by the registered check;

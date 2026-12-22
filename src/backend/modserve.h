@@ -948,6 +948,9 @@ int sh_modserve_each_bundle_extra(sh_modserve_extra_fn fn, void *context);
 typedef void (*sh_modserve_skin_fn)(void *context, const char *salt, const char *id, const char *title,
                                     const char *fp, const char *tp, int mesh, int fallback);
 void sh_modserve_skin_register(void);
+struct mpj;
+typedef void (*sh_modserve_hud_fn)(void *ctx, const char *salt, int kind, const struct mpj *row);
+void sh_modserve_each_hud(int active, sh_modserve_hud_fn fn, void *ctx);
 void sh_modserve_each_skin(int active, sh_modserve_skin_fn fn, void *context);
 /* Installed editor documents in permanent salt order. */
 int sh_modserve_each_local_editor(sh_modserve_extra_fn fn, void *context);

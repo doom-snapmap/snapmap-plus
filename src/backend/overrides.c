@@ -538,8 +538,8 @@ static ov_stream *skin_stream(const char *name)
     const char *path = sh_path_after_prefix(name, "generated/decls/");
     if (!path) path = sh_path_after_prefix(name, "decltree/");
     if (!path) return NULL;
-    for (size_t i = 0; i < _countof(sh_skin_sources); i++) {
-        const sh_skin_source *s = &sh_skin_sources[i];
+    for (size_t i = 0; i < _countof(sh_player_sources); i++) {
+        const sh_player_source *s = &sh_player_sources[i];
         if (sh_path_eq(path, s->path))
             return make_mem_stream((const unsigned char *)s->text, (long long)strlen(s->text), name, 0);
     }

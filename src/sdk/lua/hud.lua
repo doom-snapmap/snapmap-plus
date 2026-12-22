@@ -139,14 +139,23 @@ local anchors = {
 
 function M.canvas(h, opts)
     opts = opts or {}
-    local height = opts.height or 720
+    local size = opts.virtual_size
+    local height = size and size[2] or opts.height or 720
     assert(height > 0 and h.width > 0 and h.height > 0, "hud.canvas needs positive dimensions")
     local scale = h.height / height
-    local width = h.width / scale
-    local safe = math.min(width, height * (opts.max_aspect or 16/9))
+    if size then
+        assert(size[1] > 0, "hud.canvas needs positive dimensions")
+        scale = math.min(scale, h.width / size[1])
+    end
+    local fw, fh = h.width/scale, h.height/scale
+    local width = size and size[1] or fw
+    local safe = opts.safe_frame_16_9 == false and width or math.min(width, height * (opts.max_aspect or 16/9))
     local pad = math.max(0, math.min(opts.padding or 0, safe/2, height/2))
+    local i = opts.safe_insets or {}
     return setmetatable({ h=h, width=width, height=height, scale=scale,
-        left=(width-safe)/2+pad, right=(width+safe)/2-pad, top=pad, bottom=height-pad }, Canvas)
+        full_width=fw, full_height=fh, ox=(fw-width)/2, oy=(fh-height)/2,
+        left=(width-safe)/2+pad+(i.left or 0), right=(width+safe)/2-pad-(i.right or 0),
+        top=pad+(i.top or 0), bottom=height-pad-(i.bottom or 0) }, Canvas)
 end
 
 function M.anchor(c, point, dx, dy)
@@ -163,31 +172,42 @@ local function scaled(opts, key, scale)
 end
 function Canvas:rect(x,y,w,h,color)
     local s = self.scale
-    return self.h.rect(x*s,y*s,w*s,h*s,color)
+    return self.h.rect((x+self.ox)*s,(y+self.oy)*s,w*s,h*s,color)
+end
+function Canvas:quad(points,color,opts)
+    local xy = {}
+    for i=1,8,2 do
+        xy[i],xy[i+1] = (points[i]+self.ox)*self.scale,(points[i+1]+self.oy)*self.scale
+    end
+    return self.h.quad(xy,color,opts)
+end
+function Canvas:world_to_screen(pos)
+    local x,y,visible = ui.world_to_screen(pos)
+    if x and y then return x/self.scale-self.ox,y/self.scale-self.oy,visible end
 end
 function Canvas:bar(x,y,w,h,fraction,fill,bg)
     local s = self.scale
-    return self.h.bar(x*s,y*s,w*s,h*s,fraction,fill,bg)
+    return self.h.bar((x+self.ox)*s,(y+self.oy)*s,w*s,h*s,fraction,fill,bg)
 end
 function Canvas:image(x,y,w,h,material,color,uv)
     local s = self.scale
-    return self.h.image(x*s,y*s,w*s,h*s,material,color,uv)
+    return self.h.image((x+self.ox)*s,(y+self.oy)*s,w*s,h*s,material,color,uv)
 end
 function Canvas:image_rot(x,y,w,h,angle,material,color,uv)
     local s = self.scale
-    return self.h.image_rot(x*s,y*s,w*s,h*s,angle,material,color,uv)
+    return self.h.image_rot((x+self.ox)*s,(y+self.oy)*s,w*s,h*s,angle,material,color,uv)
 end
 function Canvas:outline(x,y,w,h,t,color)
     local s = self.scale
-    return self.h.outline(x*s,y*s,w*s,h*s,(t or 1)*s,color)
+    return self.h.outline((x+self.ox)*s,(y+self.oy)*s,w*s,h*s,(t or 1)*s,color)
 end
 function Canvas:line(x,y,x2,y2,t,color)
     local s = self.scale
-    return self.h.line(x*s,y*s,x2*s,y2*s,(t or 1)*s,color)
+    return self.h.line((x+self.ox)*s,(y+self.oy)*s,(x2+self.ox)*s,(y2+self.oy)*s,(t or 1)*s,color)
 end
 function Canvas:text(x,y,text,opts)
     local s = self.scale
-    return self.h.text(x*s,y*s,tostring(text),scaled(opts,"scale",s))
+    return self.h.text((x+self.ox)*s,(y+self.oy)*s,tostring(text),scaled(opts,"scale",s))
 end
 function Canvas:measure(text,opts)
     local s = self.scale
@@ -196,15 +216,18 @@ function Canvas:measure(text,opts)
 end
 function Canvas:circle(x,y,r,opts)
     local s = self.scale
-    return self.h.circle(x*s,y*s,r*s,scaled(opts,"thickness",s))
+    return self.h.circle((x+self.ox)*s,(y+self.oy)*s,r*s,scaled(opts,"thickness",s))
 end
 function Canvas:arc(x,y,r,a,b,opts)
     local s = self.scale
-    return self.h.arc(x*s,y*s,r*s,a,b,scaled(opts,"thickness",s))
+    return self.h.arc((x+self.ox)*s,(y+self.oy)*s,r*s,a,b,scaled(opts,"thickness",s))
 end
 
 local function match(spec, p, active)
     if not active then return end
+    local namespace = active:match("^mods/([^/]+)/")
+    if namespace and spec.publisher_salt and namespace~=spec.publisher_salt and
+        not (spec.weapons and spec.weapons[active]) then return end
     if spec.resolve then return spec.resolve(p, active) end
     local names = spec.weapons or spec.weapon
     if type(names) == "string" then names = { names } end
@@ -242,7 +265,7 @@ local function same(a,b)
     return true
 end
 
-local function replicate(key, spec, controller)
+local function replicate(key, spec, controller, packet)
     local channel = (spec.channel or key) .. "_state"
     if net.is_client() then
         local listener = net.on(channel, function(_, data)
@@ -259,7 +282,11 @@ local function replicate(key, spec, controller)
                 local active = p:alive() and p:active_weapon()
                 local recipe = controller:is_enabled() and match(spec, p, active)
                 local old = sent[p]
-                local data = recipe and sample(p, active, spec, recipe) or nil
+                local data
+                if recipe then
+                    if packet then data = packet(p, active, recipe)
+                    else data = sample(p, active, spec, recipe) end
+                end
                 if not same(old, data) and net.send(p, channel, data or {}) then
                     old = copy(data, 4)
                 end
@@ -294,6 +321,17 @@ local function default_sight(c, cfg)
         c:line(x-size/2,y,x+size/2,y,cfg.thickness,color)
         c:line(x,y-size/2,x,y+size/2,cfg.thickness,color)
     end
+end
+
+function M.legacy_sight(h)
+    if ui.player_hud then
+        local cfg = ui.player_hud()
+        if cfg.theme == "hidden" or cfg.crosshair ~= "default" then return false end
+    end
+    for _,row in ipairs(h.layers or {}) do
+        if row.sight or row.cursor then return false end
+    end
+    return true
 end
 
 local function controller(spec, scoped)
@@ -344,9 +382,16 @@ local function controller(spec, scoped)
         end
         for name, fn in pairs(spec.bindings or {}) do ctx[name] = fn(p,ctx) end
         local canvas = M.canvas(h,spec.canvas)
+        if scoped then
+            for _,row in ipairs(h.layers or {}) do
+                if row.weapon or row.weapon_slot then M.unsuppress(handle); return end
+            end
+        end
         if hide then M.suppress(handle,hide) end
         if spec.draw then spec.draw(ctx,canvas,h)
+        elseif spec.display then spec.display(ctx,canvas,h)
         elseif scoped then default_card(ctx,canvas,spec.theme or {}) end
+        if not M.legacy_sight(h) then M.unsuppress(handle,"reticle"); return end
         if type(sight) == "function" then sight(ctx,canvas,h)
         elseif sight then default_sight(canvas,sight) end
     end)
@@ -577,7 +622,7 @@ function M.reticle(spec)
     end
 
     on.hud_paint(key, function(h)
-        local showing = state.visible
+        local showing = state.visible and M.legacy_sight(h)
         if showing and type(state.predicate) == "function" then
             showing = not not state.predicate()
         end
@@ -765,6 +810,457 @@ function M.stock_element(ply, name, spec)
     if spec.visible == false then handle:show(false) end
 
     return handle
+end
+
+-- The built-in adapter owns only the custom weapon readout and gadget cells.
+-- All geometry is expressed in the same 1280 by 720 frame.
+local ice, amber, red = {.34,.84,.98,.88}, {1,.62,.16,.92}, {1,.22,.16,.95}
+local glass, rail = {.03,.06,.09,.72}, {.13,.30,.37,.64}
+local function clamp(x) return math.max(0,math.min(1,x or 0)) end
+local function pulse(ms) return {1,.22,.16,.80+.15*math.cos(ms*.012)} end
+local function slant(c,x,y,w,h,color)
+    local d = -.22*h
+    c:quad({x,y,x+w,y,x+w+d,y+h,x+d,y+h},color)
+end
+local function plate(c,x,y,w,h,color)
+    slant(c,x,y,w,h,glass)
+    slant(c,x,y,w,1.5,color)
+    slant(c,x,y,1.5,h,color)
+    slant(c,x+w-1.5,y,1.5,h,color)
+end
+local function label(c,x,y,text,color,scale,font,width,align)
+    local opts = {font=font or "eurostileconreg", scale=scale, align=align or "right",
+        color=color, shear_x=-.18, tracking=.4, shadow=true}
+    if width then
+        local w = c:measure(text,{scale=scale,font=opts.font,tracking=opts.tracking})
+        if w > width then opts.scale = scale*width/w end
+    end
+    c:text(x,y,text,opts)
+end
+local function meter(c,x,y,width,fraction,colors)
+    slant(c,x,y,width,4,rail)
+    if fraction > 0 then slant(c,x,y,width*clamp(fraction),4,colors) end
+end
+local function pips(c,x,y,width,n,filled,color)
+    n = math.max(1,math.min(n,24))
+    local step = width/n
+    for i=0,n-1 do
+        local f = clamp(filled-i)
+        slant(c,x+i*step,y,step-2,7,rail)
+        if f>0 then slant(c,x+i*step,y,(step-2)*f,7,color) end
+    end
+end
+
+local function praetor(c,s)
+    local w = s.weapon
+    local x,y = c:anchor("bottom_right",-292,-104)
+    local tint = (w.empty or w.overheated) and pulse(s.time_ms) or w.low and amber or ice
+    plate(c,x,y,260,76,tint)
+    if w.icon then c:image(x+4,y+20,82,36,w.icon,white) end
+    local right = x+240
+    local mode, status = w.mode,w.status_text
+    local number, gap = nil,0
+    if mode == "magazine" then
+        number, gap = w.clip,65
+        label(c,right,y+34,"/ "..(w.infinite and "INF" or w.reserve),ice,1.1,nil,61)
+        if w.reloading then
+            meter(c,x+82,y+62,151,w.reload_frac,tint)
+            status = status or "RELOADING"
+        end
+    elseif mode == "pool" then
+        number = w.infinite and "INF" or w.count
+    elseif mode == "heat" then
+        number = math.floor(w.heat*100+.5).."%"
+        pips(c,x+85,y+59,148,12,12*w.heat,tint)
+        if w.overheated then
+            status = status or "OVERHEAT"
+            meter(c,x+85,y+68,148,w.cooldown_frac,ice)
+        end
+    elseif mode == "charge" then
+        number = w.charges
+        pips(c,x+85,y+59,148,w.max_charges,w.charges+w.progress,tint)
+        if w.ready then status = status or "READY" end
+        if w.charges<w.max_charges then meter(c,x+85,y+68,148,w.progress,tint) end
+    end
+    if number then
+        label(c,right-gap,y+19,number,tint,2.1,"tt_supermolot_bold",146-gap)
+        label(c,right+3,y+3,status or w.title,white,.83,"tt_supermolot",156)
+    else
+        label(c,right,y+23,w.title,tint,1.27,"tt_supermolot_bold",w.icon and 149 or 216)
+        if status then label(c,right,y+49,status,white,.8,nil,150) end
+    end
+    local a = w.aux
+    if a then
+        local color = a.state=="danger" and red or a.state=="warn" and amber or ice
+        plate(c,x+72,y-33,195,27,color)
+        if a.icon then c:image(x+76,y-29,18,18,a.icon,white) end
+        if a.label then label(c,x+150,y-29,a.label,color,.8,nil,54) end
+        if a.kind=="alt_pool" then label(c,x+252,y-30,a.count or 0,color,1,"tt_supermolot_bold",95)
+        elseif a.kind=="pips" then pips(c,x+160,y-23,90,a.max or 1,a.count or 0,color)
+        else meter(c,x+160,y-22,90,a.value or 0,color) end
+    end
+end
+
+local function gadgets(c,s)
+    for i,a in ipairs(s.abilities) do
+        local x,y = c:anchor("bottom_right",-406-98*((i-1)%3),-92-69*math.floor((i-1)/3))
+        local color = a.state=="danger" and red or a.state=="warn" and amber or a.ready and ice or white
+        plate(c,x,y,90,60,color)
+        if a.icon then c:image(x+3,y+7,28,26,a.icon,color) end
+        label(c,x+78,y+8,a.label or a.id,color,.85,"tt_supermolot",a.icon and 45 or 68)
+        label(c,x+75,y+29,a.bind_hint or a.charges or (a.ready and "READY" or ""),color,.76,nil,61)
+        meter(c,x-2,y+50,72,a.ready and 1 or a.progress or 0,color)
+    end
+end
+
+local function minimal(c,s)
+    local v,w = s.vitals,s.weapon
+    label(c,30,665,math.ceil(v.health),v.health<=25 and red or ice,1.5,"tt_supermolot_bold",95,"left")
+    label(c,132,671,math.ceil(v.armor),white,1.1,nil,75,"left")
+    local value = w.mode=="magazine" and (w.clip.." / "..w.reserve) or
+        w.mode=="heat" and (math.floor(w.heat*100+.5).."%") or w.mode=="charge" and w.charges or
+        w.mode=="pool" and (w.infinite and "INF" or w.count)
+    if value then label(c,1250,665,value,w.empty and red or w.low and amber or ice,1.5,"tt_supermolot_bold",210) end
+end
+
+-- One collection pass precedes every paint. Lua states never share closures,
+-- userdata or mutable tables. The publisher resolves names in its own scope.
+local themes, publishers, abilities, overlays = {}, {}, {}, {}
+local pending, active_theme, local_cursor, installed = {},nil,nil,false
+local masks = {
+    vitals={"health","equipment","damage","enviro_dmg","security","perks"},
+    weapon={"weaponinfo","quickinfo","ooa","ar_shot","repeater_ammo","plasma",
+        "plasma_mod","rocket","rocket_ammo","gauss_ammo"},
+    objectives={"objectives","progress","progress_bar"},
+    poi={"poi"}, match={"score","countdown"}, comms={"callouts","ticker","kill","vega_vo"}
+}
+local order = {"vitals","weapon","abilities","objectives","poi","match","comms"}
+local modes = {none=true,pool=true,magazine=true,heat=true,charge=true}
+local fallback = {virtual_size={1280,720}}
+local function material(name)
+    if name and name ~= "" then return ui.hud_material(name) end
+end
+local function image(name)
+    if name and name ~= "" then
+        local ok,result = pcall(native,name)
+        if ok then return result end
+    end
+end
+local function packet(spec,p,active,entry)
+    local data = spec.state(p,active,entry)
+    if not data then return end
+    assert(modes[data.mode], "Unknown HUD weapon mode")
+    local out = copy(data,4)
+    out.weapon, out.icon = active,material(data.icon)
+    if out.aux then out.aux.icon = material(data.aux.icon) end
+    return out
+end
+local function merge(s,layers)
+    local stock, custom, theme, first = s.stock_weapon
+    local list = {}
+    for _,row in ipairs(layers) do
+        if row.kit and type(row.abilities)=="table" then
+            first = first or row
+            if row.theme and (s.active_hud.theme_salt=="" or row.salt==s.active_hud.theme_salt) then theme = theme or row end
+            if type(row.weapon)=="table" and modes[row.weapon.mode] and
+                (not custom or custom.automatic and not row.automatic) then custom = row end
+            for _,a in ipairs(row.abilities) do
+                if type(a)=="table" and type(a.id)=="string" then
+                    a.icon = image(a.icon)
+                    list[#list+1] = a
+                end
+            end
+        end
+    end
+    table.sort(list,function(a,b)
+        if a.slot ~= b.slot then return (a.slot or 9999)<(b.slot or 9999) end
+        return a.id < b.id
+    end)
+    local w = {clip=0,clip_size=0,reserve=0,reserve_max=0,reload_frac=0,
+        overheated=false,charges=0,max_charges=0,active=false,extra={}}
+    for k,v in pairs(stock) do w[k] = v end
+    w.mode = stock.uses_ammo and "pool" or "none"
+    w.progress,w.cooldown_frac = stock.charge_frac,stock.cooling_frac
+    if custom then
+        local d = custom.weapon
+        for k,v in pairs(d) do w[k] = v end
+        w.decl = d.weapon
+        w.infinite,w.reloading,w.overheated = d.infinite or false,d.reloading or false,d.overheated or false
+        w.heat,w.progress,w.cooldown_frac = d.heat or 0,d.progress or 0,d.cooldown_frac or 0
+        local n,cap = w.count,w.max
+        if w.mode=="magazine" then n,cap = w.clip,w.clip_size
+        elseif w.mode=="heat" then n,cap = w.overheated and 0 or 1-w.heat,1
+        elseif w.mode=="charge" then n,cap = w.charges,w.max_charges
+        elseif w.mode=="none" then n,cap = 1,1 end
+        w.empty,w.low = d.empty,d.low
+        if w.empty==nil then w.empty = not w.infinite and n<=0 end
+        if w.low==nil then w.low = not w.infinite and cap>0 and n<=cap*.25 end
+    end
+    w.heat,w.cooldown_frac = clamp(w.heat),clamp(w.cooldown_frac)
+    w.progress,w.reload_frac = clamp(w.progress),clamp(w.reload_frac)
+    if w.ready==nil then w.ready = not (w.empty or w.reloading or w.overheated) end
+    w.is_custom = custom~=nil
+    w.title = w.title or (w.decl or ""):match("[^/]+$") or ""
+    w.icon_path = type(w.icon)=="string" and w.icon or ""
+    w.icon = image(w.icon)
+    w.slots,w.wheel = copy(stock.slots,3),copy(stock.wheel,4)
+    for _,slot in ipairs(w.slots) do slot.icon=image(slot.icon) end
+    for _,wedge in ipairs(w.wheel.wedges or {}) do wedge.icon=image(wedge.icon) end
+    if w.aux then w.aux.icon = image(w.aux.icon) end
+    s.weapon,s.abilities = w,list
+    return theme or first, custom
+end
+local function collect(salt,publish)
+    local s = ui.hud_state()
+    if not s then return end
+    local cfg = s.active_hud
+    local player_local = player and player.local_player and player.local_player()
+    local t = themes[cfg.theme]
+    if cfg.theme_salt~="" and cfg.theme_salt~=salt then t=nil end
+    local row = {kit=true,abilities={}}
+    if t then
+        row.theme,row.tokens = true,t.tokens
+        row.sight,row.weapon_slot = t.slots.crosshair~=nil,t.slots.weapon~=nil
+    end
+    local_cursor = nil
+    local active = s.stock_weapon.decl
+    local client = net and net.is_client and net.is_client()
+    if not active and player_local and not client then active = player_local:active_weapon() end
+    for _,pub in ipairs(publishers) do
+        local spec = pub.spec
+        spec.publisher_salt = salt
+        local recipe = pub:is_enabled() and match(spec,player_local,active)
+        if recipe and (not row.weapon or row.automatic) then
+            local d
+            if client then
+                if pub.remote and pub.remote.weapon==active then d=pub.remote end
+            else
+                d = packet(spec,player_local,active,recipe)
+            end
+            local ctx = {player=player_local,weapon=active,decl=active,entry=recipe,recipe=recipe,
+                state=d,packet=d,snapshot=s}
+            for k,v in pairs(d or {}) do if ctx[k]==nil then ctx[k]=v end end
+            if spec.viewmodel then spec.viewmodel(ctx) end
+            if d then
+                row.weapon,row.automatic = d,spec.automatic or false
+                row.cursor = spec.cursor~=nil
+                local exclusive = spec.exclusive_cursor
+                if type(exclusive)=="function" then exclusive=exclusive(ctx) end
+                row.exclusive = row.cursor and not not exclusive
+                local_cursor = row.cursor and {draw=spec.cursor,ctx=ctx}
+            end
+        end
+    end
+    for id,provider in pairs(abilities) do
+        local a = provider(player_local,s)
+        if a then
+            local value = copy(a,4)
+            value.id,value.icon = id,material(a.icon)
+            value.label,value.mode = value.label or id,value.mode or "charge"
+            value.progress = clamp(value.progress)
+            value.ready,value.active = not not value.ready,not not value.active
+            row.abilities[#row.abilities+1] = value
+        end
+    end
+    publish(row)
+end
+local owned = {}
+local native_visor_owned = false
+local function release_native_visor()
+    if native_visor_owned then
+        native_visor_owned = false
+        if ui.set_native_weapon_hud then ui.set_native_weapon_hud(nil) end
+    end
+end
+local function drive_native_visor(s)
+    if not ui.set_native_weapon_hud then return false end
+    local w = s.weapon
+    local mode, title = w.mode, w.title or ""
+    local status = w.status_text
+    if (not status or status == "") and w.reloading then status = "RELOADING"
+    elseif (not status or status == "") and w.overheated then status = "OVERHEAT"
+    elseif (not status or status == "") and w.aux and w.aux.label and w.aux.label ~= "" then
+        status = w.aux.kind == "alt_pool" and (w.aux.label .. " " .. tostring(w.aux.count or 0)) or w.aux.label
+    end
+    local header = title
+    if status and status ~= "" and mode ~= "none" then
+        header = title ~= "" and (title .. "  [" .. status .. "]") or status
+    end
+    local primary, pct, uses = "", 0, true
+    if mode == "magazine" then
+        primary = tostring(w.clip or 0) .. " / " .. (w.infinite and "INF" or tostring(w.reserve or 0))
+        local frac = w.reloading and w.reload_frac or ((w.clip or 0) / math.max(1, w.clip_size or 1))
+        pct = math.floor(clamp(frac) * 100 + 0.5)
+    elseif mode == "pool" then
+        primary = w.infinite and "INF" or tostring(w.count or 0)
+        local frac = w.infinite and 1 or ((w.count or 0) / math.max(1, w.max or 1))
+        pct = math.floor(clamp(frac) * 100 + 0.5)
+    elseif mode == "heat" then
+        local cap = w.overheated and clamp(w.cooldown_frac) or clamp(1 - (w.heat or 0))
+        pct = math.floor(cap * 100 + 0.5)
+        primary = tostring(pct) .. "%"
+    elseif mode == "charge" then
+        local max_c = math.max(1, w.max_charges or 1)
+        if (w.max_charges or 0) > 1 then
+            primary = tostring(w.charges or 0) .. " / " .. tostring(w.max_charges)
+        else
+            primary = w.ready and "READY" or (tostring(math.floor(clamp(w.progress) * 100 + 0.5)) .. "%")
+        end
+        local frac = ((w.charges or 0) + (w.ready and max_c <= 1 and 1 or clamp(w.progress))) / max_c
+        pct = math.floor(clamp(frac) * 100 + 0.5)
+    else
+        primary = status or ""
+        pct = w.active and 100 or (primary ~= "" and 100 or 0)
+        uses = primary ~= "" or w.active == true
+    end
+    local spec = {
+        title = header,
+        primary_text = primary,
+        bar_pct = pct,
+        uses_ammo = uses,
+        low = not not w.low,
+        empty = not w.reloading and not not (w.empty or w.overheated),
+        infinite = not not (mode == "pool" and w.infinite),
+    }
+    if w.icon_path and w.icon_path ~= "" then spec.icon = native(w.icon_path) end
+    local ok = ui.set_native_weapon_hud(spec) == true
+    if ok then native_visor_owned = true end
+    return ok
+end
+local function claim(wanted)
+    for name in pairs(owned) do
+        if not wanted[name] then M.unsuppress(owned,name); owned[name]=nil end
+    end
+    for name in pairs(wanted) do
+        if not owned[name] and M.suppress(owned,name) then owned[name]=true end
+    end
+end
+local function paint(h)
+    local events = pending
+    pending = {}
+    local s = ui.hud_state()
+    if not s or s.active_hud.theme=="hidden" then release_native_visor(); claim({}); active_theme=nil; return end
+    local cfg = s.active_hud
+    local owner,custom = merge(s,h.layers)
+    if not owner then release_native_visor(); claim({}); return end
+    local draw = owner.salt==h.salt
+    local t = draw and owner.theme and themes[cfg.theme]
+    local slots = t and t.slots or {}
+    local small = cfg.theme=="minimal"
+    local tokens = owner.tokens or {}
+    local c = M.canvas(h,t or fallback)
+    c.tokens = tokens
+    if t and t~=active_theme then
+        t.state,t.time = {},s.time_ms
+        if t.init then t.init(t.state) end
+    end
+    active_theme = t
+    if t then
+        if t.on_event then for _,ev in ipairs(events) do t.on_event(ev,s,t.state) end end
+        if t.update then t.update(math.max(0,s.time_ms-t.time)/1000,s,t.state) end
+        t.time = s.time_ms
+    end
+    local use_native_visor = draw and not t and not small and s.weapon.is_custom and drive_native_visor(s) or false
+    if not use_native_visor then release_native_visor() end
+    local wheel = slots.weapon_wheel and s.weapon.wheel.open
+    local cursor = custom and custom.cursor and (custom.exclusive or not owner.sight)
+    local forced = cfg.crosshair~="default"
+    local wanted = {}
+    for name,group in pairs(masks) do
+        if slots[name] then for _,k in ipairs(group) do wanted[k]=true end end
+    end
+    if draw and s.weapon.is_custom and not use_native_visor then wanted.weaponinfo=true end
+    if wheel then wanted.weapon_sel=true end
+    if not forced and (slots.crosshair or cursor and custom.salt==h.salt) then wanted.reticle=true end
+    claim(wanted)
+    local function overlay(layer)
+        for _,item in ipairs(overlays) do
+            if item.layer==layer then item.draw(c,s,tokens) end
+        end
+    end
+    if not small then overlay("world") end
+    if small then
+        if draw then minimal(c,s) end
+    elseif draw then
+        for _,name in ipairs(order) do
+            if slots[name] then slots[name](c,s,t.state)
+            elseif name=="weapon" and s.weapon.is_custom and not use_native_visor then praetor(M.canvas(h,fallback),s)
+            elseif name=="abilities" and #s.abilities>0 then gadgets(M.canvas(h,fallback),s) end
+        end
+        if wheel then slots.weapon_wheel(c,s,t.state) end
+    end
+    if not forced then
+        if cursor then
+            if custom.salt==h.salt and local_cursor then local_cursor.draw(local_cursor.ctx,c,tokens) end
+        elseif slots.crosshair then slots.crosshair(c,s,t.state) end
+        if not small then overlay("reticle") end
+    end
+end
+local function install()
+    if installed then return end
+    installed = true
+    on.hud_collect("sdk:collect",collect)
+    on.hud_event("sdk:events",function(ev) pending[#pending+1]=ev end)
+    on.hud_paint("sdk:theme",paint)
+    on.map_end(function() release_native_visor(); pending,owned,active_theme = {},{},nil end)
+end
+local function register(map,id,item)
+    assert(type(id)=="string" and id~="" and not map[id],"Duplicate or missing HUD id")
+    install()
+    map[id] = item
+    local function remove() if map[id]==item then map[id]=nil end end
+    return {remove=remove,unregister=remove}
+end
+function M.register_theme(id,spec)
+    assert(id~="default" and id~="hidden" and id~="minimal","Reserved HUD theme")
+    return register(themes,id,{virtual_size=spec.virtual_size or fallback.virtual_size,
+        safe_insets=spec.safe_insets,safe_frame_16_9=spec.safe_frame_16_9,tokens=spec.tokens,
+        slots=spec.slots or {},init=spec.init,update=spec.update,on_event=spec.on_event})
+end
+function M.register_ability(id,provider)
+    assert(type(provider)=="function","Expected ability provider")
+    return register(abilities,id,provider)
+end
+function M.register_overlay(id,spec)
+    assert((spec.layer=="world" or spec.layer=="reticle") and type(spec.draw)=="function","Invalid HUD overlay")
+    for _,o in ipairs(overlays) do assert(o.id~=id,"Duplicate HUD overlay") end
+    install()
+    local item = {id=id,layer=spec.layer,draw=spec.draw}
+    overlays[#overlays+1]=item
+    local function remove()
+        for i,v in ipairs(overlays) do if v==item then table.remove(overlays,i); return end end
+    end
+    return {remove=remove,unregister=remove}
+end
+function M.publish_weapon(weapons,spec)
+    assert(type(spec.state)=="function","Expected weapon state provider")
+    local key = spec.channel or alloc_key("hud"):gsub(":","_")
+    assert(type(key)=="string" and #key>0 and #key<=14,"HUD channel needs 1 to 14 characters")
+    install()
+    local pub = {spec={},enabled=true}
+    for k,v in pairs(spec) do pub.spec[k]=v end
+    pub.spec.weapons, pub.spec.channel = weapons, key
+    pub.spec.publisher_salt = ui.hud_material("_hud"):match("^mods/([^/]+)/")
+    publishers[#publishers+1] = pub
+    function pub:is_enabled() return self.enabled end
+    function pub:set_enabled(value) self.enabled=not not value end
+    local stop
+    if spec.sync~=false and net and net.is_client then
+        stop = replicate("sdk:"..key,pub.spec,pub,function(p,active,entry)
+            return packet(spec,p,active,entry)
+        end)
+    end
+    function pub:remove()
+        for i,item in ipairs(publishers) do
+            if item==self then
+                table.remove(publishers,i)
+                if stop then stop() end
+                return
+            end
+        end
+    end
+    pub.unregister = pub.remove
+    return pub
 end
 
 return M

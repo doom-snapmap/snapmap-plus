@@ -9,6 +9,8 @@ backend/hands_subweb.c
 backend/md6_registry.c
 backend/modauthor.c
 backend/modbundle.c
+backend/modfont.c
+backend/snappack_bimage.c
 backend/modbundle_cache.c
 backend/modbundle_closure.c
 backend/modbundle_scan.c

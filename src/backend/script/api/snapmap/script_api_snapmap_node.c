@@ -12,6 +12,7 @@
 #include "../../script_runtime.h"
 #include "../../script_hooks.h"
 #include "../../../player_skin.h"
+#include "../../../player_hud.h"
 #include "../../script_queue.h"
 #include "../../script_reason.h"
 #include "../../../mp_json.h"
@@ -2083,9 +2084,9 @@ static void *resolve_target_ref(const uint8_t *ref)
     return NULL;
 }
 
-/* Companion lookup stops outside mods/. The skin row and its pins are
+/* Companion lookup stops outside mods/. The player relays and their pins are
  * product declarations, either the entity's own def or its direct parent. */
-static int skin_decl(void *ent, int action)
+static int player_relay_decl(void *ent, int action, int hud)
 {
     void *decl = NULL;
     if (!ent || !rd_ptr((const uint8_t *)ent + ENT_DECL_OFF, &decl) || !decl) return 0;
@@ -2093,16 +2094,17 @@ static int skin_decl(void *ent, int action)
         const char *name = *(const char *const *)((const uint8_t *)decl + DECL_NAME_OFF);
         const char *parent = *(const char *const *)((const uint8_t *)decl + DECL_INHERIT_OFF);
         if (action) {
-            int pin = sh_skin_pin(name);
-            return pin ? pin : sh_skin_pin(parent);
+            int pin = hud ? sh_player_hud_pin(name) : sh_skin_pin(name);
+            return pin ? pin : hud ? sh_player_hud_pin(parent) : sh_skin_pin(parent);
         }
-        return (name && !_stricmp(name, SH_SKIN_TILE)) || (parent && !_stricmp(parent, SH_SKIN_TILE));
+        const char *tile = hud ? SH_HUD_TILE : SH_SKIN_TILE;
+        return (name && !_stricmp(name, tile)) || (parent && !_stricmp(parent, tile));
     } __except (av_only(GetExceptionCode())) { return 0; }
 }
 
 /* At initial model creation the relay may not yet exist. Never keep
  * a map entity pointer across a spawn or send through a recycled slot. */
-void sh_skin_spawn_output(int uid, void *player)
+static void player_relay_output(int uid, void *player, int hud)
 {
     const sh_script_engine *e = sh_script_api_engine();
     if (!e || !e->slots || !e->slot_spawn_id || !e->resolve) return;
@@ -2111,18 +2113,23 @@ void sh_skin_spawn_output(int uid, void *player)
         uint32_t id = e->slot_spawn_id(i);
         if (id == SH_SCRIPT_SPAWN_ID_NONE || id == SH_SCRIPT_SPAWN_ID_WORLD) continue;
         void *ent = e->resolve(id);
-        if (skin_decl(ent, 0) && entity_uid(ent) == uid) {
+        if (player_relay_decl(ent, 0, hud) && entity_uid(ent) == uid) {
             sh_script_node_fire_output(ent, 8, player);
             return;
         }
     }
 }
 
-/* These three actions share the retail Logic_Fire class. Resolve the
+void sh_skin_spawn_output(int uid, void *player) { player_relay_output(uid, player, 0); }
+void sh_player_hud_output(int uid, void *player) { player_relay_output(uid, player, 1); }
+
+/* These actions share the retail Logic_Fire class. Resolve the
  * receiving relay per wire and forward its original activator exactly once. */
-static int skin_action(void *pin_ent, void *activator)
+static int player_relay_action(void *pin_ent, void *activator)
 {
-    int pin = skin_decl(pin_ent, 1);
+    int pin = player_relay_decl(pin_ent, 1, 0);
+    int hud = !pin;
+    if (hud) pin = player_relay_decl(pin_ent, 1, 1);
     if (!pin) return 0;
     void *targets = NULL;
     uint32_t count = 0;
@@ -2137,18 +2144,22 @@ static int skin_action(void *pin_ent, void *activator)
     uint32_t act = activator ? spawn_id_of(activator) : SH_SCRIPT_SPAWN_ID_NONE;
     for (uint32_t i = 0; i < count; i++) {
         void *owner = ids[i] != SH_SCRIPT_SPAWN_ID_NONE ? engine->resolve(ids[i]) : NULL;
-        if (!owner || !skin_decl(owner, 0)) continue;
+        if (!owner || !player_relay_decl(owner, 0, hud)) continue;
         void *source = act == SH_SCRIPT_SPAWN_ID_NONE ? NULL : engine->resolve(act);
         if (activator && !source) break;
         sh_node_prop_bag bag = {0};
         const char *key = "default";
         sh_script_node_entity_props(owner, &bag);
-        for (size_t k = 0; k < bag.count; k++)
-            if (bag.items[k].kind == SH_NODE_PROP_STRING && !strcmp(bag.items[k].name, SH_SKIN_FIELD))
-                key = bag.items[k].s;
-        int applied = sh_skin_input(pin, source, key);
+        const char *keys[HUD_KINDS] = {0};
+        for (size_t k = 0; k < bag.count; k++) {
+            if (bag.items[k].kind != SH_NODE_PROP_STRING) continue;
+            if (!strcmp(bag.items[k].name, SH_SKIN_FIELD)) key = bag.items[k].s;
+            for (int h = 0; hud && h < HUD_KINDS; h++)
+                if (!strcmp(bag.items[k].name, hud_fields[h])) keys[h] = bag.items[k].s;
+        }
+        int applied = hud ? sh_player_hud_input(pin, source, keys) : sh_skin_input(pin, source, key);
 #ifdef SH_DIAG
-        node_log("Player Skin input: pin=%d node=%d player=%d applied=%d", pin, entity_uid(owner),
+        node_log("Player relay input: pin=%d node=%d player=%d applied=%d", pin, entity_uid(owner),
                  source && sh_script_api_kind(source) == SH_SCRIPT_KIND_PLAYER, applied);
 #endif
         sh_node_prop_bag_free(&bag);
@@ -2160,7 +2171,7 @@ static int skin_action(void *pin_ent, void *activator)
 
 static void logic_fire_detour(void *pin_ent, void *activator)
 {
-    if (pin_ent && sh_script_hooks_on_game_thread() && skin_action(pin_ent, activator)) return;
+    if (pin_ent && sh_script_hooks_on_game_thread() && player_relay_action(pin_ent, activator)) return;
     char node_type[160] = { 0 }, pin_name[64] = { 0 };
     if (pin_ent && sh_script_on_owner_thread() && identify_pin_entity(pin_ent, 0, node_type, sizeof node_type, pin_name, sizeof pin_name)) {
         void *tdata = NULL;

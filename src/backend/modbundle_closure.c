@@ -212,18 +212,8 @@ static unsigned char *mb_rp_bytes(mb_rp *rp, const sh_mb_file *f, size_t *len, i
         *heap = 1;
         return bytes;
     } else {
-        char *rel = mb_strdup(f->path);
-        wchar_t *wrel = NULL, *full;
         unsigned char *bytes;
-        int wn;
-        if (!rel) return NULL;
-        for (char *p = rel; *p; p++) if (*p == '/') *p = '\\';
-        wn = MultiByteToWideChar(CP_UTF8, 0, rel, -1, NULL, 0);
-        if (wn > 0 && (wrel = (wchar_t *)malloc(sizeof(wchar_t) * (size_t)wn)) != NULL)
-            MultiByteToWideChar(CP_UTF8, 0, rel, -1, wrel, wn);
-        free(rel);
-        full = wrel ? mb_wjoin(rp->root, wrel) : NULL;
-        free(wrel);
+        wchar_t *full = sh_mb_payload_wpath(rp->root, f->path);
         if (!full) return NULL;
         bytes = mb_read_wfile(full, MB_ANY_SIZE, len);
         free(full);
@@ -1117,19 +1107,26 @@ wchar_t *mb_file_wpath(const wchar_t *root, const char *path)
 }
 
 
+static int compiled_font(const char *rel)
+{
+    return (mb_starts(rel, "materials/__sh_fonts/") && mb_ends(rel, ".decl")) ||
+           (mb_starts(rel, "images/__sh_fonts/") && mb_ends(rel, ".bimage"));
+}
+
 /* Compiled rows use a stable file per author ID across rebuilds. */
 wchar_t *mb_compiled_path(const wchar_t *root, const char *rel, int create)
 {
     wchar_t *manifest, *leaf, *path;
     char digest[65];
     DWORD attrs;
-    if (strncmp(rel, "decls/snapeditorentitydef/", 26) || !mb_ends(rel, ".decl")) return NULL;
+    if (!compiled_font(rel) && (strncmp(rel, "decls/snapeditorentitydef/", 26) || !mb_ends(rel, ".decl"))) return NULL;
     manifest = mb_manifest_path(root, create);
     if (!manifest) return NULL;
     leaf = wcsrchr(manifest, L'\\');
     *leaf = 0;
     sh_mb_sha256_hex(rel, strlen(rel), digest);
-    path = sh_wtextf(L"%s\\tile-%hs.decl", manifest, digest);
+    path = compiled_font(rel) ? sh_wtextf(L"%s\\font-%hs%hs", manifest, digest, strrchr(rel, '.')) :
+                                sh_wtextf(L"%s\\tile-%hs.decl", manifest, digest);
     free(manifest);
     attrs = path ? GetFileAttributesW(path) : INVALID_FILE_ATTRIBUTES;
     if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
@@ -1163,7 +1160,7 @@ wchar_t *sh_mb_payload_wpath(const wchar_t *root, const char *rel)
     int alias = mb_starts(rel, "native/") && sh_mb_editor_time(rel + 7);
     int tile = mb_starts(rel, "decls/snapeditorentitydef/");
     int spoken = mb_starts(rel, "audio/") && mb_ends(rel, ".wav");
-    if (plain && (tile || alias || spoken) && GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES) {
+    if (plain && (tile || alias || spoken || compiled_font(rel)) && GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES) {
         if (alias) {
             char *aliased = sh_textf("editor/%s", rel);
             compiled = aliased ? mb_file_wpath(root, aliased) : NULL;

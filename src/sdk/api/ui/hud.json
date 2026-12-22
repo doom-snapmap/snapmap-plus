@@ -6,7 +6,9 @@
       "doc": "The drawing surface on.hud_paint passes to its handler; what a handler draws lasts for one frame.",
       "fields": [
         { "name": "width", "type": "number", "doc": "The view's width in pixels." },
-        { "name": "height", "type": "number", "doc": "The view's height in pixels." }
+        { "name": "height", "type": "number", "doc": "The view's height in pixels." },
+        { "name": "salt", "type": "string", "doc": "The painting mod's namespace." },
+        { "name": "layers", "type": "table", "doc": "Ordered, independent copies of this frame's HUD contributions." }
       ]
     },
     {
@@ -109,6 +111,25 @@
       "doc": "Draws a material rotated around its center using a 4-corner quad."
     },
     {
+      "name": "hud.quad", "form": "field", "c": "l_hud_quad",
+      "args": [
+        { "name": "points", "type": "number[]", "doc": "Four corners in perimeter order as eight alternating x and y coordinates." },
+        { "name": "color", "type": "color", "optional": true, "doc": "Tint, opaque white by default." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "material", "type": "string|game_name", "doc": "A mod material or native(name). Omit for a solid quad." },
+        { "name": "uv", "type": "number[]", "doc": "A rectangle {s1,t1,s2,t2} or four s,t pairs. Defaults to the full image." }
+      ],
+      "realm": "client", "teardown": "hud",
+      "covers": ["ui.idRenderModelGui.AllocTris", "render.idRenderModelGui.DrawStretchPic"],
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('quad',function(h) if h.quad({8,8,32,8,30,20,6,20}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
+      "doc": "Draws a solid or textured quadrilateral from clockwise corners starting at the top left."
+    },
+    {
       "name": "hud.line", "form": "field", "c": "l_hud_line",
       "args": [
         { "name": "x1", "type": "number", "doc": "Start x in pixels." },
@@ -186,13 +207,18 @@
         { "name": "color", "type": "color", "doc": "White by default." },
         { "name": "scale", "type": "number", "doc": "Size multiplier from 0.25 to 8, default 1." },
         { "name": "proportional", "type": "boolean", "doc": "Use glyph advances, on by default for a named font." },
-        { "name": "font", "type": "string", "doc": "Shipped family, default console: idakagi_semibold, korataki_rg, microgrammadbolext, uniwars_rg, zero_threes, dflihei_bd, v7gothic_medium_p, vd_logog_medium_p, eurostileconreg, pragmatica_book, square721_cn_tl, square721_ex_tl, tt_supermolot, venacti_rg." },
+        { "name": "font", "type": "string", "doc": "A local font id, pinned mods/<salt>/fonts/<id> or shipped family. Missing fonts use console metrics. Shipped resident families include tt_supermolot, tt_supermolot_bold, tt_supermolot_light, tt_supermolot_thin, tt_supermolot_thin_mono, eurostileconreg, square721_cn_tl, square721_ex_tl, pragmatica_book, venacti_rg (legacy names korataki_rg, idakagi_semibold, microgrammadbolext, uniwars_rg, zero_threes alias to resident faces)." },
+        { "name": "shear_x", "type": "number", "doc": "Shift each corner right by this factor times its height above the baseline. Defaults to zero." },
+        { "name": "shear_y", "type": "number", "doc": "Shift each corner down by this factor times its horizontal distance from the aligned line origin. Defaults to zero." },
+        { "name": "shadow", "type": "boolean|table", "doc": "Draw a shadow first. True uses {x=1.5,y=1.5,color={0,0,0,0.65}} in screen pixels. Supply a table to customize it." },
+        { "name": "tracking", "type": "number", "doc": "Extra pixels per glyph advance before scale, zero by default." },
+        { "name": "allow_override", "type": "boolean", "doc": "Use the local Player HUD font when selected. Set false to keep the requested font." },
         { "name": "align", "type": "string", "doc": "Horizontal anchor: left (default), center or right." }
       ],
       "realm": "client", "teardown": "hud",
       "needs": ["ResourceMaterialize", "UiFontList", "FontGetGlyphInfo"],
       "covers": ["ui.idRenderModelGui.text", "net.system.client_presentation", "snapmap.system.hud", "ui.idFont.families"],
-      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.text(120,80,'Probe',{font='korataki_rg',align='center'}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
+      "probe": { "fixture": "arena_player", "lua": "frames=0; on.hud_paint('ui_probe',function(h) if h.text(120,80,'Probe',{font='tt_supermolot_bold',align='center'}) then frames=frames+1 end end)", "expect": "frames>=2", "frames": 3, "observe": { "read": "hud_queues", "field": "script_queues.nfront", "op": "gt", "value": 0 } },
       "doc": "Writes text on the view."
     },
     {
@@ -209,14 +235,108 @@
         { "name": "color", "type": "color", "doc": "White by default." },
         { "name": "scale", "type": "number", "doc": "Size multiplier from 0.25 to 8, default 1." },
         { "name": "proportional", "type": "boolean", "doc": "Use glyph advances, on by default for a named font." },
-        { "name": "font", "type": "string", "doc": "Shipped family, default console: idakagi_semibold, korataki_rg, microgrammadbolext, uniwars_rg, zero_threes, dflihei_bd, v7gothic_medium_p, vd_logog_medium_p, eurostileconreg, pragmatica_book, square721_cn_tl, square721_ex_tl, tt_supermolot, venacti_rg." },
+        { "name": "font", "type": "string", "doc": "A local font id, pinned mods/<salt>/fonts/<id> or shipped family. Missing fonts use console metrics. Shipped resident families include tt_supermolot, tt_supermolot_bold, tt_supermolot_light, tt_supermolot_thin, tt_supermolot_thin_mono, eurostileconreg, square721_cn_tl, square721_ex_tl, pragmatica_book, venacti_rg (legacy names korataki_rg, idakagi_semibold, microgrammadbolext, uniwars_rg, zero_threes alias to resident faces)." },
+        { "name": "tracking", "type": "number", "doc": "Extra pixels per glyph advance before scale, zero by default." },
+        { "name": "allow_override", "type": "boolean", "doc": "Use the local Player HUD font when selected. Set false to keep the requested font." },
         { "name": "align", "type": "string", "doc": "Horizontal anchor: left (default), center or right." }
       ],
       "realm": "client", "teardown": "none",
       "needs": ["ResourceMaterialize", "UiFontList", "FontGetGlyphInfo"],
       "covers": ["ui.idRenderModelGui.text", "ui.product.hud_ui_aliases", "ui.idFont.families"],
-      "probe": { "fixture": "arena_player", "lua": "w,h=ui.measure_text('Probe',{font='korataki_rg'})", "expect": "w>0 and h>0", "frames": 3 },
+      "probe": { "fixture": "arena_player", "lua": "w,h=ui.measure_text('Probe',{font='tt_supermolot_bold'})", "expect": "w>0 and h>0", "frames": 3 },
       "doc": "Measures the rendered width and height of a string in HUD pixels."
+    },
+    {
+      "name": "ui.player_hud", "form": "field", "c": "l_player_hud",
+      "args": [],
+      "returns": [
+        { "type": "hud_config", "doc": "Local theme, crosshair and font ids, each with a _key and _salt field, plus crosshair_material and crosshair_size." }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.product.hud_ui_aliases", "snapmap.system.hud", "net.system.client_presentation"],
+      "probe": { "fixture": "arena_player", "lua": "cfg=ui.player_hud()", "expect": "cfg.theme_key and cfg.crosshair_key and cfg.font_key", "frames": 2 },
+      "doc": "Reads the local player's Player HUD settings, using default for missing choices and an empty salt for built-ins."
+    },
+    {
+      "name": "ui.active_player_hud", "form": "field", "c": "l_active_player_hud",
+      "args": [],
+      "returns": [
+        { "type": "hud_config", "doc": "Local theme, crosshair and font ids, each with a _key and _salt field, plus crosshair_material and crosshair_size." }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.product.hud_ui_aliases", "snapmap.system.hud", "net.system.client_presentation"],
+      "probe": { "fixture": "arena_player", "lua": "cfg=ui.active_player_hud()", "expect": "cfg.theme_key and cfg.crosshair_key and cfg.font_key", "frames": 2 },
+      "doc": "Reads the local player's Player HUD settings, using default for missing choices and an empty salt for built-ins."
+    },
+    {
+      "name": "player_hud_changed", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "cfg", "type": "table" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "client", "teardown": "hooks",
+      "covers": ["ui.product.hud_ui_aliases", "snapmap.system.hud", "net.system.client_presentation"],
+      "probe": { "fixture": "arena_player", "lua": "on.player_hud_changed('cfg',function(c) cfg=c end); registered=on.unhook('player_hud_changed','cfg')", "expect": "registered", "frames": 2 },
+      "doc": "Delivers the local player's updated ui.player_hud() table before painting a changed selection."
+    },
+    {
+      "name": "ui.hud_state", "form": "field", "c": "l_ui_hud_state",
+      "args": [],
+      "returns": [
+        { "type": "hud_state|nil", "doc": "A fresh HudState with frame, time_ms, active_hud, vitals, stock_weapon, match, objectives, pois and comms. Absent outside active, unpaused local Play." }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.idPlayerHud.stock_widgets", "snapmap.system.hud"],
+      "probe": { "fixture": "arena_player", "lua": "on.hud_paint('state',function() s=ui.hud_state() end)", "expect": "s and s.vitals and s.stock_weapon", "frames": 4 },
+      "doc": "Reads the last completed local HUD frame before widget suppression, with durations in milliseconds and fractions ranging from zero to one."
+    },
+    {
+      "name": "ui.hud_material", "form": "field", "c": "l_hud_material",
+      "args": [
+        { "name": "material", "type": "string|game_name", "doc": "Mod material or native game name." }
+      ],
+      "returns": [
+        { "type": "string" }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["ui.product.hud_ui_aliases"],
+      "probe": { "fixture": "arena_player", "lua": "path=ui.hud_material(native('_white'))", "expect": "path=='_white'", "frames": 2 },
+      "doc": "Resolves a HUD icon in the publisher's namespace so a receiving theme can draw the returned name with native(path)."
+    },
+    {
+      "name": "hud_event", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "ev", "type": "hud_event" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "client", "teardown": "hooks",
+      "covers": ["ui.product.hud_ui_aliases", "snapmap.system.hud"],
+      "probe": { "fixture": "arena_player", "lua": "on.hud_event('watch',function(e) event=e end); ok=on.unhook('hud_event','watch')", "expect": "ok", "frames": 2 },
+      "doc": "Delivers copied local impulses before HUD paint, each with time_ms and a kind of damage_taken, hit_confirmed, kill_feed, pickup, weapon_pickup, notification, speaker_start, speaker_stop, popup_message, transmission, codex_notify or callout."
+    },
+    {
+      "name": "hud_collect", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "salt", "type": "string" },
+          { "name": "publish", "type": "function" }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "client", "teardown": "hooks",
+      "covers": ["ui.product.hud_ui_aliases", "snapmap.system.hud"],
+      "probe": { "fixture": "arena_player", "lua": "on.hud_collect('layer',function(s,publish) publish({}) end); ok=on.unhook('hud_collect','layer')", "expect": "ok", "frames": 2 },
+      "doc": "Collects plain HUD tables from each mod after events and before painting, where publish(table) stamps the caller's salt and copies values for this frame only."
     },
     {
       "name": "ui.world_to_screen", "form": "field", "c": "l_hud_world_to_screen",
@@ -281,6 +401,30 @@
       "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
       "probe": { "fixture": "arena_player", "lua": "ok=ui.set_stock_mask({hide_mask=8})", "expect": "ok and ui.stock_mask() & 8 ~= 0 and ui.set_stock_mask({})", "frames": 3 },
       "doc": "Returns the active stock HUD hide and show bitmasks."
+    },
+    {
+      "name": "ui.set_native_weapon_hud", "form": "field", "c": "l_hud_set_native_weapon",
+      "args": [
+        { "name": "opts", "type": "table", "optional": true, "doc": "Custom weapon display fields for the stock 3D Praetor weapon visor, or nil to release the override." }
+      ],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "title", "type": "string", "doc": "Weapon or mode title shown on the visor header." },
+        { "name": "primary_text", "type": "string", "doc": "Formatted primary readout such as 71 / 355, 84% or READY." },
+        { "name": "icon", "type": "string|game_name", "doc": "Weapon silhouette material in this mod, or native(name)." },
+        { "name": "bar_pct", "type": "number", "doc": "Curved ammo bar fill percentage from 0 to 100." },
+        { "name": "uses_ammo", "type": "boolean", "doc": "true by default to show the primary readout and curved bar; false for unarmed or silent tools." },
+        { "name": "low", "type": "boolean", "doc": "true for low-ammo warning state." },
+        { "name": "empty", "type": "boolean", "doc": "true for empty or overheated red alert state." },
+        { "name": "infinite", "type": "boolean", "doc": "true when infinite ammo is active." }
+      ],
+      "realm": "client", "teardown": "hud",
+      "write_only": "Pushes per-frame display text and fill percentage into the stock 3D Praetor weapon visor; ui.hud_state() reads the underlying HUD telemetry.",
+      "covers": ["ui.idPlayerHud.stock_widgets", "ui.product.hud_ui_aliases"],
+      "probe": { "fixture": "arena_player", "lua": "ok=ui.set_native_weapon_hud({title='PPSh-41',primary_text='71 / 355',bar_pct=100})", "expect": "ok and ui.set_native_weapon_hud(nil)", "frames": 3 },
+      "doc": "Drives the stock 3D Praetor weapon visor with custom weapon telemetry while the Default HUD theme is active."
     },
     {
       "name": "ui.set_cursor", "form": "field", "c": "l_hud_set_cursor",

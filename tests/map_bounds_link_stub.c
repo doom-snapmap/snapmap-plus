@@ -21,6 +21,7 @@ void sh_direct_iter_place(const char *name, const char *inherit)
 void sh_modserve_play_begin(void){}
 #include <stddef.h>
 int sh_script_hooks_open(void){return 0;}
+int sh_player_hud_play(const char *json, size_t len){(void)json;(void)len;return 0;}
 int sh_skin_play(const char *json, size_t len){(void)json;(void)len;return 0;}
 int sh_apply_engine_map_json(const void *map, char **out, size_t *len){(void)map;*out=NULL;*len=0;return 0;}
 void sh_script_node_play_begin(const char *json, size_t len){(void)json;(void)len;}

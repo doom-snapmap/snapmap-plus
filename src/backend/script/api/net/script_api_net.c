@@ -17,6 +17,7 @@
 #include "../../script_internal.h"   /* SHS_MT_ENTITY: an entity value in a payload */
 
 #include "../../../player_skin.h"
+#include "../../../player_hud.h"
 #ifndef SH_SCRIPT_PURE
 #include "../../../backend_log.h"
 #include "../../../engine_globals.h"
@@ -163,6 +164,8 @@ static net_tx_queue    g_tx[NET_TX_TARGETS];
 /* Received 0x32 bytes per sending peer in the current window. */
 static net_rate_bucket g_rx_rate[SH_NET_MAX_PEERS];
 static sh_net_product_fn g_product_fn;
+static sh_net_hud_fn g_hud_fn;
+void sh_script_net_set_hud_receiver(sh_net_hud_fn fn) { g_hud_fn = fn; }
 static sh_net_skin_fn g_skin_fn;
 void sh_script_net_set_skin_receiver(sh_net_skin_fn fn) { g_skin_fn = fn; }
 /* Remote client physical modifier key bitmask (SH_NET_MOD_*) synced per peer for cmd:key_held on the host. */
@@ -2499,6 +2502,32 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
         }
         return 1;
     }
+    if (len >= 6 && pkt[0] == SH_NET_CUSTOM_MAGIC_0 && pkt[1] == SH_NET_CUSTOM_MAGIC_1 &&
+        pkt[2] == SH_NET_CUSTOM_VERSION && pkt[3] == SH_NET_SUBOP_HUD && !pkt[4]) {
+        if (!g_hud_fn || (unsigned)sender_peer >= SH_NET_MAX_PEERS) return 0;
+        if (!net_is_client_now()) {
+            if (from_host || len != 6 || pkt[5] != 255) return 0;
+            g_hud_fn(sender_peer, 0, 0, NULL);
+        } else {
+            uint32_t id;
+            sh_hud_keys keys = {0};
+            if (!from_host || pkt[5] >= SH_HUD_SLOTS || len < 16 || len > 10 + sizeof keys) return 0;
+            memcpy(&id, pkt + 6, sizeof id);
+            if (id > SH_NET_ID_MASK) return 0;
+            size_t pos = 10;
+            for (int k = 0; k < HUD_KINDS; k++) {
+                const uint8_t *end = memchr(pkt + pos, 0, len - pos);
+                if (!end) return 0;
+                size_t n = (size_t)(end - (pkt + pos));
+                if (!n || n >= SH_HUD_KEY_CAP) return 0;
+                memcpy(keys.value[k], pkt + pos, n);
+                pos += n + 1;
+            }
+            if (pos != len) return 0;
+            g_hud_fn(sender_peer, pkt[5], id, &keys);
+        }
+        return 1;
+    }
     /* Magazine replies must retain the physical host index for the second
      * direction check on the owner thread. Only Lua sees the host as -1. */
     if (mag_frame(pkt, len)) {
@@ -2650,6 +2679,33 @@ static void net_ensure_recv_hook(void);
 static int net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uint16_t peer_mask);
 
 int sh_skin_client(void) { return net_is_client_now(); }
+
+void sh_player_hud_send(int peer, unsigned slot, uint32_t id, const sh_hud_keys *keys)
+{
+    uint8_t pkt[10 + sizeof *keys] = {
+        SH_NET_CUSTOM_MAGIC_0, SH_NET_CUSTOM_MAGIC_1, SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_HUD, 0, 255
+    };
+    int client = net_is_client_now();
+    if (!g_ne || !g_ne->is_multiplayer || !g_ne->is_multiplayer() || peer >= SH_NET_MAX_PEERS) return;
+    size_t len = 6;
+    if (client) {
+        if (keys) return;
+    } else {
+        if (!SH_NET_IS_NETWORKED(id) || !keys || slot >= SH_HUD_SLOTS) return;
+        pkt[5] = (uint8_t)slot;
+        id &= SH_NET_ID_MASK;
+        memcpy(pkt + 6, &id, sizeof id);
+        len = 10;
+        for (int k = 0; k < HUD_KINDS; k++) {
+            size_t n = strnlen(keys->value[k], SH_HUD_KEY_CAP);
+            if (!n || n >= SH_HUD_KEY_CAP) return;
+            memcpy(pkt + len, keys->value[k], n + 1);
+            len += n + 1;
+        }
+    }
+    net_ensure_recv_hook();
+    (void)net_send_custom_wire(pkt, len, client, client ? 0 : peer < 0 ? 0xFFFFu : (uint16_t)(1u << peer));
+}
 
 void sh_skin_send(int peer, unsigned slot, uint32_t id, const char *key)
 {

@@ -19,6 +19,7 @@
 #include "script/script_api_common.h"
 #include "script/api/net/script_api_net.h"
 #include "player_skin.h"
+#include "player_hud.h"
 #include "script/script_handles.h"
 
 static int g_fail = 0;
@@ -2036,6 +2037,45 @@ static void receive_skin(int peer, unsigned slot, uint32_t id, const char *key)
     }
 }
 
+static int hud_requests, hud_changes;
+static void receive_hud(int peer, unsigned slot, uint32_t id, const sh_hud_keys *keys)
+{
+    if (!keys) { CHECK(peer==1); hud_requests++; return; }
+    CHECK(peer==2 && slot==3 && id==37 && !strcmp(keys->value[0],"minimal") &&
+          !strcmp(keys->value[1],"dot") && !strcmp(keys->value[2],"default"));
+    hud_changes++;
+}
+static void test_hud_frames(void)
+{
+    uint8_t ask[] = { 'S','H',SH_NET_CUSTOM_VERSION,SH_NET_SUBOP_HUD,0,255 };
+    uint8_t set[] = { 'S','H',SH_NET_CUSTOM_VERSION,SH_NET_SUBOP_HUD,0,3,37,0,0,0,
+                      'm','i','n','i','m','a','l',0,'d','o','t',0,'d','e','f','a','u','l','t',0 };
+    setup_fake_env();
+    sh_script_net_set_hud_receiver(receive_hud);
+    g_fake_is_mp = g_fake_is_host = 1;
+    g_fake_peer_count=3;
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    CHECK(sh_script_net_receive_raw(1,ask,sizeof ask));
+    CHECK(!sh_script_net_receive_raw(1,set,sizeof set));
+    g_fake_is_host = 0;
+    g_fake_host_peer = 2;
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    CHECK(!sh_script_net_receive_raw(2,ask,sizeof ask));
+    CHECK(!sh_script_net_receive_raw(1,set,sizeof set));
+    CHECK(sh_script_net_receive_raw(2,set,sizeof set));
+    for (size_t n=6;n<sizeof set;n++) CHECK(!sh_script_net_receive_raw(2,set,n));
+    set[5]=4;
+    CHECK(!sh_script_net_receive_raw(2,set,sizeof set));
+    set[5]=3; set[9]=1;
+    CHECK(!sh_script_net_receive_raw(2,set,sizeof set));
+    set[9]=0; set[12]=0;
+    CHECK(!sh_script_net_receive_raw(2,set,sizeof set));
+    CHECK(hud_requests==1 && hud_changes==1);
+    sh_script_net_set_hud_receiver(NULL);
+    sh_script_net_reset();
+    sh_script_set_realm(SH_API_REALM_SERVER);
+}
+
 static void test_skin_frames(void)
 {
     uint8_t request[] = { 'S', 'H', SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_SKIN, 0, 255 };
@@ -2286,6 +2326,7 @@ int main(void)
     test_late_join();
     test_join_all_mods();
     test_skin_frames();
+    test_hud_frames();
     test_magazine_frames();
     test_chat();
     if (g_fail) return 1;
