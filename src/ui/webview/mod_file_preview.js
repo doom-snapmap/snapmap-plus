@@ -72,7 +72,7 @@ var modFilePreview = (function () {
     split.insertBefore(inspector, pane);
     var back = node(inspector, 'button', 'btn st-btn small mf-back');
     back.type = 'button';
-    back.innerHTML = env.iconSvg('chevron-left') + 'Files';
+    back.innerHTML = env.iconSvg('chevron-left') + (file.module ? 'Preview' : 'Files');
     back.onclick = function () { inspect(false); };
     var drawer = node(inspector, 'div', 'ab-insp-scroll');
     var details = button(actions, 'sliders', 'Inspector', function () { inspect(inspector.hidden); });

@@ -82,6 +82,11 @@ static char g_native[CV_COUNT][32];
 static int g_captured;
 static float g_active=SH_BOUNDS_NATIVE;
 
+float sh_map_bounds_active(void)
+{
+    return isfinite(g_active)&&g_active>0?g_active:SH_BOUNDS_NATIVE;
+}
+
 
 /* The setting belongs to the open map and is held by map_settings.c: every
  * map parse reads it from the "bounds" key of the map's member's settings

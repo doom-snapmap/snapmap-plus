@@ -159,24 +159,45 @@ size_t sh_module_catalog(sh_module_row **rows)
 int sh_module_preview(const char *path, size_t max, unsigned char **bytes, size_t *len)
 {
     const char *prefix = "maps/modules/palettes/mega_blessed/";
-    char decl[512], expected[65], current[65];
-    if (!bytes || !len || !path)
+    char decl[512], expected[65] = "", current[65] = "";
+    sh_modserve_hit hit;
+    if (!len || !path)
         return SH_IMGPREVIEW_READ_FAILED;
-    *bytes = NULL;
+    if (bytes)
+        *bytes = NULL;
     *len = 0;
     size_t n = strlen(path), start = strlen(prefix);
+    int is_mod_asset = !_strnicmp(path, "generated/decls/material/mods/", 30) ||
+                       !_strnicmp(path, "generated/image/mods/", 21);
+    if (!is_mod_asset) {
+        if (n <= start + 7 || n >= sizeof decl || _strnicmp(path, prefix, start) || _stricmp(path + n - 7, ".bmodel"))
+            return SH_IMGPREVIEW_READ_MISSING;
+        snprintf(decl, sizeof decl, "maps/modules/%.*s.decl", (int)(n - start - 7), path + start);
+        if (!sh_module_revision(decl, expected))
+            return SH_IMGPREVIEW_READ_MISSING;
+    }
+    if (!sh_modserve_lookup(path, &hit))
+        return SH_IMGPREVIEW_READ_MISSING;
+    if (!is_mod_asset && (!hit.bundle_hash || strcmp(hit.bundle_hash, expected)))
+        return SH_IMGPREVIEW_READ_MISSING;
+    if (!bytes) {
+        *len = (size_t)hit.size;
+        return SH_IMGPREVIEW_READ_OK;
+    }
+    if (hit.size > max) {
+        *len = (size_t)hit.size;
+        return SH_IMGPREVIEW_READ_TOO_LARGE;
+    }
     unsigned char *raw = NULL;
-    if (n <= start + 7 || n >= sizeof decl || _strnicmp(path, prefix, start) || _stricmp(path + n - 7, ".bmodel"))
-        return SH_IMGPREVIEW_READ_MISSING;
-    snprintf(decl, sizeof decl, "maps/modules/%.*s.decl", (int)(n - start - 7), path + start);
-    if (!sh_module_revision(decl, expected))
-        return SH_IMGPREVIEW_READ_MISSING;
     size_t size = 0;
     if (sh_modserve_open(path, &raw, &size) != 1)
         return SH_IMGPREVIEW_READ_FAILED;
-    if (size <= max && sh_module_revision(decl, current) && !strcmp(expected, current) &&
-        (*bytes = malloc(size)) != NULL) {
-        memcpy(*bytes, raw, size);
+    if (size <= max && (is_mod_asset || (sh_module_revision(decl, current) && !strcmp(expected, current))) &&
+        (*bytes = malloc(size ? size : 1)) != NULL) {
+        if (size)
+            memcpy(*bytes, raw, size);
+        *len = size;
+    } else if (size > max) {
         *len = size;
     }
     HeapFree(GetProcessHeap(), 0, raw);

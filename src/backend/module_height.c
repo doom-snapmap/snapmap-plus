@@ -2,6 +2,7 @@
  * floor controls and the transformed bounds for the placement limits. */
 #include "module_hooks.h"
 #include "module_height.h"
+#include "map_bounds.h"
 #include <math.h>
 #include <limits.h>
 #include <string.h>
@@ -53,15 +54,30 @@ static int module_floor_span(module_ptr map, int index, span *range)
            isfinite(range->hi);
 }
 static int valid_step(void) { return step && isfinite(*step) && *step > 0 && *lower <= *upper; }
-static int fits(float a, float b)
+static int fits_floors(float a, float b)
 {
     return valid_step() && isfinite(a) && isfinite(b) && a <= b && truncf(a * (1.f / *step)) >= *lower &&
            truncf(b * (1.f / *step)) <= *upper;
 }
+static int fits_span(const span *f)
+{
+    if (!fits_floors(f->lo, f->hi))
+        return 0;
+    if (!f->empty)
+        return 1;
+    float limit = sh_map_bounds_active();
+    return isfinite(f->base) && isfinite(f->top) && f->base <= f->top && f->base >= -limit && f->top <= limit;
+}
 int sh_module_height_valid(const void *record)
 {
-    module_ptr w = MD(module_ptr, record, 0), d = MD(module_ptr, w, 0);
-    return MD(int, d, 0xf0) > 0 || (installed && MD(int, d, 0xf0) == 0 && fits(MD(float, d, 0xa8), MD(float, d, 0xb4)));
+    module_ptr w = record ? MD(module_ptr, record, 0) : NULL, d = w ? MD(module_ptr, w, 0) : NULL;
+    if (!d)
+        return 0;
+    if (MD(int, d, 0xf0) > 0)
+        return 1;
+    float a = MD(float, d, 0xa8), b = MD(float, d, 0xb4);
+    return installed && MD(int, d, 0xf0) == 0 && valid_step() && isfinite(a) && isfinite(b) && a <= b &&
+           a >= -SH_BOUNDS_CEILING && b <= SH_BOUNDS_CEILING;
 }
 typedef struct selection {
     int low, high, empty;
@@ -85,7 +101,7 @@ static int collect(module_ptr e, int hover, selection *out)
             return 0;
         if (f.empty)
             out->empty = 1;
-        if (!out->outside && !fits(f.base, f.top))
+        if (!out->outside && !fits_span(&f))
             out->outside = f.record;
         if (fabsf(f.lo / *step) >= 2147483648.f || fabsf(f.hi / *step) >= 2147483648.f)
             return 0;

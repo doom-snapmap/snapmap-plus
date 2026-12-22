@@ -38,6 +38,8 @@ void sh_map_bounds_build(void *map);
 void sh_map_bounds_loaded(void *snapshot);
 /* Applies a limit to the engine cvars; NULL or native restores the values captured before the first override. */
 void sh_map_bounds_select(const sh_map_bounds *settings);
+/* Currently selected world module bounds limit in units (SH_BOUNDS_NATIVE or SH_BOUNDS_CEILING). */
+float sh_map_bounds_active(void);
 /* Add the "Unlock Map Bounds" on/off row to the Snapmap+ settings tab. Call
  * after sh_settings_tab_install. */
 int  sh_map_bounds_settings_register(void);

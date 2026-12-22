@@ -290,7 +290,7 @@ static int uw_module_file(const sh_mb_file *f)
 static int uw_module_member(const char *stem, const char *request)
 {
     size_t n = strlen(stem);
-    const char *leaf = strrchr(stem, '/') + 1, *tail;
+    const char *leaf = strrchr(stem, '/') + 1, *tail, *ext;
     if (!strncmp(request, "generated/decls/snapmoduleinfo/", 31))
         return !strncmp(request+31, stem+13, n-13) && !strcmp(request+31+n-13, ".decl");
     if (!strncmp(request, "maps/modules/palettes/", 22)) {
@@ -303,13 +303,12 @@ static int uw_module_member(const char *stem, const char *request)
     if (!strcmp(tail, "_combo/world.bcm") || !strcmp(tail, "_combo/_world.tome") ||
         (!strncmp(tail, "lightprobes/", 12) && !strchr(tail+12, '/'))) return 1;
     if (strchr(tail, '/')) return 0;
-    if (!strncmp(tail, "volume_flight_", 14)) return strstr(tail, ".bcm") != NULL;
+    ext = strrchr(tail, '.');
+    if (ext && (!strcmp(ext, ".bcm") || !strcmp(ext, ".bmodel"))) return 1;
     if (strncmp(tail, leaf, strlen(leaf))) return 0;
     tail += strlen(leaf);
-    return !strcmp(tail, "_floor_collision.bcm") || !strcmp(tail, ".sbsp") ||
-           !strcmp(tail, ".ambientsh") || !strcmp(tail, ".tome") ||
-           !strncmp(tail, ".baas_", 6) ||
-           (*tail == '_' && strstr(tail, ".bmodel"));
+    return !strcmp(tail, ".sbsp") || !strcmp(tail, ".ambientsh") ||
+           !strcmp(tail, ".tome") || !strncmp(tail, ".baas_", 6);
 }
 
 static void uw_module_family(uw *w, const sh_mb_file *f)

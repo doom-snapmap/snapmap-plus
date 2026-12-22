@@ -1696,6 +1696,7 @@ var modsTab = (function () {
         group.appendChild(el('p', 'mods-module-path', row.reason || row.name));
         if (!row.ready) return;
         var stage = group.appendChild(el('div', 'mods-module-stage'));
+        var host = stage.appendChild(el('div', 'mods-module-pane'));
         var place = group.appendChild(el('button', 'btn primary mods-module-place', 'Place in Blueprint'));
         place.type = 'button';
         place.addEventListener('click', function () {
@@ -1706,12 +1707,12 @@ var modsTab = (function () {
         function dispose() {
           if (close) close();
           close = null;
-          clear(stage);
+          clear(host);
         }
         group.addEventListener('toggle', function () {
           dispose();
           if (group.open && env.preview && row.model) {
-            close = env.preview(stage, {path: row.model, module: true}, row.revision, env);
+            close = env.preview(host, {path: row.model, module: true}, row.revision, env);
           }
         });
         modulePreviews.push(dispose);

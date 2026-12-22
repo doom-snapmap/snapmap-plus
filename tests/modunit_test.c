@@ -2226,6 +2226,9 @@ static void test_modules(const char *top)
         snprintf(path,sizeof path,"scripts\\room%d.lua",i);
         snprintf(text,sizeof text,"api = 1\nowns(\"map-modules/%s\")\non.tick(function() end)\n",keys[i]);
         mt_write(folder,path,text);
+        snprintf(path,sizeof path,"map-modules/%s/mover_%d.bcm",keys[i],i);
+        for(char *p=path;*p;p++)if(*p=='/')*p='\\';
+        put_binary(folder,path,NULL,140+i,7);
     }
     if(!build(folder,&b))return;
     char *cause=NULL;
@@ -2256,6 +2259,7 @@ static void test_modules(const char *top)
             int expected=(mask>>j)&1;
             snprintf(path,sizeof path,"map-modules/%s.decl",keys[j]);CHECK(keep_at(&b,keep,path)==expected);
             snprintf(path,sizeof path,"map-modules/%s/_combo/world.bcm",keys[j]);CHECK(keep_at(&b,keep,path)==expected);
+            snprintf(path,sizeof path,"map-modules/%s/mover_%d.bcm",keys[j],j);CHECK(keep_at(&b,keep,path)==expected);
             snprintf(path,sizeof path,"decls/snapmoduleinfo/%s.decl",keys[j]);CHECK(keep_at(&b,keep,path)==expected);
             snprintf(path,sizeof path,"materials/wall%d.decl",j);CHECK(keep_at(&b,keep,path)==expected);
             snprintf(path,sizeof path,"images/wall%d_d.bimage",j);CHECK(keep_at(&b,keep,path)==expected);

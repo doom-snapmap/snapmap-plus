@@ -2255,6 +2255,7 @@
   .mf-preview .ab-stage-tools .ab-audio-variant .combo-list { max-height: 154px; }
   .mf-inspector { display: flex; flex: 0 0 36%; min-height: 0; min-width: 0; flex-direction: column;
     border-right: 1px solid var(--border); padding-right: 10px; gap: 8px; }
+  .mf-inspector[hidden] { display: none; }
   .mf-inspector .ab-insp-scroll { padding: 0; }
   .mf-inspector .ab-card { flex: none; min-width: 0; overflow-wrap: anywhere; }
   .mf-inspector .mf-back { align-self: flex-start; }
@@ -2327,6 +2328,7 @@
 .mods-module-status { float: right; font-weight: 400; }
 .mods-module-path { overflow-wrap: anywhere; opacity: .8; }
 .mods-module-stage { display: flex; height: 280px; position: relative; }
-.mods-module-stage:empty { display: none; }
+.mods-module-stage:empty, .mods-module-stage:has(.mods-module-pane:empty) { display: none; }
+.mods-module-pane { display: flex; flex: 1; min-width: 0; }
 .mods-module-stage .mf-preview { flex: 1; min-width: 0; }
 .mods-module-place { margin-top: 8px; }

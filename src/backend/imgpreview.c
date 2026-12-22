@@ -1368,18 +1368,44 @@ void sh_imgpreview_bind_modules(size_t (*catalog)(sh_module_row **),
     module_list=catalog;
     module_read=read;
 }
-static int custom_model(int kind,const char *name)
+static int custom_request(int kind,const char *name,char out_req[640],const char **out_type)
 {
+    int base=kind&SH_ASSET_KIND_MASK;
     const char *prefix="maps/modules/palettes/mega_blessed/mods/";
-    return module_read && ((kind&SH_ASSET_KIND_MASK)==SH_ASSET_MODULE||(kind&SH_ASSET_KIND_MASK)==SH_ASSET_BMODEL)
-        && name && !_strnicmp(name,prefix,strlen(prefix));
+    if(!module_read||!name||!name[0])return 0;
+    if((base==SH_ASSET_MODULE||base==SH_ASSET_BMODEL)&&!_strnicmp(name,prefix,strlen(prefix))){
+        if(strlen(name)>=640)return 0;
+        strcpy_s(out_req,640,name);
+        *out_type="model";
+        return 1;
+    }
+    if(base==SH_ASSET_MATERIAL&&!_strnicmp(name,"mods/",5)){
+        size_t n=strlen(name);
+        if(n>5&&!_stricmp(name+n-5,".decl"))n-=5;
+        if(n<=5||n+32>=640)return 0;
+        snprintf(out_req,640,"generated/decls/material/%.*s.decl",(int)n,name);
+        *out_type="material";
+        return 1;
+    }
+    if(base==SH_ASSET_IMAGE&&!_strnicmp(name,"mods/",5)){
+        size_t n=strlen(name);
+        if(n>7&&!_stricmp(name+n-7,".bimage"))n-=7;
+        else if(n>4&&(!_stricmp(name+n-4,".tga")||!_stricmp(name+n-4,".png")||!_stricmp(name+n-4,".dds")))n-=4;
+        if(n<=5||n+25>=640)return 0;
+        snprintf(out_req,640,"generated/image/%.*s.bimage",(int)n,name);
+        *out_type="file";
+        return 1;
+    }
+    return 0;
 }
-static int read_module(int kind,const char *name,size_t max,sh_imgpreview_record *rec,unsigned char **bytes,size_t *len)
+static int read_module(int kind,const char *name,const char *req,const char *type,size_t max,sh_imgpreview_record *rec,
+                       unsigned char **bytes,size_t *len,int keep_name)
 {
-    int status=module_read(name,max,bytes,len);
-    if(status==SH_IMGPREVIEW_READ_OK){
+    int status=module_read(req,max,bytes,len);
+    if(status==SH_IMGPREVIEW_READ_OK||status==SH_IMGPREVIEW_READ_TOO_LARGE){
+        rec->name=keep_name?name:NULL;
         rec->kind=kind&SH_ASSET_KIND_MASK;
-        rec->type="model";
+        rec->type=type;
         rec->usz=rec->csz=(unsigned)*len;
     }
     return status;
@@ -1488,8 +1514,19 @@ static int imgpreview_valid_kind(int kind)
 
 int sh_imgpreview_lookup(int kind, const char *name, sh_imgpreview_record *rec)
 {
+    char req[640];
+    const char *ctype = NULL;
     if (rec) memset(rec, 0, sizeof *rec);
     if (!rec || !name || !name[0] || !imgpreview_valid_kind(kind)) return 0;
+    if (custom_request(kind, name, req, &ctype)) {
+        size_t len = 0;
+        if (module_read(req, 0, NULL, &len) != SH_IMGPREVIEW_READ_OK) return 0;
+        rec->name = name;
+        rec->type = ctype;
+        rec->kind = kind & SH_ASSET_KIND_MASK;
+        rec->usz = rec->csz = (unsigned)len;
+        return 1;
+    }
     AcquireSRWLockExclusive(&g_lock);
     int ok = 0;
     if (imgpreview_load()) {
@@ -1503,13 +1540,15 @@ int sh_imgpreview_lookup(int kind, const char *name, sh_imgpreview_record *rec)
 int sh_imgpreview_read_snapshot(int kind, const char *name, size_t max_bytes, sh_imgpreview_record *rec,
                                 unsigned char **out_bytes, size_t *out_len, const volatile long *cancelled)
 {
+    char req[640];
+    const char *ctype = NULL;
     if (!rec || !out_bytes || !out_len) return SH_IMGPREVIEW_READ_FAILED;
     memset(rec, 0, sizeof *rec);
     *out_bytes = NULL;
     *out_len = 0;
     if (!name || !*name || !imgpreview_valid_kind(kind)) return SH_IMGPREVIEW_READ_MISSING;
 
-    if(custom_model(kind,name))return read_module(kind,name,max_bytes,rec,out_bytes,out_len);
+    if(custom_request(kind,name,req,&ctype))return read_module(kind,name,req,ctype,max_bytes,rec,out_bytes,out_len,0);
     HANDLE file = NULL;
     uint64_t offset = 0;
     int result = SH_IMGPREVIEW_READ_MISSING;
@@ -1541,6 +1580,8 @@ int sh_imgpreview_read_snapshot(int kind, const char *name, size_t max_bytes, sh
 int sh_imgpreview_read_record(int kind, const char *name, size_t max_bytes, sh_imgpreview_record *rec,
                               unsigned char **out_bytes, size_t *out_len)
 {
+    char req[640];
+    const char *ctype = NULL;
     sh_imgpreview_record local;
     if (!rec) rec = &local;
     memset(rec, 0, sizeof *rec);
@@ -1548,7 +1589,7 @@ int sh_imgpreview_read_record(int kind, const char *name, size_t max_bytes, sh_i
     if (out_len) *out_len = 0;
     if (!out_bytes || !out_len || !name || !name[0] || !imgpreview_valid_kind(kind))
         return SH_IMGPREVIEW_READ_MISSING;
-    if(custom_model(kind,name))return read_module(kind,name,max_bytes,rec,out_bytes,out_len);
+    if(custom_request(kind,name,req,&ctype))return read_module(kind,name,req,ctype,max_bytes,rec,out_bytes,out_len,1);
     AcquireSRWLockExclusive(&g_lock);
     int result = SH_IMGPREVIEW_READ_MISSING;
     if (imgpreview_load()) {

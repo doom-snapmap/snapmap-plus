@@ -726,10 +726,42 @@ static int compile_room(sh_mb_bundle *b, const wchar_t *root, const char *key, c
     }
     snprintf(path, sizeof path, "decls/snapmoduleinfo/%s.decl", key);
     if (sdk || !module_find(b, path)) {
+        buffer walls_all = {0};
         emit_quad(&outline, 2, bb[2], bb[0], bb[1], bb[3], bb[4], 1);
         if (outline.failed || !emit_model(&bin, (triangle *)outline.data, 2, "_white", NULL))
             goto done;
         snprintf(path, sizeof path, "map-modules/%s/%s_walls_floor.bmodel", key, leaf);
+        if (!module_emit(b, root, path, bin.data, bin.len, 0))
+            goto done;
+        for (int d = 0; d < 4; d++) {
+            int axis = d % 2, sign = d < 2 ? -1 : 1;
+            float pos = bb[axis + (d < 2 ? 3 : 0)];
+            outline.len = 0;
+            if (axis)
+                emit_quad(&outline, axis, pos, bb[2], bb[0], bb[5], bb[3], sign);
+            else
+                emit_quad(&outline, axis, pos, bb[1], bb[2], bb[4], bb[5], sign);
+            free(bin.data);
+            memset(&bin, 0, sizeof bin);
+            if (outline.failed || !emit_model(&bin, (triangle *)outline.data, 2, "_white", NULL)) {
+                free(walls_all.data);
+                goto done;
+            }
+            snprintf(path, sizeof path, "map-modules/%s/%s_wall_%d.bmodel", key, leaf, d);
+            if (!module_emit(b, root, path, bin.data, bin.len, 0)) {
+                free(walls_all.data);
+                goto done;
+            }
+            append(&walls_all, outline.data, outline.len);
+        }
+        free(bin.data);
+        memset(&bin, 0, sizeof bin);
+        if (walls_all.failed || !emit_model(&bin, (triangle *)walls_all.data, 8, "_white", NULL)) {
+            free(walls_all.data);
+            goto done;
+        }
+        free(walls_all.data);
+        snprintf(path, sizeof path, "map-modules/%s/%s_single_surface_walls.bmodel", key, leaf);
         if (!module_emit(b, root, path, bin.data, bin.len, 0) ||
             !module_card(b, root, doc.root, key, bb, render_size, collision))
             goto done;

@@ -418,13 +418,23 @@ static void test_compiled_room(const char *tmp)
     sh_mb_set_bank_need(NULL);
     sh_mb_free(&b);
     CHECK(sh_modserve_index_build(store)==1);
+    CHECK(sh_modserve_lookup("maps/modules/mods/" ID "/arena/arena_walls_floor.bmodel", NULL) == 1);
+    CHECK(sh_modserve_lookup("maps/modules/mods/" ID "/arena/arena_single_surface_walls.bmodel", NULL) == 1);
+    for (int d = 0; d < 4; d++) {
+        char wall_req[160];
+        snprintf(wall_req, sizeof wall_req, "maps/modules/mods/" ID "/arena/arena_wall_%d.bmodel", d);
+        CHECK(sh_modserve_lookup(wall_req, NULL) == 1);
+    }
     CHECK(sh_module_admit(R_DECL,&row));
     if(*row.reason)fprintf(stderr,"admit: %s\n",row.reason);
     CHECK(!strcmp(row.title,"Annex")&&row.order==12&&!strcmp(row.group,"Rooms"));
     CHECK(sh_module_catalog(&items)==1);
     free(items);
     unsigned char *bytes=NULL;size_t len=0;
-    CHECK(sh_module_preview(R_MODEL,1024*1024,&bytes,&len)==1&&len>0);free(bytes);
+    CHECK(sh_module_preview(R_MODEL,0,NULL,&len)==1&&len>0);
+    size_t expected_len=len;
+    CHECK(sh_module_preview(R_MODEL,4,&bytes,&len)==-1&&!bytes&&len==expected_len);
+    CHECK(sh_module_preview(R_MODEL,1024*1024,&bytes,&len)==1&&len==expected_len);free(bytes);
     char *canonical=sh_ma_module_identity(ID,"map-modules/arena");
     CHECK(canonical&&!strcmp(canonical,R_DECL));free(canonical);
     canonical=sh_ma_module_identity(ID,"map-modules\\ARENA.decl");
