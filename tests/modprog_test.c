@@ -1036,6 +1036,57 @@ static void test_soft_surfaces(void)
     }
 }
 
+static void test_real_world_irradiance(void)
+{
+    static const char *const bases[] = { "outside", "outsidetrans" };
+    for (unsigned i = 0; i < sizeof bases / sizeof bases[0]; ++i) for (unsigned perm = 0; perm < 2; ++perm) {
+        char name[80];
+        snprintf(name, sizeof name, "snapmapplus/world/%s", bases[i]);
+        char *decl = perm ? sh_textf("generated/renderprogs/permutations/%s_0000000000000001.decl", name)
+                          : sh_textf("generated/decls/renderprog/%s.decl", name);
+        char *bin = perm ? sh_textf("generated/renderprogs/permutations/%s_0000000000000001_pc_vulkan.bin", name)
+                         : sh_textf("generated/renderprogs/%s_pc_vulkan.bin", name);
+        char *vert = sh_mb_spirv_request(perm ? decl : name, ".vspv");
+        char *frag = sh_mb_spirv_request(perm ? decl : name, ".fspv");
+        char *sdecl = perm ? sh_textf("generated/renderprogs/permutations/%s_0000000000000001.decl", bases[i]) : NULL;
+        char *svert = sh_mb_spirv_request(perm ? sdecl : bases[i], ".vspv");
+        char *sfrag = sh_mb_spirv_request(perm ? sdecl : bases[i], ".fspv");
+        unsigned char *d = NULL, *b = NULL, *v = NULL, *f = NULL, *sv = NULL, *sf = NULL;
+        size_t dn = 0, bn = 0, vn = 0, fn = 0, svn = 0, sfn = 0, off[3], len[3];
+        char sha[SH_MB_HASH_HEX + 1];
+        unsigned long long sz = 0;
+        if (sh_modstock_identify(svert, sha, &sz) == SH_MB_STOCK_OK) sh_modstock_read(svert, sha, &sv, &svn);
+        if (sh_modstock_identify(sfrag, sha, &sz) == SH_MB_STOCK_OK) sh_modstock_read(sfrag, sha, &sf, &sfn);
+        int got = sh_modprog_read(decl, &d, &dn) == SH_MB_STOCK_OK;
+        if (!got) fprintf(stderr, "  %s: %s\n", name, sh_modprog_cause());
+        CHECK(got && sh_modprog_read(bin, &b, &bn) == SH_MB_STOCK_OK &&
+              sh_modprog_read(vert, &v, &vn) == SH_MB_STOCK_OK &&
+              sh_modprog_read(frag, &f, &fn) == SH_MB_STOCK_OK && sv && sf);
+        if (d && b && v && f && sv && sf && sh_mb_rp_stages(b, bn, off, len) == 1) {
+            CHECK(rd_be32(b) == 0xb68800adu && rd_be32(b + 4) == decl_sum((const char *)d, dn));
+            CHECK(strstr((const char *)d, "vertex.color.xyz * vertex.color.xyz * ( vertex.color.w * vertex.color.w * 4.0 )") != NULL);
+            CHECK(strstr((const char *)b + off[0], "in_Color.xyz * in_Color.xyz * ( in_Color.w * in_Color.w * 4.0 )") != NULL);
+            CHECK(rd_be32(v) == 4 && rd_be32(v + 4) == sh_mb_md5fold(b + off[0], len[0]) && rd_be32(v + 12) == vn - 16);
+            CHECK(rd_be32(f) == 4 && rd_be32(f + 4) == sh_mb_md5fold(b + off[1], len[1]) && rd_be32(f + 12) == fn - 16);
+            CHECK(vn > svn && fn == sfn && !memcmp(f, sf, fn));
+            CHECK(count_textures(b, bn) > 0 && count_textures(b, bn) <= 32);
+            if (g_dump) {
+                char path[MAX_PATH];
+                snprintf(path, sizeof path, "%s/world-%s-%u.spv", g_dump, bases[i], perm);
+                FILE *file = fopen(path, "wb");
+                if (file) { fwrite(v + 16, 1, vn - 16, file); fclose(file); }
+            }
+        }
+        if (d) HeapFree(GetProcessHeap(), 0, d);
+        if (b) HeapFree(GetProcessHeap(), 0, b);
+        if (v) HeapFree(GetProcessHeap(), 0, v);
+        if (f) HeapFree(GetProcessHeap(), 0, f);
+        if (sv) HeapFree(GetProcessHeap(), 0, sv);
+        if (sf) HeapFree(GetProcessHeap(), 0, sf);
+        free(decl); free(bin); free(vert); free(frag); free(sdecl); free(svert); free(sfrag);
+    }
+}
+
 static void test_real_refraction(void)
 {
     const char *name = "snapmapplus/refraction/particle/distortion";
@@ -1375,6 +1426,7 @@ static void test_real(const char *doom)
     test_real_recolourable();
     test_real_rgb_emission();
     test_real_refraction();
+    test_real_world_irradiance();
     test_real_ep(SH_MODPROG_EP_PREFIX);
     test_real_ep(SH_MODPROG_EP_EXT_PREFIX);
     test_real_ep(SH_MODPROG_EP_EROSION_PREFIX);

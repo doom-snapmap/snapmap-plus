@@ -43,6 +43,7 @@ static const mp_base MP_BASES[] = {
     { "ribbonblend", 12 }, { "snapmapplus/ribbons/ribbonblend", 12 }, { "snapmapplus/flipbook/ribbonblend", 12 },
     { "basicblendtwoside", 12 },
     { "snapmapplus/soft/basicblendtwoside", 13 }, { "snapmapplus/soft/basicblendtwoside", 14 },
+    { "outside", 15 }, { "outsidetrans", 15 },
 };
 #define MP_NBASES (sizeof MP_BASES / sizeof MP_BASES[0])
 
@@ -1338,6 +1339,7 @@ done:
 #include "programs/recolour_mask.inc"
 #include "programs/rgb_emission.inc"
 #include "programs/refraction.inc"
+#include "programs/world_irradiance.inc"
 
 uint32_t *sh_modprog_hr_splice(const uint32_t *stock, size_t stock_words, unsigned tex_end, unsigned shift,
                                size_t *out_words, const char **why)
@@ -1442,6 +1444,8 @@ static const mp_family MP_FAMILIES[] = {
       mf_decl, mf_glsl, mf_splice, "its model material lacks an atlas sample" },
     { "snapmapplus/flatframes/", "animated model atlas with hard intersections", MF_PARMS, &MF_PARM_COUNT, MF_TEXTURES, &MF_TEXTURE_COUNT,
       mf_flat_decl, mf_flat_glsl, mf_flat_splice, "its model material lacks an atlas sample" },
+    { "snapmapplus/world/", "static world irradiance", NULL, &ML_NBLOCK_PARMS, NULL, &ML_NBLOCK_PARMS,
+      wl_decl, wl_glsl, wl_splice, "its world vertex lacks the irradiance probe output", 1 },
 };
 #define MP_NFAMILIES (sizeof MP_FAMILIES / sizeof MP_FAMILIES[0])
 
