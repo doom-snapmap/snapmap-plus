@@ -41,6 +41,9 @@ static int put_escaped(sh_text_buf *t, const char *s)
     return 1;
 }
 
+static char *(*module_snapshot)(void);
+void sh_diag_bind_modules(char *(*read)(void)){module_snapshot=read;}
+
 char *sh_diag_status_build(void)
 {
     sh_text_buf t = {0};
@@ -56,7 +59,13 @@ char *sh_diag_status_build(void)
         free(name);
     }
     raw = ok ? sh_rawmap_diag_status() : NULL;
-    ok = ok && raw && put(&t, "],\"rawmap\":") && put(&t, raw) && put(&t, "}");
+    ok = ok && raw && put(&t, "],\"rawmap\":") && put(&t, raw);
+    if (ok && module_snapshot) {
+        char *modules=module_snapshot();
+        ok=modules&&put(&t,",\"moduleBlueprint\":")&&put(&t,modules);
+        free(modules);
+    }
+    ok=ok&&put(&t,"}");
     free(raw);
     if (!ok) { free(t.p); return NULL; }
     return t.p;

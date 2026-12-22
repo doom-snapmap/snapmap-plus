@@ -650,7 +650,9 @@ static void editor_undo_history_keeps_its_content_declared(void)
     g_placed_count = 1;
     g_history_items[0] = "maps/game/sp/intro/intro/_combo/_world.bmodel";
     g_history_items[1] = "mods/abcdefgh/undone_prop";   /* a mod is declared by what the map places */
-    g_history_count = 2;
+    g_history_items[2] = "MaPs\\MoDuLeS\\MoDs\\abcdefgh\\undo.decl";
+    g_history_items[3] = "generated/maps/modules/mods/abcdefgh/undo/undo.baas_monster48";
+    g_history_count = 4;
     Sleep(1050);
     CHECK(sh_modscope_poll_main(NULL) == 1);
     CHECK(scope_has_hash(placed_hash));

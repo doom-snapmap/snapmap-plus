@@ -555,11 +555,13 @@ static void cmd_mods_workshop_pick_images(const std::wstring &json)
 
 static void cmd_place_module_asset(const std::wstring &json)
 {
-    std::wstring mn, lab;
+    std::wstring mn, lab, revision;
     sh_webview_json::get_string(json, L"moduleName", mn);
     sh_webview_json::get_string(json, L"label", lab);
     UiPendingCommand cmd;
     cmd.kind = UiCmdKind::PlaceModuleAsset;
+    sh_webview_json::get_string(json,L"revision",revision);
+    cmd.decl=sh_webview_json::to_utf8(revision);
     sh_webview_json::get_int(json, L"context", &cmd.context);
     cmd.name = sh_webview_json::to_utf8(mn);
     cmd.label = sh_webview_json::to_utf8(lab);

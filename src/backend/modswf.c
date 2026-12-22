@@ -124,7 +124,7 @@ int sh_modswf_is_module_file(const char *name)
     slash = strrchr(name, '/');
     if (!slash) slash = strrchr(name, '\\');
     dot = strrchr(slash ? slash : name, '.');
-    if (!dot || dot[1] == 0) return 0;
+    if (!dot || dot[1] == 0 || !_stricmp(dot,".pages")) return 0;
     for (i = 0; kinds[i]; i++) if (_stricmp(dot, kinds[i]) == 0) return dot > (slash ? slash + 1 : name);
     /* A module's light probe image: <module>/lightprobes/<entity>_compressed.bimage. */
     n = strlen(name);

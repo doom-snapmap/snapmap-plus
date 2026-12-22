@@ -530,6 +530,20 @@ static void check_image(const char *path)
     results = (sig_result *)calloc(cap, sizeof *results);
     if (!results) { g_image_fail = 1; free(base); return; }
     n = sig_resolve_all(base, results, cap);
+    const uint8_t *hud=image_site(base,results,n,"ModuleBlueprintShowFloor",identity->vulkan);
+    const uint8_t *limits=image_site(base,results,n,"ModuleBlueprintCheckFloors",identity->vulkan);
+    if(hud&&limits){
+        for(int k=0;k<2;k++){
+            const uint8_t *edge=hud+(k?0xc3:0xaf);
+            const uint8_t *target=edge+5+*(const int*)(edge+1);
+            IMG_CHECK(*edge==0xe9);
+            IMG_CHECK(target-base==(identity->vulkan?(k?0x1272460:0x1272670):(k?0x1271a10:0x1271c20)));
+            IMG_CHECK(!memcmp(target,"\x48\x8b\x89\x48\x09\x00\x00\xe9",8));
+        }
+        IMG_CHECK(limits+0x44+*(const int*)(limits+0x40)==hud+0x84+*(const int*)(hud+0x80));
+        IMG_CHECK(limits+0x21+*(const int*)(limits+0x1d)-base==(identity->vulkan?0x5c3e4c0:0x4543b40));
+        IMG_CHECK(limits+0x2b+*(const int*)(limits+0x27)-base==(identity->vulkan?0x5c3e420:0x4543aa0));
+    }
     action = image_site(base, results, n, "ModuleRedoAction", identity->vulkan);
     if (action) {
         uint32_t size = ((IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew))->OptionalHeader.SizeOfImage;

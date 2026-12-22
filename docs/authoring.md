@@ -393,6 +393,86 @@ spawner sheet, the builder moves the matching control there and names each
 spawner-only setting it omits. To expose respawn delays or a user filter,
 place the spawner that owns those settings.
 
+## Build a Blueprint module
+
+Create `map-modules/arena.decl` in the mod folder and press **Refresh** in **Mods**.
+This room has a floor at zero and a door in the middle of each wall.
+
+```text
+{
+    type module
+    title "Transfer hall"
+    description "Four exits at floor level"
+    source room
+    size { 2048, 2048, 512 }
+    portals four_way
+    ambient true
+}
+```
+
+`title` also accepts the spelling `name`. Use `theme` for the stock theme key,
+`icon` for the card image and `category` or `tab` for the Blueprint group.
+For a generated room, `finish` selects the surface material and `sky` selects
+the ceiling material. `environment` selects the environment declaration.
+See [Blueprint groups](editor.md#group-and-place-modules) for an example.
+
+For a detached room, set `portals none` and provide a way to reach it in the
+map. For selected exits, use `portals explicit` and one block per opening.
+The point is the bottom center on the east, north, west or south boundary.
+Each opening needs 512 units of wall and 256 units of headroom. Keep the
+approach clear and leave space between adjacent exits.
+
+```text
+    portal {
+        facing east
+        at { 1024, 0, 0 }
+    }
+    anchor {
+        id "landing"
+        at { 0, 0, 32 }
+    }
+    flight {
+        id "upper"
+        at { 0, 0, 256 }
+        size { 1024, 1024, 256 }
+    }
+```
+
+An `entity` block takes `id`, `at` and `parent` (the inherited entity definition).
+It can also set `model`, `clip` and `soundShader`. An anchor is a named point.
+Place player starts and travel logic separately.
+
+| Source | Input |
+|---|---|
+| `room` | Width, depth and height in `size`. The room is centered horizontally. |
+| `scene` | Set `model "meshes/hall.bmodel"` or supply `map-modules/palettes/mega_blessed/arena.bmodel`. Cut any openings in the mesh first. |
+| `stock` | Set `map "maps/game/mp/mp_basin/mp_basin"` and `portals none` for Basin. Use the installed map stem under `maps/game/sp/` or `maps/game/mp/`, without an extension. |
+
+Stock modules reuse the local level resources, including patch files and the
+loose virtual texture pages. The manifest records installed file identities
+and a recipe for floor collision. Each player needs the matching game files.
+The map stem supplies level geometry. Add gameplay and spawn points in SnapMap.
+
+### Companion files and ownership
+
+Keep the source and edit it between builds. Refresh writes generated files
+under `.build/`. A raw SnapModule declaration and a readable palette model
+can also use the companion builder. For `map-modules/deck/arena.decl`, the
+module directory is `map-modules/deck/arena/` and the file stem is `arena`.
+The builder fills missing world collision in `_combo/world.bcm`, upward
+supports in `arena_floor_collision.bcm`, sound areas in `arena.sbsp`, and
+base navigation in `arena.baas_monster48`, `96` and `128`. Blocking Boxes
+operate on these navigation files. Use `ambient true` for a default indirect
+light sample. For separate acoustic spaces, supply a compiled sound BSP.
+Refresh checks the structure of authored sound BSPs and ambient grids.
+
+Give a script that belongs to this room an explicit
+`owns("map-modules/deck/arena")`. That keeps its event handlers with the
+room even when the script registers a tick handler. A second module at
+`deck/arena/annex` has its own identity and dependencies. Multiple copies
+of a room share the same files. Deleting the last copy drops that room's
+exclusive files from the map unless another reference still needs them.
+
 ## How a map uses a mod
 
 Put your files in the top-level folders for their types. Snapmap+ decides how the map uses the mod from what it offers.

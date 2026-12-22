@@ -1,5 +1,6 @@
 /* modbundle_closure.c -- render programs, classification, campaign/model closure and script checks. */
 #include "modbundle_internal.h"
+#include "sdkparse.h"
 
 /* ----------------------------------------------------- render programs ---- */
 /* A bundle that carries a render program must carry what the engine checks: the cooked program's checksum is
@@ -1113,19 +1114,25 @@ static int compiled_font(const char *rel)
            (mb_starts(rel, "images/__sh_fonts/") && mb_ends(rel, ".bimage"));
 }
 
+static int compiled_room(const char *rel)
+{
+    return mb_starts(rel, "map-modules/") || mb_starts(rel, "decls/snapmoduleinfo/");
+}
+
 /* Compiled rows use a stable file per author ID across rebuilds. */
 wchar_t *mb_compiled_path(const wchar_t *root, const char *rel, int create)
 {
     wchar_t *manifest, *leaf, *path;
     char digest[65];
     DWORD attrs;
-    if (!compiled_font(rel) && (strncmp(rel, "decls/snapeditorentitydef/", 26) || !mb_ends(rel, ".decl"))) return NULL;
+    if (!compiled_room(rel) && !compiled_font(rel) && (strncmp(rel, "decls/snapeditorentitydef/", 26) || !mb_ends(rel, ".decl"))) return NULL;
     manifest = mb_manifest_path(root, create);
     if (!manifest) return NULL;
     leaf = wcsrchr(manifest, L'\\');
     *leaf = 0;
     sh_mb_sha256_hex(rel, strlen(rel), digest);
-    path = compiled_font(rel) ? sh_wtextf(L"%s\\font-%hs%hs", manifest, digest, strrchr(rel, '.')) :
+    path = compiled_room(rel) ? sh_wtextf(L"%s\\module-%hs%hs", manifest, digest, strrchr(rel, '.')) :
+           compiled_font(rel) ? sh_wtextf(L"%s\\font-%hs%hs", manifest, digest, strrchr(rel, '.')) :
                                 sh_wtextf(L"%s\\tile-%hs.decl", manifest, digest);
     free(manifest);
     attrs = path ? GetFileAttributesW(path) : INVALID_FILE_ATTRIBUTES;
@@ -1160,7 +1167,17 @@ wchar_t *sh_mb_payload_wpath(const wchar_t *root, const char *rel)
     int alias = mb_starts(rel, "native/") && sh_mb_editor_time(rel + 7);
     int tile = mb_starts(rel, "decls/snapeditorentitydef/");
     int spoken = mb_starts(rel, "audio/") && mb_ends(rel, ".wav");
-    if (plain && (tile || alias || spoken || compiled_font(rel)) && GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES) {
+    int room = compiled_room(rel);
+    int lowered = 0;
+    if (plain && room && mb_ends(rel, ".decl") && mb_starts(rel,"map-modules/")) {
+        char kind[32];
+        size_t n = 0;
+        char *text = (char *)mb_read_wfile(plain, 64u<<20, &n);
+        lowered = text && sdk_first_type(text,n,kind,sizeof kind) && !strcmp(kind,"module");
+        free(text);
+    }
+    if (plain && (tile || alias || spoken || compiled_font(rel) || room) &&
+        (lowered || GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES)) {
         if (alias) {
             char *aliased = sh_textf("editor/%s", rel);
             compiled = aliased ? mb_file_wpath(root, aliased) : NULL;

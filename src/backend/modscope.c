@@ -701,7 +701,14 @@ typedef struct ms_history_filter { sh_modscope_name_fn emit; void *context; } ms
 static void ms_history_stock(void *context, const char *name)
 {
     const ms_history_filter *f = (const ms_history_filter *)context;
-    if (name && name[0] && _strnicmp(name, "mods/", 5)) f->emit(f->context, name);
+    if (!name || !*name) return;
+    /* Generated names can carry the mod namespace several components in. */
+    for (const char *p = name; p;) {
+        if (!_strnicmp(p, "mods", 4) && (p[4] == '/' || p[4] == '\\')) return;
+        p = strpbrk(p, "/\\");
+        if (p) p++;
+    }
+    f->emit(f->context, name);
 }
 
 static int ms_live_names(sh_modscope_name_fn placed, sh_modscope_name_fn history, void *context,

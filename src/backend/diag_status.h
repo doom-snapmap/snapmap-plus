@@ -16,6 +16,7 @@ int sh_diag_status(char *out, int cap);
 
 /* The object, malloc'd and sized to it; NULL when memory runs out. */
 char *sh_diag_status_build(void);
+void sh_diag_bind_modules(char *(*read)(void));
 
 /* Notes from mod scripts for the daemon's entity inspector: a script asks noting() and hands lines to
  * note(text) (script_api_physics_world.c). sh_diag_note_listening (data, ordinal 302) is set non-zero by a

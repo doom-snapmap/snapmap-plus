@@ -19,6 +19,9 @@ extern const char sh_ma_retired_rules[];
  * or 0 with *cause NULL for a file beside mod.json. */
 int sh_ma_request(const char *salt, const char *path, char **request, char **cause);
 
+/* Return the exact lower-case request (caller frees). Never remap another provider's salt. */
+char *sh_ma_module_identity(const char *salt, const char *name);
+
 /* Short binary name of an authored static mesh, borrowed from its cooked request, or NULL. */
 const char *sh_ma_static_model_alias(const char *request);
 

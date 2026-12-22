@@ -23,6 +23,10 @@
 #include "module_prefab.h"
 #include "feature_health.h"
 #include "module_prefab_map.h"
+#include "module_slots.h"
+#include "module_height.h"
+#include "module_catalog.h"
+#include "module_picker.h"
 #include "rawmap.h"
 #include "editor_frame.h"
 #include "apply_engine.h"
@@ -93,6 +97,10 @@ typedef void  (*mod_set_record_fn)(void *edit_data, int idx, const void *palette
 typedef void  (*mod_populate_caps_fn)(void *edit_data, int idx);
 typedef void  (*mod_position_at_fn)(void *editor, int idx, float pos[3]);
 
+typedef void (*stage_ctor)(void *,void *,void *,void *,void *);
+static stage_ctor stage_select;
+static void (*stage_random)(void *,int);
+static void (*stage_state)(void *),(*stage_free_state)(void *),(*stage_free_select)(void *);
 static snapmap_ctor_fn g_map_ctor;
 static snapmap_dtor_fn g_map_dtor;
 static validate_fn     g_validate;
@@ -132,7 +140,8 @@ static int             g_status = 0;     /* g_done_seq's outcome */
 static char           *g_status_msg;      /* malloc'd, whole */
 static char           *g_merged;         /* malloc */
 static char           *g_original;       /* HeapAlloc (process heap), the map before the merge */
-static char            g_place_module[SH_MP_NAME_CAP]; /* MP_INSTALL_MODULE: moduleName to spawn natively */
+static char g_place_revision[65];
+static char g_place_module[512]; /* MP_INSTALL_MODULE: moduleName to spawn natively */
 static float           g_place_floor[3];
 static int             g_place_have_floor;
 static int             g_first, g_added;
@@ -171,6 +180,11 @@ int sh_module_prefab_install(const sig_result *results, size_t count, const uint
     uintptr_t redo_action = mp_clean(results, count, "ModuleRedoAction");
     g_map_ctor  = (snapmap_ctor_fn)mp_clean(results, count, "SnapMapCtor");
     g_map_dtor  = (snapmap_dtor_fn)mp_clean(results, count, "SnapMapDtor");
+    stage_select=(stage_ctor)mp_clean(results,count,"ModuleBlueprintSelect");
+    stage_random=(void (*)(void *,int))mp_clean(results,count,"ModuleBlueprintRandom");
+    stage_state=(void (*)(void *))mp_clean(results,count,"ModuleBlueprintState");
+    stage_free_state=(void (*)(void *))mp_clean(results,count,"ModuleBlueprintFreeState");
+    stage_free_select=(void (*)(void *))mp_clean(results,count,"ModuleBlueprintFreeSelect");
     g_validate  = (validate_fn)mp_clean(results, count, "SnapMapValidate");
     g_edit_ctor = (edit_ctor_fn)mp_clean(results, count, "SnapMapEditCtor");
     g_edit_dtor = (edit_dtor_fn)mp_clean(results, count, "SnapMapEditDtor");
@@ -215,31 +229,65 @@ static int mp_ready_place_module(void)
  * moduleInfo whose portal cap tables are non-empty so native Error6("Missing allowed caps...") cannot fire. */
 static int mp_palette_record_caps_ok(const void *rec)
 {
-    const unsigned char *wrapper = NULL, *mod = NULL, *info = NULL, *entries = NULL, *caps = NULL;
-    unsigned int n_entries = 0, i;
-    int cap_num = 0;
-    if (!rec) return 0;
-    if (!sh_read_ptr(rec, (void **)&wrapper) || !wrapper) return 0;
-    if (!sh_read_ptr(wrapper, (void **)&mod) || !mod) return 0;
-    if (!sh_read_ptr(wrapper + 0x80, (void **)&info) || !info) return 0;
-    if (!sh_read_u32(info + 0x1e0, &n_entries)) return 0;
-    if (n_entries > 64u) return 0;
-    if (n_entries > 0) {
-        if (!sh_read_ptr(info + 0x1d8, (void **)&entries) || !entries) return 0;
-        for (i = 0; i < n_entries; i++) {
-            if (!sh_read_ptr(entries + (size_t)i * 0x20 + 0x18, (void **)&caps) || !caps) return 0;
-            if (!sh_read_i32(caps + 0x70, &cap_num) || cap_num < 1) return 0;
-        }
+    return sh_module_slots_caps(rec,g_editor?(unsigned char*)g_editor+0x20660:NULL)&&sh_module_height_valid(rec);
+}
+
+static int resolved_slots(const char *name,void *ctx)
+{
+    void *rec=sh_grid_native_find_module(name);
+    (void)ctx;
+    if(!rec||!mp_palette_record_caps_ok(rec))return -1;
+    return *(int*)((unsigned char*)**(void***)rec+0xf0);
+}
+
+int sh_module_map_preflight(const char *json)
+{
+    char *unused=NULL;
+    if(!json)return 0;
+    const char *p=json;
+    while(*p&&_strnicmp(p,"modules/mods/",13)&&_strnicmp(p,"modules\\\\mods\\\\",15))p++;
+    if(*p&&(!g_validate||!sh_module_slots_prepare(json,strlen(json),resolved_slots,NULL,NULL,&unused)))return 0;
+    return sh_module_picker_before_conversion();
+}
+
+/* Populate a detached selection backed by a new edit. The live editor lends
+ * only its palette, map settings and validator contexts. */
+static mpj *stage_caps(const mpj *instance,void *ctx)
+{
+    unsigned char *ed=ctx,*map=*(unsigned char**)(ed+ED_MAP_OFF);
+    void *rec=sh_grid_native_find_module(mpj_get(instance,"moduleName")->text);
+    unsigned char *mem=NULL,*raw,*edit,*sel,*state,*random;
+    int built=0;char *json=NULL;size_t size=0;mpj *result=NULL;
+    if(!rec||!map||!stage_select||!stage_state||!stage_free_state||!stage_random||!stage_free_select||
+       !mp_ready_place_module()||!mp_palette_record_caps_ok(rec))return NULL;
+    mem=_aligned_malloc(0x23000,16);if(!mem)return NULL;
+    memset(mem,0,0x23000);
+    raw=mem;edit=mem+0x900;sel=mem+0x1900;random=mem+0x1a00;state=mem+0x1c00;
+    __try{
+        g_map_ctor(raw);built=1;
+        g_edit_ctor(edit,map+MAP_SETTINGS_OFF,raw,((vcall_fn)(*(void***)ed)[0x98/8])(ed),
+                    ((vcall_fn)(*(void***)ed)[0x88/8])(ed));built=2;
+        stage_random(random,1);stage_state(state);built=3;
+        *(void**)(state+0x280)=random;
+        stage_select(sel,edit,state,ed+0x20660,random);built=4;
+        if(g_mod_alloc(sel)!=0)__leave;
+        unsigned char copy[RECORD_STRIDE];
+        memcpy(copy,rec,sizeof copy);
+        const mpj *o=mpj_get(instance,"origin");
+        for(int i=0;i<3;i++)((float*)(copy+RECORD_ORIGIN_OFF))[i]=(float)mpj_num(mpj_get(o,i?i==1?"y":"z":"x"));
+        *(int*)(copy+0x18)=(int)mpj_int(mpj_get(instance,"orientation"));
+        g_mod_set_record(sel,0,copy);
+        g_mod_populate_caps(sel,0);
+        if(sh_rawmap_serialize_live_copy(edit,&json,&size))result=mpj_parse(json,size);
+    }__finally{
+        if(json)HeapFree(GetProcessHeap(),0,json);
+        if(built>=4)stage_free_select(sel);
+        if(built>=3)stage_free_state(state);
+        if(built>=2)g_edit_dtor(edit);
+        if(built>=1)g_map_dtor(raw);
+        _aligned_free(mem);
     }
-    /* Default fallback slot at info+0x1b8 is used whenever portal index >= n_entries. */
-    if (sh_read_ptr(info + 0x1b8 + 0x18, (void **)&caps) && caps) {
-        if (!sh_read_i32(caps + 0x70, &cap_num) || cap_num < 1) return 0;
-    } else if (n_entries == 0) {
-        /* If the module has portals without per-portal entries, default caps must exist. */
-        int n_portals = 0;
-        if (sh_read_i32(mod + 0xf0, &n_portals) && n_portals > 0) return 0;
-    }
-    return 1;
+    return result;
 }
 
 /* ------------------------------------------------------------ guarded reads */
@@ -327,6 +375,10 @@ static int mp_install_scoped(unsigned char *ed, const char *json, char *why, int
         map = *(void **)(ed + ED_MAP_OFF);
         undo = *(unsigned char **)(ed + ED_UNDO_OFF);
         if (!map || !undo) { _snprintf_s(why, why_cap, _TRUNCATE, "no map is open"); __leave; }
+        if(!sh_module_map_preflight(json)){
+            _snprintf_s(why,why_cap,_TRUNCATE,"Check the module and its door and frame slots before placing this prefab.");
+            __leave;
+        }
         g_map_ctor(sm); built_map = 1;
         rc = sh_rawmap_deserialize_plain(g_deser, json, sm);
         if (!rc) {
@@ -336,9 +388,10 @@ static int mp_install_scoped(unsigned char *ed, const char *json, char *why, int
         }
         r98 = ((vcall_fn)(*(void ***)ed)[0x98 / 8])(ed);
         r88 = ((vcall_fn)(*(void ***)ed)[0x88 / 8])(ed);
+        int expected=*(int*)(sm+0x10);
         if (g_validate) {
             rc = g_validate(sm, r98, r88);
-            if (rc != 0) {
+            if (rc != 0 || expected!=*(int*)(sm+0x10)) {
                 mp_logf("MODPREFAB: the engine refused the merged map (validator %d)", rc);
                 _snprintf_s(why, why_cap, _TRUNCATE, MP_NOT_PLACED);
                 __leave;
@@ -553,6 +606,11 @@ void sh_module_prefab_tick(void *editor)
             mp_release_buffers(); mp_finish(0, "the map changed before the placement; try again");
             InterlockedExchange(&g_phase, MP_IDLE); return;
         }
+        char active[65];
+        if(*g_place_revision&&(!sh_module_revision(g_place_module,active)||strcmp(g_place_revision,active))){
+            mp_release_buffers();mp_finish(-1,"This module changed. Refresh the list and choose it again.");
+            InterlockedExchange(&g_phase,MP_IDLE);return;
+        }
         rec = sh_grid_native_find_module(g_place_module);
         if (!rec || !mp_palette_record_caps_ok(rec) || !sh_read_ptr(ed + ED_SEL_OFF, &sel) || !sel) {
             mp_release_buffers(); mp_finish(-1, "this module cannot be placed in Blueprint mode");
@@ -733,6 +791,9 @@ static int mp_module_known(void *ctx, const char *name)
 }
 
 typedef struct mp_capture {
+    const char *fragment;
+    size_t fragment_size;
+    char *fixed;
     int    op, editor_context;
     int    result;            /* 1 ok or a refusal code */
     const sh_mp_summary *modules;   /* PLACE / CHECK: the prefab's modules, checked on the engine thread */
@@ -859,6 +920,15 @@ static int mp_capture_main(void *ctx)
         c->result = -1;
         return 0;
     }
+    if(c->fragment){
+        sh_process_heap_scope scope;
+        int ok=0;
+        if(!sh_process_heap_enter(&g_heap,&scope))return 0;
+        __try{
+            ok=sh_module_slots_prepare(c->fragment,c->fragment_size,resolved_slots,stage_caps,ed,&c->fixed);
+        }__finally{sh_process_heap_leave(&scope);}
+        if(!ok){c->result=-8;return 1;}
+    }
     if (!sh_rawmap_serialize_live_copy(map, &c->json, &c->len)) { c->result = -1; return 0; }
     c->result = 1;
     return 1;
@@ -969,9 +1039,15 @@ static int mp_place(sh_module_prefab_call *call)
     c->op = SH_MODULE_PREFAB_PLACE;
     c->editor_context = call->editor_context;
     c->modules = &sum;
+    c->fragment=engine;c->fragment_size=elen;
     if (!mp_capture_run(c)) { sh_mp_summary_free(&sum); free(engine); mp_out(call, "the game did not answer"); free(c); return 0; }
     sh_mp_summary_free(&sum);
     c->modules = NULL;
+    if(c->fixed){free(engine);engine=c->fixed;elen=strlen(engine);}
+    if(c->result==-8){
+        mp_out(call,"This prefab has incompatible doors or frames. Re-export it with the current modules.");
+        free(c);free(engine);return -1;
+    }
     if (c->result == -6) {
         char toast[600];
         sh_mp_missing_toast(&c->check, toast, sizeof toast);
@@ -1032,7 +1108,7 @@ static int mp_place(sh_module_prefab_call *call)
 static int mp_place_module(sh_module_prefab_call *call)
 {
     mp_capture *c;
-    char logical[160];
+    char logical[512],revision[65]={0};
     if (!call->text || !call->text[0] || strlen(call->text) >= sizeof g_place_module ||
         !sh_grid_module_logical(call->text, logical, sizeof logical)) {
         mp_out(call, "not a Blueprint module path");
@@ -1044,6 +1120,10 @@ static int mp_place_module(sh_module_prefab_call *call)
     }
     c = (mp_capture *)calloc(1, sizeof *c);
     if (!c) return 0;
+    if(!_strnicmp(logical,"mods/",5)&&(!sh_module_revision(call->text,revision)||
+          (call->name&&*call->name&&strcmp(call->name,revision)))){
+        free(c);mp_out(call,"This module changed or is unavailable. Refresh the list and choose it again.");return -1;
+    }
     c->op = SH_MODULE_PREFAB_PLACE_MODULE;
     c->editor_context = call->editor_context;
     c->module_name = call->text;
@@ -1073,6 +1153,7 @@ static int mp_place_module(sh_module_prefab_call *call)
     g_place_context = call->editor_context;
     g_merged = NULL;
     g_original = c->json;
+    memcpy(g_place_revision,revision,sizeof revision);
     strncpy_s(g_place_module, sizeof g_place_module, call->text, _TRUNCATE);
     memcpy(g_place_floor, c->floor, sizeof g_place_floor);
     g_place_have_floor = c->have_floor;

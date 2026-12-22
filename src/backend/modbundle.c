@@ -1,5 +1,10 @@
 /* modbundle.c -- bundle lifecycle, descriptor, stock ops, folder walk, build, tree hash and record. */
 #include "modbundle_internal.h"
+#include "sdk_module_compiler.h"
+#ifdef SH_MB_EARLIER_ASSETS
+/* The standalone migrator builds the bundle translation unit directly. */
+#include "sdk_module_compiler.c"
+#endif
 #include "mod_anim_events.h"
 #include "player_skin_def.h"
 #include "player_hud_def.h"
@@ -1066,7 +1071,7 @@ void mb_walk_file(mb_walk *w, const char *child, unsigned long long size)
         free(where);
     } else if (sh_script_node_reserved(w->b->id, req_lower)) {
         mb_error(w->b, "%s: " SH_MB_SCRIPT_NODE_RESERVED, child);
-    } else if (!deferred && !sh_mb_extension_allowed(req_lower) && !(defer && (deferred = 1))) {
+    } else if (!deferred && !sh_mb_extension_allowed(req_lower) && !sh_module_binary_path(req_lower) && !(defer && (deferred = 1))) {
         if (sh_mb_pointer_only_kind(req_lower))
             mb_error(w->b, "%s can only be an unchanged copy of the game's own file, and Snapmap+ could not "
                      "read the game's files to check it; start DOOM normally and press Refresh", child);
@@ -1649,7 +1654,11 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
     _snprintf_s(ns_decl, sizeof ns_decl, _TRUNCATE, "mods/%s/", b->id);
     _snprintf_s(ns_raw, sizeof ns_raw, _TRUNCATE, "/mods/%s/", b->id);
 
-    if (!from_unit) mb_speech_pass(b, root, cache);
+    if (!from_unit) {
+        mb_speech_pass(b, root, cache);
+        sh_module_compile(b, root);
+        if (b->errors) return;
+    }
     qsort(b->files, b->file_count, sizeof(sh_mb_file), mb_file_cmp);
     own.req = (const char **)malloc(sizeof(char *) * (b->file_count ? b->file_count : 1));
     if (!own.req) { mb_error(b, "out of memory"); return; }
@@ -1714,6 +1723,7 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
         f->shadowed = mb_is_shadow(b, f->request);
         if (!f->ptype || !f->pname) { mb_error(b, "out of memory"); continue; }
 
+        if (f->absent && f->stock) continue;
         full = sh_mb_payload_wpath(root, f->path);
         if (!full) { mb_error(b, "out of memory"); continue; }
 
@@ -1800,7 +1810,21 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
                          blocked, f->path);
                 cacheable = 0;
             } else if (f->is_module) {
-                /* A module's entity texts are quoted strings: nothing to scan. */
+                mb_need_ctx nc = { f, 0, b };
+                sh_dt *tree = sh_dt_parse((const char *)text, len, NULL, 0);
+                sh_dt_node *entities = tree ? sh_dt_at(sh_dt_root(tree), "edit/module/entities") : NULL;
+                mb_scan_refs("snapModule",text,len,mb_optional_need,mb_need_cb,&nc);
+                for (int j=0; entities && j<entities->nkids; j++) {
+                    sh_dt_node *v = sh_dt_child(entities->kids[j], "text");
+                    if (!v || !v->val || v->val_n<2) continue;
+                    mpj *s = mpj_parse_decoded(v->val,v->val_n,0);
+                    if (s && s->type==MPJ_STR)
+                        mb_scan_refs("entityDef",(const unsigned char *)s->text,s->len,mb_optional_need,mb_need_cb,&nc);
+                    mpj_free(s);
+                }
+                sh_dt_free(tree);
+                if (nc.oom) mb_error(b,"out of memory");
+                qsort(f->needs,f->need_count,sizeof(sh_mb_need),mb_need_cmp);
             } else if (f->ptype && !strcmp(f->ptype, "handsSubweb")) {
                 mb_need_ctx nc = { f, 0, b };
                 mb_scan_refs("animWeb", text, len, mb_optional_need, mb_need_cb, &nc);
@@ -1959,6 +1983,16 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
         }
         /* Identity of decl text is textual: line ends are not content. */
         if (!f->stock && stock && mb_decl_text(f)) mb_text_pointer(b, f, root);
+        if (!f->stock && sh_module_binary_path(f->request)) {
+            size_t bytes=0;
+            wchar_t *file=sh_mb_payload_wpath(root,f->path);
+            unsigned char *data=file?mb_read_wfile(file,16u<<20,&bytes):NULL;
+            char *owner=sh_textf("%.*s.decl",(int)(strrchr(f->request,'/')-f->request),f->request);
+            int valid=owner && mb_req_has(&own,owner) && data &&
+                (mb_ends(f->request,".sbsp") ? sh_module_sound_valid(data,bytes) : sh_module_ambient_valid(data,bytes));
+            if (!valid) mb_error(b,"%s: check the module owner and rebuild the invalid sound or lighting data.",f->path);
+            free(owner);free(file);free(data);
+        }
         if (!f->stock && f->deferred) {
             if (f->deferred == 3) mb_error(b, "%s may not ship: %s", f->path, forbidden ? forbidden : "it is not the game's own file");
             else if (f->deferred == 1 && sh_mb_pointer_only_kind(f->request))
@@ -2078,10 +2112,10 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
         size_t before = b->file_count;
         mb_close_campaign(b, r, root);
         if (b->file_count != before) {
+            b->stock_count=0;b->stock_bytes=0;
             for (i = 0; i < b->file_count; i++)
-                if (b->files[i].closure) {
-                    b->stock_count++;
-                    b->stock_bytes += b->files[i].size;
+                if (b->files[i].stock) {
+                    b->stock_count++;b->stock_bytes+=b->files[i].size;
                 }
             free(own.req);
             own.req = (const char **)malloc(sizeof(char *) * (b->file_count + synth.n));
@@ -2364,21 +2398,21 @@ static int mb_tree_hash(const char *folder, const char *descriptor, size_t len, 
                         mb_cache *times);
 
 static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out,
-                       int from_unit);
+                       int from_unit,const mpj *aliases);
 
 /* One build, inside the stock reader's scope for it (sh_mb_stock_ops.scope). */
-static int mb_build(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out, int from_unit)
+static int mb_build(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out, int from_unit,const mpj *aliases)
 {
     const sh_mb_stock_ops *ops = mb_stock();
     int ok;
     if (ops && ops->scope) ops->scope(ops->context, 1);
-    ok = mb_build_in(folder, salt, resolver, out, from_unit);
+    ok = mb_build_in(folder, salt, resolver, out, from_unit,aliases);
     if (ops && ops->scope) ops->scope(ops->context, 0);
     return ok;
 }
 
 static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out,
-                       int from_unit)
+                       int from_unit,const mpj *aliases)
 {
     wchar_t *root, *desc_mod, *desc_pkg;
     DWORD attr;
@@ -2551,6 +2585,8 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
         free(cause);
     }
     if (!out->errors && out->file_cache) mb_cache_load((mb_cache *)out->file_cache, out, root);
+    if (!out->errors && aliases && !sh_module_restore(out,aliases))
+        mb_error(out,"Check the installed version of the source map and its module files.");
     if (!out->errors) mb_check_files(out, root, resolver, from_unit);
     if (!out->errors) mb_skin_check(out);
     if (!out->errors) mb_hud_check(out);
@@ -2597,12 +2633,18 @@ finish:
 
 int sh_mb_build(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out)
 {
-    return mb_build(folder, salt, resolver, out, 0);
+    return mb_build(folder, salt, resolver, out, 0,NULL);
+}
+
+int sh_mb_build_module_composition(const char *folder,const char *salt,const sh_mb_resolver *resolver,
+                                   sh_mb_bundle *out,const mpj *aliases)
+{
+    return mb_build(folder,salt,resolver,out,1,aliases);
 }
 
 int sh_mb_build_composition(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out)
 {
-    return mb_build(folder, salt, resolver, out, 1);
+    return mb_build(folder, salt, resolver, out, 1,NULL);
 }
 
 /* ---------------------------------------------------------- tree hash ---- */

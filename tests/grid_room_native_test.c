@@ -461,6 +461,8 @@ static int fake_served(const char *request,int module)
     if(module)return !_stricmp(request,ARENA)||!_stricmp(request,"maps/modules/mods/t.arena/nocm.decl")||
         !_stricmp(request,"maps/modules/mods/t.arena/noinfo.decl");
     {static const char *const served[]={"maps/modules/mods/t.arena/arena/_combo/world.bcm",
+        "maps/modules/palettes/mega_blessed/mods/t.arena/arena.bmodel",
+        "maps/modules/mods/t.arena/arena/arena_floor_collision.bcm",
         "generated/decls/snapmoduleinfo/mods/t.arena/arena.decl","generated/decls/snapmoduleinfo/mods/t.arena/nocm.decl",
         "maps/modules/mods/t.arena/noinfo/_combo/world.bcm",NULL};int k;
      for(k=0;served[k];++k)if(!strcmp(request,served[k]))return 1;}
@@ -468,7 +470,7 @@ static int fake_served(const char *request,int module)
 }
 static void bundle_module_checks(void)
 {
-    unsigned before=loads,count,preflights_before=preflights;void *r,*end=end_record(editor+0x206c0);char logical[160];
+    unsigned before=loads,count,preflights_before=preflights;void *r,*end=end_record(editor+0x206c0);char logical[512];
     assert(sh_grid_module_logical(ARENA,logical,sizeof logical)&&!strcmp(logical,"mods/t.arena/arena"));
     assert(!sh_grid_module_logical("maps/modules/palettes/mega_blessed/mods/t.arena/arena.decl",logical,sizeof logical));
     assert(!sh_grid_module_logical("maps/modules/mods/t.arena/arena.bmodel",logical,sizeof logical));
@@ -480,8 +482,8 @@ static void bundle_module_checks(void)
     r=find_variant(editor+0x206c0,ARENA);
     assert(r&&r!=end&&loads==before+1);
     count=g_count;
-    assert(!g_entries[count-1].size.kind&&!strcmp(g_entries[count-1].module,ARENA)&&g_entries[count-1].state==2);
-    assert(g_entries[count-1].size.xyz[2]==3712);   /* the containment fallback's height */
+    assert(!g_entries[count-1]->size.kind&&!strcmp(g_entries[count-1]->module,ARENA)&&g_entries[count-1]->state==2);
+    assert(g_entries[count-1]->size.xyz[2]==3712);   /* the containment fallback's height */
     /* Cached by name in any case; the membership probe agrees. */
     assert(find_variant(editor+0x206c0,"MAPS/MODULES/MODS/T.ARENA/ARENA.DECL")==r&&loads==before+1);
     assert(has_variant(editor+0x206c0,ARENA)&&loads==before+1);
@@ -518,8 +520,8 @@ static void standin_module_checks(void)
     r=find_variant(editor+0x206c0,"maps/modules/mods/t.arena/hall.decl");
     assert(r&&r!=end&&loads==before+1);
     count=g_count;
-    assert(g_entries[count-1].size.kind==SH_GRID_MODERN&&g_entries[count-1].size.xyz[0]==1024&&
-           !strcmp(g_entries[count-1].module,"maps/modules/mods/t.arena/hall.decl")&&g_entries[count-1].state==2);
+    assert(g_entries[count-1]->size.kind==SH_GRID_MODERN&&g_entries[count-1]->size.xyz[0]==1024&&
+           !strcmp(g_entries[count-1]->module,"maps/modules/mods/t.arena/hall.decl")&&g_entries[count-1]->state==2);
     assert(preflights==preflights_before+5);   /* world and floor collision, three navigation sizes, at its own name */
     /* Cached by its name; a real room of that size is another entry, never the stand-in's. */
     assert(find_variant(editor+0x206c0,"maps/modules/mods/t.arena/hall.decl")==r&&loads==before+1);

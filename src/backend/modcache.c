@@ -1926,9 +1926,9 @@ int sh_cache_row_record_modules(sh_modmanifest_row *row, const char *map_json, s
     if (n) {
         (void)sh_text_set(&out, "%s]", out);
         if (!out) return -1;
-        free(row->modules);
-        row->modules = out;
     }
+    free(row->modules);
+    row->modules = out;
     return n;
 }
 

@@ -415,6 +415,29 @@ typedef enum sh_sig_id {
     SH_SIG_ModelGetMeshIndex,
     SH_SIG_ModelSetParmVec4,
     SH_SIG_ModuleAlloc,
+    SH_SIG_ModuleBlueprintChangeFloor,
+    SH_SIG_ModuleBlueprintCheckFloors,
+    SH_SIG_ModuleBlueprintClear,
+    SH_SIG_ModuleBlueprintCommit,
+    SH_SIG_ModuleBlueprintEnter,
+    SH_SIG_ModuleBlueprintFreeSelect,
+    SH_SIG_ModuleBlueprintFreeState,
+    SH_SIG_ModuleBlueprintHighest,
+    SH_SIG_ModuleBlueprintInspectCollision,
+    SH_SIG_ModuleBlueprintInspectRender,
+    SH_SIG_ModuleBlueprintLeave,
+    SH_SIG_ModuleBlueprintLowest,
+    SH_SIG_ModuleBlueprintMaxFloor,
+    SH_SIG_ModuleBlueprintMinFloor,
+    SH_SIG_ModuleBlueprintPortalZ,
+    SH_SIG_ModuleBlueprintRandom,
+    SH_SIG_ModuleBlueprintRebuild,
+    SH_SIG_ModuleBlueprintReset,
+    SH_SIG_ModuleBlueprintSelect,
+    SH_SIG_ModuleBlueprintSetFloor,
+    SH_SIG_ModuleBlueprintShowFloor,
+    SH_SIG_ModuleBlueprintState,
+    SH_SIG_ModuleBlueprintUpdate,
     SH_SIG_ModuleCursorFloor,
     SH_SIG_ModulePickFocus,
     SH_SIG_ModulePickHover,
@@ -983,6 +1006,19 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_Md6EventsInWindow 15
 #define SH_SIG_STEAL_Md6EventsOfType 16
 #define SH_SIG_STEAL_Md6EventsOfType2 16
+#define SH_SIG_STEAL_ModuleBlueprintCheckFloors 17
+#define SH_SIG_STEAL_ModuleBlueprintClear 15
+#define SH_SIG_STEAL_ModuleBlueprintEnter 14
+#define SH_SIG_STEAL_ModuleBlueprintInspectCollision 20
+#define SH_SIG_STEAL_ModuleBlueprintInspectRender 14
+#define SH_SIG_STEAL_ModuleBlueprintLeave 15
+#define SH_SIG_STEAL_ModuleBlueprintMaxFloor 15
+#define SH_SIG_STEAL_ModuleBlueprintMinFloor 15
+#define SH_SIG_STEAL_ModuleBlueprintRebuild 15
+#define SH_SIG_STEAL_ModuleBlueprintReset 19
+#define SH_SIG_STEAL_ModuleBlueprintSetFloor 16
+#define SH_SIG_STEAL_ModuleBlueprintShowFloor 15
+#define SH_SIG_STEAL_ModuleBlueprintUpdate 14
 #define SH_SIG_STEAL_NavRenderStage 16
 #define SH_SIG_STEAL_NavSearchHeapPush 15
 #define SH_SIG_STEAL_ObjectPropertiesApply 15

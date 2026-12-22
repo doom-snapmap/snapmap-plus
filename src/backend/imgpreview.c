@@ -1360,6 +1360,31 @@ static void list_emit(list_page *p, const char *name, const char *bank)
     p->out[p->used++] = '\n';
 }
 
+static size_t (*module_list)(sh_module_row **);
+static int (*module_read)(const char *,size_t,unsigned char **,size_t *);
+void sh_imgpreview_bind_modules(size_t (*catalog)(sh_module_row **),
+                               int (*read)(const char *,size_t,unsigned char **,size_t *))
+{
+    module_list=catalog;
+    module_read=read;
+}
+static int custom_model(int kind,const char *name)
+{
+    const char *prefix="maps/modules/palettes/mega_blessed/mods/";
+    return module_read && ((kind&SH_ASSET_KIND_MASK)==SH_ASSET_MODULE||(kind&SH_ASSET_KIND_MASK)==SH_ASSET_BMODEL)
+        && name && !_strnicmp(name,prefix,strlen(prefix));
+}
+static int read_module(int kind,const char *name,size_t max,sh_imgpreview_record *rec,unsigned char **bytes,size_t *len)
+{
+    int status=module_read(name,max,bytes,len);
+    if(status==SH_IMGPREVIEW_READ_OK){
+        rec->kind=kind&SH_ASSET_KIND_MASK;
+        rec->type="model";
+        rec->usz=rec->csz=(unsigned)*len;
+    }
+    return status;
+}
+
 char *sh_imgpreview_list(int kind)
 {
     int flags = kind & ~SH_ASSET_KIND_MASK;
@@ -1403,6 +1428,12 @@ char *sh_imgpreview_list(int kind)
             for (int v = 0; v < g_videoCount; ++v) list_emit(&p, g_video[v], NULL);
     }
     ReleaseSRWLockExclusive(&g_lock);
+    if (loaded && want_snap && base_kind==SH_ASSET_MODULE && module_list) {
+        sh_module_row *rows=NULL;
+        size_t n=module_list(&rows);
+        for(size_t i=0;i<n;i++)if(!rows[i].reason[0])list_emit(&p,rows[i].model,NULL);
+        free(rows);
+    }
     if (!loaded || p.failed) {
         if (p.out) HeapFree(GetProcessHeap(), 0, p.out);
         return NULL;
@@ -1478,6 +1509,7 @@ int sh_imgpreview_read_snapshot(int kind, const char *name, size_t max_bytes, sh
     *out_len = 0;
     if (!name || !*name || !imgpreview_valid_kind(kind)) return SH_IMGPREVIEW_READ_MISSING;
 
+    if(custom_model(kind,name))return read_module(kind,name,max_bytes,rec,out_bytes,out_len);
     HANDLE file = NULL;
     uint64_t offset = 0;
     int result = SH_IMGPREVIEW_READ_MISSING;
@@ -1516,6 +1548,7 @@ int sh_imgpreview_read_record(int kind, const char *name, size_t max_bytes, sh_i
     if (out_len) *out_len = 0;
     if (!out_bytes || !out_len || !name || !name[0] || !imgpreview_valid_kind(kind))
         return SH_IMGPREVIEW_READ_MISSING;
+    if(custom_model(kind,name))return read_module(kind,name,max_bytes,rec,out_bytes,out_len);
     AcquireSRWLockExclusive(&g_lock);
     int result = SH_IMGPREVIEW_READ_MISSING;
     if (imgpreview_load()) {

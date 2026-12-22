@@ -70,7 +70,7 @@ static int mb_editor_file(mpj *root, const wchar_t *dir, const wchar_t *leaf, in
         for (int i = 0; i < doc->n; i++) {
             const char *key = doc->keys[i];
             mpj *entries = doc->items[i];
-            if (strcmp(key, "tabs") && strcmp(key, "tiles") && strcmp(key, "sheets") &&
+            if (strcmp(key, "modules") && strcmp(key, "tabs") && strcmp(key, "tiles") && strcmp(key, "sheets") &&
                 strcmp(key, "settings") && strcmp(key, "entity_properties") && strcmp(key, "blocking_materials")) {
                 mb_cause(cause, "editor/%s: unknown section %s", file, key); goto done;
             }
@@ -197,8 +197,15 @@ static int mb_materialized_editor_source(const wchar_t *folder, const mpj *root)
     return ok;
 }
 
+static int mb_inline_modules(const mpj *root)
+{
+    const mpj *e = mpj_get(root, "editor");
+    return e && e->type == MPJ_OBJ && mpj_get(e, "modules") &&
+        e->n == 1 + (mpj_get(e, "tabs") != NULL);
+}
+
 /* NULL with no cause means the untouched mod.json is already the effective source. */
-char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, size_t *size, char **cause)
+static char *mb_editor_base(const wchar_t *folder, const char *source, size_t len, size_t *size, char **cause)
 {
     wchar_t *dir = folder ? mb_wjoin(folder, L"editor") : NULL;
     DWORD attr, err;
@@ -215,9 +222,9 @@ char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, si
         }
         root = mb_json_parse(source, len, cause);
         if (!root) return NULL;
-        if (folder && mpj_get(root, "editor") && !mb_materialized_editor_source(folder, root)) {
+        if (folder && mpj_get(root, "editor") && !mb_inline_modules(root) && !mb_materialized_editor_source(folder, root)) {
             mb_cause(cause, "move mod.json editor definitions into editor/*.json");
-        } else if (mpj_get(root, "strings")) {
+        } else if (mpj_get(root, "strings") || mb_inline_modules(root)) {
             if (mb_fold_strings(root, 0, cause) && mb_json_canon(root, &json, cause) && !json.oom) *size = json.n;
             else { free(json.p); json.p = NULL; }
         }
@@ -241,7 +248,7 @@ char *mb_editor_source(const wchar_t *folder, const char *source, size_t len, si
         }
         if (inline_strings && inline_strings->type == MPJ_OBJ && inline_strings->n)
             mb_cause(cause, "move mod.json strings into editor/strings.json before using the editor folder");
-        else if (mpj_get(root, "editor")) mb_cause(cause, "move mod.json editor definitions into editor/*.json");
+        else if (mpj_get(root, "editor") && !mb_inline_modules(root)) mb_cause(cause, "move mod.json editor definitions into editor/*.json");
         else if (mb_editor_scan(root, dir, 0, cause) && mb_fold_strings(root, 1, cause) &&
                  mb_editor_conditions(root, cause) && mb_json_canon(root, &json, cause) && !json.oom)
             *size = json.n;
@@ -262,4 +269,56 @@ char *sh_mb_read_editor_source(const char *folder, size_t *len)
     free(reason); free(path); free(dir);
     if (len) *len = source ? n : 0;
     return source;
+}
+
+static int mb_module_sources(mpj *doc,const wchar_t *dir,const char *prefix,int depth){
+ if(depth>48)return 0;
+ wchar_t *pattern=mb_wjoin(dir,L"*");WIN32_FIND_DATAW data;
+ HANDLE h=pattern?FindFirstFileW(pattern,&data):INVALID_HANDLE_VALUE;free(pattern);
+ if(h==INVALID_HANDLE_VALUE)return GetLastError()==ERROR_FILE_NOT_FOUND;
+ int ok=1;
+ do{
+ if(!wcscmp(data.cFileName,L".")||!wcscmp(data.cFileName,L".."))continue;
+ if(data.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT){ok=0;break;}
+ char *leaf=sh_mb_utf8(data.cFileName),*key=leaf?sh_textf("%s%s%s",prefix,*prefix?"/":"",leaf):NULL;
+ wchar_t *path=mb_wjoin(dir,data.cFileName);
+ if(!path||!key)ok=0;
+ else if(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)ok=mb_module_sources(doc,path,key,depth+1);
+ else if(mb_ends(key,".decl")){
+ size_t n=0;char *body=(char*)mb_read_wfile(path,64u<<20,&n);
+ key[strlen(key)-5]=0;
+ ok=body&&!_strlwr_s(key,strlen(key)+1)&&sh_module_metadata(doc,key,body,n);free(body);
+ }
+ free(path);free(leaf);free(key);
+ }while(ok&&FindNextFileW(h,&data));
+ FindClose(h);return ok;
+}
+char *mb_editor_source(const wchar_t *folder,const char *source,size_t len,size_t *size,char **cause){
+ char *base=mb_editor_base(folder,source,len,size,cause);
+ if(!folder||(cause&&*cause))return base;
+ wchar_t *dir=mb_wjoin(folder,L"map-modules");
+ DWORD attr=dir?GetFileAttributesW(dir):INVALID_FILE_ATTRIBUTES;
+ if(attr==INVALID_FILE_ATTRIBUTES){free(dir);return base;}
+ mpj *doc=mb_json_parse(base?base:source,base?*size:len,cause);
+ int ok=doc&&!(attr&FILE_ATTRIBUTE_REPARSE_POINT)&&mb_module_sources(doc,dir,"",0);
+ free(dir);free(base);
+ const mpj *rows=mpj_get(mpj_get(doc,"editor"),"modules");
+ if(rows&&rows->type!=MPJ_OBJ)ok=0;
+ for(int i=0;ok&&rows&&i<rows->n;i++){
+ const char *key=rows->keys[i];const mpj *item=rows->items[i];
+ if(strncmp(key,"map-modules/",12)||strstr(key,"..")||strchr(key,'\\')||strchr(key,':')||
+ strlen(key)!=rows->klens[i]||!key[12]||item->type!=MPJ_OBJ){ok=0;break;}
+ char *rel=sh_textf("%s.decl",key);wchar_t *full=rel?mb_file_wpath(folder,rel):NULL;
+ ok=full&&GetFileAttributesW(full)!=INVALID_FILE_ATTRIBUTES;free(rel);free(full);
+ for(int j=0;ok&&j<item->n;j++){
+ const char *field=item->keys[j];const mpj *v=item->items[j];
+ if(!strcmp(field,"order"))ok=mpj_is_num(v)&&mpj_is_plain_int(v->text,v->len)&&mpj_int(v)>=INT_MIN&&mpj_int(v)<=INT_MAX;
+ else ok=(!strcmp(field,"title")||!strcmp(field,"description")||!strcmp(field,"tab")||!strcmp(field,"icon"))&&
+ v->type==MPJ_STR&&v->len&&v->len<512&&strlen(v->text)==v->len&&!strstr(v->text,"..")&&!strpbrk(v->text,"\r\n\\");
+ }
+ }
+ mb_buf json={0};
+ if(ok&&mb_json_canon(doc,&json,cause)&&!json.oom)*size=json.n;
+ else{free(json.p);json.p=NULL;if(cause&&!*cause)mb_cause(cause,"Check the module source, card fields and map-modules paths in the Toybox.");}
+ mpj_free(doc);return json.p;
 }

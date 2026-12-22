@@ -788,6 +788,11 @@ unsigned char *sh_overrides_read_engine_resource(const char *name,size_t *out_le
     if(!name)return NULL;
     /* Navigation consumes the resized Grid result where applicable, otherwise the compiled base; neither path
      * re-enters map navigation generation. */
+    if (!_strnicmp(name, "generated/maps/modules/mods/", 28) && strstr(name, ".baas_")) {
+        if (sh_modserve_open(name, &copy, &length) <= 0) return NULL;
+        if (out_len) *out_len = length;
+        return copy;
+    }
     claimed=grid_open_validated(name,&generated,&length);
     if(!claimed)return read_effective_resource(name,out_len);
     if(claimed>0){copy=(unsigned char*)HeapAlloc(GetProcessHeap(),0,length);

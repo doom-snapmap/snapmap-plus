@@ -32,6 +32,8 @@
 #include "snapstack.h"
 #include "rawmap.h"
 #include "grid_room_native.h"
+#include "diag_status.h"
+#include "module_observe.h"
 #include "editor_delete.h"
 #include "editor_undo.h"
 #include "module_prefab.h"
@@ -1802,6 +1804,9 @@ static int ie_mods_map_left(void)
 
 int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *module_base)
 {
+#ifdef SH_DIAG
+    if(sh_module_observe_install(results,n))sh_diag_bind_modules(sh_module_observe_snapshot);
+#endif
     if (InterlockedCompareExchange(&g_installed, 1, 0) != 0) return 0;
 
     if (module_base) {

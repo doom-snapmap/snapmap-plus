@@ -1516,7 +1516,7 @@ static void ui_think_loop()
             case UiCmdKind::MovePrefab:          ui_exec_move_prefab(cmd.name, cmd.folder, cmd.target_folder); break;
             case UiCmdKind::MovePrefabs:         ui_exec_move_prefabs(cmd.names, cmd.folders, cmd.target_folder); break;
             case UiCmdKind::NewEntity:           ui_exec_new_entity(cmd.json, cmd.label, !cmd.name.empty(), cmd.context); break;
-            case UiCmdKind::PlaceModuleAsset:    ui_exec_place_module_asset(cmd.name, cmd.label, cmd.context); break;
+            case UiCmdKind::PlaceModuleAsset:    ui_exec_place_module_asset(cmd.name, cmd.label, cmd.context, cmd.decl); break;
             case UiCmdKind::SoundSession:        ui_exec_sound_session(cmd.context); break;
             case UiCmdKind::SoundPreviewParams:  ui_exec_sound_params(cmd.has_volume, cmd.volume, cmd.has_speed, cmd.speed); break;
             case UiCmdKind::SoundPreview:        ui_exec_sound_preview(cmd.name, cmd.context, cmd.has_volume, cmd.volume, cmd.has_speed, cmd.speed); break;

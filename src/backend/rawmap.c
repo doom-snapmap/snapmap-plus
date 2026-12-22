@@ -17,6 +17,7 @@
 #pragma comment(lib, "shell32.lib")   /* SHGetKnownFolderPath */
 #pragma comment(lib, "ole32.lib")     /* CoTaskMemFree */
 #include "rawmap.h"
+#include "module_slots.h"
 #include "local_map_copy.h"
 #include "saved_maps.h"
 #include "modbundle.h"
@@ -966,6 +967,13 @@ static int deser_prepared(const char *json, void *out_map, int local_editor_read
         sh_modmanifest_set_editor_load(0);
     }
     if (published) json = published;
+#ifndef SH_RAWMAP_TESTING
+    if (!refused && !sh_module_map_preflight(prepared ? prepared : json)) {
+        backend_log("MODULE: check the installed modules and their door and frame slots before opening this map");
+        if(prepared)HeapFree(GetProcessHeap(),0,prepared);
+        refused=1;
+    }
+#endif
     if (refused) {
         /* The engine never parses it: the open map keeps its settings and the gates see a failed parse. The
          * map is sound, so the engine's "damaged" notice and replace offer are dismissed. */

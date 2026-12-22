@@ -12,6 +12,15 @@ const char *sh_editor_module_name(const uint8_t *records, int index)
     return (const char *)name;
 }
 
+const char *sh_editor_module_decl_name(const uint8_t *records, int index)
+{
+    void *wrapper = NULL, *decl = NULL, *name = NULL;
+    if (!records || index < 0 || !sh_read_ptr(records + (size_t)index * MOD_STRIDE, &wrapper) ||
+        !wrapper || !sh_read_ptr(wrapper, &decl) || !decl ||
+        !sh_read_ptr((const uint8_t *)decl + 8, &name)) return NULL;
+    return (const char *)name;
+}
+
 /* Native strings are borrowed. Keep one scratch buffer for the entire walk and emit only complete values. */
 typedef struct placed_text {
     char *p;
@@ -96,7 +105,7 @@ static int placed_modules(const uint8_t *map, placed_text *text, sh_modscope_nam
         uint8_t present;
         if (!sh_read_u8(record + 0x30, &present)) return 0;
         if (!present) continue;
-        name = sh_editor_module_name((const uint8_t *)modules, i);
+        name = sh_editor_module_decl_name((const uint8_t *)modules, i);
         if (!name || !placed_copy(text, name)) return 0;
         emit(context, text->p);
     }

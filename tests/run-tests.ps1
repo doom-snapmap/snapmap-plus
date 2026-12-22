@@ -505,7 +505,16 @@ foreach ($file in @(Get-ChildItem -Path $here -Filter 'script_api_*_*_test.c' -F
     $tests += $entry
 }
 
+$moduleCompiler = ($tests | Where-Object { $_.name -eq "modmodule_test" }).Clone()
+$moduleCompiler.name = "module_compiler_test"
+$moduleCompiler.src = $moduleCompiler.src.Replace("modmodule_test.c", "module_compiler_test.c")
+if ($moduleCompiler.src -notmatch '\\aas_edit\.c') { $moduleCompiler.src += ' ..\src\backend\aas_edit.c' }
+$moduleCompiler.src += ' ..\src\backend\navmesh.c'
+$tests += $moduleCompiler
+$tests += @{ name = "module_slots_test"; src = 'module_slots_test.c ..\src\backend\module_slots.c ..\src\backend\mp_json.c'; arg = "" }
+
 foreach ($test in $tests) {
+    if ($test.src -match '\\module_prefab_map\.c(?: |$)') { $test.src += ' ..\src\backend\module_slots.c' }
     if ($test.src -match '\\modcache\.c(?: |$)') {
         $test.src += ' ..\src\backend\modtransfer.c ..\src\backend\snappack.c ..\src\backend\snappack_mega2.c ..\src\backend\snappack_vlc.c ..\src\backend\snappack_hdp.c ..\src\backend\snappack_pyramid.c ..\src\backend\snappack_bimage.c ..\src\backend\snappack_geom.c ..\src\backend\snappack_anim.c ..\src\backend\snappack_audio.c ..\src\third_party\zstd\zstd.c'
     }
@@ -518,13 +527,14 @@ foreach ($test in $tests) {
         if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
     }
     if ($test.src -match '\\modbundle\.c(?: |$)') {
-        foreach ($file in @('clip_events_rule.c', 'attach_tags_rule.c', 'md6_registry.c', 'hands_subweb.c', 'modfont.c', 'snappack_bimage.c')) {
+        foreach ($file in @('clip_events_rule.c', 'attach_tags_rule.c', 'md6_registry.c', 'hands_subweb.c', 'modfont.c', 'snappack_bimage.c', 'sdkparse.c', 'sdk_module_compiler.c')) {
+            if ($test.name -eq 'unit_cli' -and $file -eq 'sdk_module_compiler.c') { continue }
             $path = "..\src\backend\$file"
             if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
         }
     }
     if ($test.src -match '\\modserve\.c(?: |$)') {
-        foreach ($file in @('editor_sheets.c', 'hands_subweb.c')) {
+        foreach ($file in @('editor_sheets.c', 'hands_subweb.c', 'module_catalog.c')) {
             $path = "..\src\backend\$file"
             if ($path -notin ($test.src -split ' ')) { $test.src += " $path" }
         }

@@ -1,0 +1,245 @@
+{
+  "doc": [
+    "Blueprint module palette, height and Play build callbacks on build 13954591."
+  ],
+  "signatures": [
+    {
+      "name": "ModuleBlueprintEnter",
+      "pattern": [
+        "40 53 55 56 57 41 56 48 81 EC 80 00 00 00 48 C7 44 24 38 FE FF FF FF 48",
+        "8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 70 49 8B F8"
+      ],
+      "rva_vk": "0x12691D0",
+      "rva_gl": "0x12687C0",
+      "detours": [
+        { "in": "backend/module_picker.c", "steal": 14 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintRebuild",
+      "pattern": [
+        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B F1 49",
+        "63 F8"
+      ],
+      "rva_vk": "0x1269570",
+      "rva_gl": "0x1268B60",
+      "detours": [
+        { "in": "backend/module_picker.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintUpdate",
+      "pattern": [
+        "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 8D 68 A1 48 81 EC 00 01 00",
+        "00 48 C7 44 24 58 FE FF FF FF 48 89 58 20"
+      ],
+      "rva_vk": "0x1267DA0",
+      "rva_gl": "0x1267390",
+      "detours": [
+        { "in": "backend/module_picker.c", "steal": 14 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintCommit",
+      "pattern": [
+        "40 57 48 81 EC C0 00 00 00 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 E0 00",
+        "00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 B0 00 00 00 48 8B DA 48",
+        "8B F9 48 8B CA"
+      ],
+      "rva_vk": "0x1267BB0",
+      "rva_gl": "0x12671A0"
+    },
+    {
+      "name": "ModuleBlueprintLeave",
+      "pattern": [
+        "40 53 48 83 EC 60 48 C7 44 24 20 FE FF FF FF 48 8B 05 ?? ?? ?? ?? 48 33",
+        "C4 48 89 44 24 58 49 8B D8 48 C7 41 1C FF FF FF FF"
+      ],
+      "rva_vk": "0x12694C0",
+      "rva_gl": "0x1268AB0",
+      "detours": [
+        { "in": "backend/module_picker.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintReset",
+      "pattern": "48 8B 41 10 48 89 41 40 48 63 41 18 48 69 D0 98 00 00 00",
+      "rva_vk": "0x1212930",
+      "rva_gl": "0x1211D80",
+      "detours": [
+        { "in": "backend/module_picker.c", "steal": 19 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintClear",
+      "pattern": [
+        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83",
+        "EC 20 48 63 41 18"
+      ],
+      "rva_vk": "0x1213C40",
+      "rva_gl": "0x1213050",
+      "detours": [
+        { "in": "backend/module_picker.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintCheckFloors",
+      "pattern": "48 89 5C 24 18 55 57 41 54 41 55 41 56 48 83 EC 30",
+      "rva_vk": "0x118AD30",
+      "rva_gl": "0x1189E90",
+      "detours": [
+        { "in": "backend/module_height.c", "steal": 17 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintMinFloor",
+      "pattern": [
+        "48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 30 48 8B B1",
+        "D0 04 02 00 33 ED 0F 29 74 24 20 48 8B F9 F3 0F 10 35 ?? ?? ?? ?? 4C 63",
+        "76 70 4D 85 F6 7E 64 48 89 5C 24 40 0F 1F 40 00 48 8B 46 68 48 8B 8F C8",
+        "04 02 00 48 63 1C A8 8B D3 E8 ?? ?? ?? ?? 48 8B 8F C8 04 02 00 48 8B 91",
+        "D8 07 00 00 8B 14 9A 03 D0 E8 ?? ?? ?? ?? F3 0F 5D C6"
+      ],
+      "rva_vk": "0x1183A00",
+      "rva_gl": "0x1182B60",
+      "detours": [
+        { "in": "backend/module_height.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintMaxFloor",
+      "pattern": [
+        "48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 30 48 8B B1",
+        "D0 04 02 00 33 ED 0F 29 74 24 20 48 8B F9 F3 0F 10 35 ?? ?? ?? ?? 4C 63",
+        "76 70 4D 85 F6 7E 64 48 89 5C 24 40 0F 1F 40 00 48 8B 46 68 48 8B 8F C8",
+        "04 02 00 48 63 1C A8 8B D3 E8 ?? ?? ?? ?? 48 8B 8F C8 04 02 00 48 8B 91",
+        "D8 07 00 00 8B 14 9A 03 D0 E8 ?? ?? ?? ?? F3 0F 5F C6"
+      ],
+      "rva_vk": "0x1183790",
+      "rva_gl": "0x11828F0",
+      "detours": [
+        { "in": "backend/module_height.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintShowFloor",
+      "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 81 D0 04 02 00",
+      "rva_vk": "0x118B500",
+      "rva_gl": "0x118A660",
+      "detours": [
+        { "in": "backend/module_height.c", "steal": 15 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintSetFloor",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 20 48 8B DA 48 8B F9 8B 51 08 83 FA FF",
+      "rva_vk": "0x1269720",
+      "rva_gl": "0x1268D10",
+      "detours": [
+        { "in": "backend/module_height.c", "steal": 16 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintInspectCollision",
+      "pattern": [
+        "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 D0 BF FF FF B8 30 41 00",
+        "00 E8 ?? ?? ?? ?? 48 2B E0 48 C7 44 24 40 FE FF FF FF"
+      ],
+      "rva_vk": "0x1152360",
+      "rva_gl": "0x1151490",
+      "detours": [
+        { "in": "backend/module_observe.c", "steal": 20 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintInspectRender",
+      "pattern": "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 28 FD FF FF",
+      "rva_vk": "0x114FD60",
+      "rva_gl": "0x114EF60",
+      "detours": [
+        { "in": "backend/module_observe.c", "steal": 14 }
+      ]
+    },
+    {
+      "name": "ModuleBlueprintLowest",
+      "pattern": [
+        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 70 48 8B 05 ??",
+        "?? ?? ?? 48 33 C4 48 89 44 24 50 4C 8B 81 D8 07 00 00 8D 42 01 4C 63 CA",
+        "33 FF 49 69 D9 98 00 00 00 48 63 D0 BE 01 00 00 00 48 03 99 50 07 00 00",
+        "41 8B 2C 90 43 2B 2C 88 3B EE 74 47 0F 29 74 24 60 0F 1F 80 00 00 00 00",
+        "44 8B C6"
+      ],
+      "rva_vk": "0x11F4C70",
+      "rva_gl": "0x11F3E90"
+    },
+    {
+      "name": "ModuleBlueprintHighest",
+      "pattern": [
+        "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 70 48 8B 05 ??",
+        "?? ?? ?? 48 33 C4 48 89 44 24 50 4C 8B 81 D8 07 00 00 8D 42 01 4C 63 CA",
+        "33 FF 49 69 D9 98 00 00 00 48 63 D0 BE 01 00 00 00 48 03 99 50 07 00 00",
+        "41 8B 2C 90 43 2B 2C 88 3B EE 74 47 0F 29 74 24 60 0F 1F 80 00 00 00 00",
+        "44 8B C7"
+      ],
+      "rva_vk": "0x11F44E0",
+      "rva_gl": "0x11F3700"
+    },
+    {
+      "name": "ModuleBlueprintPortalZ",
+      "pattern": "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 8B FA 48 81 C1 C0 07 00 00",
+      "rva_vk": "0x11F55E0",
+      "rva_gl": "0x11F4800"
+    },
+    {
+      "name": "ModuleBlueprintChangeFloor",
+      "pattern": "40 53 48 83 EC 20 89 91 20 36 02 00 48 8B D9 66 0F 6E CA",
+      "rva_vk": "0x1189500",
+      "rva_gl": "0x1188660"
+    },
+    {
+      "name": "ModuleBlueprintState",
+      "pattern": [
+        "48 89 4C 24 08 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50",
+        "48 89 74 24 58 48 8B D9 33 F6 48 89 31 48 89 71 08"
+      ],
+      "rva_vk": "0x117B830",
+      "rva_gl": "0x117A8A0"
+    },
+    {
+      "name": "ModuleBlueprintFreeState",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48",
+        "81 C1 00 03 02 00"
+      ],
+      "rva_vk": "0x1238BF0",
+      "rva_gl": "0x1237FD0"
+    },
+    {
+      "name": "ModuleBlueprintRandom",
+      "pattern": "45 33 D2 41 B9 01 00 00 00 4C 89 91 04 01 00 00",
+      "rva_vk": "0x8893C0",
+      "rva_gl": "0x888370"
+    },
+    {
+      "name": "ModuleBlueprintSelect",
+      "pattern": [
+        "48 89 4C 24 08 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50",
+        "48 8B D9 48 89 11"
+      ],
+      "rva_vk": "0x11FA860",
+      "rva_gl": "0x11F9A80"
+    },
+    {
+      "name": "ModuleBlueprintFreeSelect",
+      "pattern": [
+        "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 0F",
+        "B6 81 BB 00 00 00 33 FF 84 C0 74 06 2C 03 3C 01 77 2D 48 8B 91 A8 00 00",
+        "00 48 85 D2 74 14 48 8B 0D ?? ?? ?? ?? 48 8B 01 41 B8 10 00 00 00 FF 50",
+        "10 90 48 89 BB A8 00 00 00 89 BB B4 00 00 00 89 BB B0 00 00 00 0F B6 83",
+        "93 00 00 00"
+      ],
+      "rva_vk": "0x117E0C0",
+      "rva_gl": "0x117D150"
+    }
+  ]
+}

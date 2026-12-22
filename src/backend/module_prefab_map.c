@@ -1,5 +1,6 @@
 /* module_prefab_map.c -- see module_prefab_map.h. */
 #include "module_prefab_map.h"
+#include "module_slots.h"
 #include "mp_json.h"
 
 #include <windows.h>
@@ -463,6 +464,7 @@ int sh_mp_cut(const char *map, size_t len, const int *sel, int nsel,
             !ints_store(nvr, "keyValues", &nvr_kv) || !ints_store(nvr, "values", &nvr_v)) goto oom;
     }
 
+    if(!sh_module_slots_check(frag,NULL,NULL,NULL)){mp_err(err,errcap,"Check the prefab door and frame IDs.");goto done;}
     *out = mpj_dump(frag, out_len);
     if (!*out) goto oom;
     ok = 1;
@@ -627,7 +629,7 @@ int sh_mp_merge(const char *map, size_t len, const char *frag_text, size_t flen,
     for (i = 0; i < fd.n; i++) {
         int d = idmap_get(&idm, fd.v[i]);
         int f = ff.v[i] == -1 ? -1 : idmap_get(&idm, ff.v[i]);
-        if (d < 0) { mp_err(err, errcap, "prefab portal %d has no door entity", i); goto done; }
+        if (d < 0 || (ff.v[i]!=-1&&f<0)) { mp_err(err, errcap, "prefab portal %d has no door entity", i); goto done; }
         if (!ints_push(&td, d) || !ints_push(&tf, f)) goto oom;
     }
     if (!ints_store(t_dac, "portalDoors", &td) || !ints_store(t_dac, "portalFrames", &tf)) goto oom;
@@ -692,6 +694,7 @@ int sh_mp_merge(const char *map, size_t len, const char *frag_text, size_t flen,
             !ints_store(nvr, "keyValues", &nvr_kv) || !ints_store(nvr, "values", &nvr_v)) goto oom;
     }
 
+    if(!sh_module_slots_check(root,NULL,NULL,NULL)){mp_err(err,errcap,"Check the merged door and frame IDs.");goto done;}
     *out = mpj_dump(root, out_len);
     if (!*out) goto oom;
     if (first_instance) *first_instance = t_n;

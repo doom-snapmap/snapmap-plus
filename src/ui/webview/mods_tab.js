@@ -323,7 +323,11 @@ var modsTab = (function () {
             size: num(b.size), files: num(b.files), state: state, cause: str(b.cause),
             folderFiles: num(b.folderFiles == null ? b.files : b.folderFiles),
             folderSize: num(b.folderSize == null ? b.size : b.folderSize),
-            editorRows: num(b.editorRows), modules: num(b.modules), folder: str(b.folder),
+            editorRows: num(b.editorRows), modules: num(b.modules),
+            moduleRows: arr(b.moduleRows).filter(obj).map(function (row) {
+              return {name: str(row.name), title: str(row.title), revision: str(row.revision),
+                      model: str(row.model), ready: bool(row.ready), reason: str(row.reason)};
+            }), folder: str(b.folder),
             /* the organizing folder it sits in under mods\ ("" at the top, and for a map's mods) */
             group: str(b.group),
             description: str(b.description), tags: normNames(b.tags), cvars: normCvars(b.requirements), commands: normCommands(b.requirements),
@@ -1682,7 +1686,39 @@ var modsTab = (function () {
       else { activeTab = name; fm.open = false; renderDetail(); }
       focusIn(byId('modsTab' + name));
     }
+    var modulePreviews = [];
+    function renderModules(box, b) {
+      var section = flatSection(box, 'modules', 'Blueprint modules', 'settings-group-card');
+      b.moduleRows.forEach(function (row) {
+        var group = section.root.appendChild(el('details', 'mods-module'));
+        var title = group.appendChild(el('summary', 'mods-module-title', row.title || row.name));
+        title.appendChild(el('span', 'mods-module-status', row.ready ? 'Ready' : 'Unavailable'));
+        group.appendChild(el('p', 'mods-module-path', row.reason || row.name));
+        if (!row.ready) return;
+        var stage = group.appendChild(el('div', 'mods-module-stage'));
+        var place = group.appendChild(el('button', 'btn primary mods-module-place', 'Place in Blueprint'));
+        place.type = 'button';
+        place.addEventListener('click', function () {
+          env.post({cmd: 'placeModuleAsset', moduleName: row.name, label: row.title,
+                    revision: row.revision, context: env.editorContext ? env.editorContext() : 0});
+        });
+        var close;
+        function dispose() {
+          if (close) close();
+          close = null;
+          clear(stage);
+        }
+        group.addEventListener('toggle', function () {
+          dispose();
+          if (group.open && env.preview && row.model) {
+            close = env.preview(stage, {path: row.model, module: true}, row.revision, env);
+          }
+        });
+        modulePreviews.push(dispose);
+      });
+    }
     function renderDetail() {
+      modulePreviews.splice(0).forEach(function (dispose) { dispose(); });
       var box = byId('modsDetail'), actions = byId('modsDetailActions');
       if (!box) return;
       var b = selectedMod(), missing = byId('modsMissingBanner');
@@ -1743,6 +1779,7 @@ var modsTab = (function () {
       inmap.setAttribute('data-section', 'inmap');
       renderInMap();
       if (b.tiles.length || b.editorRows || b.editorRowNames.length) renderTiles(body, b);
+      if (b.moduleRows.length) renderModules(body, b);
       renderTechnicalDetails(body, b);
     }
     function renderHero(box, b, info) {

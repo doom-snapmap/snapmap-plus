@@ -93,6 +93,27 @@ static char *ma_lower(const char *s)
     return o;
 }
 
+char *sh_ma_module_identity(const char *salt, const char *name)
+{
+    char *s, *key, *out = NULL;
+    size_t n;
+    if (!salt || !*salt || strspn(salt, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != strlen(salt)
+        || !name || !(s = ma_lower(name))) return NULL;
+    n = strlen(s);
+    if (ma_starts(s, "map-modules/")) key = s + 12;
+    else if (ma_starts(s, "maps/modules/mods/") && ma_ends(s, n, ".decl") &&
+             ma_starts(s + 18, salt) && s[18 + strlen(salt)] == '/') key = s + 19 + strlen(salt);
+    else goto done;
+    if (ma_ends(s, n, ".decl")) s[n - 5] = 0;
+    if (!*key || *key == '/' || key[strlen(key)-1] == '/' || strstr(key, "//") ||
+        ma_starts(key, "palettes/") || strspn(key, "abcdefghijklmnopqrstuvwxyz0123456789_-/") != strlen(key)) goto done;
+    out = sh_textf("maps/modules/mods/%s/%s.decl", salt, key);
+    if (out) for (char *p = out; *p; p++) *p = (char)tolower((unsigned char)*p);
+done:
+    free(s);
+    return out;
+}
+
 static int ma_fail(char **cause, const char *fmt, const char *a, const char *b)
 {
     if (cause) { free(*cause); *cause = sh_textf(fmt, a, b ? b : ""); }

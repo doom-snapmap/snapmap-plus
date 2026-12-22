@@ -355,6 +355,8 @@ char *sh_bt_error_json(const char *message, unsigned generation)
 }
 
 #ifndef SH_BUDGET_TABLE_PURE
+#include "grid_room_native.h"
+static unsigned bt_private_count;
 #include <windows.h>
 #include "backend_log.h"
 
@@ -648,8 +650,11 @@ static void bt_build(unsigned char *ed, sh_bt_table *t, sh_bt_head *head, int li
     if (!sh_read_ptr(mp + MP_POOL_OFF, &pool) || !sh_read_i32(mp + MP_POOL_COUNT_OFF, &pool_count) ||
         pool_count < 0 || pool_count > WRAPPER_MAX) { *error = "module palette unreadable"; return; }
     g_built_pool = pool; g_built_pool_count = pool_count;
-    for (i = 0; pool && i < pool_count; ++i) {
-        const unsigned char *w = (const unsigned char *)pool + (size_t)i * WRAPPER_STRIDE;
+    bt_private_count = sh_grid_private_count();
+    for (i = 0; i < pool_count + (int)bt_private_count; ++i) {
+        const unsigned char *w = i < pool_count ? (const unsigned char *)pool + (size_t)i * WRAPPER_STRIDE
+                                                : sh_grid_private_at((unsigned)(i - pool_count));
+        if (!w) continue;
         void *decl = NULL, *card = NULL, *tb = NULL, *np = NULL, *misses = NULL;
         char name[NAME_CAP];
         int floors = 0, walls = 0, portals = 0, kb[3] = {0, 0, 0}, decl_mask = 0, nmiss = 0, k;
@@ -728,7 +733,7 @@ void sh_budget_table_tick(void *editor)
         InterlockedExchange64(&g_usage_at, (LONG64)GetTickCount64());
     }
     __try { if (ed[ED_INIT_OFF] != 1) return; } __except (EXCEPTION_EXECUTE_HANDLER) { return; }
-    if (!InterlockedCompareExchange(&g_dirty, 0, 0) && ed == g_built_editor && !bt_palette_moved(ed)) return;
+    if (!InterlockedCompareExchange(&g_dirty, 0, 0) && ed == g_built_editor && bt_private_count == sh_grid_private_count() && !bt_palette_moved(ed)) return;
     {
         bt_snapshot *snapshot = (bt_snapshot *)calloc(1, sizeof *snapshot), *old;
         bt_row_models rows;

@@ -17,7 +17,7 @@ var modFilePreview = (function () {
   function mount(pane, file, previewId, env, reveal) {
     var ext = file.path.split('.').pop().toLowerCase();
     if (!previewId || !Object.prototype.hasOwnProperty.call(extensions, ext)) return null;
-    var type = extensions[ext], asset = env.assetType(type);
+    var type = file.module ? 'module' : extensions[ext], asset = env.assetType(type);
     if (!asset) return null;
     var bank = ext === 'bnk', atlas = ext === 'mega2';
     var current = null, dead = false, pending = new Set(), wb;
@@ -49,8 +49,10 @@ var modFilePreview = (function () {
         pending.delete(id);
         if (!dead) done(msg);
       });
-      args.modPreview = previewId;
-      args.modFile = file.path;
+      if (!file.module) {
+        args.modPreview = previewId;
+        args.modFile = file.path;
+      }
       if (item) args.modItem = item.id;
       env.post({cmd:'assetRequest', id:id, op:'inspect', stage:stage, action:action,
                 name:name, assetKind:kind, args:JSON.stringify(args)});
@@ -90,7 +92,7 @@ var modFilePreview = (function () {
     }
     function inspect(on) {
       if (on && split.classList.contains('mf-expanded')) expand.click();
-      tree.hidden = on;
+      if (tree) tree.hidden = on;
       inspector.hidden = !on;
       details.setAttribute('aria-pressed', String(on));
       refreshInspector();
@@ -102,7 +104,7 @@ var modFilePreview = (function () {
     wb = assetsWorkbench.createWorkbench({
       hosts:{toolbar:tools, canvas:canvas, transport:transport},
       helpers:{post:post, copy:env.copy, toast:env.toast, iconSvg:env.iconSvg},
-      extendContext:function (ctx) { ctx.localFile = true; },
+      extendContext:function (ctx) { ctx.localFile = !file.module; },
       refreshInspector:refreshInspector
     });
     if (typeof ResizeObserver === 'function') {
@@ -243,7 +245,7 @@ var modFilePreview = (function () {
       if (observer) observer.disconnect();
       if (resizing) resizing.disconnect();
       wb.unmount();
-      tree.hidden = false;
+      if (tree) tree.hidden = false;
       split.classList.remove('mf-expanded');
       inspector.remove();
     };

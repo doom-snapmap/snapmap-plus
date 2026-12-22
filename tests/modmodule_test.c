@@ -6,6 +6,8 @@
  * SH_MODMODULE_PREFAB may name a module prefab that must name the bundle's module. */
 #include "heap_out.h"
 #include "../src/backend/modauthor.h"
+#include "module_catalog.h"
+#include "sdk_module_compiler.h"
 #include "../src/backend/modbundle.h"
 #include "../src/backend/modlibrary.h"
 #include "../src/backend/modserve.h"
@@ -284,7 +286,7 @@ static void test_builder(const char *tmp, const char *install)
         sh_mb_set_stock_ops(NULL);
         CHECK(!sh_mb_build(dir, "tarenaaa", NULL, &b));
         CHECK(b.errors >= 1);
-        CHECK_CAUSE(b, "can only be an unchanged copy of the game");
+        CHECK_CAUSE(b, "invalid sound or lighting data");
         sh_mb_free(&b);
         sh_modstock_register();
         sh_modstock_set_install(install);
@@ -351,6 +353,7 @@ static void test_serving(const char *tmp, const char *install)
 
     /* The private module palette's question (grid_room_native.c). */
     CHECK(sh_modserve_module_served(R_DECL) == 1);
+    CHECK(!sh_module_admit(R_DECL,NULL));
     CHECK(sh_modserve_module_served("MAPS\\MODULES\\MODS\\" ID "\\ARENA.DECL") == 1);
     CHECK(sh_modserve_module_served(R_INFO) == 0);          /* the info is a decl, not a module */
     CHECK(sh_modserve_module_served(R_CM) == 0);
@@ -387,6 +390,46 @@ static void test_serving(const char *tmp, const char *install)
     CHECK(!mat && !mega && info);
     CHECK(sh_modserve_is_surface(S_MAT) && sh_modserve_is_surface(R_MEGA) && !sh_modserve_is_surface(R_INFO));
     sh_modserve_plan_free(&plan);
+}
+
+static int module_bank(const char *event, char *bank, size_t cap)
+{
+    if (_stricmp(event, "play_arena_bell")) return 0;
+    strcpy_s(bank, cap, "arena_bell_bank");
+    return 1;
+}
+
+static void test_compiled_room(const char *tmp)
+{
+    char dir[512],store[512],cause[HO_TEXT],key[HO_TEXT];
+    sh_mb_bundle b={0};sh_ms_install_stats st={0};
+    sh_module_row row={0},*items=NULL;
+    snprintf(dir,sizeof dir,"%s\\module_source",tmp);
+    snprintf(store,sizeof store,"%s\\rooms",tmp);
+    mt_write(dir,"mod.json","{\"name\":\"Room\",\"snapmap-plus\":{\"format\":2,\"salt\":\"" ID "\"}}");
+    mt_write(dir,"map-modules\\arena.decl","{\n type module\n title \"Annex\"\n source room\n portals none\n ambient true\n"
+             " entity {\n id bell\n at { 0, 0, 64 }\n parent \"info/null\"\n soundShader \"play_arena_bell\"\n }\n}\n");
+    sh_mb_set_bank_need(module_bank);
+    mt_write(dir,"editor\\toybox.json","{\"modules\":{\"map-modules/arena\":{\"order\":12,\"tab\":\"rooms\"}},\"tabs\":{\"rooms\":{\"title\":\"Rooms\"}}}");
+    CHECK(sh_ms_set_root(store));
+    CHECK(HO2(key,cause,sh_ms_install_from_folder(dir,&RESOLVER,HO_P(0),&st,&b,HO_P(1))));
+    if(!key[0])fprintf(stderr,"room: %s\n",cause);
+    CHECK(b.registries && strstr(b.registries, "arena_bell_bank"));
+    sh_mb_set_bank_need(NULL);
+    sh_mb_free(&b);
+    CHECK(sh_modserve_index_build(store)==1);
+    CHECK(sh_module_admit(R_DECL,&row));
+    if(*row.reason)fprintf(stderr,"admit: %s\n",row.reason);
+    CHECK(!strcmp(row.title,"Annex")&&row.order==12&&!strcmp(row.group,"Rooms"));
+    CHECK(sh_module_catalog(&items)==1);
+    free(items);
+    unsigned char *bytes=NULL;size_t len=0;
+    CHECK(sh_module_preview(R_MODEL,1024*1024,&bytes,&len)==1&&len>0);free(bytes);
+    char *canonical=sh_ma_module_identity(ID,"map-modules/arena");
+    CHECK(canonical&&!strcmp(canonical,R_DECL));free(canonical);
+    canonical=sh_ma_module_identity(ID,"map-modules\\ARENA.decl");
+    CHECK(canonical&&!strcmp(canonical,R_DECL));free(canonical);
+    CHECK(!sh_ma_module_identity(ID,"maps/modules/mods/other/arena.decl"));
 }
 
 /* ------------------------------------------------------ acceptance build ---- */
@@ -536,7 +579,12 @@ static void build_acceptance(const char *source, const char *doom, const char *p
     sh_modstock_stats ms;
     double t0 = (double)GetTickCount64();
     sh_modstock_set_install(doom);
-    if (!sh_mb_build(source, NULL, &RESOLVER, &b)) { CHECK(!"acceptance build ran"); return; }
+    if (!sh_mb_build(source, NULL, &RESOLVER, &b)) {
+        fprintf(stderr, "modmodule_test: acceptance: %s\n", sh_mb_first_cause(&b));
+        sh_mb_free(&b);
+        CHECK(!"acceptance build ran");
+        return;
+    }
     for (i = 0; i < b.file_count; i++) {
         if (b.files[i].is_module) modules++;
         if (b.files[i].stock && sh_mb_stock_restore(b.files[i].request, b.files[i].stock_source)) restores++;
@@ -568,6 +616,7 @@ int main(void)
     test_slots();
     test_builder(tmp, install);
     test_serving(tmp, install);
+    test_compiled_room(tmp);
     sh_modstock_reset();
     mt_remove_tree(tmp);
 

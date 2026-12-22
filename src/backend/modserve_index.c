@@ -2544,7 +2544,7 @@ int ms_build_tables(ms_index *x)
     ms_key *keys;
     int i, n = 0, cap, dropped = 0;
     uint32_t nslots;
-    cap = x->nfiles * 3 + 1;
+    cap = x->nfiles * 4 + 1;
     keys = (ms_key *)malloc(sizeof(ms_key) * (size_t)cap);
     if (!keys) return 0;
     for (i = 0; i < x->nfiles; ++i) {
@@ -2563,6 +2563,17 @@ int ms_build_tables(ms_index *x)
                 memcpy(alias + 9, f->reg, rl + 1);
                 keys[n].key = alias; keys[n].file = i; keys[n].alias = 1; n++;
             }
+        } else if (f->is_restore && sh_mb_is_map_material_decl(f->request) &&
+                   !_strnicmp(f->request,"maps/game/",10)) {
+            /* Raw map materials are also requested through the generated decl
+             * namespace. Alias one provider so a page file has a single owner. */
+            size_t size=strlen(f->request)+40;
+            char *decl=(char*)ms_alloc(x,size),*tree=(char*)ms_alloc(x,size);
+            if(!decl||!tree){free(keys);return 0;}
+            snprintf(decl,size,"generated/decls/material/%s.decl",f->request);
+            snprintf(tree,size,"decltree/material/%s.decl",f->request);
+            keys[n++]=(ms_key){.key=decl,.file=i,.alias=1};
+            keys[n++]=(ms_key){.key=tree,.file=i,.alias=1};
         } else if ((mesh = sh_ma_static_model_alias(f->request)) != NULL) {
             keys[n].key = mesh; keys[n].file = i; keys[n].alias = 1; n++;
         }

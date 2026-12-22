@@ -9,7 +9,7 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           42
+#define SH_MB_RULES           43
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
@@ -297,6 +297,8 @@ int  sh_mb_check_source(const char *source, char **cause);
  * binary is refused. */
 int  sh_mb_build(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out);
 /* A unit composition keeps historical bytes and derives its dependencies from their rendering form. */
+struct mpj;
+int sh_mb_build_module_composition(const char *,const char *,const sh_mb_resolver *,sh_mb_bundle *,const struct mpj *);
 int  sh_mb_build_composition(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out);
 
 /* A bundle's sentences, never NULL: the first error ("" when none), the

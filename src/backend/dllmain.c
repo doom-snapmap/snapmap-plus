@@ -26,6 +26,10 @@
 #include "overrides.h"
 #include "vanilla_fixes.h"
 #include "grid_room_native.h"
+#include "module_catalog.h"
+#include "module_picker.h"
+#include "module_height.h"
+#include "module_slots.h"
 #include "grid_room_editor.h"
 #include "fly_to.h"
 #include "module_prefab.h"
@@ -140,9 +144,14 @@ static uint8_t *g_doom_base = NULL;
 static size_t   g_doom_size = 0;
 
 /* What the private module palette asks the serving index (grid_room_native.h). */
+static int validate_module_record(const void *record, const void *palette)
+{
+    return sh_module_height_valid(record) && sh_module_slots_caps(record, palette);
+}
+
 static int bundle_module_served(const char *request, int module)
 {
-    return module ? sh_modserve_module_served(request) : sh_modserve_lookup(request, NULL);
+    return module ? sh_module_admit(request,NULL) : sh_modserve_lookup(request, NULL);
 }
 
 /* The boot build's stock check (modlibrary.h sh_ms_boot_sync): the install's indexes. */
@@ -460,7 +469,11 @@ static void install_features(const sig_result *results, size_t db)
     /* Bundle modules take the same private palette route. */
     if (grid_installed) {
         sh_grid_native_set_module_source(bundle_module_served);
+        sh_grid_native_set_revision(sh_module_revision);
+        sh_grid_native_set_validator(validate_module_record);
         sh_grid_native_set_standins(sh_cache_module_standin);
+        if(!sh_module_height_install(results,db))backend_log("MODULE: zero-portal placement unavailable");
+        if(!sh_module_picker_install(results,db))backend_log("MODULE: Blueprint picker unavailable");
         need(sh_grid_snap_install(results, db, g_doom_base), "exact doorway attachment is unavailable",
              SH_FEATURE_GRID_DOORWAYS, NULL, NULL);
     }
@@ -686,6 +699,7 @@ static void install_features(const sig_result *results, size_t db)
     sh_megapreview_install(results, db, g_doom_base);
     /* Load installed-resource indexes for file-based image previews and catalogs. */
     sh_imgpreview_install();
+    sh_imgpreview_bind_modules(sh_module_catalog,sh_module_preview);
     sh_modpreview_install();
     /* Start bounded prefab geometry previews using the installed-resource index. */
     sh_prefabpreview_set_module_source(preview_module_source);

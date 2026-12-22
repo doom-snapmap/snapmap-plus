@@ -68,3 +68,6 @@ int main(void)
     puts("budget_snapshot_test: OK");
     return 0;
 }
+
+unsigned sh_grid_private_count(void){return 0;}
+void *sh_grid_private_at(unsigned index){(void)index;return NULL;}

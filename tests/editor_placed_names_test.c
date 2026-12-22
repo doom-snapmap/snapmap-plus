@@ -14,7 +14,7 @@
 #define TEST_SLOT_GAME     (ENT_SERIALIZED_FIRST + 4u)
 #define TEST_SLOT_COUNT    (ENT_SERIALIZED_FIRST + 5u)
 
-static const char *entity = "mods/s4msvbiz/interact_chaingun_pickup", *room = "mods/testroom/module", *fx = "mods/testfx/glow";
+static const char *entity = "mods/s4msvbiz/interact_chaingun_pickup", *room = "maps/modules/mods/testroom/module.decl", *fx = "mods/testfx/glow";
 static const char *world_model = "maps/game/sp/intro/intro/_combo/_world.bmodel";
 static const char *view_light = "models/mapobjects/lights/bc_track_light.lwo";
 static const char *view_dust = "env/misc/dust_motes_a";
@@ -78,7 +78,11 @@ int main(void)
     *(void **)(map + LM_MODTABLE_OFF) = record;
     *(int *)(map + LM_INSTANCES_CNT_OFF) = 1;
     *(void **)record = module;
-    *(const char **)(module + MOD_NAME_OFF) = room;
+    const char *decl[2] = {NULL, room};
+    *(const char ***)module = decl;
+    *(const char **)(module + MOD_NAME_OFF) = "module";
+    assert(!strcmp(sh_editor_module_name(record, 0), "module"));
+    assert(sh_editor_module_decl_name(record, 0) == room);
     record[0x30] = 1;
     *(void **)(ent + ENT_VALID_OFF) = sedef_none;
     *(void **)(ent + ENT_DEFSUB_OFF) = def;

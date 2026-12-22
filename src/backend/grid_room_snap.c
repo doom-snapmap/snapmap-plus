@@ -39,19 +39,20 @@ static int variant(unsigned char *p)
 {
     sh_grid_size size;unsigned char *w,*m;const char *name;
     if(!p||!(w=*(unsigned char**)p)||!(m=*(unsigned char**)w))return 0;
-    name=*(const char**)(m+8);return name&&sh_grid_parse_name(name,&size);
+    name=*(const char**)(m+8);return name&&(sh_grid_parse_name(name,&size)||
+        (!_strnicmp(name,"maps/modules/mods/",18)&&*(int*)(m+0xf0)>0));
 }
 static int portal(unsigned char *map,int index,int door,portal_view *out)
 {
     unsigned char *p=record(map,index),*w,*m,*info,*meta;int n,i;
     if(!p||!(w=*(unsigned char**)p)||!(m=*(unsigned char**)w)||
         !(info=*(unsigned char**)(w+0x80)))return 0;
-    n=*(int*)(m+0xf0);if(n<0||n>64||door<0||door>=n)return 0;
+    n=*(int*)(m+0xf0);if(n<0||n>65535||door<0||door>=n)return 0;
     g_bounds(p,out->bounds,door);out->direction=g_direction(p,door);
     for(i=0;i<6;++i)if(!isfinite(out->bounds[i]))return 0;
-    n=*(int*)(info+0x1e0);if(n<0||n>64)return 0;
+    n=*(int*)(info+0x1e0);if(n<0||n>65535)return 0;
     meta=door<n?*(unsigned char**)(info+0x1d8)+(size_t)door*0x20:info+0x1b8;
-    if(!meta)return 0;
+    if(!meta||(door<n&&!*(void**)(info+0x1d8)))return 0;
     out->type=*(int*)meta;out->variant=variant(p);return 1;
 }
 static unsigned char *editor_map(void *editor)

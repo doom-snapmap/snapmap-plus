@@ -1,5 +1,6 @@
 /* modbundle_cache.c -- file cache, canonical manifest emit/load, mod.json splicing and string salting. */
 #include "modbundle_internal.h"
+#include "sdk_module_compiler.h"
 
 /* ------------------------------------------------------ the file cache ---- */
 
@@ -692,7 +693,7 @@ static int mb_load_block_file(sh_mb_bundle *b, const mpj *e, size_t index, int p
 #endif
     if (!sh_ma_request(b->id, path->text, &expect, NULL)) { mb_error(b, MB_BLOCK_EDITED); return 0; }
     if (!sh_mb_check_request(expect, NULL)) { mb_error(b, MB_BLOCK_EDITED); free(expect); return 0; }
-    if (!pointer && !sh_mb_extension_allowed(expect)) { mb_error(b, MB_BLOCK_EDITED); free(expect); return 0; }
+    if (!pointer && !sh_mb_extension_allowed(expect) && !sh_module_binary_path(expect)) { mb_error(b, MB_BLOCK_EDITED); free(expect); return 0; }
     pt = prov->type == MPJ_OBJ ? mpj_get(prov, "type") : NULL;
     pn = prov->type == MPJ_OBJ ? mpj_get(prov, "name") : NULL;
     if (!sh_mb_logical_name(expect, type, &name) || !pt || !pn || prov->n != 2 ||
@@ -837,6 +838,7 @@ char *sh_mb_read_manifest_file(const char *folder, size_t *len)
 
 #include "editor_ids.h"
 #include "editor_panel_schema.h"
+#include "sdk_module_compiler.h"
 #include "modbundle_editor.inc"
 #include "modbundle_tiles.inc"
 

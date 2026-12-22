@@ -277,12 +277,66 @@ static void uw_reach_spelled(uw *w, char *key)
     }
 }
 
-/* Every file whose key is `key` or lies below it (a module's own files). */
-static void uw_reach_below(uw *w, const char *key)
+/* The placement owns exact derived requests. Never use lossy asset keys
+ * here: the parent of arena/annex and the sibling arena-a are separate. */
+static int uw_module_file(const sh_mb_file *f)
 {
-    size_t kl = strlen(key), i = uw_lower_bound(w->keys, w->nkeys, key);
-    for (; i < w->nkeys && !strncmp(w->keys[i].key, key, kl); i++)
-        if (w->keys[i].key[kl] == 0 || w->keys[i].key[kl] == '/') uw_reach(w, w->keys[i].file);
+    return f->is_module || uw_is(f, "snapModuleInfo") ||
+           !strncmp(f->request, "maps/modules/mods/", 18) ||
+           !strncmp(f->request, "generated/maps/modules/mods/", 28) ||
+           !strncmp(f->request, "maps/modules/palettes/", 22);
+}
+
+static int uw_module_member(const char *stem, const char *request)
+{
+    size_t n = strlen(stem);
+    const char *leaf = strrchr(stem, '/') + 1, *tail;
+    if (!strncmp(request, "generated/decls/snapmoduleinfo/", 31))
+        return !strncmp(request+31, stem+13, n-13) && !strcmp(request+31+n-13, ".decl");
+    if (!strncmp(request, "maps/modules/palettes/", 22)) {
+        tail = strchr(request+22, '/');
+        return tail && !strncmp(tail+1, stem+13, n-13) && !strcmp(tail+1+n-13, ".bmodel");
+    }
+    if (!strncmp(request, "generated/", 10)) request += 10;
+    if (strncmp(request, stem, n) || request[n] != '/') return 0;
+    tail = request+n+1;
+    if (!strcmp(tail, "_combo/world.bcm") || !strcmp(tail, "_combo/_world.tome") ||
+        (!strncmp(tail, "lightprobes/", 12) && !strchr(tail+12, '/'))) return 1;
+    if (strchr(tail, '/')) return 0;
+    if (!strncmp(tail, "volume_flight_", 14)) return strstr(tail, ".bcm") != NULL;
+    if (strncmp(tail, leaf, strlen(leaf))) return 0;
+    tail += strlen(leaf);
+    return !strcmp(tail, "_floor_collision.bcm") || !strcmp(tail, ".sbsp") ||
+           !strcmp(tail, ".ambientsh") || !strcmp(tail, ".tome") ||
+           !strncmp(tail, ".baas_", 6) ||
+           (*tail == '_' && strstr(tail, ".bmodel"));
+}
+
+static void uw_module_family(uw *w, const sh_mb_file *f)
+{
+    char *stem = sh_ma_module_identity(w->salt, f->request);
+    if (!stem) return;
+    stem[strlen(stem)-5] = 0;
+    for (size_t j = 0; j < w->b->file_count; j++) {
+        const sh_mb_file *other = &w->b->files[j];
+        if (uw_module_member(stem, other->request)) uw_reach(w, j);
+        if (other->stock_source && !strncmp(other->stock_source, "maps/game/", 10) &&
+            uw_module_member(stem, other->request)) {
+            const char *end = strstr(other->stock_source, "/_combo/_world.bmodel");
+            if (!end) continue;
+            size_t n = (size_t)(end - other->stock_source);
+            for (size_t k = 0; k < w->b->file_count; k++) {
+                const char *s = w->b->files[k].request;
+                if (!strncmp(s, "virtualtextures/", 16)) s += 16;
+                if (!strncmp(s, "generated/decls/material/", 25)) s += 25;
+                if (!strncmp(s, other->stock_source, n) &&
+                    (!strcmp(s+n, ".pages") || !strcmp(s+n, "/mega.decl") ||
+                     !strcmp(s+n, "/megatrans.decl") || !strcmp(s+n, "/mega.decl.decl") ||
+                     !strcmp(s+n, "/megatrans.decl.decl"))) uw_reach(w, k);
+            }
+        }
+    }
+    free(stem);
 }
 
 static int uw_reach_request(uw *w, const char *request)
@@ -688,7 +742,7 @@ static void ub_puts(ub *o, const char *s) { ub_put(o, s, strlen(s)); }
 /* A file's refs are what a closure takes from its bytes: a function of the bytes, the mod's salt and the namespace
  * its binaries spell, so they are made once per content and kept in <folder>\.build\refs.cache. One record per
  * file, a line per fact, fields separated by tabs ('\', tab, line ends and NUL escaped):
- *   snapmap-plus refs 4 <SH_MB_RULES> <salt> <spelled namespace>
+ *   snapmap-plus refs 5 <SH_MB_RULES> <salt> <spelled namespace>
  *   F <path> <sha256> <size> <write time> <flags>     flags: 1 spells namespace, 2 dynamic script, 4 conductor list
  *   S <#str_ key>       K <name key>      R <name key every spelling of which is a registry's entityDef field>
  *   B <board family key> <squares, hex>
@@ -1380,6 +1434,14 @@ static void uw_script_owns(uw *w, const char *s, size_t n, uw_script *sc)
     int kind = 0;
     if (!name) { w->oom = 1; return; }
     for (char *p = name; *p; p++) if (*p == 0x5c) *p = '/';
+    if (!_strnicmp(name, "map-modules/", 12) || !_strnicmp(name, "maps/modules/mods/", 18)) {
+        sc->dynamic = 0;
+        if ((j = uw_object_file(w, name, &kind)) >= 0 && kind == SH_UNIT_MODULE)
+            uw_script_add_def(w, sc, (size_t)j);
+        else uw_fail(w, "owns names a missing module %s. Check its path and mod.", name);
+        free(name);
+        return;
+    }
     uw_script_names(w, name, strlen(name), sc);
     if ((j = uw_object_file(w, name, &kind)) >= 0) uw_script_add_def(w, sc, (size_t)j);
     else if (w->b->extra && strstr(w->b->extra, "\"player_skins\"")) {
@@ -1544,10 +1606,7 @@ static void uw_trace_bytes(uw *w, size_t i)
     const ur_file *r;
     char stem[SH_MB_BANK_STEM_MAX + 1];
     size_t k;
-    if (f->is_module || uw_is(f, "snapModuleInfo")) {
-        char *own = sh_unit_key(f->request, strlen(f->request), w->salt, w->salt);
-        if (own) { uw_reach_below(w, own); free(own); }
-    }
+    if (f->is_module) uw_module_family(w, f);
     if (!(r = ug_refs(w, i))) return;
     if (f->is_decl || f->is_module || !(sh_mb_script_request(f->request, NULL, NULL) > 0 || sh_mb_bank_stem(f->request, stem, sizeof stem))) {
         for (k = 0; k < r->nkeys && !w->oom; k++) {
@@ -1582,7 +1641,7 @@ static void uw_trace_bytes(uw *w, size_t i)
              * pull all its other owners into the selected weapon's unit. */
             size_t j = 0;
             for (; j < r->nowns && strcmp(r->owns[j].s, r->literals[k].s); j++) {}
-            if (j == r->nowns || !w->b->extra || !strstr(w->b->extra, "\"player_skins\""))
+            if (j == r->nowns)
                 uw_literal(w, r->literals[k].s, r->literals[k].n);
         }
         for (k = 0; k < r->nliterals && !w->oom; k++) uw_literal_module(w, r->literals[k].s, r->literals[k].n);
@@ -1857,6 +1916,7 @@ static int uw_index(uw *w)
             continue;
         }
         free(family);
+        if (uw_module_file(f)) continue;
         if (!(k = sh_unit_key(f->request, strlen(f->request), w->salt, w->salt))) continue;
         w->owned[i] = k;
         w->keys[w->nkeys].key = k;
@@ -1879,8 +1939,14 @@ static int uw_index(uw *w)
             s = &w->scripts[w->nscripts++];
             s->file = i;
             s->dynamic = r->dynamic && !(r->nowns && b->extra && strstr(b->extra, "\"player_skins\""));
+            int by_module = 0;
+            for (k = 0; k < r->nowns; k++) {
+                uw_script_owns(w, r->owns[k].s, r->owns[k].n, s);
+                by_module |= !_strnicmp(r->owns[k].s, "map-modules/", 12) ||
+                             !_strnicmp(r->owns[k].s, "maps/modules/mods/", 18);
+            }
+            if (by_module) continue;
             for (k = 0; k < r->nbinds; k++) uw_script_names(w, r->binds[k].s, r->binds[k].n, s);
-            for (k = 0; k < r->nowns; k++) uw_script_owns(w, r->owns[k].s, r->owns[k].n, s);
             for (k = 0; k < r->nassets; k++) uw_script_asset(w, r->assets[k].s, s);
         } else if (f->is_decl && sh_unit_enumerated_type(f->ptype) && f->cls != SH_MB_CLASS_EDITOR) {
             /* the mod's entityDefs this decl names: its needs, as the build recorded them */
@@ -2424,7 +2490,8 @@ static void uw_manifest(uw *w, sh_unit *u)
         }
         /* "at": where the mod's folder holds DOOM's bytes (a borrow, a surface, an unchanged native/ file); a pointer
          * the build derives by itself has no file and no "at" */
-        uw_pointer(w, f->absent ? NULL : f->path, source, f->blob, where);
+        int level=!strncmp(source,"maps/game/",10)||!strncmp(source,"virtualtextures/maps/game/",26);
+        uw_pointer(w, f->absent && !level && !strcmp(source, f->request) ? NULL : f->path, source, f->blob, where);
     }
     if (w->fail || w->oom) return;
     qsort(w->ptrs, w->nptrs, sizeof *w->ptrs, uw_ptr_cmp);
@@ -2607,7 +2674,22 @@ static long uw_object_file(const uw *w, const char *name, int *kind)
     size_t i;
     int t;
     long hit = -1;
-    for (t = 0; t < 3 && hit < 0; t++)
+    char *module = sh_ma_module_identity(w->salt, name);
+    if (module) {
+        for (i = 0; i < w->b->file_count; i++) {
+            const sh_mb_file *f = &w->b->files[i];
+            if (f->is_module && !f->absent && !f->shadowed && !_stricmp(module, f->request)) {
+                *kind = SH_UNIT_MODULE;
+                hit = (long)i;
+                break;
+            }
+        }
+        free(module);
+        free(engine);
+        free(own);
+        return hit;
+    }
+    for (t = 1; t < 3 && hit < 0; t++)
         for (i = 0; i < w->b->file_count && hit < 0; i++) {
             const sh_mb_file *f = &w->b->files[i];
             if (f->absent || f->cls == SH_MB_CLASS_EDITOR || !uw_is(f, order[t].type)) continue;
@@ -3168,6 +3250,12 @@ static int uw_seed(uw *w, const char *name, sh_unit *out, int *absent)
         uw_reach(w, (size_t)root);
         if (out->kind == SH_UNIT_ENTITY && w->owned[root]) uw_rows_of(w, w->owned[root]);
         return 1;
+    }
+    if (!_strnicmp(name, "map-modules/", 12) || !_strnicmp(name, "maps/modules/mods/", 18) ||
+        !_strnicmp(name, "map-modules\\", 12) || !_strnicmp(name, "maps\\modules\\mods\\", 18)) {
+        *absent = 1;
+        uw_fail(w, "Check the module path and provider for %s.", name);
+        return 0;
     }
     /* An asset: the file of that name and what spelling the name reaches, as for a name in any text. */
     if ((root = uw_asset_file(w, strncmp(name, SH_UNIT_ROOT_ASSET, al) ? name : name + al, &key)) < 0) {
@@ -4034,6 +4122,7 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
     uw_expected_file *expected = NULL;
     size_t nexpected = 0;
     uw_staged_map staged = {0};
+    mpj *aliases=NULL;
     if (why) *why = NULL;
     if (out) memset(out, 0, sizeof *out);
     if ((count && (!manifests || !lens)) || (!count && !extra_count) || !source || !salt || !sh_salt_valid(salt, strlen(salt)) ||
@@ -4048,6 +4137,7 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
         return 0;
     }
     made = 1;
+    if(!(aliases=mpj_new(MPJ_ARR))){oom=1;goto done;}
     share = mpj_new(MPJ_OBJ);
     for (u = 0; u < count && !reason && !oom; u++) {
         char hash[SH_MB_HASH_HEX + 1];
@@ -4127,6 +4217,14 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
                 break;
             }
             if (uw_staged_find(&staged, at->text)) continue;
+            if ((!strncmp(at->text,"map-modules/",12)||!strncmp(at->text,"native/maps/game/",17)||
+                    !strncmp(at->text,"native/virtualtextures/maps/game/",33))&&
+                (!strncmp(p->text,"maps/game/",10)||!strncmp(p->text,"generated/maps/game/",20)||
+                    !strncmp(p->text,"virtualtextures/maps/game/",26))) {
+                if (sha->len!=64 || !mpj_push(aliases,mpj_clone(files->items[i])) ||
+                    !uw_staged_put(&staged,at->text,sha->text))oom=1;
+                continue;
+            }
             if (!(to = sh_textf("%s\\%s", dest, at->text))) { oom = 1; break; }
             for (char *c = to; *c; c++) if (*c == '/') *c = '\\';
             if (sh_mb_stock_read(p->text, sha->text, &bytes, &blen, at->text, &cause) != SH_MB_STOCK_OK)
@@ -4185,7 +4283,7 @@ static int uw_compose(const char *const *manifests, const size_t *lens, size_t c
     if (resolver) { r.stock = resolver->stock; r.stock_context = resolver->stock_context; }
     /* Unit-materialized folders (both releases and map compositions) already carry their effective mod.json
      * (including folded editor/ and strings/ sections) and compiled decls/assets, so build with from_unit=1. */
-    if (!sh_mb_build_composition(dest, salt, &r, out)) {
+    if (!sh_mb_build_module_composition(dest, salt, &r, out,aliases)) {
         sh_text_set(&reason, "it does not build on its own: %s", sh_mb_first_cause(out));
         goto done;
     }
@@ -4222,6 +4320,7 @@ done:
     free(wdest);
     for (size_t i = 0; i < nexpected; i++) free(expected[i].path);
     free(expected);
+    mpj_free(aliases);
     uw_staged_free(&staged);
     return ok;
 }

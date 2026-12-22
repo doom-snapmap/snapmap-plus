@@ -111,6 +111,7 @@ static int classify(const char *p, const char *type, const char **name)
     }
     if (ends(p, ".bmodel")) {
         *name = "model";
+        if (!_strnicmp(p,"map-modules/palettes/",21)) return SH_ASSET_MODULE;
         return SH_ASSET_BMODEL;
     }
     if (ends(p, ".dmodel")) {
@@ -627,7 +628,7 @@ static int mp_request(sh_asset_request *req, sh_asset_action_fn fn, sh_text_buf 
                 free(bank);
             }
         } else if ((f->kind == SH_ASSET_IMAGE && !strcmp(req->stage, "material")) ||
-                   ((f->kind == SH_ASSET_BMODEL || f->kind == SH_ASSET_MODEL || f->kind == SH_ASSET_CLIPMODEL ||
+                   ((f->kind == SH_ASSET_MODULE || f->kind == SH_ASSET_BMODEL || f->kind == SH_ASSET_MODEL || f->kind == SH_ASSET_CLIPMODEL ||
                      f->kind == SH_ASSET_ANIMATION || f->kind == SH_ASSET_SKELETON ||
                      f->kind == SH_IMGPREVIEW_BASEMODEL_KIND) &&
                     !strcmp(req->stage, "model"))) {

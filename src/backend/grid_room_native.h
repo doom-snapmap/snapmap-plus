@@ -32,6 +32,11 @@ int sh_grid_native_module_known(const char *name);
  * or served bundle module), or NULL when unknown or no editor palette is open. Engine thread. */
 void *sh_grid_native_find_module(const char *name);
 /* "maps/modules/<path>.decl" -> "<path>" (the snapModuleInfo name). 1 ok. */
+void sh_grid_native_set_validator(int (*validate)(const void *,const void *));
+void sh_grid_native_set_revision(int (*revision)(const char *,char *));
+void sh_grid_native_stock(void *palette,unsigned char *records,int count);
+unsigned sh_grid_private_count(void);
+void *sh_grid_private_at(unsigned index);
 int sh_grid_module_logical(const char *name,char *out,size_t cap);
 int sh_grid_native_read(void *edit_data,int instance,sh_grid_size *size);
 int sh_grid_native_apply(void *edit_data,int instance,const sh_grid_size *size);

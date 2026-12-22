@@ -20,6 +20,7 @@
 #include "modbundle.h"
 #include "modlibrary.h"
 #include "modserve.h"
+#include "module_catalog.h"
 #include "map_carrier.h"
 #include "modmanifest.h"
 #include "modregistry.h"
@@ -1295,6 +1296,25 @@ static void mu_put_details(mu_buf *b, const mu_entry *u)
         for (k = 0; e->loaded && k < bd->file_count; k++)
             if (bd->files[k].is_module && !bd->files[k].stock && !bd->files[k].shadowed) modules++;
         mu_knum(b, "modules", modules, 0);
+        if (modules) {
+            int separator=0;
+            mu_puts(b,",\"moduleRows\":[");
+            for(k=0;k<bd->file_count;k++){
+                const sh_mb_file *f=bd->files+k;
+                sh_module_row row={0};
+                if(!f->is_module||f->stock||f->shadowed)continue;
+                int ready=sh_module_admit(f->request,&row)&&!strcmp(row.revision,bd->hash);
+                mu_puts(b,separator++?",{":"{");
+                mu_kstr(b,"name",f->request,1);
+                mu_kstr(b,"title",*row.title?row.title:f->path,0);
+                mu_kstr(b,"model",row.model,0);
+                mu_kstr(b,"revision",bd->hash,0);
+                mu_kstr(b,"reason",ready?"":*row.reason?row.reason:"Enable this version and refresh the mod.",0);
+                mu_kbool(b,"ready",ready,0);
+                mu_puts(b,"}");
+            }
+            mu_puts(b,"]");
+        }
     }
     if (e->loaded) mu_put_borrows(b, bd);
     /* The builder's warnings, in plain words: what the page shows beside the row. */

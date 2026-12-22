@@ -1058,6 +1058,10 @@ static int ms_open(const char *request, unsigned char **bytes, size_t *length, s
     f = ms_lookup_file(&x, request);
     if (!f) f = ms_view_miss(&x, request);
     if (!f) return ms_open_derived(request, bytes, length);
+    /* Installed page files can be gigabytes. Leave the original request
+     * intact so the native VT streamer can page from its own file handle. */
+    if(f->stock&&f->is_closure&&!_strnicmp(f->request,"virtualtextures/maps/game/",26)&&
+       strlen(f->request)>6&&!_stricmp(f->request+strlen(f->request)-6,".pages"))return 0;
     body = ms_body_of(f, &body_len);
     if (!body && (body = ms_look_of(f, &body_len)) != NULL) looked = 1;
     if (body) {
@@ -2078,7 +2082,15 @@ static int ms_placed_keys(const char *lower, char *keys[3])
 
 static int ms_name_file(const ms_index *x, const char *lower)
 {
-    int f = ms_provider(x, "entitydef", lower), k, m, nm;
+    int f, k, m, nm;
+    if (!strncmp(lower, "maps/modules/mods/", 18) && strlen(lower) > 23 &&
+        !strcmp(lower + strlen(lower) - 5, ".decl")) {
+        for (k = 0; k < x->nfiles; k++)
+            if (x->files[k].served && ms_is_type(x->files[k].ptype, "snapModule") &&
+                !strcmp(x->files[k].request, lower)) return k;
+        return -1;
+    }
+    f = ms_provider(x, "entitydef", lower);
     if (strstr(lower, "/" SH_SKIN_PATH) || strstr(lower, "/player_huds/") ||
         strstr(lower, "/crosshairs/") || strstr(lower, "/fonts/")) {
         for (int i = 0; i < x->nbundles; i++) {

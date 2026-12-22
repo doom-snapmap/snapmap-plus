@@ -1824,6 +1824,96 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "ModuleAlloc",
       "48 89 5C 24 08 57 48 83 EC 20 48 8B F9 48 8B 09 E8",
       0x11FAF90u, 0x11FA1B0u },
+    { "ModuleBlueprintChangeFloor",
+      "40 53 48 83 EC 20 89 91 20 36 02 00 48 8B D9 66 0F 6E CA",
+      0x1189500u, 0x1188660u },
+    { "ModuleBlueprintCheckFloors",
+      "48 89 5C 24 18 55 57 41 54 41 55 41 56 48 83 EC 30",
+      0x118AD30u, 0x1189E90u },
+    { "ModuleBlueprintClear",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 20 48 63 41 18",
+      0x1213C40u, 0x1213050u },
+    { "ModuleBlueprintCommit",
+      "40 57 48 81 EC C0 00 00 00 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 E0 00 00 00 48 8B 05 ?? ?? ?? "
+      "?? 48 33 C4 48 89 84 24 B0 00 00 00 48 8B DA 48 8B F9 48 8B CA",
+      0x1267BB0u, 0x12671A0u },
+    { "ModuleBlueprintEnter",
+      "40 53 55 56 57 41 56 48 81 EC 80 00 00 00 48 C7 44 24 38 FE FF FF FF 48 8B 05 ?? ?? ?? ?? 48 33 "
+      "C4 48 89 44 24 70 49 8B F8",
+      0x12691D0u, 0x12687C0u },
+    { "ModuleBlueprintFreeSelect",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 0F B6 81 BB 00 00 00 33 FF "
+      "84 C0 74 06 2C 03 3C 01 77 2D 48 8B 91 A8 00 00 00 48 85 D2 74 14 48 8B 0D ?? ?? ?? ?? 48 8B 01 "
+      "41 B8 10 00 00 00 FF 50 10 90 48 89 BB A8 00 00 00 89 BB B4 00 00 00 89 BB B0 00 00 00 0F B6 83 "
+      "93 00 00 00",
+      0x117E0C0u, 0x117D150u },
+    { "ModuleBlueprintFreeState",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48 81 C1 00 03 02 00",
+      0x1238BF0u, 0x1237FD0u },
+    { "ModuleBlueprintHighest",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 "
+      "44 24 50 4C 8B 81 D8 07 00 00 8D 42 01 4C 63 CA 33 FF 49 69 D9 98 00 00 00 48 63 D0 BE 01 00 00 "
+      "00 48 03 99 50 07 00 00 41 8B 2C 90 43 2B 2C 88 3B EE 74 47 0F 29 74 24 60 0F 1F 80 00 00 00 00 "
+      "44 8B C7",
+      0x11F44E0u, 0x11F3700u },
+    { "ModuleBlueprintInspectCollision",
+      "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 D0 BF FF FF B8 30 41 00 00 E8 ?? ?? ?? ?? 48 2B "
+      "E0 48 C7 44 24 40 FE FF FF FF",
+      0x1152360u, 0x1151490u },
+    { "ModuleBlueprintInspectRender",
+      "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 8D A8 28 FD FF FF",
+      0x114FD60u, 0x114EF60u },
+    { "ModuleBlueprintLeave",
+      "40 53 48 83 EC 60 48 C7 44 24 20 FE FF FF FF 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 44 24 58 49 8B "
+      "D8 48 C7 41 1C FF FF FF FF",
+      0x12694C0u, 0x1268AB0u },
+    { "ModuleBlueprintLowest",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 70 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 "
+      "44 24 50 4C 8B 81 D8 07 00 00 8D 42 01 4C 63 CA 33 FF 49 69 D9 98 00 00 00 48 63 D0 BE 01 00 00 "
+      "00 48 03 99 50 07 00 00 41 8B 2C 90 43 2B 2C 88 3B EE 74 47 0F 29 74 24 60 0F 1F 80 00 00 00 00 "
+      "44 8B C6",
+      0x11F4C70u, 0x11F3E90u },
+    { "ModuleBlueprintMaxFloor",
+      "48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 30 48 8B B1 D0 04 02 00 33 ED 0F 29 "
+      "74 24 20 48 8B F9 F3 0F 10 35 ?? ?? ?? ?? 4C 63 76 70 4D 85 F6 7E 64 48 89 5C 24 40 0F 1F 40 00 "
+      "48 8B 46 68 48 8B 8F C8 04 02 00 48 63 1C A8 8B D3 E8 ?? ?? ?? ?? 48 8B 8F C8 04 02 00 48 8B 91 "
+      "D8 07 00 00 8B 14 9A 03 D0 E8 ?? ?? ?? ?? F3 0F 5F C6",
+      0x1183790u, 0x11828F0u },
+    { "ModuleBlueprintMinFloor",
+      "48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 56 48 83 EC 30 48 8B B1 D0 04 02 00 33 ED 0F 29 "
+      "74 24 20 48 8B F9 F3 0F 10 35 ?? ?? ?? ?? 4C 63 76 70 4D 85 F6 7E 64 48 89 5C 24 40 0F 1F 40 00 "
+      "48 8B 46 68 48 8B 8F C8 04 02 00 48 63 1C A8 8B D3 E8 ?? ?? ?? ?? 48 8B 8F C8 04 02 00 48 8B 91 "
+      "D8 07 00 00 8B 14 9A 03 D0 E8 ?? ?? ?? ?? F3 0F 5D C6",
+      0x1183A00u, 0x1182B60u },
+    { "ModuleBlueprintPortalZ",
+      "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 8B FA 48 81 C1 C0 07 00 00",
+      0x11F55E0u, 0x11F4800u },
+    { "ModuleBlueprintRandom",
+      "45 33 D2 41 B9 01 00 00 00 4C 89 91 04 01 00 00",
+      0x8893C0u, 0x888370u },
+    { "ModuleBlueprintRebuild",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B F1 49 63 F8",
+      0x1269570u, 0x1268B60u },
+    { "ModuleBlueprintReset",
+      "48 8B 41 10 48 89 41 40 48 63 41 18 48 69 D0 98 00 00 00",
+      0x1212930u, 0x1211D80u },
+    { "ModuleBlueprintSelect",
+      "48 89 4C 24 08 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50 48 8B D9 48 89 11",
+      0x11FA860u, 0x11F9A80u },
+    { "ModuleBlueprintSetFloor",
+      "48 89 5C 24 08 57 48 83 EC 20 48 8B DA 48 8B F9 8B 51 08 83 FA FF",
+      0x1269720u, 0x1268D10u },
+    { "ModuleBlueprintShowFloor",
+      "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B 81 D0 04 02 00",
+      0x118B500u, 0x118A660u },
+    { "ModuleBlueprintState",
+      "48 89 4C 24 08 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 50 48 89 74 24 58 48 8B D9 "
+      "33 F6 48 89 31 48 89 71 08",
+      0x117B830u, 0x117A8A0u },
+    { "ModuleBlueprintUpdate",
+      "48 8B C4 55 56 57 41 54 41 55 41 56 41 57 48 8D 68 A1 48 81 EC 00 01 00 00 48 C7 44 24 58 FE FF "
+      "FF FF 48 89 58 20",
+      0x1267DA0u, 0x1267390u },
     /* float3 *(mode, float3 *out, editor, const int2 *cursor): the Blueprint floor point under the cursor. VK 1257640, GL 1256b40. */
     { "ModuleCursorFloor",
       "40 53 48 83 EC 20 44 8B 51 0C 48 8B DA 41 83 EA 01 74 2B 41 83 FA 01 74 11 33 C9 48 8B 01 FF 50 "
@@ -3881,7 +3971,7 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { NULL, NULL, 0u, 0u }
 };
 
-const char *const SH_SIGNATURE_FILES[31] = {
+const char *const SH_SIGNATURE_FILES[32] = {
     "src/sdk/sigs/ai.json",
     "src/sdk/sigs/anim.json",
     "src/sdk/sigs/audio.json",
@@ -3896,6 +3986,7 @@ const char *const SH_SIGNATURE_FILES[31] = {
     "src/sdk/sigs/backend/kill_score.json",
     "src/sdk/sigs/backend/level_templates.json",
     "src/sdk/sigs/backend/modscene.json",
+    "src/sdk/sigs/backend/module_blueprint.json",
     "src/sdk/sigs/backend/particlemotion.json",
     "src/sdk/sigs/backend/phase_sync.json",
     "src/sdk/sigs/backend/pose_driver.json",
@@ -3917,43 +4008,44 @@ const char *const SH_SIGNATURE_FILES[31] = {
 
 const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     9, 9, 9, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 29, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2, 2, 2,
-    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 9, 9, 9, 9, 26, 26, 30, 15, 1, 1, 1,
-    1, 18, 1, 1, 1, 1, 1, 30, 30, 30, 26, 0, 26, 16, 5, 9, 9, 9, 9, 9, 9, 9, 9, 25,
-    25, 25, 9, 9, 9, 9, 9, 9, 9, 6, 6, 6, 6, 0, 0, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    25, 25, 25, 25, 9, 9, 9, 9, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27,
-    27, 27, 27, 27, 27, 27, 27, 27, 27, 8, 8, 8, 16, 9, 9, 30, 21, 9, 9, 9, 9, 9, 6, 6,
-    6, 6, 6, 6, 6, 9, 9, 9, 29, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 26, 26, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 28, 28, 9, 9, 9, 9, 22, 22, 25, 2,
-    9, 16, 9, 9, 9, 9, 16, 9, 9, 29, 9, 9, 23, 9, 9, 9, 9, 30, 3, 3, 3, 9, 9, 9,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 9, 9, 9, 9, 27, 27, 31, 16, 1, 1, 1,
+    1, 19, 1, 1, 1, 1, 1, 31, 31, 31, 27, 0, 27, 17, 5, 9, 9, 9, 9, 9, 9, 9, 9, 26,
+    26, 26, 9, 9, 9, 9, 9, 9, 9, 6, 6, 6, 6, 0, 0, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    26, 26, 26, 26, 9, 9, 9, 9, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28,
+    28, 28, 28, 28, 28, 28, 28, 28, 28, 8, 8, 8, 17, 9, 9, 31, 22, 9, 9, 9, 9, 9, 6, 6,
+    6, 6, 6, 6, 6, 9, 9, 9, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 27, 27, 9, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 29, 29, 9, 9, 9, 9, 23, 23, 26, 2,
+    9, 17, 9, 9, 9, 9, 17, 9, 9, 30, 9, 9, 24, 9, 9, 9, 9, 31, 3, 3, 3, 9, 9, 9,
     9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 6, 6, 6, 29, 29, 29, 29, 29,
-    26, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 29, 29, 29, 29, 29, 29, 29,
-    29, 29, 29, 29, 29, 29, 29, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 25, 9, 9, 9, 30,
-    30, 9, 9, 9, 9, 30, 9, 9, 28, 20, 20, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 28, 30, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 7, 7, 7, 7, 7, 7, 26, 9, 9, 9, 9, 9, 9, 9, 30, 25,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 24, 24, 24, 24, 24, 24,
-    24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 9, 28, 28, 28, 28, 28, 28, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 25, 20, 9, 9, 9, 14, 14, 14, 9, 26, 25, 25, 25, 26, 25, 26,
-    26, 25, 25, 9, 9, 9, 26, 26, 26, 30, 26, 26, 30, 26, 26, 26, 30, 29, 29, 30, 29, 26, 26, 26,
-    30, 30, 26, 26, 26, 26, 26, 26, 26, 30, 30, 26, 26, 29, 26, 26, 26, 30, 26, 30, 26, 26, 26, 26,
-    30, 21, 9, 9, 9, 9, 9, 21, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 27, 27, 27, 27, 27, 27, 9, 30, 29, 9, 27, 9, 9, 9, 9, 9, 9, 26, 9,
-    9, 9, 9, 9, 9, 9, 10, 9, 9, 17, 17, 17, 17, 17, 13, 13, 9, 13, 21, 21, 27, 21, 21, 21,
-    21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 9, 9, 9, 9, 9, 9,
-    9, 26, 16, 9, 9, 9, 9, 9, 28, 11, 28, 28, 9, 28, 10, 9, 9, 9, 28, 9, 9, 9, 9, 9,
-    9, 9, 9, 28, 9, 9, 9, 9, 9, 9, 9, 11, 28, 28, 28, 9, 9, 9, 9, 12, 12, 9, 9, 2,
-    2, 9, 2, 9, 6, 6, 6, 6, 9, 9, 9, 9, 6, 9, 6, 6, 6, 6, 6, 6, 9, 9, 9, 9,
-    9, 9, 9, 24, 9, 9, 30, 30, 30, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 4, 28, 28, 28, 28, 9, 9, 9, 9, 9, 9, 9, 21, 29, 29, 29, 29, 29, 29,
-    29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 25, 30, 30, 30, 19,
-    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
-    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
-    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
-    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 30, 30, 30, 30, 30, 30, 9, 9, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 23, 23,
-    23, 23,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 6, 6, 6, 30, 30, 30, 30, 30,
+    27, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 30, 30, 30, 30, 30, 30, 30,
+    30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 26, 9, 9, 9, 31,
+    31, 9, 9, 9, 9, 31, 9, 9, 29, 21, 21, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 29, 31, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 7, 7, 7, 7, 7, 7, 27, 9, 9, 9, 9, 9, 9, 9, 31, 26,
+    9, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 25, 25, 25, 25, 25, 25, 25,
+    25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 25, 9, 29, 29, 29, 29, 29, 29, 9, 9, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 26, 21, 9, 9, 9, 15, 15, 15, 9, 27, 26, 26, 26, 27, 26, 27, 27,
+    26, 26, 9, 9, 9, 27, 27, 27, 31, 27, 27, 31, 27, 27, 27, 31, 30, 30, 31, 30, 27, 27, 27, 31,
+    31, 27, 27, 27, 27, 27, 27, 27, 31, 31, 27, 27, 30, 27, 27, 27, 31, 27, 31, 27, 27, 27, 27, 31,
+    22, 9, 9, 9, 9, 9, 22, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    9, 9, 9, 9, 28, 28, 28, 28, 28, 28, 9, 31, 30, 9, 28, 9, 9, 9, 9, 9, 9, 27, 9, 9,
+    9, 9, 9, 9, 9, 10, 9, 9, 18, 18, 18, 18, 18, 13, 13, 9, 13, 22, 22, 28, 22, 22, 22, 22,
+    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 9, 9, 9, 9, 9, 9, 9,
+    27, 17, 9, 9, 9, 9, 9, 29, 11, 29, 29, 9, 29, 10, 9, 9, 9, 29, 9, 9, 9, 9, 9, 9,
+    9, 9, 29, 9, 9, 9, 9, 9, 9, 9, 11, 29, 29, 29, 9, 9, 9, 9, 12, 12, 9, 9, 2, 2,
+    9, 2, 9, 6, 6, 6, 6, 9, 9, 9, 9, 6, 9, 6, 6, 6, 6, 6, 6, 9, 9, 9, 9, 9,
+    9, 9, 25, 9, 9, 31, 31, 31, 31, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    9, 9, 9, 9, 4, 29, 29, 29, 29, 9, 9, 9, 9, 9, 9, 9, 22, 30, 30, 30, 30, 30, 30, 30,
+    30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 26, 31, 31, 31, 20, 20,
+    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    31, 31, 31, 31, 31, 31, 9, 9, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 9, 9, 9, 24, 24, 24,
+    24,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[24] = {
@@ -3984,7 +4076,7 @@ const sh_sig_check SH_SIGNATURE_CHECKS[24] = {
 };
 const size_t SH_SIGNATURE_CHECK_COUNT = 24;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[239] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[252] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
     { SH_SIG_AlgoCurveEval, 0x0u, -1, 0, SH_SIG_REPLAYS, 0x0u, "backend/algo.c" },
@@ -4071,6 +4163,19 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[239] = {
     { SH_SIG_Md6EventsInWindow, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/clip_events.c" },
     { SH_SIG_Md6EventsOfType, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/clip_events.c" },
     { SH_SIG_Md6EventsOfType2, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/clip_events.c" },
+    { SH_SIG_ModuleBlueprintCheckFloors, 0x0u, -1, 17, SH_SIG_REPLAYS, 0x0u, "backend/module_height.c" },
+    { SH_SIG_ModuleBlueprintClear, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/module_picker.c" },
+    { SH_SIG_ModuleBlueprintEnter, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/module_picker.c" },
+    { SH_SIG_ModuleBlueprintInspectCollision, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/module_observe.c" },
+    { SH_SIG_ModuleBlueprintInspectRender, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/module_observe.c" },
+    { SH_SIG_ModuleBlueprintLeave, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/module_picker.c" },
+    { SH_SIG_ModuleBlueprintMaxFloor, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/module_height.c" },
+    { SH_SIG_ModuleBlueprintMinFloor, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/module_height.c" },
+    { SH_SIG_ModuleBlueprintRebuild, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/module_picker.c" },
+    { SH_SIG_ModuleBlueprintReset, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/module_picker.c" },
+    { SH_SIG_ModuleBlueprintSetFloor, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/module_height.c" },
+    { SH_SIG_ModuleBlueprintShowFloor, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/module_height.c" },
+    { SH_SIG_ModuleBlueprintUpdate, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/module_picker.c" },
     { SH_SIG_NavRenderStage, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/nav_preview.c" },
     { SH_SIG_NavSearchHeapPush, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/nav_play.c" },
     { SH_SIG_ObjectPropertiesApply, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/entity_properties.c" },
@@ -4225,4 +4330,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[239] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 239;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 252;

@@ -727,7 +727,7 @@ void ui_exec_load_prefab(const std::string &name, const std::string &folder, int
     }
 }
 
-void ui_exec_place_module_asset(const std::string &module_name, const std::string &label, int context)
+void ui_exec_place_module_asset(const std::string &module_name, const std::string &label, int context, const std::string &revision)
 {
     int result = -1;
     std::string message;
@@ -757,6 +757,7 @@ void ui_exec_place_module_asset(const std::string &module_name, const std::strin
                 memset(&call, 0, sizeof call);
                 call.op = SH_MODULE_PREFAB_PLACE_MODULE;
                 call.editor_context = st.editor_context;
+                call.name = revision.c_str();
                 call.text = module_name.c_str();
                 call.text_len = module_name.size();
                 int r = ui_module_prefab_call(&call, &msg);

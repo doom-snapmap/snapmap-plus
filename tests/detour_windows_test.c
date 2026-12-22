@@ -144,6 +144,7 @@ static void check_image(const char *path)
  * this table agrees (declare the detour on its signature in src/sdk/sigs as well). */
 static const char *const dirs[] = { "backend", "fault_shield", "backend\\script\\api\\weapon", "backend\\script\\api\\ui" };
 static const struct { const char *file; int calls; } CENSUS[] = {
+    { "backend\\module_picker.c", 1 }, { "backend\\module_height.c", 1 }, { "backend\\module_observe.c", 1 },
     { "backend\\script\\api\\ui\\script_api_ui_hud.c", 3 },
     { "backend\\script\\api\\ui\\script_api_ui_movie.c", 1 },
     { "backend\\script\\api\\ui\\script_hud_events.c", 4 },

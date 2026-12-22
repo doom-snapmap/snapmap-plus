@@ -101,7 +101,7 @@ void ui_exec_delete_prefab(const std::string &name, const std::string &folder);
 void ui_exec_delete_prefabs(const std::vector<std::string> &names, const std::vector<std::string> &folders);
 void ui_exec_rename_prefab(const std::string &old_name, const std::string &new_name, const std::string &folder);
 void ui_exec_load_prefab(const std::string &name, const std::string &folder, int context, int resume_seq);
-void ui_exec_place_module_asset(const std::string &module_name, const std::string &label, int context);
+void ui_exec_place_module_asset(const std::string &module_name, const std::string &label, int context, const std::string &revision);
 void ui_exec_create_folder(const std::string &name);
 void ui_exec_rename_folder(const std::string &old_name, const std::string &new_name);
 void ui_exec_delete_folder(const std::string &name);

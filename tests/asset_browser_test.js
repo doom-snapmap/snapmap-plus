@@ -888,6 +888,10 @@ assert(!/data-ab-apply|data-ab-new/.test(details) && !details.includes('particle
 assert(/data-ab-new/.test(inspect(tab, 'model', 'models/crate.lwo')));
 
 /* ---- Modules: Use in map card (Solid object / Geometry only / Module in Blueprint) + edMode gating ---- */
+const customRoom = 'maps/modules/palettes/mega_blessed/mods/abc12345/arena/annex.bmodel';
+assert(sandbox.abCustomModule(customRoom));
+assert.equal(sandbox.abModuleDecl(customRoom),'maps/modules/mods/abc12345/arena/annex.decl');
+assert.equal(sandbox.abModuleClip(customRoom),'maps/modules/mods/abc12345/arena/annex/_combo/world.bcm');
 const modPath = 'maps/modules/palettes/mega_blessed/hell/room.bmodel';
 assert.equal(sandbox.abModuleDecl(modPath), 'maps/modules/hell/room.decl');
 assert.equal(sandbox.abModuleDecl('geometry/room.bmodel'), null);

@@ -138,6 +138,7 @@ static int mpn_unit_of(const sh_mb_bundle *b, const char *folder, const char *na
         if (manifest) {
             strcpy_s(u->hash, sizeof u->hash, unit);
             u->root = root;
+            if (root && !_strnicmp(root, "map-modules/", 12)) u->kind = SH_UNIT_MODULE;
             u->manifest = manifest;
             u->manifest_len = len;
             return 1;

@@ -2205,11 +2205,73 @@ static void test_unit_of_many_and_respelled(const char *top)
     sh_mb_free(&cb);
 }
 
+static void test_modules(const char *top)
+{
+    const char *keys[]={"arena","arena/annex","a-b","a_b"};
+    char folder[MAX_PATH*2],path[512],text[1024],names[4][128];
+    sh_mb_bundle b,load;
+    snprintf(folder,sizeof folder,"%s\\module_pack",top);
+    write_modjson(folder);
+    for(int i=0;i<4;i++){
+        snprintf(names[i],128,"maps/modules/mods/" SALT "/%s.decl",keys[i]);
+        snprintf(path,sizeof path,"map-modules/%s.decl",keys[i]);
+        snprintf(text,sizeof text,"{\n type module\n title \"Hall %d\"\n source room\n finish \"materials/wall%d\"\n size { 2048, 2048, 512 }\n portals %s\n ambient true\n}\n",i,i,i?"four_way":"none");
+        for(char *p=path;*p;p++)if(*p=='/')*p='\\';
+        mt_write(folder,path,text);
+        snprintf(path,sizeof path,"materials\\wall%d.decl",i);
+        snprintf(text,sizeof text,"{\ndiffusemap \"mods/" SALT "/wall%d_d.tga\"\n}\n",i);
+        mt_write(folder,path,text);
+        snprintf(path,sizeof path,"images\\wall%d_d.bimage",i);
+        put_binary(folder,path,NULL,220+i,3);
+        snprintf(path,sizeof path,"scripts\\room%d.lua",i);
+        snprintf(text,sizeof text,"api = 1\nowns(\"map-modules/%s\")\non.tick(function() end)\n",keys[i]);
+        mt_write(folder,path,text);
+    }
+    if(!build(folder,&b))return;
+    char *cause=NULL;
+    CHECK(sh_mb_write(&b,folder,&cause));free(cause);cause=NULL;
+    CHECK(sh_mb_load_folder(folder,&load));sh_mb_free(&load);
+    sh_unit_env env=make_env();
+    sh_unit single={0};
+    CHECK(sh_unit_of(&b,folder,names[0],&env,&single,&cause));
+    if(cause){fprintf(stderr,"room unit: %s\n",cause); free(cause);cause=NULL;}
+    if(single.manifest){
+        sh_mb_bundle rebuilt={0};
+        char dest[MAX_PATH*2];
+        snprintf(dest,sizeof dest,"%s\\one_room",top);
+        const char *part=single.manifest;size_t length=strlen(part);
+        CHECK(sh_unit_compose(&part,&length,1,hud_source,folder,SALT,"Hall",&g_game,dest,&rebuilt,&cause));
+        if(cause){fprintf(stderr,"room compose: %s\n",cause); free(cause);cause=NULL;}
+        CHECK(rebuilt.file_count>0 && rebuilt.file_count<b.file_count);
+        sh_mb_free(&rebuilt);
+    }
+    sh_unit_free(&single);
+    for(int mask=0;mask<16;mask++){
+        const char *roots[5];size_t nr=0;char *why=NULL;unsigned char *keep=NULL;
+        for(int j=0;j<4;j++)if(mask&(1<<j))roots[nr++]=names[j];
+        if(mask==1)roots[nr++]=names[0];
+        CHECK(sh_unit_view(&b,folder,roots,nr,&keep,&why)&&keep);
+        if(why)fprintf(stderr,"module view: %s\n",why);
+        for(int j=0;keep&&j<4;j++){
+            int expected=(mask>>j)&1;
+            snprintf(path,sizeof path,"map-modules/%s.decl",keys[j]);CHECK(keep_at(&b,keep,path)==expected);
+            snprintf(path,sizeof path,"map-modules/%s/_combo/world.bcm",keys[j]);CHECK(keep_at(&b,keep,path)==expected);
+            snprintf(path,sizeof path,"decls/snapmoduleinfo/%s.decl",keys[j]);CHECK(keep_at(&b,keep,path)==expected);
+            snprintf(path,sizeof path,"materials/wall%d.decl",j);CHECK(keep_at(&b,keep,path)==expected);
+            snprintf(path,sizeof path,"images/wall%d_d.bimage",j);CHECK(keep_at(&b,keep,path)==expected);
+            snprintf(path,sizeof path,"map-modules/palettes/mega_blessed/%s.bmodel",keys[j]);CHECK(keep_at(&b,keep,path)==expected);
+            snprintf(path,sizeof path,"scripts/room%d.lua",j);CHECK(keep_at(&b,keep,path)==expected);
+        }
+        free(keep);free(why);
+    }
+    sh_mb_free(&b);
+}
 int main(void)
 {
     char top[MAX_PATH];
     if (!mt_temp_dir("modunit", top, sizeof top)) { fprintf(stderr, "no temp folder\n"); return 1; }
     sh_mb_set_script_check(script_ok);
+    test_modules(top);
     test_keys();
     test_published_labels(top);
     test_editor_source(top);

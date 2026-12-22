@@ -385,6 +385,14 @@ function inMap(h) {
 
 /* ---- the model -------------------------------------------------------------------------------- */
 test('normalize: the v4 fixture', () => {
+  const custom = clone(v4);
+  custom.mods[0].moduleRows = [{name:'maps/modules/mods/pack/arena.decl', ready:true, title:'Arena', revision:'a'},
+                               {name:'maps/modules/mods/pack/bad.decl', ready:false, reason:'Check the floor collision.'}];
+  const cards = modsTab.normalize(custom).mods.find(m => m.key === custom.mods[0].key).moduleRows;
+  assert.equal(cards[0].title,'Arena');
+  assert.equal(cards[0].revision,'a');
+  assert.equal(cards[1].ready,false);
+  assert.equal(cards[1].reason,'Check the floor collision.');
   const m = modsTab.normalize(v4);
   assert.equal(m.ok, true);
   assert.equal(m.v, 4);

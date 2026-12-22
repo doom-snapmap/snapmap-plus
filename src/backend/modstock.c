@@ -11,6 +11,7 @@
 #include "../common/wide_path.h"
 #include "archive_index.h"
 #include "modstock.h"
+#include "sdk_module_compiler.h"
 #include "modbundle.h"
 #include "modprog.h"
 #include "backend_log.h"
@@ -708,6 +709,42 @@ static int mst_prog_identify(const char *source, char sha256[SH_MB_HASH_HEX + 1]
     return SH_MB_STOCK_OK;
 }
 
+/* Recipe v1 is derived entirely from the installed combined model. The
+ * manifest carries the digest of the result, never a saved copy of the floor. */
+static int mst_floor_recipe(const char *path)
+{
+    const char *suffix="/_combo/_world.bmodel.smp-floor-v1.bcm";
+    size_t n=path?strlen(path):0,k=strlen(suffix);
+    return n>k+13&&n<1024&&(!strncmp(path,"maps/game/sp/",13)||!strncmp(path,"maps/game/mp/",13))&&
+        !strcmp(path+n-k,suffix)&&!strstr(path,"..");
+}
+static int mst_floor_build(const char *path,const char *expected,char *digest,unsigned long long *size,
+                           unsigned char **out,size_t *len)
+{
+    char model[1024],sha[65];unsigned long long bytes;size_t n=0,count=0;
+    unsigned char *bml=NULL;sh_module_tri *mesh=NULL;float bounds[6];sh_module_bytes floor={0};
+    strcpy_s(model,sizeof model,path);model[strlen(model)-strlen(".smp-floor-v1.bcm")]=0;
+    int status=sh_modstock_identify(model,sha,&bytes);if(status!=SH_MB_STOCK_OK)return status;
+    status=sh_modstock_read(model,sha,&bml,&n);if(status!=SH_MB_STOCK_OK)return status;
+    int ok=sh_module_model(bml,n,&mesh,&count,bounds);HeapFree(GetProcessHeap(),0,bml);
+    ok=ok&&sh_module_collision(&floor,mesh,count,1);free(mesh);
+    status=SH_MB_STOCK_MISMATCH;
+    if(ok){
+        sh_mb_sha256_hex(floor.data,floor.len,sha);
+        if(!expected||!strcmp(expected,sha)){
+            status=SH_MB_STOCK_OK;
+            if(digest)memcpy(digest,sha,65);
+            if(size)*size=floor.len;
+            if(out){
+                *out=HeapAlloc(GetProcessHeap(),0,floor.len);
+                if(!*out)status=SH_MB_STOCK_UNAVAILABLE;
+                else{memcpy(*out,floor.data,floor.len);*len=floor.len;}
+            }
+        }
+    }
+    free(floor.data);return status;
+}
+
 int sh_modstock_identify(const char *source, char sha256[SH_MB_HASH_HEX + 1], unsigned long long *size)
 {
     uint32_t first, count, i;
@@ -715,6 +752,7 @@ int sh_modstock_identify(const char *source, char sha256[SH_MB_HASH_HEX + 1], un
     if (sha256) sha256[0] = 0;
     if (size) *size = 0;
     if (!source || !sha256 || !size) return SH_MB_STOCK_ABSENT;
+    if (mst_floor_recipe(source))return mst_floor_build(source,NULL,sha256,size,NULL,NULL);
     if (sh_modprog_owns(source)) return mst_prog_identify(source, sha256, size);
     if (!mst_ready()) return SH_MB_STOCK_UNAVAILABLE;
     first = mst_name_range(source, &count);
@@ -773,6 +811,7 @@ int sh_modstock_verify(const char *source, const char *sha256, unsigned long lon
     int exists = 0;
     if (size) *size = 0;
     if (!source || !mst_unhex(sha256, want)) return SH_MB_STOCK_ABSENT;
+    if(mst_floor_recipe(source))return mst_floor_build(source,sha256,NULL,size,NULL,NULL);
     if (sh_modprog_owns(source)) {
         char hex[SH_MB_HASH_HEX + 1];
         int r = mst_prog_identify(source, hex, &n);
@@ -797,6 +836,7 @@ int sh_modstock_read(const char *source, const char *sha256, unsigned char **byt
     if (bytes) *bytes = NULL;
     if (len) *len = 0;
     if (!source || !bytes || !len || !mst_unhex(sha256, want)) return SH_MB_STOCK_ABSENT;
+    if(mst_floor_recipe(source))return mst_floor_build(source,sha256,NULL,NULL,bytes,len);
     if (sh_modprog_owns(source)) {
         unsigned char *b = NULL;
         size_t n = 0;
@@ -887,6 +927,11 @@ int sh_modstock_container(const char *source, const char *sha256, char *out, siz
     int seen[MST_CONTAINERS] = { 0 }, which, c, kinds = 0;
     if (out && cap) out[0] = 0;
     if (!source || !source[0] || !out || !cap) return SH_MB_STOCK_ABSENT;
+    if(mst_floor_recipe(source)){
+        char model[1024];strcpy_s(model,sizeof model,source);
+        model[strlen(model)-strlen(".smp-floor-v1.bcm")]=0;
+        return sh_modstock_container(model,NULL,out,cap);
+    }
     if (sh_modprog_owns(source)) {
         char hex[SH_MB_HASH_HEX + 1];
         unsigned long long n = 0;

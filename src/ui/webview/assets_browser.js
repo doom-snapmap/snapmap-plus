@@ -409,6 +409,10 @@
   }
   /* Pair palette module geometry with its SnapMap module decl name for Blueprint placement:
    * maps/modules/palettes/mega_blessed/<family>/<name>.bmodel -> maps/modules/<family>/<name>.decl */
+  function abCustomModule(path) {
+    var decl = abModuleDecl(path);
+    return !!decl && /^maps\/modules\/mods\/[^/]+\/.+\.decl$/i.test(decl);
+  }
   function abModuleDecl(path) {
     var m = /^maps\/modules\/palettes\/mega_blessed\/([^\/]+)\/(.+)\.bmodel$/i.exec(path || '');
     return m ? 'maps/modules/' + m[1] + '/' + m[2] + '.decl' : null;
@@ -2908,7 +2912,7 @@
     var placeReason = abPlaceReason(m);
     var isBp = cur === 'bp';
     var hint = placeReason || active.why;
-    var h = '<section class="ab-card ab-place ab-module-use"><h3>Use in map</h3>'
+    var h = '<section class="ab-card ab-place ab-module-use"><h3>' + (abCustomModule(m.sel) ? 'Custom module' : 'Use in map') + '</h3>'
       + '<div class="ab-place-row"><span class="ab-place-label">Use as</span>'
       + abComboHtml('moduleuse', items, cur, 'Use as') + '</div>'
       + '<p class="ab-description' + (placeReason ? ' ab-mode-warn' : '') + '">' + abEsc(hint) + '</p>';

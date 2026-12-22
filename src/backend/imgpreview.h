@@ -5,6 +5,9 @@
 
 /* Startup log note; always returns 1. Resource indexes parse lazily on the first request. */
 int sh_imgpreview_install(void);
+#include "module_catalog.h"
+void sh_imgpreview_bind_modules(size_t (*catalog)(sh_module_row **),
+                               int (*read)(const char *,size_t,unsigned char **,size_t *));
 
 /* Resolves a material name through its decl to an image (or takes a direct image name), decodes it to RGBA
  * and publishes via sh_preview_publish. Returns SH_PREVIEW_PUBLISHED, _STALE or _FAILED (reason in *why);

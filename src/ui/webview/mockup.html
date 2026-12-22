@@ -2330,6 +2330,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     }
   });
   var modsUi = modsTab.create({
+    editorContext: function(){ return abEdMode().context || 0; },
     workshop: wsUi,
     assetType: function(id){ return abType(id); },
     iconSvg: function(id){ return iconSvg(id); },

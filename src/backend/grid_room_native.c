@@ -57,11 +57,28 @@ typedef struct grid_native_entry {
     int state; /* 1 constructing, 2 ready, -1 failed native allocation, kept */
     void *record;
     union {void *align;unsigned char bytes[128];} palette;
-    char module[160]; /* a bundle module's decl name, else empty */
+    char revision[65];
+    char module[512]; /* a bundle module's decl name, else empty */
 } grid_native_entry;
-#define GRID_NATIVE_CAP 64
-static grid_native_entry g_entries[GRID_NATIVE_CAP];
-static unsigned g_count;
+static grid_native_entry **g_entries;
+static unsigned g_count,g_capacity;
+static int (*g_validate_module)(const void *,const void *);
+void sh_grid_native_set_validator(int (*validate)(const void *,const void *)){g_validate_module=validate;}
+static int (*g_revision)(const char *,char *);
+static unsigned char *g_stock_records;
+static void *g_stock_palette;
+static int g_stock_count;
+void sh_grid_native_stock(void *palette,unsigned char *records,int count)
+{
+    g_stock_palette=palette;g_stock_records=records;g_stock_count=count;
+}
+void sh_grid_native_set_revision(int (*revision)(const char *,char *)){g_revision=revision;}
+unsigned sh_grid_private_count(void){return g_count;}
+void *sh_grid_private_at(unsigned i)
+{
+    if(i>=g_count||g_entries[i]->state!=2)return NULL;
+    return *(void**)g_entries[i]->record;
+}
 static LONG g_busy,g_faulted;
 static LONG g_edit_busy,g_edit_faulted;
 static unsigned char *g_editor;
@@ -122,9 +139,9 @@ static int grid_containing_module_tall(void *collision,const float *point,int re
     for(i=0;i<n;++i){
         record=records+(size_t)i*0x98;if(!record[0x30])continue;
         wrapper=*(unsigned char**)record;
-        for(j=0;j<g_count;++j)if(g_entries[j].state==2&&
-            *(void**)g_entries[j].record==wrapper)break;
-        if(j==g_count||g_entries[j].size.xyz[2]<=6000)continue;
+        for(j=0;j<g_count;++j)if(g_entries[j]->state==2&&
+            *(void**)g_entries[j]->record==wrapper)break;
+        if(j==g_count||g_entries[j]->size.xyz[2]<=6000)continue;
         module=*(unsigned char**)wrapper;if(!module)continue;
         g_world_bounds(record,bounds,(const float*)(module+0xa0));
         for(k=0;k<3;++k)if(!isfinite(bounds[k])||!isfinite(bounds[k+3])||
@@ -150,8 +167,8 @@ static unsigned char grid_build_collision(void *collision,void *map,int instance
     __try {
         if(m&&instance>=0&&instance<*(int*)(m+0x758)){
             wrapper=*(unsigned char**)(*(unsigned char**)(m+0x750)+(size_t)instance*0x98);
-            for(i=0;i<g_count;++i)if(g_entries[i].state==2&&
-                *(void**)g_entries[i].record==wrapper){own=1;break;}
+            for(i=0;i<g_count;++i)if(g_entries[i]->state==2&&
+                *(void**)g_entries[i]->record==wrapper){own=1;break;}
         }
     } __except(EXCEPTION_EXECUTE_HANDLER){own=0;}
     if(!own)return g_build_collision(collision,map,instance);
@@ -241,10 +258,11 @@ static void *palette_find(void *palette,const char *name)
     unsigned char *p=(unsigned char*)palette,*records,*record,*wrapper,*decl;const char *key;int n,i;
     __try {
         records=*(unsigned char**)(p+0x10);n=*(int*)(p+0x18);
+        if(palette==g_stock_palette){records=g_stock_records;n=g_stock_count;}
         if(!records||n<0||n>100000)return end_record(palette);
         for(i=0;i<n;++i){record=records+(size_t)i*0x98;
             if((wrapper=*(unsigned char**)record)&&(decl=*(unsigned char**)wrapper)&&
-               (key=*(const char**)(decl+8))&&!strcmp(key,name))return record;}
+               (key=*(const char**)(decl+8))&&!_stricmp(key,name))return record;}
     } __except(EXCEPTION_EXECUTE_HANDLER){}
     return end_record(palette);
 }
@@ -262,10 +280,18 @@ static void *load_private(void *palette,const sh_grid_size *size,const char *mod
     native_string palette_string,module_string;void *loaded,*result=NULL;
     sh_process_heap_scope heap={0};int strings=0;
     if(!sh_process_heap_enter(&g_heap,&heap))REFUSE("heap scope: not on the engine thread");
-    entry=&g_entries[g_count++];memset(entry,0,sizeof *entry);entry->size=*size;entry->state=1;
+    if(g_count==g_capacity){
+        unsigned cap=g_capacity?g_capacity*2:32;
+        grid_native_entry **next=cap>g_capacity?realloc(g_entries,(size_t)cap*sizeof *next):NULL;
+        if(!next){sh_process_heap_leave(&heap);REFUSE("out of memory");}
+        g_entries=next;g_capacity=cap;
+    }
+    entry=calloc(1,sizeof *entry);
+    if(!entry){sh_process_heap_leave(&heap);REFUSE("out of memory");}
+    g_entries[g_count++]=entry;entry->size=*size;entry->state=1;
     if(module)strncpy_s(entry->module,sizeof entry->module,module,_TRUNCATE);
     __try {
-        char logical[160];size_t k=strlen(variant+13)-5;
+        char logical[512];size_t k=strlen(variant+13)-5;
         if(k>=sizeof logical){g_step="module name too long";__leave;}
         memcpy(logical,variant+13,k);logical[k]=0;
         g_step="module catalog declaration (see the previous GRID line)";
@@ -290,6 +316,16 @@ static void *load_private(void *palette,const sh_grid_size *size,const char *mod
             g_step="private palette: the loaded wrapper lacks its declaration, card or templates";result=NULL;__leave;}
         *(unsigned*)((unsigned char*)loaded+0x28)=4;
         if(!grid){
+            if(g_revision){
+                const char *decl_name=*(const char**)((char*)loaded+8);
+                int n=*(int*)((char*)loaded+0xf0);
+                if(!decl_name||_stricmp(decl_name,module)||n<0||n>65535||(n&&!*(void**)((char*)loaded+0xe8))){
+                    g_step="unexpected module identity or portal list";result=NULL;__leave;
+                }
+            }
+            if(g_validate_module&&!g_validate_module(result,g_editor+0x20660)){
+                g_step="check the module caps and floor range";result=NULL;__leave;
+            }
             /* The local bounds (module +0xa0) give the containment fallback its height. */
             const float *b=(const float*)((unsigned char*)loaded+0xa0);
             float h=b[5]-b[2];
@@ -322,14 +358,13 @@ static void *create_room(void *palette,const sh_grid_size *size,const char *modu
     unsigned i;unsigned char *stock_record,*stock_wrapper;
     const char *render,*slash;char stock[128],variant[128],info[160],palette_name[128],identity[112];
     size_t len;
-    for(i=0;i<g_count;++i)if(g_entries[i].size.kind==size->kind&&
-        !memcmp(g_entries[i].size.xyz,size->xyz,sizeof size->xyz)&&
-        (module?!_stricmp(g_entries[i].module,module):!g_entries[i].module[0])){
-        if(g_entries[i].state==2)return g_entries[i].record;
-        REFUSE("variant cache: an earlier construction of this size failed in this session");}
+    for(i=0;i<g_count;++i)if(g_entries[i]->size.kind==size->kind&&
+        !memcmp(g_entries[i]->size.xyz,size->xyz,sizeof size->xyz)&&
+        (module?!_stricmp(g_entries[i]->module,module):!g_entries[i]->module[0])){
+        if(g_entries[i]->state==2)return g_entries[i]->record;
+        continue;}
     /* Reload admission runs before the editor becomes active; the palette, the stock wrapper and the main-thread heap
      * scope establish readiness. */
-    if(g_count==GRID_NATIVE_CAP)REFUSE("variant cache full");
     if(palette!=g_editor+0x206c0)REFUSE("lookup is not on the editor module palette");
     snprintf(stock,sizeof stock,"%s.decl",sh_grid_stock_name(size->kind));
     stock_record=(unsigned char*)palette_find(palette,stock);
@@ -369,12 +404,12 @@ void sh_grid_native_set_module_source(sh_grid_module_served_fn served){g_module_
 void sh_grid_native_set_standins(sh_grid_standin_fn standin){g_standin=standin;sh_grid_asset_set_standins(standin);}
 int sh_grid_native_module_known(const char *name)
 {
-    sh_grid_size size;unsigned i;void *palette,*record;int n=0;
+    sh_grid_size size;void *palette,*record;int n=0;
     if(!name||!*name)return 0;
     if(!g_editor)return -1;
     if(sh_grid_parse_name(name,&size))return 1;
-    if(g_module_served&&g_module_served(name,1)==1)return 1;
-    for(i=0;i<g_count;++i)if(!g_entries[i].size.kind&&g_entries[i].state==2&&!_stricmp(g_entries[i].module,name))return 1;
+    if(g_module_served&&g_module_served(name,1)==1)return !g_revision||sh_grid_native_find_module(name)!=NULL;
+    if(g_standin){char logical[512];if(sh_grid_module_logical(name,logical,sizeof logical)&&g_standin(logical,&size))return 1;}
     palette=g_editor+0x206c0;
     __try {n=*(int*)((unsigned char*)palette+0x18);if(!*(void**)((unsigned char*)palette+0x10))n=0;}
     __except(EXCEPTION_EXECUTE_HANDLER){return -1;}
@@ -397,15 +432,19 @@ int sh_grid_module_logical(const char *name,char *out,size_t cap)
 static void *create_bundle(void *palette,const char *name)
 {
     unsigned i;unsigned char *records,*stock_wrapper=NULL;int n,k;
-    const char *render=NULL,*slash;char info[220],logical[160],palette_name[128],request[260];
+    const char *render=NULL,*slash;char info[640],logical[512],palette_name[128],request[1100],revision[65]={0};
     sh_grid_size none;size_t len;
-    for(i=0;i<g_count;++i)if(!g_entries[i].size.kind&&!_stricmp(g_entries[i].module,name)){
-        if(g_entries[i].state==2)return g_entries[i].record;
-        REFUSE("module cache: an earlier construction of this module failed in this session");}
-    if(g_count==GRID_NATIVE_CAP)REFUSE("variant cache full");
+    if(g_revision&&!g_revision(name,revision))REFUSE("the module is unavailable");
+    for(i=0;i<g_count;++i)if(!g_entries[i]->size.kind&&!_stricmp(g_entries[i]->module,name)){
+        if(g_entries[i]->state!=2)continue;
+        if(strcmp(revision,g_entries[i]->revision))REFUSE("restart to use the changed module");
+        if(g_validate_module&&!g_validate_module(g_entries[i]->record,g_editor+0x20660))
+            REFUSE("check the module caps and floor range");
+        return g_entries[i]->record;}
     if(palette!=g_editor+0x206c0)REFUSE("lookup is not on the editor module palette");
-    if(strlen(name)>=sizeof g_entries[0].module||!sh_grid_module_logical(name,logical,sizeof logical))REFUSE("module name");
+    if(strlen(name)>=sizeof g_entries[0]->module||!sh_grid_module_logical(name,logical,sizeof logical))REFUSE("module name");
     records=*(unsigned char**)((unsigned char*)palette+0x10);n=*(int*)((unsigned char*)palette+0x18);
+    if(palette==g_stock_palette){records=g_stock_records;n=g_stock_count;}
     if(!records||n<1||n>100000)REFUSE("stock template lookup: the module palette is empty");
     for(k=0;k<n&&!render;++k){unsigned char *w=*(unsigned char**)(records+(size_t)k*0x98);const char *r;
         if(w&&(r=*(const char**)(w+0x18))!=NULL&&!strncmp(r,"maps/modules/palettes/",22)&&strchr(r+22,'/')){stock_wrapper=w;render=r;}}
@@ -421,17 +460,39 @@ static void *create_bundle(void *palette,const char *name)
     snprintf(request,sizeof request,"maps/modules/%s/_combo/world.bcm",logical);
     if(g_module_served(request,0)!=1)REFUSE("world collision is not served");
     memset(&none,0,sizeof none);
-    return load_private(palette,&none,name,stock_wrapper,palette_name,name,0);
+    snprintf(request,sizeof request,"maps/modules/palettes/%s/%s.bmodel",palette_name,logical);
+    if(g_module_served(request,0)!=1)REFUSE("render model is not served");
+    snprintf(request,sizeof request,"maps/modules/%s/%s_floor_collision.bcm",logical,strrchr(logical,'/')+1);
+    if(g_module_served(request,0)!=1)REFUSE("floor collision is not served");
+    void *result=load_private(palette,&none,name,stock_wrapper,palette_name,name,0);
+    if(result){
+        char current[65];
+        memcpy(g_entries[g_count-1]->revision,revision,sizeof revision);
+        if(g_revision&&(!g_revision(name,current)||strcmp(current,revision)))
+            REFUSE("module changed during loading");
+    }
+    return result;
 }
 static void *find_variant(void *palette,const char *name)
 {
     sh_grid_size size;void *record=NULL;int bundle=0,standin=0;const char *step;
     if(!sh_grid_parse_name(name,&size)){
-        char logical[160];
+        char logical[512];
         /* A mod module whose unit is absent stands in as the Grid Room of its recorded size. */
         standin=g_standin&&name&&sh_grid_module_logical(name,logical,sizeof logical)&&g_standin(logical,&size);
         bundle=!standin&&g_module_served&&name&&g_module_served(name,1)==1;
-        if(!bundle&&!standin)return g_find(palette,name);
+        if(!bundle&&!standin){
+            if(palette==g_stock_palette||palette==g_editor+0x206c0){
+                void *found=palette_find(palette,name);
+                if(found!=end_record(palette)||palette==g_stock_palette)return found;
+                if(name&&strlen(name)<sizeof logical-6&&!strstr(name,".decl")){
+                    snprintf(logical,sizeof logical,"%s.decl",name);
+                    return palette_find(palette,logical);
+                }
+                return found;
+            }
+            return g_find(palette,name);
+        }
     }
     if(InterlockedCompareExchange(&g_faulted,0,0)){g_step="variant creation disabled after an earlier fault";return end_record(palette);}
     if(InterlockedCompareExchange(&g_busy,1,0)){g_step="another variant construction is in progress";return end_record(palette);}
@@ -502,18 +563,18 @@ int sh_grid_native_templates(void (*print)(const char *line))
         if(stock&&stock!=end_record(g_editor+0x206c0)&&census(*(unsigned char**)stock,text,sizeof text)){
             snprintf(line,sizeof line,"stock modern: %s",text);print(line);}}
     for(i=0;i<g_count;++i){
-        if(!g_entries[i].size.kind){
-            if(g_entries[i].state!=2||!census(*(unsigned char**)g_entries[i].record,text,sizeof text))
-                snprintf(text,sizeof text,"not ready (state %d)",g_entries[i].state);
-            snprintf(line,sizeof line,"module %s: %s",g_entries[i].module,text);print(line);continue;}
-        if(g_entries[i].state!=2){
+        if(!g_entries[i]->size.kind){
+            if(g_entries[i]->state!=2||!census(*(unsigned char**)g_entries[i]->record,text,sizeof text))
+                snprintf(text,sizeof text,"not ready (state %d)",g_entries[i]->state);
+            snprintf(line,sizeof line,"module %s: %s",g_entries[i]->module,text);print(line);continue;}
+        if(g_entries[i]->state!=2){
             snprintf(line,sizeof line,"variant %c %u x %u x %u: not ready (state %d)",
-                g_entries[i].size.kind==SH_GRID_MODERN?'m':'c',g_entries[i].size.xyz[0],
-                g_entries[i].size.xyz[1],g_entries[i].size.xyz[2],g_entries[i].state);
+                g_entries[i]->size.kind==SH_GRID_MODERN?'m':'c',g_entries[i]->size.xyz[0],
+                g_entries[i]->size.xyz[1],g_entries[i]->size.xyz[2],g_entries[i]->state);
             print(line);continue;}
-        if(!census(*(unsigned char**)g_entries[i].record,text,sizeof text))snprintf(text,sizeof text,"unreadable");
-        snprintf(line,sizeof line,"variant %c %u x %u x %u: %s",g_entries[i].size.kind==SH_GRID_MODERN?'m':'c',
-            g_entries[i].size.xyz[0],g_entries[i].size.xyz[1],g_entries[i].size.xyz[2],text);
+        if(!census(*(unsigned char**)g_entries[i]->record,text,sizeof text))snprintf(text,sizeof text,"unreadable");
+        snprintf(line,sizeof line,"variant %c %u x %u x %u: %s",g_entries[i]->size.kind==SH_GRID_MODERN?'m':'c',
+            g_entries[i]->size.xyz[0],g_entries[i]->size.xyz[1],g_entries[i]->size.xyz[2],text);
         print(line);
     }
     return 1;
@@ -524,8 +585,6 @@ void *sh_grid_native_find_module(const char *name)
     if(!name||!*name||!g_editor||!g_find)return NULL;
     palette=g_editor+0x206c0;
     end=end_record(palette);
-    record=palette_find(palette,name);
-    if(record&&record!=end)return record;
     record=find_variant(palette,name);
     return record&&record!=end?record:NULL;
 }
@@ -1127,11 +1186,6 @@ static void grid_plain(const char *m,char *out,size_t cap)
         else if(sscanf_s(bare,"selected room dimensions unchanged at %u x %u x %u",&x,&y,&z)==3)
             _snprintf_s(out,cap,_TRUNCATE,"Room size unchanged at %u x %u x %u.",x,y,z);
         else strncpy_s(out,cap,bare,_TRUNCATE);
-        return;
-    }
-    if(strstr(bare,"variant could not be constructed")&&g_step&&!strcmp(g_step,"variant cache full")){
-        _snprintf_s(out,cap,_TRUNCATE,"Room size not changed: Snapmap+ has made %d room sizes this session, "
-                    "the most it can; restart DOOM to make more.",GRID_NATIVE_CAP);
         return;
     }
     for(i=0;i<sizeof plain/sizeof plain[0];++i)if(strstr(bare,plain[i].has)){

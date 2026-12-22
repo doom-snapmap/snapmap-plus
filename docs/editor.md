@@ -18,6 +18,44 @@ my-mod/
 
 You choose the names of the JSON files directly under `editor/`. Give each entry a single definition within your mod. A tile refers to an entity and optionally inherits a stock tile's behavior. Its icon refers to a material. The material can use one of your images. A saved map refers to the placed entity by its stable identity.
 
+## Group and place modules
+
+Use the extensionless path of a [module source](authoring.md#build-a-blueprint-module)
+as its key in `editor/toybox.json`. The following example puts
+`map-modules/arena.decl` in a group called **Halls**.
+
+```json
+{
+  "tabs": { "halls": { "title": "Halls" } },
+  "modules": {
+    "map-modules/arena": { "tab": "halls", "order": 10, "title": "Transfer hall" }
+  }
+}
+```
+
+Press **Refresh** in **Mods**. Expand the mod to check each module, preview
+its model and choose **Place in Blueprint** with a map open in Blueprint
+mode. **Assets > Modules** also lists available models. Check the indicated
+file if a row is unavailable. The declaration, module card, palette model,
+world collision and floor collision must come from the same version. Restart
+the game if it already loaded an older version of the same module.
+
+In Blueprint Add mode, custom groups follow the stock groups. Ungrouped
+rooms appear under **\*Custom**. If the group indicator runs out of space,
+custom groups combine. Restricted views keep the game's choices. Browsing
+and previewing a room leave the map's dependencies alone.
+
+Use matching openings to attach rooms. Place a room with no exits freely.
+It has no door slots. When a prefab's slot count is stale, the editor can
+rebuild the caps of a single room with no connections or references to
+preserve. If the editor refuses a placement or load, check that the module
+version matches the saved layout. Recreate affected prefabs with the correct
+openings before retrying.
+
+Diagnostic builds expose `moduleBlueprint` in engine status. The picker
+counts describe the current list. Play receipts record module builds,
+collision pointers and model requests. Check the rendered result in game.
+
 ## Move a tile
 
 In **Assets -> Gameplay & Logic -> Editor defs**, select a tile and choose **Copy editor ID**. The stock chainsaw pickup is `weapons/chainsaw_mp_base`. This example moves it to the built-in Custom tab. Its pickup behavior, icon and property bindings come from the original tile.

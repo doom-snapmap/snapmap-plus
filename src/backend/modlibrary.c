@@ -3099,6 +3099,14 @@ static int ms_install_locked(const char *folder, int to_root, const char *as,
         if (from && wcsstr(from, L"\\.build\\speech\\")) to = ms_wjoin_utf8(staging, b.files[i].path);
         else to = from && !wcsncmp(from, src, wcslen(src)) ? ms_wjoin(staging, from + wcslen(src) + 1) : NULL;
         copied = from && to && sh_ms_copy_file(from, to);
+        /* A compiled module declaration also has a source. Keep it for the
+         * next Refresh and for reconstruction of the author card. */
+        if (copied && b.files[i].is_module && wcsstr(from,L"\\.build\\")) {
+            wchar_t *input=ms_wjoin_utf8(src,b.files[i].path);
+            wchar_t *output=ms_wjoin_utf8(staging,b.files[i].path);
+            copied=input&&output&&sh_ms_copy_file(input,output);
+            free(input);free(output);
+        }
         free(from);
         free(to);
         if (!copied) {

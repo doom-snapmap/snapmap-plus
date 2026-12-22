@@ -2320,3 +2320,13 @@
   }
   .mods-ws-shot-add { flex-direction: column; }
   .mods-ws-media .mods-ws-shot-del { opacity: 1; }
+
+.mods-module { padding: 10px 14px; }
+.mods-module + .mods-module { border-top: 1px solid var(--border); }
+.mods-module-title { cursor: pointer; font-weight: 600; }
+.mods-module-status { float: right; font-weight: 400; }
+.mods-module-path { overflow-wrap: anywhere; opacity: .8; }
+.mods-module-stage { display: flex; height: 280px; position: relative; }
+.mods-module-stage:empty { display: none; }
+.mods-module-stage .mf-preview { flex: 1; min-width: 0; }
+.mods-module-place { margin-top: 8px; }
