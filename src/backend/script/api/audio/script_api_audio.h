@@ -66,6 +66,10 @@ typedef struct sh_script_audio_engine {
 } sh_script_audio_engine;
 
 void sh_script_audio_set_engine(const sh_script_audio_engine *engine);
+void sh_audio_world_register(void);
+#ifdef SH_SCRIPT_PURE
+void sh_audio_world_fixture(const void *w);
+#endif
 void sh_script_audio_register(void);
 int sh_audio_push_sound(struct lua_State *L, void *ctx);
 int sh_audio_filter_sound(struct lua_State *L, int first, int count, void *ctx);

@@ -68,3 +68,11 @@ Controls sound events, spatial playback and the software mixer for the current m
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
 | `on.before_entity_sound(key, fn(entity, shader, channel) [, opts])` | `boolean\|string\|game_name\|decl\|nil` | filter | client | Return false to silence an entity or return a sound name or decl to replace its shader before playback. |
+
+## audio/world
+
+Sound area queries.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `audio.sound_area(position)` | `integer\|nil, integer\|nil` | client | none | Walks the current sound BSP independently of render areas and sound doors. |

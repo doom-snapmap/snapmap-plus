@@ -229,6 +229,41 @@
       "covers": ["physics.idlib.collision_constants"],
       "probe": { "fixture": "room_entities", "lua": "e=assert(fixture_entity('drop_prop')); p=e:position(); v=physics.vec3(1,2,3); u=physics.vec3(0,0,1); a={pitch=0,yaw=0,roll=0}; r=physics.mask('CONTENTS_SOLID'); m=enum('contentMask_t')", "expect": "r==1 and physics.mask('MASK_SHOT')==m.MASK_SHOT", "frames": 3, "observe": { "read": "physics_state", "params": { "entity": "idSnapDroppable" }, "where": { "class": "idSnapDroppable" }, "field": "physics", "op": "exists" } },
       "doc": "Resolves a name from enum(\"contentMask_t\") or enum(\"contentsFlags_t\"), MASK_ALL, MASK_DEMON or a 32-bit integer."
+    },
+    {
+      "name": "physics.try_travel", "form": "field", "c": "l_try_travel",
+      "args": [
+        { "name": "actor", "type": "entity", "doc": "A live player or AI actor." },
+        { "name": "pos", "type": "vec3", "doc": "Destination in world coordinates." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True after the whole move succeeds." },
+        { "type": "string|nil", "doc": "A failure reason such as blocked, gone or no_hull." }
+      ],
+      "opts": [
+        { "name": "angles", "type": "table", "doc": "Pitch, yaw and roll in degrees." },
+        { "name": "yaw", "type": "number", "doc": "Heading in degrees instead of angles." },
+        { "name": "velocity", "type": "vec3", "doc": "World velocity after travel." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["ScriptTraceQuery"],
+      "covers": ["physics.idPhysics.ClipTranslation"],
+      "probe": { "fixture": "room_entities", "lua": "p=first('player') ok=physics.try_travel(p,p:position())", "expect": "ok==true", "frames": 3 },
+      "doc": "Sweeps the destination hull and relinks the actor with optional facing and velocity in one call."
+    },
+    {
+      "name": "physics.mover_info", "form": "field", "c": "l_mover_info",
+      "args": [
+        { "name": "entity", "type": "entity", "doc": "A placed idMover." }
+      ],
+      "returns": [
+        { "type": "table|nil", "doc": "has_clip, no_push, synchronized, moving, blocked, position and angles, or nil for a missing or incompatible mover." }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["physics.idPhysics.GetClipModel"],
+      "probe": { "fixture": "room_entities", "lua": "m=first('idMover') info=physics.mover_info(m or first('player'))", "expect": "(m and info and info.position) or (not m and not info)", "frames": 3 },
+      "doc": "Reads a native mover's live pusher, motion and pose."
     }
   ]
 }

@@ -3855,9 +3855,26 @@ static int find_slot(const char *salt)
     }
 }
 
+static void (*modules_ready)(void);
+static void (*modules_end)(int, int);
+static int modules_pending, modules_reload;
+
+void sh_script_module_events(void (*ready)(void), void (*end)(int, int))
+{
+    modules_ready = ready;
+    modules_end = end;
+}
+
+void sh_script_module_reload(int preserve)
+{
+    modules_reload = preserve;
+    if (!preserve && modules_end) modules_end(0, 0);
+}
+
 static void start_all(void)
 {
     int i;
+    modules_pending = 1;
     tear_map_start();                              /* each class's owner takes its baseline */
     for (i = 0; i < g_nmods && !g_end_pending; i++)
         if ((*g_modv[i]).in_map && (*g_modv[i]).prepared) open_mod(&(*g_modv[i]));
@@ -3985,6 +4002,9 @@ int sh_script_started(void)
 static void end_all(int run_end_handlers)
 {
     int i, c;
+    if (g_active && modules_end) modules_end(g_started && run_end_handlers, modules_reload);
+    modules_reload = 0;
+    modules_pending = 0;
     InterlockedExchange(&g_enemy_bindings, 0);
     for (i = 0; i < g_nmods; i++) {
         shs_mod *m = &(*g_modv[i]);
@@ -4625,6 +4645,10 @@ void sh_script_tick(double now, double dt)
     }
     if (!g_started) start_all();
     if (!g_end_pending) deliver_changes();
+    if (!g_end_pending && modules_pending) {
+        modules_pending = 0;
+        if (modules_ready) modules_ready();
+    }
     for (i = 0; i < g_nmods && !g_end_pending; i++)
         if ((*g_modv[i]).in_map && (*g_modv[i]).status == SH_SCRIPT_RUNNING && (*g_modv[i]).L) tick_mod(&(*g_modv[i]));
     leave_run();

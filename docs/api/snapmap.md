@@ -51,3 +51,17 @@ SnapMap's own logic: intercepting action nodes, controlling Timelines and linkin
 | `on.wire(key, fn(listener, activator) [, opts])` |  | notify | server | Observes each listener before it forwards an activation, optionally filtering by class or entityDef. |
 | `on.save(key, fn(player) [, opts])` |  | notify | server | Runs after SnapMap saves a player's restore point. |
 | `on.restore(key, fn(player) [, opts])` |  | notify | server | Runs after SnapMap applies a player's restore point. |
+
+## snapmap/world
+
+Placed module frames and lifetime.
+
+| Call | Returns | Realm | Leaves | What it does |
+|---|---|---|---|---|
+| `snapmap.modules([decl_name])` | `table[]` | shared | none | Lists active placements in this Play map, empty until modules_ready. |
+| `snapmap.module_entities(index [, filter])` | `entity[]\|nil, string\|nil` | server | none | Finds entities emitted by one placement and still alive under their original spawn handles. |
+
+| Hook | Handler returns | Combines | Realm | What it does |
+|---|---|---|---|---|
+| `on.modules_ready(key, fn(modules) [, opts])` |  | notify | shared | Runs once after the first Play entity sweep binds the module snapshot. |
+| `on.modules_end(key, fn() [, opts])` |  | notify | shared | Runs once before normal teardown of a ready Play map or script reload. |

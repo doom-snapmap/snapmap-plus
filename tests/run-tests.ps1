@@ -484,6 +484,7 @@ $scriptCore += @('..\src\backend\signatures.c', '..\src\backend\host_image.c')
 $luaCore = @('lapi', 'lauxlib', 'lbaselib', 'lcode', 'lcorolib', 'lctype', 'ldebug', 'ldo', 'ldump', 'lfunc', 'lgc', 'llex', 'lmathlib',
              'lmem', 'lobject', 'lopcodes', 'lparser', 'lstate', 'lstring', 'ltable', 'ltablib', 'ltm', 'lundump', 'lutf8lib', 'lvm',
              'lzio') | ForEach-Object { "..\src\third_party\lua\$_.c" }
+$tests += @{ name = "script_api_world_test"; src = (@('script_api_world_test.c','..\src\backend\script\api\audio\script_api_audio_world.c') + $scriptCore + $luaCore -join ' '); defs = '/DSH_SCRIPT_PURE'; arg = (Join-Path $here 'world_sdk_test.lua') }
 foreach ($file in @(Get-ChildItem -Path $here -Filter 'script_api_*_*_test.c' -File | Sort-Object Name)) {
     $name = $file.BaseName
     $module = @($apiModules | Where-Object { $name.StartsWith("script_api_$($_)_") })[0]
@@ -585,6 +586,10 @@ foreach ($test in $tests) {
             if ($source -notin ($test.src -split ' ')) { $test.src += " $source" }
         }
         if ($test.src -notmatch '\\config_json\.c') { $test.src += ' ..\src\backend\config_json.c' }
+    }
+    foreach ($domain in 'audio', 'snapmap') {
+        $path = "..\src\backend\script\api\$domain\script_api_${domain}_world.c"
+        if ($test.src.Contains("\script_api_$domain.c") -and !$test.src.Contains($path)) { $test.src += " $path" }
     }
     if ($test.src -match '\\script_runtime\.c(?: |$)') { $test.src += ' ..\src\backend\script\script_api_table.gen.c ..\src\backend\script\script_api_policy.gen.c ..\src\backend\script\api\ai\script_api_ai_fsm.c ..\src\backend\script\script_policy.c' }
 }

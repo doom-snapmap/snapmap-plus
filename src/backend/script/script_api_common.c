@@ -788,6 +788,8 @@ void *sh_script_decl_find(const char *type, const char *name)
 
 #include "script_api_reflect.h"
 #include "api/ai/script_api_ai.h"
+#include "api/physics/physics.h"
+#include "api/player/script_api_player.h"
 #include "../backend_log.h"
 #include "../entity.h"
 #include "../engine_build.h"
@@ -1714,7 +1716,7 @@ static int e_trace_as_demon(const float from[3], const float to[3], uint32_t ign
     return e_trace_shape(from, to, NULL, k_identity, ignore, out, TRACE_CONTENTS | TRACE_BLOCKS_DEMONS);
 }
 
-static int e_sweep_body(void *ai, const float to[3], sh_script_trace *out)
+static int actor_sweep(void *ai, const float to[3], sh_script_trace *out, int landing)
 {
     static const sh_rf_host *cached;
     static sh_rf_field bounds, masks, origin, axis;
@@ -1722,8 +1724,13 @@ static int e_sweep_body(void *ai, const float to[3], sh_script_trace *out)
     void *phys = read_ptr(ai, ENT_PHYSICS);
     float start[3], end[3], actor[3], axes[9];
     uint32_t mask;
-    if (!ai || e_kind(ai) != SH_SCRIPT_KIND_AI || phys != (const uint8_t *)ai + SH_AI_PHYSICS_OBJECT ||
-        !h || !h->read || !h->body_clip || !e_origin(ai, actor)) return 0;
+    if (!ai || !phys || !h || !h->read || !h->body_clip || !e_origin(ai,actor)) return 0;
+    if (landing && e_kind(ai)==SH_SCRIPT_KIND_PLAYER) {
+        sh_rf_field obj;
+        size_t offset=sh_rf_find_field(h,"idPlayer","physicsObj",&obj) ? obj.offset : 0x14e58u;
+        if (phys != (const uint8_t *)ai + offset ||
+            *(const int *)((const uint8_t *)phys+SH_PHYS_MOVE_TYPE_OFF)!=SH_MOVE_TYPE_NORMAL) return 0;
+    } else if (e_kind(ai)!=SH_SCRIPT_KIND_AI || phys!=(const uint8_t *)ai+SH_AI_PHYSICS_OBJECT) return 0;
     if (cached != h) {
         if (!sh_rf_find_field(h,"idClipModel","bounds",&bounds) || bounds.size != 6*sizeof(float) ||
             !sh_rf_find_field(h,"idClipModel","origin",&origin) || origin.size != sizeof start ||
@@ -1736,9 +1743,37 @@ static int e_sweep_body(void *ai, const float to[3], sh_script_trace *out)
         !h->read(h->ctx, clip + origin.offset, start, sizeof start) ||
         !h->read(h->ctx, clip + axis.offset, axes, sizeof axes)) return 0;
     for (int k=0; k<3; ++k) end[k] = start[k] + (to[k] - actor[k]);
+    /* Travel can cross disconnected worlds. Only sweep the actor's own
+     * hull at the destination, preserving the clip's offset from its feet. */
+    if (landing) {
+        /* A short translation alone cannot detect a hull starting fully
+         * inside a solid. Test the final overlap with the same native hull. */
+        typedef void *(*contents_fn)(void *,uint64_t *,ph_trace *,const float *,void *,
+                                     const float *,uint32_t,uint32_t,const char *);
+        contents_fn contents=(contents_fn)sh_sig_address(SH_SIG_ClipContents);
+        void *game=sh_entity_gamemgr();
+        ph_trace overlap={0};
+        uint64_t handle=0;
+        if (!contents || !game || !mask || !clip[8]) return 0;
+        contents((uint8_t *)game+GAME_TRACES,&handle,&overlap,end,(void *)clip,axes,mask,e_spawn_id(ai),"travel");
+        if (overlap.contact.contents & mask) { out->fraction=0; return 1; }
+        memcpy(start,end,sizeof start);
+        start[2] += 0.125f;
+    }
     if (!e_trace_shape(start, end, (void *)clip, axes, e_spawn_id(ai), out, mask)) return 0;
     for (int k=0; k<3; ++k) out->end[k] = actor[k] + (to[k] - actor[k]) * out->fraction;
     return 1;
+}
+
+static int e_sweep_body(void *actor, const float to[3], sh_script_trace *out)
+{
+    return actor_sweep(actor,to,out,0);
+}
+
+static int e_landing(void *actor, const float to[3], sh_script_trace *out)
+{
+    __try { return actor_sweep(actor,to,out,1); }
+    __except (av_only(GetExceptionCode())) { return 0; }
 }
 
 static int e_game_time_ms(int *ms)
@@ -2060,7 +2095,7 @@ int sh_script_api_install(const sig_result *results, size_t count, const uint8_t
         sh_script_hooks_record_live, e_set_faction_name, e_joint_snapshot, e_sweep_body, e_animation_sample,
         e_pose_bind, e_pose_publish, e_pose_unbind, e_is_class, sh_script_reflect_class_of, e_touching_bounds,
         e_time_get_scale, e_time_set_scale, e_time_start_slowmo, e_time_exit_slowmo, e_time_reset,
-        sh_entity_local_player, e_vtable_of, e_decl_inherit
+        sh_entity_local_player, e_vtable_of, e_decl_inherit, e_landing
     };
     sig_result *own = g_api_sig, lookup;
     int i, usable = 1;

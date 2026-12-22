@@ -150,6 +150,8 @@ enum sh_script_hook_kind {
     SH_SCRIPT_HOOK_WIRE,
     SH_SCRIPT_HOOK_SAVE,
     SH_SCRIPT_HOOK_RESTORE,
+    SH_SCRIPT_HOOK_MODULES_READY,
+    SH_SCRIPT_HOOK_MODULES_END,
     SH_SCRIPT_HOOK_PLAYER_HUD_CHANGED,
     SH_SCRIPT_HOOK_HUD_EVENT,
     SH_SCRIPT_HOOK_HUD_COLLECT,
@@ -306,6 +308,7 @@ enum sh_api_part {
     SH_API_PART_ANIM_MODEL,
     SH_API_PART_ANIM_POSE,
     SH_API_PART_AUDIO,
+    SH_API_PART_AUDIO_WORLD,
     SH_API_PART_CORE_BASE,
     SH_API_PART_CORE_EVENT_BUS,
     SH_API_PART_CORE_GAME,
@@ -333,6 +336,7 @@ enum sh_api_part {
     SH_API_PART_RENDER_WORLD,
     SH_API_PART_SNAPMAP_NODE,
     SH_API_PART_SNAPMAP,
+    SH_API_PART_SNAPMAP_WORLD,
     SH_API_PART_UI_HUD,
     SH_API_PART_UI_INPUT,
     SH_API_PART_UI_MOVIE,
@@ -602,7 +606,7 @@ typedef struct sh_api_binding {
     unsigned int  teardown;       /* as sh_api_row_info */
 } sh_api_binding;
 
-#define SH_API_ROW_COUNT   777
+#define SH_API_ROW_COUNT   782
 #define SH_API_PLACE_COUNT 55
 
 /* Sorted by form, place and name in byte order. */

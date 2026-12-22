@@ -129,15 +129,15 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 |---|---|---|---|
 | [`ai`](api/ai.md) | `ai`, `body`, `bot`, `combat`, `fsm`, `nav`, `perception`, `summon` | 100 | 3 |
 | [`anim`](api/anim.md) | `body`, `channel`, `combat`, `model`, `pose` | 27 | 0 |
-| [`audio`](api/audio.md) | `audio` | 52 | 1 |
+| [`audio`](api/audio.md) | `audio`, `world` | 53 | 1 |
 | [`core`](api/core.md) | `base`, `event_bus`, `game`, `reflect`, `runtime`, `store` | 53 | 19 |
 | [`entity`](api/entity.md) | `actors`, `combat`, `entity` | 41 | 9 |
 | [`game`](api/game.md) | `rules`, `time` | 31 | 4 |
 | [`net`](api/net.md) | `net`, `peer` | 41 | 6 |
-| [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 89 | 2 |
+| [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 91 | 2 |
 | [`player`](api/player.md) | `camera`, `player` | 51 | 14 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `hud`, `world` | 54 | 1 |
-| [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 16 | 6 |
+| [`snapmap`](api/snapmap.md) | `node`, `snapmap`, `world` | 18 | 8 |
 | [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 64 | 4 |
 | [`weapon`](api/weapon.md) | `combat`, `weapon` | 69 | 19 |
 

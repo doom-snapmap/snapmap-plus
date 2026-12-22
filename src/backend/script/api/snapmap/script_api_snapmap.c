@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "script_api_snapmap.h"
+#include "../../world_modules_registry.h"
 #include "../../script_api_common.h"
 #include "../../script_api_reflect.h"
 #include <stdio.h>
@@ -396,6 +397,7 @@ void sh_script_snapmap_register(void)
 {
     if (g_sm_registered) return;
     g_sm_registered = 1;
+    sh_world_register();
     sh_script_api_add_rows(k_api_snapmap, K_API_SNAPMAP_COUNT);
     sh_script_api_add_closer(sh_script_snapmap_reset);
 }

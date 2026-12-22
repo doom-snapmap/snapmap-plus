@@ -97,6 +97,9 @@ int sh_script_map_start(const sh_script_mod_desc *mods, int n, const sh_script_s
  * state and runs its files and map_start; each frame delivers handle-table spawns and removals, then per mod its
  * queued records, think(self, dt), timers and coroutines, in up to SH_SCRIPT_PASSES passes. */
 void sh_script_tick(double now, double dt);
+/* Once after initial handle delivery and once before any mod closes. */
+void sh_script_module_events(void (*ready)(void), void (*end)(int, int));
+void sh_script_module_reload(int preserve);
 
 /* The map ended: run each running mod's on.map_end handlers when run_end_handlers is 1 and the scripts had
  * started, then close every state and queue and free every timer, binding and file list. The logs stay readable;

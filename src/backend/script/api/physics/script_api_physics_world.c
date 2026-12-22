@@ -774,6 +774,121 @@ static int l_note(lua_State *L)
     return 0;
 }
 
+static int travel_failure(lua_State *L,const char *why)
+{
+    lua_pushboolean(L,0);
+    lua_pushstring(L,why);
+    return 2;
+}
+
+static int velocity(void *actor,int player,float v[3],int write)
+{
+    if (player) return write ? sh_script_api_player_set_velocity(actor,v) : sh_script_api_player_get_velocity(actor,v);
+    sh_script_earg arg={0};
+    if (write) {
+        arg=sh_script_earg_vec(v);
+        return sh_script_api_event(actor,"setLinearVelocity",&arg,1,NULL);
+    }
+    if (!sh_script_api_event(actor,"getLinearVelocity",NULL,0,&arg) || arg.type!='v') return 0;
+    memcpy(v,arg.v,sizeof arg.v);
+    return 1;
+}
+
+static int set_view(void *actor,const float angles[3])
+{
+    sh_script_earg a=sh_script_earg_vec(angles);
+    a.type='a';
+    return sh_script_api_event(actor,"setViewAngles",&a,1,NULL);
+}
+
+static int l_try_travel(lua_State *L)
+{
+    const sh_script_engine *e=sh_script_api_engine();
+    float to[3],old[3],axis[9],saved[9],angles[3]={0},v[3],old_v[3],hp,max_hp;
+    int turn=0,speed=0;
+    sh_script_trace hit={0};
+    sh_script_earg view={0},arg=sh_script_earg_int(0);
+    sh_script_api_check_vec(L,2,"try_travel","the destination",to);
+    ph_options(L,3,"try_travel","angles yaw velocity");
+    if (lua_istable(L,3)) {
+        lua_getfield(L,3,"velocity");
+        speed=sh_script_api_opt_vec(L,-1,"try_travel","velocity",v);
+        lua_getfield(L,3,"angles");
+        if (!lua_isnil(L,-1)) { ph_angles(L,-1,"try_travel",angles); turn=1; }
+        lua_getfield(L,3,"yaw");
+        if (!lua_isnil(L,-1)) {
+            if (turn) return sh_script_refuse(L,"try_travel accepts angles or yaw, not both");
+            angles[1]=(float)sh_script_api_check_number(L,-1,"try_travel","yaw");
+            turn=2;
+        }
+        lua_pop(L,3);
+    }
+    void *actor=sh_script_api_entity(L,1,"try_travel",NULL);
+    int kind=sh_script_api_kind(actor),player=kind==SH_SCRIPT_KIND_PLAYER;
+    if (!actor) return travel_failure(L,"gone");
+    if (!player && kind!=SH_SCRIPT_KIND_AI) return travel_failure(L,"not_actor");
+    if (!sh_script_api_health(actor,&hp,&max_hp) || !(hp>0)) return travel_failure(L,"inactive");
+    if (!e || !e->landing || !e->place || !e->origin || !e->origin(actor,old) ||
+        !e->landing(actor,to,&hit)) return travel_failure(L,"no_hull");
+    if (!(hit.fraction>=1)) return travel_failure(L,"blocked");
+    if (turn && player) {
+        if (!sh_script_api_event(actor,"getViewAngles",&arg,1,&view) || view.type!='v')
+            return travel_failure(L,"no_view");
+        if (turn==2) { angles[0]=view.v[0]; angles[2]=view.v[2]; }
+    } else if (turn) {
+        if (!e->body_axis || !e->body_axis(actor,saved)) return travel_failure(L,"no_axis");
+        ph_axis(angles,axis);
+    }
+    if (speed && !velocity(actor,player,old_v,0)) return travel_failure(L,"no_velocity");
+    /* All fallible reads precede the first write. Roll back in the same
+     * script call if a controller rejects any part of the requested pose. */
+    if (!e->place(actor,to,turn && !player ? axis : NULL) ||
+        (turn && player && !set_view(actor,angles)) || (speed && !velocity(actor,player,v,1))) {
+        int ok=e->place(actor,old,turn && !player ? saved : NULL);
+        if (turn && player) ok &= set_view(actor,view.v);
+        if (speed) ok &= velocity(actor,player,old_v,1);
+        return travel_failure(L,ok ? "rejected" : "restore_failed");
+    }
+    lua_pushboolean(L,1);
+    return 1;
+}
+
+static int l_mover_info(lua_State *L)
+{
+    const sh_script_engine *e=sh_script_api_engine();
+    void *ent=sh_script_api_entity(L,1,"mover_info",NULL);
+    float pos[3],axis[9];
+    sh_script_earg move={0},spin={0};
+    int solid,no_push,sync,blocked;
+    if (!ent || !e || !e->is_class || e->is_class(ent,"idMover")!=1 ||
+        !e->origin || !e->origin(ent,pos) || !e->axis || !e->axis(ent,axis) ||
+        !sh_script_api_event(ent,"isMoving",NULL,0,&move) ||
+        !sh_script_api_event(ent,"isRotating",NULL,0,&spin)) return sh_script_gone(L,0);
+    __try {
+        /* idMover::Spawn installs the ParametricMM pusher separately
+         * from the clip. A visible model alone cannot carry a rider. */
+        void *p=PH_AT(void *,ent,0x808);
+        if (p!=(unsigned char *)ent+0x4290) return sh_script_gone(L,0);
+        void *clip=PH_AT(void *,p,0x8c0);
+        solid=clip && PH_AT(unsigned char,clip,8) && PH_AT(uint32_t,clip,0x10) &&
+            (PH_AT(void *,clip,0x60) || PH_AT(int,clip,0xd0)>0);
+        no_push=PH_AT(unsigned char,ent,0x4d21) || !PH_AT(unsigned char,p,0x8b8);
+        sync=PH_AT(unsigned char,ent,0x4c0c) && PH_AT(int,ent,0xb4c)!=4;
+        uint32_t sid=SH_SCRIPT_SPAWN_ID_NONE;
+        PH_VIRTUAL(p,70,uint32_t *,uint32_t *)(p,&sid);
+        blocked=sid!=SH_SCRIPT_SPAWN_ID_NONE;
+    } __except(PH_FAULT) { return sh_script_gone(L,0); }
+    lua_createtable(L,0,7);
+    lua_pushboolean(L,solid); lua_setfield(L,-2,"has_clip");
+    lua_pushboolean(L,no_push); lua_setfield(L,-2,"no_push");
+    lua_pushboolean(L,sync); lua_setfield(L,-2,"synchronized");
+    lua_pushboolean(L,move.i || spin.i); lua_setfield(L,-2,"moving");
+    lua_pushboolean(L,blocked); lua_setfield(L,-2,"blocked");
+    sh_script_api_push_vec(L,pos); lua_setfield(L,-2,"position");
+    ph_push_angles(L,axis); lua_setfield(L,-2,"angles");
+    return 1;
+}
+
 #include "script_api_physics_world.gen.h"
 #include "../game/game.h"
 

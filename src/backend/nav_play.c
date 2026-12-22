@@ -23,6 +23,7 @@
 #include "player_hud.h"
 #include "near_page.h"
 #include "script/script_hooks.h"
+#include "script/world_modules_registry.h"
 #include "script/api/snapmap/script_node.h"
 #include "script/api/weapon/script_api_weapon.h"
 
@@ -319,11 +320,14 @@ static int nav_snapbuild_detour(void *a, void *b, void *c)
     }
     sh_apply_engine_nav_build_end();
     g_build_map=(const unsigned char*)b;
+    int status = -1;
+    sh_world_capture(sh_script_hooks_open() ? b : NULL);
     __try {
-        int status = g_orig(a, b, c);
+        status = g_orig(a, b, c);
         sh_vanilla_collision_built(c, status);
         return status;
     } __finally {
+        sh_world_finish(c, status);
         g_build_map=NULL;g_instance_resource[0]=0;
         sh_world_area_cell_build_end();
         sh_nav_bake_build_end();

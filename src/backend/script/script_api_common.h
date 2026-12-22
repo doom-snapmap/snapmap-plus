@@ -172,6 +172,7 @@ typedef struct sh_script_engine {
     void    *(*vtable_of)(void *ent);
     /* The entityDef decl's inherit name (the parse's interned pointer at +0x58), "" for none: 1, 0 when unreadable. */
     int      (*decl_inherit)(void *decl, char *out, size_t cap);
+    int      (*landing)(void *actor, const float to[3], sh_script_trace *out);
 } sh_script_engine;
 
 /* The floor under pos from the world trace: straight down from SH_SCRIPT_GROUND_ABOVE above pos for

@@ -375,6 +375,13 @@ function audio.voice_volume(voice_id) end
 ---@return number|nil
 function audio.voice_pitch(voice_id) end
 
+---Walks the current sound BSP independently of render areas and sound doors.
+---Realm: client. Leaves behind: none.
+---@param position Vec3 A world position.
+---@return integer|nil # The occupied sound area, zero in the void or nil for unavailable sound data.
+---@return integer|nil # The environment group when this area carries one.
+function audio.sound_area(position) end
+
 ---Return false to silence an entity or return a sound name or decl to replace its shader before playback.
 ---Realm: client. Handlers combine: filter.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.

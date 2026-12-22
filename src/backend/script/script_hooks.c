@@ -799,6 +799,7 @@ int sh_script_hooks_reload(void)
     int n;
     if (!g_resolved || !g_open || g_in_tick || on_main() != 1) return 0;
     InterlockedExchange(&g_routing, 0);
+    sh_script_module_reload(1);
     sh_script_map_close(g_started);
     sh_site_patch_restore(&g_proj_collide_site);
     mods_clear();
@@ -812,6 +813,7 @@ int sh_script_hooks_reload(void)
     g_last_frame.QuadPart = 0;
     n = sh_script_map_open();
     if (n <= 0) {
+        sh_script_module_reload(0);
         sh_script_map_close(0);
         mods_clear();
         reset_presentation();

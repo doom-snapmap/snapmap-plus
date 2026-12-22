@@ -120,6 +120,7 @@
 "script_api_audio.gen.h area_environment l_audio_area_environment SH_SCRIPT_API_FIELD SH_API_NS_AUDIO SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_audio.gen.h portal_openness l_audio_portal_openness SH_SCRIPT_API_FIELD SH_API_NS_AUDIO SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_audio.gen.h voice_volume l_audio_voice_volume SH_SCRIPT_API_FIELD SH_API_NS_AUDIO SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
+"script_api_audio_world.gen.h sound_area l_sound_area SH_SCRIPT_API_FIELD SH_API_NS_AUDIO SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_audio.gen.h voice_pitch l_audio_voice_pitch SH_SCRIPT_API_FIELD SH_API_NS_AUDIO SH_API_REALM_CLIENT SH_API_NO_UPVALUE",
 "script_api_core_runtime.gen.h exists sh_script_handle_exists SH_SCRIPT_API_METHOD SH_API_KIND_SOUND SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_core_reflect.gen.h get l_get SH_SCRIPT_API_METHOD SH_API_KIND_SOUND SH_API_REALM_SERVER SH_API_NO_UPVALUE",
@@ -354,6 +355,7 @@
 "script_api_game_time.gen.h is_paused l_is_paused SH_SCRIPT_API_FIELD SH_API_NS_GAME SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 
 /* snapmap node */
+"script_api_snapmap_world.gen.h modules l_modules SH_SCRIPT_API_FIELD SH_API_NS_SNAPMAP SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_snapmap_node.gen.h node sh_script_node_lua_node SH_SCRIPT_API_FIELD SH_API_NS_SNAPMAP SH_API_REALM_SHARED SH_API_NO_UPVALUE",
 "script_api_snapmap_node.gen.h get sh_script_node_lua_vars_get SH_SCRIPT_API_FIELD SH_API_NS_VARS SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_snapmap_node.gen.h node_props l_node_props SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",

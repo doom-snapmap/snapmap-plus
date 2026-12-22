@@ -1,0 +1,19 @@
+{
+  "doc": "Sound area queries.",
+  "api": [
+    {
+      "name": "audio.sound_area", "form": "field", "c": "l_sound_area",
+      "args": [
+        { "name": "position", "type": "vec3", "doc": "A world position." }
+      ],
+      "returns": [
+        { "type": "integer|nil", "doc": "The occupied sound area, zero in the void or nil for unavailable sound data." },
+        { "type": "integer|nil", "doc": "The environment group when this area carries one." }
+      ],
+      "realm": "client", "teardown": "none",
+      "covers": ["audio.idSoundWorldLocal.vtable"],
+      "probe": { "fixture": "room_entities", "lua": "a=audio.sound_area(first('player'):position())", "expect": "a and a>=0", "frames": 3 },
+      "doc": "Walks the current sound BSP independently of render areas and sound doors."
+    }
+  ]
+}

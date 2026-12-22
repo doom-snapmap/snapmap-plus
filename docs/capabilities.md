@@ -1184,6 +1184,76 @@ Engine detours and resource-loader shadows the backend installs.
 | Fault handling | A fault the fault shield understands, in the editor or during a map load, returns the player to the menu instead of ending DOOM, and the game's own error dialog says: "Snapmap+ caught a problem in the game and returned you to the menu. Unsaved changes to this map were lost." Catching a declaration error alone does not schedule an editor exit. The shield schedules an editor exit when the game completes a map cancellation in the recorded frame. A save the game cannot read is never deleted: the game's offer to delete it is dismissed and a dialog says the map could not be opened because its save file is damaged and that Snapmap+ kept the file. A fault the shield does not handle, or one that keeps recurring, ends DOOM as before and leaves a crash record the window offers to report. See [Failure reporting](architecture.md#failure-reporting). |
 | Features off | When another program has changed the game's code where Snapmap+ attaches, the affected features stay off for the session; the Snapmap+ window shows one line, "These features are unavailable in this session: ...", and those features say they are unavailable when used from the window. |
 
+## Placed rooms and interactive worlds
+
+Use `require("world")` to run the same script in every copy of a module. For example,
+this registers a lift in each generator room. Each copy needs a solid mover named
+`lift` at the first stop. The first player to enter an empty room calls the lift.
+
+```lua
+local world = require("world")
+local registration = world.register_module("generator", {
+    on_ready = function(room)
+        room.state.lift = world.elevator(room, {
+            id = "lift", entity = "lift", speed = 96,
+            stops = { {0, 0, 0}, {0, 0, 192} }
+        })
+    end,
+    on_first_enter = function(room, player)
+        if room.state.lift then room.state.lift:go(2) end
+    end
+})
+```
+
+`world.modules(name)` lists active placements in build order. Omit the name for
+all modules, use a full `maps/modules/...decl` path, or use `map-modules/generator`
+or `generator` within your own mod. Lua arrays start at one. The **placement index
+is zero-based** and can have gaps. Pass `room.index` to
+[`snapmap.module_entities`](api/snapmap.md) and to a teleporter's destination
+`instance`. A placement has a name, origin, rotation (0..7), yaw, mirror flag,
+basis, local and world bounds, and a generation valid for this Play session.
+
+- Convert positions with `room:point` and `room:local_point`, vectors with
+  `room:dir` and orientations with `room:angles`. Rotations 4..7 reflect the
+  frame. `room:box(lo, hi)` returns world minima, maxima, center and half extents.
+  `room:contains(position, subbox)` includes each lower face and excludes each
+  upper face. Supply optional local `cells` for irregular rooms or named `zones`.
+- On the host, `room:entities(filter)` accepts a name or a table of `class`, `def`,
+  `name` and `id`. `room:entity(id_or_name)` requires one live match. Removing
+  an entity retires its handle even if another spawn gets its number.
+- Each placement has its own `room.state`. Shared `on_ready` runs after binding.
+  The host calls `on_enter`, `on_exit`, `on_first_enter`, `on_empty`, `on_tick`
+  and `on_lockdown`. `room:lockdown(true, reason)` closes and locks room doors.
+  Clients receive changes to scalar state and feature state in `on_present(room, state)`.
+  Give features stable, distinct IDs in both realms. Keep handles local.
+- `registration:remove()` or `:unregister()` releases all copies and their features.
+  `on_remove(room, reason)` runs on unregister and map end. The underlying
+  `on.modules_ready` and `on.modules_end` hooks bracket a Play session or reload.
+
+All constructors take `(room, spec)` for local coordinates or `(nil, spec)` for
+world coordinates. Handles support `:state()`, `:set_enabled(bool)`,
+`:is_enabled()` and `:remove()`. Times are seconds and angles are degrees.
+
+| Constructor | Controls and behavior |
+| --- | --- |
+| `world.mover` | Give a solid `entity` and two or more `stops` or `path` entries. Set `duration` or `speed`, `accel`, `decel`, `loop`, `ping_pong` and `blocked` (`stop` or `reverse`). Use `:go(i)` for a one-based stop. |
+| `world.elevator` | Queues distinct calls up to `queue_limit`. Use `:next()` and `:current_stop()`. Obstructions stop the lift by default. |
+| `world.door` | Supply one entity or two `leaves`, a closed and open pose, `open_offset` or `open_angles`. Call `:open()`, `:close()`, `:toggle()` or `:set_locked(bool)`. Optional `auto_open_radius`, `hold_time` and `portal_sound_door` control proximity and sound. |
+| `world.rotator` | Set `axis`, `deg_per_sec` and optional `duration`, or specify `angles`. Mirrored rooms reverse handedness. |
+| `world.hazard_volume` | Apply `damage` at fixed `interval` after `grace` to `players`, `ai` or `all`. Optional `archetype`, `damage_decl`, `knockback`, `fx` and `sound`. |
+| `world.jump_pad` | Sweep the launch arc for `target` and `flight_time`, or set `velocity`. Use `cooldown` to space launches. |
+| `world.teleporter` | Give a world point, callback or `destination = {module="generator", instance=0, anchor={0,0,8}, yaw=90}`. Travel works between disconnected rooms. Momentum follows the frames unless `momentum` is `preserve` or `clear`. The arrival pad waits for exit. |
+| `world.interactable` | Give an `entity` or `at` point. The host checks Use, `reach`, optional `los`, `locked`, `hold_time` and `cooldown` before forwarding a `signal` or invoking `on_use`. |
+| `world.ambience` | Bind an `environment_area`, animate `lights` with `color`, `intensity`, `fade` and `flicker`, and set a `reverb` bus at `at` or the center. Removal restores the previous settings. |
+
+Volume bounds accept `mins` and `maxs` or `center` and `half_extents`.
+[Native movers](api/physics.md) need a working clip and pusher, plus synchronization
+in co-op. The engine carries riders. Arrival requires both a stopped mover and the
+requested pose. `physics.try_travel` checks the destination hull before changing
+position, orientation or velocity. [Sound areas](api/audio.md) use a separate
+numbering system. Zero means void and nil means unavailable.
+
+
 ## Also in the backend
 
 Beyond the manifest entries above, the backend `XINPUT1_4.dll` also bundles **cvar-unlock**
@@ -1201,7 +1271,7 @@ entity/weapon/enemy/logic-node archetypes (`entities/x.decl`: `type prop`, `ligh
 `audio/`, `type speech`) are written in plain fields. The build compiles each into the game's own decls (a mistake
 fails the build with one sentence) and the server serves what the game reads; scripts play effects at a point or on
 an entity (`play_effect`), lay an environment over the view (`set_environment`, `clear_environment`), recolour an
-entity's colour regions (`demon:recolour`), and call the 776-call Engine API across 13 modules plus 15 embedded Lua
+entity's colour regions (`demon:recolour`), and use the 783 Engine API rows across 13 modules plus 15 embedded Lua
 Domain Kits (`world`, `hud`, `combat`, `player`, `weapon`, `enemy` and its `enemy_*` submodules; see
 [engine-api.md](engine-api.md)).
 

@@ -1,0 +1,61 @@
+{
+  "doc": "Placed module frames and lifetime.",
+  "api": [
+    {
+      "name": "snapmap.modules", "form": "field", "c": "l_modules",
+      "args": [
+        { "name": "decl_name", "type": "string", "optional": true, "doc": "A full maps/modules/...decl path or this mod's map-modules/key or key." }
+      ],
+      "returns": [
+        { "type": "table[]", "doc": "Copies in zero-based index order with name, origin, rotation, yaw, mirrored, basis, local_min, local_max, bounds_min, bounds_max, generation and instance_id." }
+      ],
+      "realm": "shared", "teardown": "none",
+      "covers": ["snapmap.system.modules"],
+      "probe": { "fixture": "room_entities", "lua": "m=snapmap.modules()", "expect": "m[1] and m[1].index>=0", "frames": 3 },
+      "doc": "Lists active placements in this Play map, empty until modules_ready."
+    },
+    {
+      "name": "snapmap.module_entities", "form": "field", "c": "l_module_entities",
+      "args": [
+        { "name": "index", "type": "integer", "doc": "The zero-based placement index from snapmap.modules." },
+        { "name": "filter", "type": "table|string", "optional": true, "doc": "A local or generated name, or a table with class, def, name, id and optional generation." }
+      ],
+      "returns": [
+        { "type": "entity[]|nil", "doc": "Live handles in local ID order, excluding global entities." },
+        { "type": "string|nil", "doc": "stale_room when the supplied generation has expired." }
+      ],
+      "realm": "server", "teardown": "none",
+      "covers": ["snapmap.system.modules"],
+      "probe": { "fixture": "room_entities", "lua": "m=snapmap.modules()[1] r=snapmap.module_entities(m.index)", "expect": "type(r)=='table'", "frames": 3 },
+      "doc": "Finds entities emitted by one placement and still alive under their original spawn handles."
+    },
+    {
+      "name": "modules_ready", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [
+          { "name": "modules", "type": "table[]", "doc": "The ordered placement snapshot." }
+        ],
+        "returns": []
+      },
+      "compose": "notify", "realm": "shared", "teardown": "hooks",
+      "covers": ["snapmap.system.modules"],
+      "probe": { "fixture": "room_entities", "lua": "ok=on.modules_ready('probe',function() end)", "expect": "ok~=false" },
+      "doc": "Runs once after the first Play entity sweep binds the module snapshot."
+    },
+    {
+      "name": "modules_end", "form": "hook", "bus": "engine",
+      "args": [],
+      "returns": [],
+      "handler": {
+        "args": [],
+        "returns": []
+      },
+      "compose": "notify", "realm": "shared", "teardown": "hooks",
+      "covers": ["snapmap.system.modules"],
+      "probe": { "fixture": "room_entities", "lua": "ok=on.modules_end('probe',function() end)", "expect": "ok~=false" },
+      "doc": "Runs once before normal teardown of a ready Play map or script reload."
+    }
+  ]
+}

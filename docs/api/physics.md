@@ -134,3 +134,5 @@ Queries of the world around the script: nearby entities, line traces, the ground
 | `physics.noting()` | `boolean` | shared | none | Tells whether a development tool is listening for notes. |
 | `physics.note(text)` |  | shared | none | Hands one line of text to the development tool listening for notes, and does nothing when none listens. |
 | `physics.mask(name)` | `integer` | shared | none | Resolves a name from enum("contentMask_t") or enum("contentsFlags_t"), MASK_ALL, MASK_DEMON or a 32-bit integer. |
+| `physics.try_travel(actor, pos [, opts])` | `boolean, string\|nil` | server | entity | Sweeps the destination hull and relinks the actor with optional facing and velocity in one call. Options: `angles` (table) Pitch, yaw and roll in degrees; `yaw` (number) Heading in degrees instead of angles; `velocity` (vec3) World velocity after travel. |
+| `physics.mover_info(entity)` | `table\|nil` | server | none | Reads a native mover's live pusher, motion and pose. |

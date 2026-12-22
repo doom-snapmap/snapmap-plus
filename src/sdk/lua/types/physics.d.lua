@@ -641,6 +641,21 @@ function physics.note(text) end
 ---@return integer
 function physics.mask(name) end
 
+---Sweeps the destination hull and relinks the actor with optional facing and velocity in one call.
+---Realm: server. Leaves behind: entity.
+---@param actor Entity A live player or AI actor.
+---@param pos Vec3 Destination in world coordinates.
+---@param opts? { angles?: table, yaw?: number, velocity?: Vec3 }
+---@return boolean # True after the whole move succeeds.
+---@return string|nil # A failure reason such as blocked, gone or no_hull.
+function physics.try_travel(actor, pos, opts) end
+
+---Reads a native mover's live pusher, motion and pose.
+---Realm: server. Leaves behind: none.
+---@param entity Entity A placed idMover.
+---@return table|nil # has_clip, no_push, synchronized, moving, blocked, position and angles, or nil for a missing or incompatible mover.
+function physics.mover_info(entity) end
+
 ---Reports the owner, step and end time in seconds and change flag after a physics evaluation.
 ---Realm: server. Handlers combine: notify.
 ---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.

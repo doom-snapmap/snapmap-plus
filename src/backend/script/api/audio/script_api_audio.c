@@ -1772,6 +1772,7 @@ void sh_script_audio_register(void)
     static const sh_script_handle_ops sounds = { sound_object };
     if (g_audio_registered) return;
     g_audio_registered = 1;
+    sh_audio_world_register();
     sh_script_api_add_rows(k_api_audio, K_API_AUDIO_COUNT);
     sh_script_handle_kind_ops(SH_API_KIND_SOUND, &sounds);
     sh_script_teardown_owner(SH_API_TEARDOWN_AUDIO, &teardown);

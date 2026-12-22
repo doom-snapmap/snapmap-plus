@@ -89,6 +89,20 @@ snapmap = {}
 ---@return Node
 function snapmap.node(name) end
 
+---Lists active placements in this Play map, empty until modules_ready.
+---Realm: shared. Leaves behind: none.
+---@param decl_name? string A full maps/modules/...decl path or this mod's map-modules/key or key.
+---@return table[] # Copies in zero-based index order with name, origin, rotation, yaw, mirrored, basis, local_min, local_max, bounds_min, bounds_max, generation and instance_id.
+function snapmap.modules(decl_name) end
+
+---Finds entities emitted by one placement and still alive under their original spawn handles.
+---Realm: server. Leaves behind: none.
+---@param index integer The zero-based placement index from snapmap.modules.
+---@param filter? table|string A local or generated name, or a table with class, def, name, id and optional generation.
+---@return Entity[]|nil # Live handles in local ID order, excluding global entities.
+---@return string|nil # stale_room when the supplied generation has expired.
+function snapmap.module_entities(index, filter) end
+
 ---Named map variables, player and team resources, cached entities and custom events.
 ---@class Vars
 vars = {}
@@ -170,3 +184,17 @@ function on.save(key, handler, opts) end
 ---@param handler fun(player: Player)
 ---@param opts? table Priority, class or entityDef filter.
 function on.restore(key, handler, opts) end
+
+---Runs once after the first Play entity sweep binds the module snapshot.
+---Realm: shared. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun(modules: table[])
+---@param opts? table Priority, class or entityDef filter.
+function on.modules_ready(key, handler, opts) end
+
+---Runs once before normal teardown of a ready Play map or script reload.
+---Realm: shared. Handlers combine: notify.
+---@param key string|Entity A name of your choosing, or an entity the handler lives and dies with.
+---@param handler fun()
+---@param opts? table Priority, class or entityDef filter.
+function on.modules_end(key, handler, opts) end
