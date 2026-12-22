@@ -672,4 +672,147 @@ function M.register(def_name, spec)
     return handle
 end
 
+-- Server-side gravity gun. One controller per weapon, shared across
+-- wielders. Use :find(owner, eye, forward), :catch(owner, target, now),
+-- :hold(grip, eye, forward, now) and :release(grip, direction or nil).
+-- Supply round(entity) to convert shots and actor(entity) to opt in AI.
+-- A caught projectile is consumed immediately. Its fuse and attacker
+-- belong to the original launch, never to the returned round.
+local Tractor = {}
+Tractor.__index = Tractor
+local claimed = {}
+
+function M.tractor_beam(options)
+    local o = options or {}
+    local pad = o.padding or 4
+    local ang = o.angle or 10
+    return setmetatable({
+        range=o.range or 512, distance=o.distance or 96, speed=o.speed or 1200,
+        slope=math.tan(math.rad(ang)), padding=pad,
+        proj_slope=math.tan(math.rad(o.projectile_angle or ang)),
+        proj_padding=o.projectile_padding or math.max(pad, 36),
+        radius=o.radius or 96, max_speed=o.max_speed or math.huge,
+        actor=o.actor, round=o.round, prop=o.prop, filter=o.filter,
+        response=o.response or 18,
+    }, Tractor)
+end
+
+local function body_kind(self, e)
+    if e:is_projectile() then
+        if self.round then return "projectile" end
+        return
+    end
+    if e:monster_type() and e:alive() then
+        if self.actor and self.actor(e) then return "actor" end
+        return
+    end
+    if self.prop then
+        if self.prop(e) then return "prop" end
+    elseif e:is_pushable() then
+        return "prop"
+    end
+end
+
+function Tractor:find(owner, eye, forward)
+    local best, score
+    local function consider(e)
+        if e == owner or claimed[e] or not e:exists() or e:is_player() then return end
+        if self.filter and not self.filter(e, owner) then return end
+        local pos = e:position()
+        if not pos then return end
+        local kind = body_kind(self,e)
+        if not kind then return end
+        local shot = kind == "projectile"
+        local lo, hi = e:bounds()
+        local half = lo and hi and (hi-lo)*.5 or forward*0
+        local offset = lo and hi and (lo+hi)*.5 or forward*0
+        local delta = pos+offset-eye
+        local along, size = forward:dot(delta), half:length()
+        if along <= 0 or delta:length() > self.range then return end
+        local pad = shot and self.proj_padding or self.padding
+        local slope = shot and self.proj_slope or self.slope
+        local miss = math.max(0,(delta-forward*along):length()-size)
+        if miss > pad + along*slope then return end
+        local velocity = e:velocity() or forward*0
+        if shot then
+            if velocity:dot(delta) >= 0 then return end
+        elseif size >= self.radius or velocity:length() >= self.max_speed then return end
+        local rank = (shot and 0 or 2) + miss/(pad+along*slope+0.001) + along/self.range
+        if score and rank >= score then return end
+        local hit = physics.trace(eye,pos+offset,{ignore=owner})
+        if hit and hit.fraction < 1 and hit.entity ~= e
+            and not (shot and hit.entity and hit.entity.monster_type and hit.entity:monster_type() ~= nil) then
+            return
+        end
+        local round = shot and self.round(e) or nil
+        if shot and not round then return end
+        score = rank
+        best = {entity=e, kind=kind, offset=offset, half=half, point=pos+offset, round=round}
+    end
+    for _,e in ipairs(physics.entities_near(eye,self.range+self.radius)) do consider(e) end
+    return best
+end
+
+function Tractor:catch(owner, target, t)
+    if not target or not owner:exists() then return end
+    local e = target.entity
+    if claimed[e] or not e:exists() then return end
+    if target.round then
+        if not e:remove() then return end
+        target.half = physics.vec3(self.padding,self.padding,self.padding)
+    else
+        if target.kind == "actor" and not e:emp_stun(true,{fx=false}) then return end
+        target.solid = e:is_solid()
+        if target.solid and not e:set_solid(false) then
+            if target.kind == "actor" then e:emp_stun(false,{fx=false}) end
+            return
+        end
+        e:wake_physics()
+        e:set_velocity(target.point*0)
+    end
+    target.owner, target.time = owner, t
+    claimed[e] = target
+    return target
+end
+
+function Tractor:hold(h, eye, forward, t)
+    local e = h.entity
+    if claimed[e] ~= h then return end
+    if not h.round and (not e:exists() or (h.kind == "actor" and not e:alive())) then return end
+    local opts = {ignore=h.round and h.owner or {h.owner,e}}
+    local function limit(a,b)
+        local hit = physics.trace_box(a,b,h.half*(-1),h.half,opts)
+        if hit and hit.fraction < 1 then
+            return a+(b-a)*math.max(0,hit.fraction-.01)
+        end
+        return b
+    end
+    local goal = limit(eye,eye+forward*self.distance)
+    if (goal-eye):dot(forward) < self.padding then return end
+    local dt = math.max(0,t-h.time)
+    local next_point = h.point+(goal-h.point)*(1-math.exp(-self.response*dt))
+    h.point, h.time = limit(h.point,next_point), t
+    if not h.round then
+        e:set_velocity(forward*0)
+        if not e:set_position(h.point-h.offset) then return end
+    end
+    return h.point
+end
+
+function Tractor:release(h, direction)
+    if not h or claimed[h.entity] ~= h then return end
+    local e = h.entity
+    claimed[e] = nil
+    local fire = direction and h.owner:exists() and h.owner:alive()
+    if h.round then
+        if fire then return h.owner:launch(h.round,h.point,direction*self.speed) end
+        return
+    end
+    if not e:exists() then return end
+    if h.solid then e:set_solid(true) end
+    if h.kind == "actor" then e:emp_stun(false,{fx=false}) end
+    e:wake_physics()
+    if fire and e:set_velocity(direction*self.speed) then return e end
+end
+
 return M

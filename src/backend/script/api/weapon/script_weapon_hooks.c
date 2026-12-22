@@ -935,6 +935,9 @@ typedef void (*qf_select_decl_fn)(void *player, const void *decl, uint8_t flag, 
 typedef int (*ammo_get_max_fn)(void *ammo_item);
 typedef unsigned char (*select_weap_by_decl_fn)(void *player, const void *decl,
                                                 unsigned char allow_unselectable, unsigned char force_allow_select);
+typedef void (*player_loadout_give_fn)(void *loadout, void *player, uint32_t mod_flags);
+typedef void *(*inv_give_item_fn)(void *inv, void *owner, const void *decl, uint32_t count,
+                                  uint8_t force_count, uint8_t equip, uint8_t notify);
 static hands_switch_on_empty_fn g_fn_switch_on_empty;
 static hands_queue_reload_fn g_fn_queue_reload;
 static hud_update_info_fn g_fn_hud_update_info;
@@ -947,10 +950,13 @@ static const float *g_qf_deadzone;
 static ammo_get_max_fn g_fn_ammo_get_max_count;
 static select_weap_by_decl_fn g_fn_select_by_decl;
 static sh_weapon_cast_fn g_fn_cast_weapon;
+static player_loadout_give_fn g_fn_loadout_give;
+static inv_give_item_fn g_fn_inv_give_item;
 static void *g_tramp_hud_update_info;
 static void *g_tramp_quick_flip;
 static void *g_tramp_ammo_get_max_count;
 static void *g_tramp_select_by_decl;
+static void *g_tramp_loadout_give;
 static void *g_tramp_switch_on_empty;
 static void *g_tramp_update_reserve;
 static const uint8_t *g_update_reserve_return;
@@ -1321,6 +1327,60 @@ static void *inventory_weapon_for_grant(void *player, const void *decl, const ch
     }
 }
 
+static int authored_reload_pair(const void *weapon_decl, const void *ammo_decl);
+static void send_magazine(void *player, void *weapon, int peer, const sh_mag_message *request);
+
+static int weapon_decl_is_infinite_ammo(const void *wdecl)
+{
+    static int checked = 0;
+    static int have_off = 0;
+    static size_t inf_off = 0;
+    if (!wdecl) return 0;
+    if (!checked) {
+        const sh_rf_host *host = sh_script_reflect_host();
+        sh_rf_field f;
+        if (host && sh_rf_find_field(host, "idDeclWeapon", "infiniteAmmo", &f) && f.size == 1) {
+            inf_off = f.offset;
+            have_off = 1;
+        }
+        checked = 1;
+    }
+    if (!have_off) return 0;
+    return *((const uint8_t *)wdecl + inf_off) != 0;
+}
+
+static void grant_missing_initial_reserve(void *player, void *weapon)
+{
+    void *inv;
+    const void *wdecl, *first_ammo = NULL;
+    int pass;
+    if (!player || !weapon || !g_fn_inv_give_item || !g_fn_inv_find_by_decl || !g_fn_clip_size) return;
+    if (sh_script_realm() == SH_API_REALM_CLIENT) return;
+    inv = player_inventory(player);
+    if (!inv) return;
+    __try {
+        int selected;
+        /* Check the declaration's own authored infiniteAmmo flag rather than idWeapon::IsInfiniteAmmo(),
+         * so transient spawn-time g_infiniteAmmo or SnapMap player modifiers never suppress authored reserve. */
+        wdecl = *(const void *const *)((const uint8_t *)weapon + 0x30u);
+        if (!wdecl || weapon_decl_is_infinite_ammo(wdecl)) return;
+        selected = *(const int *)((const uint8_t *)weapon + SH_WEAPON_FIRE_MODE_OFF) == 1 ? 1 : 0;
+        for (pass = 0; pass < 2; pass++) {
+            int mode = selected ^ pass;
+            weapon_magazine_items mag;
+            int start_count;
+            if (!magazine_items(weapon, inv, mode, g_fn_inv_find_by_decl, g_fn_clip_size, &mag)) continue;
+            if (!mag.ammo || mag.ammo == first_ammo || mag.reserve != NULL) continue;
+            first_ammo = mag.ammo;
+            if (!authored_reload_pair(wdecl, mag.ammo)) continue;
+            start_count = *(const int *)((const uint8_t *)mag.ammo + SH_DECL_INVENTORY_COUNT_OFF);
+            if (start_count <= 0) continue;
+            (void)g_fn_inv_give_item(inv, player, mag.ammo, 1u, 0u, 0u, 1u);
+        }
+    } __except (av_only(GetExceptionCode())) {
+    }
+}
+
 static void finish_weapon_grant(void *player, const void *decl, const char *name, void *before)
 {
     void *weapon;
@@ -1330,7 +1390,7 @@ static void finish_weapon_grant(void *player, const void *decl, const char *name
                                             g_fn_inv_find_by_decl, g_fn_clip_size);
 }
 
-static int we_give_weapon(void *player, const char *decl_name)
+static int give_weapon_internal(void *player, const char *decl_name, int grant_initial_reserve)
 {
     const sh_script_engine *e = sh_script_api_engine();
     void *decl, *before;
@@ -1352,8 +1412,24 @@ static int we_give_weapon(void *player, const char *decl_name)
         s[1] = sh_script_earg_int(1);
         ok = sh_script_api_event(player, "giveInventoryItem", s, 2, NULL);
     }
-    if (ok) finish_weapon_grant(player, decl, decl_name, before);
+    if (ok) {
+        finish_weapon_grant(player, decl, decl_name, before);
+        if (grant_initial_reserve && !before) {
+            void *granted = inventory_weapon_for_grant(player, decl, decl_name);
+            if (granted) {
+                int peer;
+                grant_missing_initial_reserve(player, granted);
+                peer = sh_script_net_player_peer(player);
+                if (peer >= 0) send_magazine(player, granted, peer, NULL);
+            }
+        }
+    }
     return ok;
+}
+
+static int we_give_weapon(void *player, const char *decl_name)
+{
+    return give_weapon_internal(player, decl_name, 1);
 }
 
 static void *find_weapon_in_inventory(void *player, const char *decl_name)
@@ -1977,11 +2053,11 @@ static int we_swap_weapon_variant(void *player, const char *decl_name, int insta
                 already_removed_old = 1;
             }
         }
-        (void)we_give_weapon(player, decl_name);
+        (void)give_weapon_internal(player, decl_name, 0);
         new_wep = find_weapon_in_inventory(player, decl_name);
         if (!new_wep && already_removed_old && old_name[0]) {
             /* Restore the outgoing weapon if giving the new variant failed. */
-            (void)we_give_weapon(player, old_name);
+            (void)give_weapon_internal(player, old_name, 0);
             return 0;
         }
     }
@@ -2623,9 +2699,48 @@ static void detour_give_item_do_action(void *action, void *activator)
         if (has_props) sh_script_weapon_set_props(psid, wname, &bag);
         if (has_ammo && starting_ammo >= 0) {
             (void)we_set_weapon_ammo_for(ply, wname, NULL, starting_ammo);
+        } else if (!before) {
+            void *granted = inventory_weapon_for_grant(ply, wdecl, wname);
+            if (granted) {
+                int peer;
+                grant_missing_initial_reserve(ply, granted);
+                peer = sh_script_net_player_peer(ply);
+                if (peer >= 0) send_magazine(ply, granted, peer, NULL);
+            }
         }
     }
     sh_node_prop_bag_free(&bag);
+}
+
+static int decl_is_weapon(const void *decl);
+static int item_is_weapon(void *item);
+
+static void detour_player_loadout_give(void *loadout, void *player, uint32_t mod_flags)
+{
+    player_loadout_give_fn orig = (player_loadout_give_fn)g_tramp_loadout_give;
+    orig(loadout, player, mod_flags);
+    if (!loadout || !player || !g_fn_inv_find_by_decl || sh_script_api_kind(player) != SH_SCRIPT_KIND_PLAYER)
+        return;
+    __try {
+        void *inv = player_inventory(player);
+        const void *const *wdecls = *(const void *const *const *)((const uint8_t *)loadout + SH_LOADOUT_WEAPONS_LIST_OFF);
+        int count = *(const int *)((const uint8_t *)loadout + SH_LOADOUT_WEAPONS_NUM_OFF);
+        int peer = sh_script_net_player_peer(player);
+        int i;
+        if (!inv || !wdecls || count <= 0) return;
+        if (count > 64) count = 64;
+        for (i = 0; i < count; i++) {
+            const void *wdecl = wdecls[i];
+            void *weapon;
+            if (!wdecl || !decl_is_weapon(wdecl)) continue;
+            weapon = g_fn_inv_find_by_decl(inv, wdecl);
+            if (!weapon || !item_is_weapon(weapon)) continue;
+            sh_weapon_finish_acquisition(NULL, weapon, inv, g_fn_inv_find_by_decl, g_fn_clip_size);
+            grant_missing_initial_reserve(player, weapon);
+            if (peer >= 0) send_magazine(player, weapon, peer, NULL);
+        }
+    } __except (av_only(GetExceptionCode())) {
+    }
 }
 
 static int scan_event_links_for_props(void *prop2, size_t list_off, sh_node_prop_bag *out_bag,
@@ -3520,6 +3635,23 @@ void sh_script_weapon_play_begin(void)
             }
         }
     }
+    if (g_fn_loadout_give && g_fn_inv_give_item && g_fn_inv_find_by_decl && g_fn_clip_size) {
+        g_tramp_loadout_give = hook_prepare_relative_jcc((void *)g_fn_loadout_give,
+                                                         (void *)detour_player_loadout_give,
+                                                         SH_WEAP_LOADOUT_GIVE_STOLEN,
+                                                         SH_WEAP_LOADOUT_GIVE_JCC_OFF);
+        if (g_tramp_loadout_give && hook_commit(g_tramp_loadout_give) == B2_PATCH_OK) {
+            backend_log("SCRIPTS: weapon PlayerLoadout::GiveLoadout hook installed");
+        } else {
+            char msg[256];
+            snprintf(msg, sizeof msg, "SCRIPTS: weapon PlayerLoadout::GiveLoadout hook failed (%s)", hook_last_failure());
+            backend_log(msg);
+            if (g_tramp_loadout_give) {
+                hook_unpatch(g_tramp_loadout_give);
+                g_tramp_loadout_give = NULL;
+            }
+        }
+    }
 }
 
 static void want_select_hook(void)
@@ -3773,6 +3905,10 @@ int sh_script_weapon_install(const uint8_t *module_base)
         g_fn_inv_find_by_decl = (sh_weapon_find_item_fn)r.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_InventoryGetItem, &r) == SIG_OK)
         g_fn_inv_get_item = (inv_get_item_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_VfGiveItemDup, &r) == SIG_OK)
+        g_fn_inv_give_item = (inv_give_item_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_PlayerLoadoutGiveLoadout, &r) == SIG_OK)
+        g_fn_loadout_give = (player_loadout_give_fn)r.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_WeaponGetAmmoItem, &r) == SIG_OK)
         g_fn_wep_get_ammo_item = (wep_get_ammo_item_fn)r.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_PlayerGetZoomFraction, &r) == SIG_OK)

@@ -1257,6 +1257,44 @@ static const vf_lea_call_site g_vf_nop_call_sites[] = {
 #define VF_SIG_SNAP_RENDER_SLOT_DECALS SH_SIGNATURES[SH_SIG_VfSnapRenderSlotDecals]   /* src/sdk/sigs/backend/vanilla_fixes.json */
 #define VF_SNAP_DECALS_JZ_IMM_OFF 0x08u
 
+/* idMD6Anim R1 frame decoder writes padding slots [skel->numJoints .. (skel->numJoints+7)&~7) without
+ * clamping to maxJoints, overflowing the 9-slot prev_origin buffers when called with maxJoints=8 on >8-joint
+ * skeletons (for example 9-joint rigs overwrite prev_origin_trans with scale=(1,1,1), causing (-1,-1,-1)/tick drift). */
+#define VF_SIG_MD6_DECODE_ANIM SH_SIGNATURES[SH_SIG_VfMd6DecodeAnim]   /* src/sdk/sigs/backend/vanilla_fixes.json */
+
+typedef void (*vf_md6_decode_fn)(const void *skel, uint64_t max_joints, const void *anim, const void *frameset,
+                                 int frame_offset, float frame_lerp,
+                                 void *out_quat, void *out_scale, void *out_trans, void *out_user);
+static vf_md6_decode_fn g_vf_md6_decode_orig;
+
+static void vf_md6_decode_detour(const void *skel, uint64_t max_joints, const void *anim, const void *frameset,
+                                 int frame_offset, float frame_lerp,
+                                 void *out_quat, void *out_scale, void *out_trans, void *out_user)
+{
+    uint16_t lim = (uint16_t)max_joints;
+    uint16_t nj = skel ? *(const uint16_t *)((const uint8_t *)skel + 2) : 0;
+    uint16_t pj = (uint16_t)((nj + 7u) & ~7u);
+    if (!skel || pj <= lim || pj > 256u || !out_quat || !out_scale || !out_trans || !sh_vanilla_fixes_enabled()) {
+        g_vf_md6_decode_orig(skel, max_joints, anim, frameset, frame_offset, frame_lerp,
+                             out_quat, out_scale, out_trans, out_user);
+        return;
+    }
+    {
+        __declspec(align(16)) uint8_t scratch[3u * 257u * 16u];
+        void *tq = scratch;
+        void *ts = scratch + 257u * 16u;
+        void *tt = scratch + 2u * 257u * 16u;
+        size_t copy_bytes = (size_t)lim * 16u;
+        g_vf_md6_decode_orig(skel, max_joints, anim, frameset, frame_offset, frame_lerp,
+                             tq, ts, tt, out_user);
+        if (copy_bytes) {
+            memcpy(out_quat, tq, copy_bytes);
+            memcpy(out_scale, ts, copy_bytes);
+            memcpy(out_trans, tt, copy_bytes);
+        }
+    }
+}
+
 /* Allowlist-guarded near-relay print call sites (silences only exact stock entries, never mod/user errors). */
 enum {
     VF_RELAY_UNKNOWN_CMD = 0,
@@ -1521,7 +1559,7 @@ static int vf_nop_site(uint8_t *addr, size_t n, sh_patch_handle *h)
 int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const uint8_t *module_base)
 {
     int atlas_ok = 0, gm_ok = 0, vk_pipe_ok = 0, upg_ok = 0, dump_ok = 0, swf_ok = 0, threat_ok = 0, font_ok = 0;
-    int clean_nops = 0, clean_relays = 0, vmtr_ok = 0, restart_ok = 0, decals_null_ok = 0;
+    int clean_nops = 0, clean_relays = 0, vmtr_ok = 0, restart_ok = 0, decals_null_ok = 0, md6_decode_ok = 0;
     char line[320];
     sig_result r;
     size_t i;
@@ -1679,6 +1717,19 @@ int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const u
                                      &g_vf_snap_decals_patch) == B2_PATCH_OK);
     }
 
+    /* 10c. idMD6Anim R1 frame decoder: clamp tail-padding writes to maxJoints on partial origin-delta decodes. */
+    if (sig_resolve_one(module_base, &VF_SIG_MD6_DECODE_ANIM, &r) == SIG_OK) {
+        void *tramp = hook_prepare((void *)r.addr, (void *)vf_md6_decode_detour, SH_SIG_STEAL_VfMd6DecodeAnim);
+        if (tramp) {
+            g_vf_md6_decode_orig = (vf_md6_decode_fn)tramp;
+            if (hook_commit(tramp) == B2_PATCH_OK) {
+                md6_decode_ok = 1;
+            } else {
+                g_vf_md6_decode_orig = NULL;
+            }
+        }
+    }
+
     /* 11. Pure stock dev/noise single-call NOPs (Chroma "Found DLL methods!", Bink staticResource
      *     dtor, FX client ahead, shell_map envSuit/PVS, SnapMap ambientsh/influence/demonSpawner,
      *     hands reset null, scoreboard SWF no sound world, empty traversal entity). */
@@ -1698,9 +1749,9 @@ int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const u
 
     g_vf_early_installed = 1;
     _snprintf_s(line, sizeof line, _TRUNCATE,
-                "VANILLA_FIXES: early armed (atlas16k=%d, vk_pipe=%d, gm=%d, upg=%d, dumpmem=%d, swf=%d, threat=%d, font=%d, restart=%d, vmtr=%d, decals_null=%d, clean_nops=%d/%u, relays=%d/%u)",
+                "VANILLA_FIXES: early armed (atlas16k=%d, vk_pipe=%d, gm=%d, upg=%d, dumpmem=%d, swf=%d, threat=%d, font=%d, restart=%d, vmtr=%d, decals_null=%d, md6_decode=%d, clean_nops=%d/%u, relays=%d/%u)",
                 atlas_ok, vk_pipe_ok, gm_ok, upg_ok, dump_ok, swf_ok, threat_ok, font_ok,
-                restart_ok, vmtr_ok, decals_null_ok, clean_nops,
+                restart_ok, vmtr_ok, decals_null_ok, md6_decode_ok, clean_nops,
                 (unsigned)(sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]),
                 clean_relays, (unsigned)VF_RELAY_COUNT);
     backend_log(line);

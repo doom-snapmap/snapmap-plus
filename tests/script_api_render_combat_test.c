@@ -67,8 +67,34 @@ static int is_fx(void *ent, const char *name)
 {
     return !strcmp(name, "idEntityFx") && strstr(((fent *)ent)->def, "fx/") != NULL;
 }
+static unsigned char manager[0x338], tree[0xf10], actions[2 * SH_FX_ACTION_SIZE];
+static float org[3], axis[9];
+static int calls;
+static void request(void *m, int i, const float *o, const float *a, int time, int tag, void *update, unsigned char pure)
+{
+    CHECK(m == manager && i == 1 && o == org && a == axis);
+    CHECK(time == 12345 && tag == -1 && update == tree && pure == 1);
+    calls++;
+}
+
+static void test_request(void)
+{
+    int *count = (int *)(actions + SH_FX_ACTION_SIZE + SH_FX_ACTION_TAG_COUNT);
+    *(void **)(manager + SH_FX_MGR_ACTIONS) = actions;
+    *(int *)(manager + SH_FX_MGR_ACTIONS + 8) = 2;
+    *(void **)(manager + SH_FX_MGR_ANIMATOR) = tree;
+    CHECK(sh_fx_request(request, manager, 1, org, axis, 12345, -1, tree, 1));
+    *count = 1;
+    CHECK(!sh_fx_request(request, manager, 1, org, axis, 12345, -1, tree, 1));
+    *(void **)(tree + SH_FX_ANIMATOR_JOINTS) = tree;
+    CHECK(sh_fx_request(request, manager, 1, org, axis, 12345, -1, tree, 1));
+    CHECK(!sh_fx_request(request, manager, 2, org, axis, 12345, -1, tree, 1));
+    CHECK(calls == 2);
+}
+
 int main(void)
 {
+    test_request();
     sh_script_engine e = k_engine;
     sh_script_combat_engine combat = k_combat;
     sh_render_engine render = {0};

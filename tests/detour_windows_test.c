@@ -144,7 +144,7 @@ static void check_image(const char *path)
  * this table agrees (declare the detour on its signature in src/sdk/sigs as well). */
 static const char *const dirs[] = { "backend", "fault_shield", "backend\\script\\api\\weapon" };
 static const struct { const char *file; int calls; } CENSUS[] = {
-    { "backend\\ai_gore.c", 4 }, { "backend\\script\\api\\weapon\\script_weapon_hooks.c", 20 },
+    { "backend\\ai_gore.c", 4 }, { "backend\\script\\api\\weapon\\script_weapon_hooks.c", 21 },
     { "backend\\algo.c", 1 }, { "backend\\apply_engine.c", 1 }, { "backend\\commands.c", 2 },
     { "backend\\actor_cleanup.c", 3 },
     { "backend\\editor_frame.c", 2 }, { "backend\\engine_dialog.c", 1 },
@@ -158,7 +158,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\modpublished.c", 9 }, { "backend\\modlobby.c", 6 }, { "backend\\modpublish.c", 1 },
     { "backend\\companion_engine.c", 1 }, { "backend\\modhud_scene.c", 1 }, { "backend\\modscene_place.c", 1 },
     { "backend\\modtypeinfo.c", 2 }, { "backend\\modvt.c", 5 }, { "backend\\modvt_resident.c", 1 },
-    { "backend\\vanilla_fixes.c", 2 },
+    { "backend\\vanilla_fixes.c", 3 },
     { "backend\\vanilla_files.c", 5 },
     { "backend\\vanilla_widgets.c", 4 },
     { "backend\\vanilla_world.c", 4 },

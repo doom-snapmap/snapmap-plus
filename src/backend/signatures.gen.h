@@ -166,9 +166,13 @@ typedef enum sh_sig_id {
     SH_SIG_CombatDamageApply,
     SH_SIG_CombatDecalAdd,
     SH_SIG_CombatDeferredAddDecal,
+    SH_SIG_CombatDeferredFireDtor,
     SH_SIG_CombatEntStartFx,
     SH_SIG_CombatEntStopFx,
     SH_SIG_CombatFireAddBurning,
+    SH_SIG_CombatFireParmsCtor,
+    SH_SIG_CombatFireParmsDtor,
+    SH_SIG_CombatFireParmsExec,
     SH_SIG_CombatFireRemoveBurning,
     SH_SIG_CombatFxActionRequest,
     SH_SIG_CombatFxActionStop,
@@ -177,6 +181,7 @@ typedef enum sh_sig_id {
     SH_SIG_CombatProjLaunch,
     SH_SIG_CombatRadiusDamage,
     SH_SIG_CombatResolveBaseDamageDecl,
+    SH_SIG_CombatResolveFireHits,
     SH_SIG_CombatSetPain,
     SH_SIG_CompanionAddTarget,
     SH_SIG_CompanionCallSpawn,
@@ -491,6 +496,7 @@ typedef enum sh_sig_id {
     SH_SIG_PlayerJump,
     SH_SIG_PlayerKilled,
     SH_SIG_PlayerLanding,
+    SH_SIG_PlayerLoadoutGiveLoadout,
     SH_SIG_PlayerOnWeaponSelected,
     SH_SIG_PlayerPickupEquipment,
     SH_SIG_PlayerPresent3PBody,
@@ -800,6 +806,7 @@ typedef enum sh_sig_id {
     SH_SIG_VfLeaderboardDestroy,
     SH_SIG_VfLeaderboardRows,
     SH_SIG_VfLoadMapDumpMem,
+    SH_SIG_VfMd6DecodeAnim,
     SH_SIG_VfPoolClear,
     SH_SIG_VfPvsOpenFailed,
     SH_SIG_VfQueueRemoval,
@@ -972,6 +979,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_PlayerJump 19
 #define SH_SIG_STEAL_PlayerKilled 15
 #define SH_SIG_STEAL_PlayerLanding 15
+#define SH_SIG_STEAL_PlayerLoadoutGiveLoadout 17
 #define SH_SIG_STEAL_PlayerPickupEquipment 18
 #define SH_SIG_STEAL_PlayerRebuildBody 16
 #define SH_SIG_STEAL_PlayerRespawnFinalize 16
@@ -1071,6 +1079,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_VfIkDestroy 15
 #define SH_SIG_STEAL_VfLeaderboardDestroy 15
 #define SH_SIG_STEAL_VfLeaderboardRows 16
+#define SH_SIG_STEAL_VfMd6DecodeAnim 21
 #define SH_SIG_STEAL_VfPoolClear 16
 #define SH_SIG_STEAL_VfQueueRemoval 17
 #define SH_SIG_STEAL_VfRenderWorldDestroy 14

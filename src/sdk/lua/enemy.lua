@@ -20,7 +20,7 @@ local function helper_id(h)
 end
 
 --- Register one mod-owned helper. A helper may itself own children.
-function S.own(owner, helper)
+function S.own(owner, helper, target)
   local id = helper_id(helper)
   if not id or hosts[helper] or not helper_id(owner) or (parent[helper] and parent[helper] ~= owner) then return false end
   local ancestor = owner
@@ -30,6 +30,7 @@ function S.own(owner, helper)
   end
   children[owner] = children[owner] or {}
   children[owner][helper], parent[helper] = id, owner
+  if target then snapmap.inherit_target(helper, target) end
   return true
 end
 
@@ -107,6 +108,7 @@ end
 function S.ground_class(spec) return parent("ground", spec) end
 function S.flight_class(spec) return parent("flight", spec) end
 function S.stationary_class(spec) return parent("stationary", spec) end
+S.turret_class = S.stationary_class
 function S.boss_class(spec) return parent("boss", spec) end
 
 function Class:extend(extra)
@@ -236,7 +238,15 @@ function S.bind(def, spec)
     actors[e] = {id = generation(e), state = state, adapter = A, driver = driver}
     S.phase.begin(e, driver and driver.cfg.phases or spec.phases)
     snapmap.spawned(e)
-    if driver then driver:spawn(e, state) end
+    if driver then
+      driver:spawn(e, state)
+      if driver.fixed then
+        local ready
+        if A.reclaim then ready = A.reclaim(e)
+        elseif e.reclaim then ready = snapmap.reclaim(e) end
+        if ready ~= nil then state.released = (ready == false) end
+      end
+    end
     if spec.init then spec.init(e, state) end
     if arch and arch.spawn then arch:spawn(e) end
     local list = spawn_listeners[def]
@@ -269,6 +279,12 @@ function S.bind(def, spec)
     if S.phase.update(e) and spec.on_phase then spec.on_phase(e, S.phase.of(e).index, state) end
     status.update(A, e)
     local why = reason(A, e)
+    if why == "teleport" and driver and driver.fixed and state.released ~= false then
+      local ready
+      if A.reclaim then ready = A.reclaim(e)
+      elseif e.reclaim then ready = snapmap.reclaim(e) end
+      if ready ~= nil then state.released = (ready == false) end
+    end
     if why then transition(e, r, why); return end
     if r.reason and r.reason ~= "order" and r.reason ~= "defend" then transition(e, r, nil) end
     local search = spec.native_search

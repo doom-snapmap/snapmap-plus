@@ -728,6 +728,13 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "CombatDeferredAddDecal",
       "48 89 5C 24 08 57 48 83 EC 50 83 3D ?? ?? ?? ?? 00 49 8B F9",
       0x17C4FD0u, 0x17C6090u },
+    /* deferredFireEvents_t destructor */
+    { "CombatDeferredFireDtor",
+      "40 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 0F B6 81 1B 02 00 00 84 C0 74 06 2C 03 3C "
+      "01 77 35 48 8B 91 08 02 00 00 48 85 D2 74 14 48 8B 0D ?? ?? ?? ?? 48 8B 01 41 B8 10 00 00 00 FF "
+      "50 10 90 48 C7 83 08 02 00 00 00 00 00 00 C7 83 14 02 00 00 00 00 00 00 C7 83 10 02 00 00 00 00 "
+      "00 00 48 8D 4B 08",
+      0x36EFD0u, 0x36E9A0u },
     /* idEntity StartFX(entity, condition, extra): called */
     { "CombatEntStartFx",
       "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 30 0F B6 81 EA 03 00 00 41 8B F8 F6 D0 8B F2 48 8B D9 "
@@ -744,6 +751,20 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "CombatFireAddBurning",
       "48 89 5C 24 18 56 57 41 54 41 56 41 57 48 83 EC 30 33 FF",
       0xCB55E0u, 0xCB4C10u },
+    /* idFireParms::idFireParms(parms) */
+    { "CombatFireParmsCtor",
+      "48 89 4C 24 08 53 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 8B D9 C7 01 FE FF FF 01 C7 41 04 FE "
+      "FF FF 01 33 C9 48 89 4B 08 48 89 4B 10 48 89 4B 18 C7 43 20 FE FF FF 01 C7 43 24 FE FF FF 01 48 "
+      "89 4B 28 48 89 4B 30 48 89 4B 38 C7 43 58 00 00 05 00",
+      0xED9940u, 0xED8E60u },
+    /* idFireParms::~idFireParms(parms) */
+    { "CombatFireParmsDtor",
+      "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48 81 C1 B8 01 00 00",
+      0x36F060u, 0x36EA30u },
+    /* idGameLocal::FireParms(game, parms, results, decal_results) */
+    { "CombatFireParmsExec",
+      "48 8B 82 38 01 00 00 48 85 C0 75 01 C3 80 B8 C8 00 00 00 00",
+      0xEE9A20u, 0xEE8FD0u },
     /* idFireManager::RemoveBurningEntity */
     { "CombatFireRemoveBurning",
       "48 89 6C 24 18 56 57 41 57 48 83 EC 20 8B 79 50",
@@ -780,6 +801,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "CombatResolveBaseDamageDecl",
       "48 85 D2 74 0C 48 8B 82 70 06 00 00 48 85 C0 75 03 48 8B C2 C3",
       0x439840u, 0x4387B0u },
+    /* idGameLocal::ResolveFireHits(game, parms, results, deferred, decal_results) */
+    { "CombatResolveFireHits",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30 48 8B 82 38 01 00 00",
+      0xEDC7B0u, 0xEDBCD0u },
     /* idAI2 SetPainReaction(ai, reaction, ms): detoured */
     { "CombatSetPain",
       "4C 8B DC 45 89 43 18 57 48 81 EC 70 04 00 00 49 89 73 E0",
@@ -2138,6 +2163,9 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "PlayerLanding",
       "40 55 56 41 55 41 56 48 8D AC 24 18 FB FF FF 48 81 EC E8 05 00 00",
       0xE33C30u, 0xE33110u },
+    { "PlayerLoadoutGiveLoadout",
+      "48 85 D2 0F 84 B8 03 00 00 55 57 41 57 48 83 EC 40",
+      0x9F72B0u, 0x9F6510u },
     { "PlayerOnWeaponSelected",
       "48 85 D2 74 7A 48 89 74 24 10 57 48 83 EC 20 83 3D ?? ?? ??",
       0xE430A0u, 0xE42580u },
@@ -3482,6 +3510,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfLoadMapDumpMem",
       "48 8B 0D ?? ?? ?? ?? 48 8B 01 48 8D 15 ?? ?? ?? ?? FF 50 48 F3 0F 10 0D",
       0x39E82Fu, 0x39E13Fu },
+    /* idMD6Anim R1 frame decoder (FUN_1417384c0 / FUN_141739310): its tail-padding loop writes [skel->numJoints .. paddedJoints) without clamping to maxJoints, corrupting prev_origin_scale (+0x90) and prev_origin_trans (+0x120 -> (-1,-1,-1) delta/tick) when called with maxJoints=8 on >8-joint skeletons (e.g. 9, 17, 18 joints). */
+    { "VfMd6DecodeAnim",
+      "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 F8 FB FF FF",
+      0x17384C0u, 0x1739310u },
     /* Release entity pools before draining a discarded world's removal queue. */
     { "VfPoolClear",
       "48 89 5C 24 20 41 56 48 83 EC 20 48 89 6C 24 30 45 33 F6 48 63 69 20",
@@ -3842,36 +3874,36 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     1, 18, 1, 1, 1, 1, 1, 30, 30, 30, 26, 0, 26, 16, 5, 9, 9, 9, 9, 9, 9, 9, 9, 25,
     25, 25, 9, 9, 9, 9, 9, 9, 9, 6, 6, 6, 6, 0, 0, 9, 9, 9, 9, 9, 9, 9, 9, 9,
     25, 25, 25, 25, 9, 9, 9, 9, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27,
-    27, 27, 27, 27, 8, 8, 8, 16, 9, 9, 30, 21, 9, 9, 9, 9, 9, 6, 6, 6, 6, 6, 6, 6,
-    9, 9, 9, 29, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 26, 26, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 28, 28, 9, 9, 9, 9, 22, 22, 25, 2, 9, 16, 9, 9, 9,
-    9, 16, 9, 9, 29, 9, 9, 23, 9, 9, 9, 9, 30, 3, 3, 3, 9, 9, 9, 9, 9, 9, 9, 9,
+    27, 27, 27, 27, 27, 27, 27, 27, 27, 8, 8, 8, 16, 9, 9, 30, 21, 9, 9, 9, 9, 9, 6, 6,
+    6, 6, 6, 6, 6, 9, 9, 9, 29, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 26, 26, 9, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 28, 28, 9, 9, 9, 9, 22, 22, 25, 2,
+    9, 16, 9, 9, 9, 9, 16, 9, 9, 29, 9, 9, 23, 9, 9, 9, 9, 30, 3, 3, 3, 9, 9, 9,
     9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 6, 6, 6, 29, 29, 29, 29, 29, 26, 30, 30, 30, 30,
-    30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    25, 9, 9, 9, 30, 30, 9, 9, 9, 9, 30, 9, 9, 28, 20, 20, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 28, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 7, 7, 7, 7, 7, 7, 26, 9, 9, 9, 9,
-    9, 9, 9, 30, 25, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 24,
-    24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 9, 28, 28, 28, 28,
-    28, 28, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 25, 20, 9, 9, 9, 14, 14, 14, 9, 26, 25,
-    25, 25, 26, 25, 26, 26, 25, 25, 9, 9, 9, 26, 26, 26, 30, 26, 26, 30, 26, 26, 26, 30, 29, 29,
-    30, 29, 26, 26, 26, 30, 26, 26, 26, 26, 26, 26, 26, 30, 30, 26, 26, 29, 26, 26, 26, 30, 26, 30,
-    26, 26, 26, 26, 30, 21, 9, 9, 9, 9, 9, 21, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 27, 27, 27, 27, 27, 27, 9, 30, 29, 9, 27, 9, 9, 9, 9,
-    9, 9, 26, 9, 9, 9, 9, 9, 9, 9, 10, 9, 9, 17, 17, 17, 17, 17, 13, 13, 9, 13, 21, 21,
-    27, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 9, 9,
-    9, 9, 9, 9, 9, 26, 16, 9, 9, 9, 9, 9, 28, 11, 28, 28, 9, 28, 10, 9, 9, 9, 28, 9,
-    9, 9, 9, 9, 9, 9, 9, 28, 9, 9, 9, 9, 9, 9, 9, 11, 28, 28, 28, 9, 9, 9, 9, 12,
-    12, 9, 9, 2, 2, 9, 2, 9, 6, 6, 6, 6, 9, 9, 9, 9, 6, 9, 6, 6, 6, 6, 6, 6,
-    9, 9, 9, 9, 9, 9, 9, 24, 9, 9, 30, 30, 30, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 4, 28, 28, 28, 28, 9, 9, 9, 9, 9, 9, 9, 21, 29, 29,
-    29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 25,
-    30, 30, 30, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 6, 6, 6, 29, 29, 29, 29, 29,
+    26, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 9, 9, 9, 9, 9, 9, 9,
+    9, 9, 9, 9, 9, 25, 9, 9, 9, 30, 30, 9, 9, 9, 9, 30, 9, 9, 28, 20, 20, 9, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 28, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 7, 7, 7, 7, 7, 7,
+    26, 9, 9, 9, 9, 9, 9, 9, 30, 25, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
+    9, 9, 9, 9, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
+    9, 28, 28, 28, 28, 28, 28, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 25, 20, 9, 9, 9, 14,
+    14, 14, 9, 26, 25, 25, 25, 26, 25, 26, 26, 25, 25, 9, 9, 9, 26, 26, 26, 30, 26, 26, 30, 26,
+    26, 26, 30, 29, 29, 30, 29, 26, 26, 26, 30, 30, 26, 26, 26, 26, 26, 26, 26, 30, 30, 26, 26, 29,
+    26, 26, 26, 30, 26, 30, 26, 26, 26, 26, 30, 21, 9, 9, 9, 9, 9, 21, 9, 9, 9, 9, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 27, 27, 27, 27, 27, 27, 9, 30, 29,
+    9, 27, 9, 9, 9, 9, 9, 9, 26, 9, 9, 9, 9, 9, 9, 9, 10, 9, 9, 17, 17, 17, 17, 17,
+    13, 13, 9, 13, 21, 21, 27, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21,
+    21, 21, 21, 21, 9, 9, 9, 9, 9, 9, 9, 26, 16, 9, 9, 9, 9, 9, 28, 11, 28, 28, 9, 28,
+    10, 9, 9, 9, 28, 9, 9, 9, 9, 9, 9, 9, 9, 28, 9, 9, 9, 9, 9, 9, 9, 11, 28, 28,
+    28, 9, 9, 9, 9, 12, 12, 9, 9, 2, 2, 9, 2, 9, 6, 6, 6, 6, 9, 9, 9, 9, 6, 9,
+    6, 6, 6, 6, 6, 6, 9, 9, 9, 9, 9, 9, 9, 24, 9, 9, 30, 30, 30, 30, 9, 9, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 4, 28, 28, 28, 28, 9, 9, 9, 9,
+    9, 9, 9, 21, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29,
+    29, 29, 29, 29, 29, 25, 30, 30, 30, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
     19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19,
-    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 30, 30, 30, 30, 30, 30, 9, 9, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 9, 9,
-    9, 23, 23, 23, 23,
+    19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 19, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 30, 30, 30, 30, 30, 9, 9, 30, 30, 30, 30, 30,
+    30, 30, 30, 30, 30, 9, 9, 9, 23, 23, 23, 23,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[24] = {
@@ -3902,7 +3934,7 @@ const sh_sig_check SH_SIGNATURE_CHECKS[24] = {
 };
 const size_t SH_SIGNATURE_CHECK_COUNT = 24;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[225] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[227] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
     { SH_SIG_AlgoCurveEval, 0x0u, -1, 0, SH_SIG_REPLAYS, 0x0u, "backend/algo.c" },
@@ -3999,6 +4031,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[225] = {
     { SH_SIG_PlayerJump, 0x0u, -1, 19, SH_SIG_RELOCATES, 0xCu, "backend/script/api/player/script_api_player.c" },
     { SH_SIG_PlayerKilled, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/script/script_hooks.c" },
     { SH_SIG_PlayerLanding, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/script/script_hooks.c" },
+    { SH_SIG_PlayerLoadoutGiveLoadout, 0x0u, -1, 17, SH_SIG_RELOCATES, 0x3u, "backend/script/api/weapon/script_weapon_hooks.c" },
     { SH_SIG_PlayerPickupEquipment, 0x0u, -1, 18, SH_SIG_REPLAYS, 0x0u, "backend/script/api/player/script_api_player.c" },
     { SH_SIG_PlayerRebuildBody, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/player_skin.c" },
     { SH_SIG_PlayerRespawnFinalize, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/script/api/player/script_api_player.c" },
@@ -4100,6 +4133,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[225] = {
     { SH_SIG_VfIkDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_ik.c" },
     { SH_SIG_VfLeaderboardDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfLeaderboardRows, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
+    { SH_SIG_VfMd6DecodeAnim, 0x0u, -1, 21, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_fixes.c" },
     { SH_SIG_VfPoolClear, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfQueueRemoval, 0x0u, -1, 17, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfRenderWorldDestroy, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_flares.c" },
@@ -4129,4 +4163,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[225] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 225;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 227;

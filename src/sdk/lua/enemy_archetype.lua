@@ -197,6 +197,10 @@ local function attack(row, fixed)
   a.kind = a.kind or "melee"
   a.min_range, a.range = a.min_range or 0, a.range or 96
   a.reach = a.reach or (moving[a.kind] and 96 or a.range)
+  if a.contact then assert(moving[a.kind], "A contact window needs a moving attack") end
+  if a.hits then
+    assert(a.frames and #a.hits == #a.frames, "Give each contact frame one damage row")
+  end
   if a.frames then
     assert(not (a.cue or a.windup or a.frame or a.count or a.interval) and #a.frames > 0,
       "Use frames and fps alone to schedule a volley")
@@ -221,6 +225,36 @@ local function attack(row, fixed)
   if a.kind == "projectile" or a.kind == "summon" then
     assert(a.decl and (a.tags and #a.tags > 0 or not a.tags and a.tag),
       "Give each launch a definition and a tag")
+    if a.kind == "projectile" then
+      if a.gravity ~= nil then
+        assert(type(a.gravity) == "number" and a.gravity >= 0, "Use a non-negative projectile gravity")
+      end
+      if a.speed ~= nil then
+        assert(type(a.speed) == "number" and a.speed > 0, "Use a positive projectile speed")
+      end
+      if a.gravity and a.gravity > 0 then
+        assert(a.speed and a.speed > 0, "Give a gravity-arcing projectile attack a positive speed")
+      end
+      if a.arc ~= nil then
+        assert(a.arc == "low" or a.arc == "high", "Use projectile arc 'low' or 'high'")
+      end
+      if a.lead ~= nil then
+        assert(type(a.lead) == "number" and a.lead >= 0 and a.lead <= 2, "Use a target lead factor from 0 to 2")
+      end
+      if a.spread ~= nil then
+        assert(type(a.spread) == "number" and a.spread >= 0 and a.spread <= 180, "Use a projectile spread from 0 to 180 degrees")
+      end
+    end
+  elseif a.kind == "bullet" or a.kind == "hitscan" then
+    assert(a.tags and #a.tags > 0 or not a.tags and a.tag, "Give each bullet attack a muzzle tag or joint")
+    assert(a.decl or a.damage or a.amount or a.archetype,
+      "Give each bullet attack a hitscan projectile decl, damage decl, amount, or archetype")
+    if a.spread ~= nil then
+      assert(type(a.spread) == "number" and a.spread >= 0 and a.spread <= 180, "Use a bullet spread from 0 to 180 degrees")
+    end
+    if a.pellets ~= nil then
+      assert(type(a.pellets) == "number" and a.pellets >= 1 and a.pellets % 1 == 0, "Use a positive whole pellet count")
+    end
   elseif a.kind == "shockwave" then
     assert(a.damage, "Give a shockwave a radius damage declaration")
   elseif a.kind == "melee" or moving[a.kind] then
@@ -245,10 +279,16 @@ local function controller(self, A, spec, sdk)
   if not fixed and not d.flies then d.locomotion = cfg.locomotion or locomotion.new(A) end
   for _, row in ipairs(cfg.attacks) do
     local a = attack(row, fixed)
+    a.priority = a.priority or (a.kind == "melee" and 1 or 0)
+    a.order = #d.attacks + 1
     d.attacks[#d.attacks + 1] = a
     d.max_range = math.max(d.max_range or 0, a.range)
     if a.cue then d.cues[a.cue] = true end
   end
+  table.sort(d.attacks, function(a,b)
+    if a.priority == b.priority then return a.order < b.order end
+    return a.priority > b.priority
+  end)
   if fixed then
     d.max_range = cfg.track_range or d.max_range or math.huge
     -- A nearby actor behind a mount cannot monopolize its aim.
@@ -267,7 +307,10 @@ end
 function Driver:spawn(e, state)
   local placement = snapmap.of(e)
   state.fighter = {ready={}, yaw=e:yaw(), home=placement.home}
-  if self.flies then placement.flies = true end
+  if self.flies then
+    placement.flies = true
+    if self.cfg.helper then e:flight_enabled(true) end
+  end
 end
 
 -- A pre-damage multiplier composes with the map's modifiers. A missing
@@ -303,18 +346,34 @@ end
 
 function Driver:finish(e, removed, state)
   local s = state.fighter
+  local action = s.action
+  s.action, s.destination, s.repath = nil, nil, nil
   if not removed then
-    if s.action and s.action.trigger then fire.release(e) end
+    if action and action.trigger then fire.release(e) end
+    if self.cfg.death_anim then e:force_animation(self.cfg.death_anim, 0) end
     if self.flies then
       e:flight_enabled(false)
       e:ragdoll_gravity(self.cfg.fall_gravity or 1)
     end
-    if self.cfg.death_damage then
+    if self.cfg.death_damage and not state.detonated then
       weapon.explode(e:position(), self.cfg.death_damage, self.cfg.death_effect, e)
     end
   end
-  s.action = nil
   if self.fixed then fire.clear(e) end
+end
+
+-- Minimum 3D separation of the local collision boxes, including height.
+-- Ranged attacks and approach distances still use origin distance.
+local function separation(A, e, target, fallback)
+  local p, q = A.position(e), A.position(target)
+  local lo, hi = e:bounds()
+  local a, b = target:bounds()
+  if not (p and q and lo and hi and a and b) then return fallback end
+  local function gap(k)
+    local d = q[k]-p[k]
+    return math.max(0, d+a[k]-hi[k], lo[k]-d-b[k])
+  end
+  return math.sqrt(gap("x")^2 + gap("y")^2 + gap("z")^2)
 end
 
 local function center(e, pos)
@@ -387,20 +446,165 @@ local function facing(e, target, a)
   return angle and math.abs(angle) <= (a.half_angle or 45)
 end
 
+--- Solve initial launch velocity vec3 (and flight time in seconds) for a projectile fired from `from`
+-- to `to` at scalar `speed` (units/s) under downward acceleration `gravity` (units/s^2).
+-- When `high_arc` is true, picks the mortar/lob root; otherwise picks the direct low-arc root.
+-- Beyond maximum ballistic envelope, fires at the optimal inclined-plane range angle.
+function M.solve_ballistic_arc(from, to, speed, gravity, high_arc)
+  assert(from and to and type(speed) == "number" and speed > 0, "solve_ballistic_arc needs from, to, and speed > 0")
+  local g = tonumber(gravity) or 0
+  local dx, dy, dz = to.x - from.x, to.y - from.y, (to.z or 0) - (from.z or 0)
+  if g <= 0 then
+    local d = physics.vec3(dx, dy, dz)
+    local len = d:length()
+    if len <= 1e-6 then return physics.vec3(speed, 0, 0), 0 end
+    return d * (speed / len), len / speed
+  end
+  local h = math.sqrt(dx * dx + dy * dy)
+  if h < 1e-3 then
+    local v = physics.vec3(0, 0, dz >= 0 and speed or -speed)
+    return v, math.abs(dz) / speed
+  end
+  local v2 = speed * speed
+  local disc = v2 * v2 - g * (g * h * h + 2 * dz * v2)
+  local tan_theta
+  if disc >= 0 then
+    local root = math.sqrt(disc)
+    tan_theta = (high_arc and (v2 + root) or (v2 - root)) / (g * h)
+  else
+    -- Target beyond max envelope: optimal max-range elevation onto target slope atan2(dz, h).
+    tan_theta = (dz + math.sqrt(h * h + dz * dz)) / h
+  end
+  local cos_t = 1 / math.sqrt(1 + tan_theta * tan_theta)
+  local sin_t = tan_theta * cos_t
+  local horiz = speed * cos_t
+  return physics.vec3((dx / h) * horiz, (dy / h) * horiz, speed * sin_t), h / math.max(1e-3, horiz)
+end
+
+local function perturb_dir(dir, spread_deg)
+  if not spread_deg or spread_deg <= 0 then return dir end
+  local up = math.abs(dir.z) > 0.999 and physics.vec3(1, 0, 0) or physics.vec3(0, 0, 1)
+  local left = up:cross(dir):normalized()
+  local orth = dir:cross(left):normalized()
+  local cos_max = math.cos(math.rad(spread_deg))
+  local cos_t = 1 - math.random() * (1 - cos_max)
+  local sin_t = math.sqrt(math.max(0, 1 - cos_t * cos_t))
+  local phi = 2 * math.pi * math.random()
+  return (dir * cos_t + (left * math.cos(phi) + orth * math.sin(phi)) * sin_t):normalized()
+end
+
+local function fire_lua_bullets(A, e, target, tag, a, n)
+  local from = tag and e:tag(tag) or nil
+  if not from then
+    local p = A.position(e)
+    if not p then return end
+    from = center(e, p)
+  end
+  local q = A.position(target)
+  if not q then return end
+  local aim = center(target, q)
+  local dir = (aim - physics.vec3(from.x, from.y, from.z))
+  if dir:length() <= 1e-6 then return end
+  dir = dir:normalized()
+  local hit_row = a.hits and a.hits[n] or a
+  local range = math.max(1, a.reach or a.range or 4096)
+  local spread = a.spread or 0
+  local pellets = a.pellets or 1
+  if a.sound then e:play_sound(a.sound, "weapon") end
+  if hit_row.damage and not hit_row.amount and not a.archetype then
+    render.hitscan(e, from, dir, hit_row.damage, {
+      range = range,
+      spread = spread,
+      count = pellets,
+      tracer_decl = a.tracer,
+      decal = a.decal,
+    })
+    return
+  end
+  local up = math.abs(dir.z) > 0.999 and physics.vec3(1, 0, 0) or physics.vec3(0, 0, 1)
+  local left = up:cross(dir):normalized()
+  local orth = dir:cross(left):normalized()
+  local cos_max = math.cos(math.rad(spread))
+  for k = 1, pellets do
+    local ray = dir
+    if spread > 0 then
+      local u1 = pellets > 1 and ((k - 1 + math.random()) / pellets) or math.random()
+      local u2 = math.random()
+      local cos_t = 1 - u1 * (1 - cos_max)
+      local sin_t = math.sqrt(math.max(0, 1 - cos_t * cos_t))
+      local phi = 2 * math.pi * u2
+      ray = (dir * cos_t + (left * math.cos(phi) + orth * math.sin(phi)) * sin_t):normalized()
+    end
+    local finish = physics.vec3(from.x, from.y, from.z) + ray * range
+    local tr = physics.trace(from, finish, { ignore = e })
+    local end_pt = (tr and tr.point) or finish
+    if a.tracer then
+      render.draw_beam(from, end_pt, a.tracer)
+    end
+    if tr and tr.entity and tr.entity:alive() then
+      combat.damage_hit(tr.entity, {
+        attacker = e,
+        from = from,
+        point = tr.point,
+        dir = ray,
+        amount = hit_row.amount,
+        damage = hit_row.damage,
+        archetype = a.archetype or "rifle",
+        impulse = a.impulse,
+        gore = a.gore,
+      })
+    end
+  end
+end
+
 function Driver:impact(e, action, state)
   local a, target, n = action.attack, action.target, action.hits
   if target ~= state.target or not target_rule.hostile(e, target) or not self.A.can_see(e, target)
       or (self.fixed and not self:in_arc(e, target, state.fighter)) then return end
   if not facing(e, target, a) then return end
   local tag = a.tags and a.tags[(n-1)%#a.tags+1] or a.tag
-  if self.A.distance(e, target) > a.reach then return end
+  local distance = self.A.distance(e, target)
+  if a.hull then distance = separation(self.A, e, target, distance) end
+  if distance > a.reach then return end
   if a.kind == "projectile" then
-    e:fire(a.decl, tag, target)
+    if a.gravity and a.gravity > 0 and a.speed and a.speed > 0 then
+      local from = tag and e.tag and e:tag(tag) or nil
+      if not from then
+        local p = self.A.position(e)
+        if not p then return end
+        from = center(e, p)
+      end
+      local q = self.A.position(target)
+      if not q then return end
+      local aim = center(target, q)
+      local high = a.arc == "high"
+      local vel, tof = M.solve_ballistic_arc(from, aim, a.speed, a.gravity, high)
+      if a.lead and a.lead > 0 and target.velocity then
+        local tv = target:velocity()
+        if tv then
+          aim = physics.vec3(aim.x + tv.x * tof * a.lead, aim.y + tv.y * tof * a.lead, aim.z)
+          vel = M.solve_ballistic_arc(from, aim, a.speed, a.gravity, high)
+        end
+      end
+      if a.spread and a.spread > 0 then
+        vel = perturb_dir(vel:normalized(), a.spread) * a.speed
+      end
+      local proj = e.launch and e:launch(a.decl, tag, vel) or e:fire(a.decl, tag, target, a.spread)
+      if proj and proj.set_gravity then proj:set_gravity(a.gravity) end
+    else
+      e:fire(a.decl, tag, target, a.spread)
+    end
+  elseif a.kind == "bullet" or a.kind == "hitscan" then
+    if a.decl then
+      e:fire(a.decl, tag, target, a.spread)
+    else
+      fire_lua_bullets(self.A, e, target, tag, a, n)
+    end
   elseif a.kind == "trigger" then
     action.trigger = fire.pull(e, true)
   elseif a.kind == "summon" then
     local helper = e:summon(a.decl, tag, false)
-    if helper and not self.sdk.own(e, helper) then
+    if helper and not self.sdk.own(e, helper, target) then
       helper:remove()
       error("Bind a summoned enemy with helper = true")
     end
@@ -409,7 +613,8 @@ function Driver:impact(e, action, state)
   elseif a.kind == "custom" then
     a.execute(e, target, n, state)
   else
-    combat.damage_hit(target, {attacker=e, from=e, amount=a.amount, damage=a.damage,
+    local hit = a.hits and a.hits[n] or a
+    combat.damage_hit(target, {attacker=e, from=e, amount=hit.amount, damage=hit.damage,
       impulse=a.impulse, archetype=a.archetype})
   end
 end
@@ -421,6 +626,9 @@ function Driver:advance(e, state, t)
   local action = s.action
   local a = action.attack
   while s.action == action and action.hits < a.count and t >= action.next_hit do
+    -- A charge can reach its intended victim after the opening frame.
+    -- Keep a single pending hit until contact or the end of this action.
+    if a.contact and self.A.distance(e, action.target) > a.reach then break end
     action.hits = action.hits + 1
     if a.frames and action.hits < a.count then
       action.next_hit = action.started + (a.frames[action.hits + 1] - 1) / a.fps
@@ -450,10 +658,8 @@ function Driver:hold(e, state)
   local s, A, home = state.fighter, self.A, snapmap.of(e).home
   if s.home ~= home then s.home, s.yaw = home, e:yaw() end
   if not A.move_done(e) then A.stop(e) end
-  local p = A.position(e)
-  if p and home and dist3(p, home) > 0.5 then
-    e:set_position(physics.vec3(home.x, home.y, home.z))
-  end
+  -- Static movement owns translation. Replaying the spawn coordinates
+  -- fights floor settlement and legitimate map teleports.
 end
 
 -- A dive clip or an impulse can move the actor past a legal destination.
@@ -490,7 +696,7 @@ function Driver:tick(e, dt, state)
     fire.focus(e, target)
     s.focus = target
   end
-  if can_see then snapmap.face_body(e, target, cfg.turn_blend or 1, 0) end
+  if can_see then snapmap.face_body(e, target, cfg.turn_blend or 1, self.fixed and 1 or 0) end
   if s.action then
     if not can_see and s.action.trigger then self:interrupt(e, state); return end
     self:advance(e, state, t)
@@ -498,27 +704,41 @@ function Driver:tick(e, dt, state)
   end
   local current = phase.of(e).index
   local in_range = false
+  local gap, chosen
   for _, a in ipairs(self.attacks) do
-    if can_see and (not a.phase or current == a.phase) and distance >= a.min_range and distance <= a.range
+    if chosen and a.priority < chosen.priority then break end
+    if a.hull and not gap then gap = separation(A, e, target, distance) end
+    local range = a.hull and gap or distance
+    if can_see and (not a.phase or current == a.phase) and range >= a.min_range and range <= a.range
         and (not a.when or a.when(e, target, state)) then
       in_range = true
       if t >= (s.ready[a] or 0) and facing(e, target, a) then
-        if not self.fixed and not self.flies then A.stop(e) end
-        s.repath, s.destination = nil, nil
-        if moving[a.kind] and not a.root_motion and not self:move(e, target, s, t, a) then return end
-        if self.flies and not moving[a.kind] then self:move(e, target, s, t) end
-        if a.animation and play_anim(A, e, a.idle or cfg.idle_anim or a.animation,
-            (a.idle or cfg.idle_anim) and a.animation, a.blend) == false then
-          if moving[a.kind] then A.stop(e) end
-          return
-        end
-        s.action = {attack=a, target=target, hits=0, started=t, ends=t+a.duration,
-          next_hit=a.cue and math.huge or t+a.windup}
-        s.ready[a] = t + a.duration + a.cooldown
-        self:advance(e, state, t)
-        return
+        -- Preserve list order by default. Cyclic sets prefer an unused
+        -- variant, then the one played least recently at the same priority.
+        if not chosen or not s.ready[a] or s.ready[a]-a.cooldown-a.duration <
+            s.ready[chosen]-chosen.cooldown-chosen.duration then chosen = a end
+        if not cfg.rotate_attacks or not s.ready[chosen] then break end
       end
     end
+  end
+  if chosen then
+    local a = chosen
+    if not self.fixed and not self.flies then A.stop(e) end
+    s.repath, s.destination = nil, nil
+    if moving[a.kind] and not a.root_motion and not self:move(e, target, s, t, a) then return end
+    if self.flies and not moving[a.kind] then self:move(e, target, s, t) end
+    if a.animation and play_anim(A, e, a.idle or cfg.idle_anim or a.animation,
+        (a.idle or cfg.idle_anim) and a.animation, a.blend) == false then
+      if moving[a.kind] then A.stop(e) end
+      return
+    end
+    s.action = {attack=a, target=target, hits=0, started=t, ends=t+a.duration,
+      next_hit=a.cue and math.huge or t+a.windup}
+    s.ready[a] = t + a.duration + a.cooldown
+    if a.start then a.start(e, target, state) end
+    if not s.action then return end
+    self:advance(e, state, t)
+    return
   end
   if self.flies or not in_range then self:move(e, target, s, t)
   elseif s.destination then A.stop(e); s.destination = nil end

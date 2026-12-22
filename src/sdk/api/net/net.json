@@ -15,338 +15,235 @@
       "name": "net.realm", "form": "field", "c": "l_net_realm",
       "args": [],
       "returns": [
-        {"type": "string", "doc": "\"server\" on solo play or the co-op host; \"client\" on a co-op remote peer."}
+        { "type": "string", "doc": "\"server\" on solo play or the co-op host; \"client\" on a co-op remote peer." }
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.product.realm", "net.snapshot.system", "net.snapshot.serializers", "net.snapshot.players"],
-      "doc": "Returns this peer's active script realm (\"server\" or \"client\").",
-      "probe": {
-        "fixture": "coop",
-        "lua": "r=net.realm()",
-        "expect": "r == (net.is_client() and 'client' or 'server')",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "r=net.realm()", "expect": "r == (net.is_client() and 'client' or 'server')", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Returns this peer's active script realm (\"server\" or \"client\")."
     },
     {
       "name": "net.is_client", "form": "field", "c": "l_net_is_client",
       "args": [],
       "returns": [
-        {"type": "boolean", "doc": "True on a co-op remote peer; false on solo play or the co-op host."}
+        { "type": "boolean", "doc": "True on a co-op remote peer; false on solo play or the co-op host." }
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.product.realm"],
-      "doc": "Reports whether this machine is running as a co-op remote client.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "r=net.is_client()",
-        "expect": "r == (net.realm()=='client')",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "r=net.is_client()", "expect": "r == (net.realm()=='client')", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Reports whether this machine is running as a co-op remote client."
     },
     {
       "name": "net.is_host", "form": "field", "c": "l_net_is_host",
       "args": [],
       "returns": [
-        {"type": "boolean", "doc": "True on solo play or the co-op host; false on a remote client."}
+        { "type": "boolean", "doc": "True on solo play or the co-op host; false on a remote client." }
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.product.realm", "net.snapshot.system", "net.snapshot.serializers", "net.snapshot.players"],
-      "doc": "Reports whether this machine is the host (including solo play).",
-      "probe": {
-        "fixture": "coop",
-        "lua": "r=net.is_host()",
-        "expect": "r == (net.realm()=='server')",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "r=net.is_host()", "expect": "r == (net.realm()=='server')", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Reports whether this machine is the host (including solo play)."
     },
     {
       "name": "net.is_multiplayer", "form": "field", "c": "l_net_is_multiplayer",
       "args": [],
       "returns": [
-        {"type": "boolean", "doc": "True when remote peers or an active multiplayer lobby are present."}
+        { "type": "boolean", "doc": "True when remote peers or an active multiplayer lobby are present." }
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.product.session"],
-      "doc": "Reports whether a multiplayer session with peers is active.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "r=net.is_multiplayer()",
-        "expect": "type(r)=='boolean' and net.peer_count()==1",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "r=net.is_multiplayer()", "expect": "type(r)=='boolean' and net.peer_count()==1", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Reports whether a multiplayer session with peers is active."
     },
     {
       "name": "net.peer_count", "form": "field", "c": "l_net_peer_count",
       "args": [],
       "returns": [
-        {"type": "integer", "doc": "Connected peer count including the host; 1 in solo."}
+        { "type": "integer", "doc": "Connected peer count including the host; 1 in solo." }
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.product.session"],
-      "doc": "Returns the number of connected peers in the session (1 in solo).",
-      "probe": {
-        "fixture": "coop",
-        "lua": "r=net.peer_count()",
-        "expect": "r==1 and #net.peers()==1",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "r=net.peer_count()", "expect": "r==1 and #net.peers()==1", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Returns the number of connected peers in the session (1 in solo)."
     },
     {
       "name": "net.local_peer", "form": "field", "c": "l_net_local_peer",
       "args": [],
       "returns": [
-        {"type": "integer", "doc": "This machine's peer index on the host: -1 on the host and in solo play, 0 to 15 on a client (the number the host's net.on handlers get as the sender)."}
+        { "type": "integer", "doc": "This machine's peer index on the host: -1 on the host and in solo play, 0 to 15 on a client (the number the host's net.on handlers get as the sender)." }
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.identity.peer_index"],
-      "doc": "Returns this machine's peer index, numbered as every machine numbers it.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "r=net.local_peer()",
-        "expect": "r == -1 and net.peer(r):is_host()",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "r=net.local_peer()", "expect": "r == -1 and net.peer(r):is_host()", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Returns this machine's peer index, numbered as every machine numbers it."
     },
     {
       "name": "net.player_peer", "form": "field", "c": "l_net_player_peer",
       "args": [
-        {"name": "player", "type": "player", "doc": "The player handle to query."}
+        { "name": "player", "type": "player", "doc": "The player handle to query." }
       ],
       "returns": [
-        {"type": "integer|nil", "doc": "The peer index of the player's machine as every machine numbers it (-1 the host, 0 to 15 a client), or nil when unavailable."}
+        { "type": "integer|nil", "doc": "The peer index of the player's machine as every machine numbers it (-1 the host, 0 to 15 a client), or nil when unavailable." }
       ],
-      "realm": "server",
-      "client_callable": true, "teardown": "none",
+      "realm": "server", "client_callable": true, "teardown": "none",
       "covers": ["net.identity.peer_index", "player.idPlayer.IsLocallyControlled"],
-      "doc": "Returns the peer index of a player's machine, through the player's slot and its lobby user.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "r=net.player_peer(first('player'))",
-        "expect": "r == net.local_peer() and net.peer(r):slot()==0",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "r=net.player_peer(first('player'))", "expect": "r == net.local_peer() and net.peer(r):slot()==0", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Returns the peer index of a player's machine, through the player's slot and its lobby user."
     },
     {
       "name": "net.show_message", "form": "field", "c": "l_net_show_message",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index (0..15 or -1)."},
-        {"name": "text", "type": "string", "doc": "Message text to show on the stock SnapMap Coop HUD."},
-        {"name": "style", "type": "integer", "optional": true, "doc": "Stock SnapMap message style value; 0 when left out."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index (0..15 or -1)." },
+        { "name": "text", "type": "string", "doc": "Message text to show on the stock SnapMap Coop HUD." },
+        { "name": "style", "type": "integer", "optional": true, "doc": "Stock SnapMap message style value; 0 when left out." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when delivered locally or queued for target peers."}
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.gamemsg.SendSnapMessage", "game.Snapmap+.Messages", "snapmap.system.hud"],
-      "doc": "Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "assert(net.peer_count()==1); r=net.show_message('local','Session message',0)",
-        "expect": "r and net.peer_count()==1",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "assert(net.peer_count()==1); r=net.show_message('local','Session message',0)", "expect": "r and net.peer_count()==1", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers."
     },
     {
       "name": "net.send_transmission", "form": "field", "c": "l_net_send_transmission",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index."},
-        {"name": "entity", "type": "entity|integer", "doc": "Networked SnapMap transmission entity handle or its spawn id."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "entity", "type": "entity|integer", "doc": "Networked SnapMap transmission entity handle or its spawn id." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when delivered locally or queued for target peers."}
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.gamemsg.SendSnapTransmissionMessage", "game.Snapmap+.Messages", "snapmap.system.hud"],
-      "doc": "Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "assert(net.peer_count()==1); r=net.send_transmission('remote',first('player'))",
-        "expect": "r and net.peer_count()==1",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "assert(net.peer_count()==1); r=net.send_transmission('remote',first('player'))", "expect": "r and net.peer_count()==1", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity."
     },
     {
       "name": "net.send_codex", "form": "field", "c": "l_net_send_codex",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index."},
-        {"name": "entity", "type": "entity|integer", "doc": "Networked SnapMap codex entity handle or its spawn id."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "entity", "type": "entity|integer", "doc": "Networked SnapMap codex entity handle or its spawn id." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when delivered locally or queued for target peers."}
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.gamemsg.SendSnapCodexMessage", "snapmap.system.hud"],
-      "doc": "Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "assert(net.peer_count()==1); r=net.send_codex('remote',first('player'))",
-        "expect": "r and net.peer_count()==1",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "assert(net.peer_count()==1); r=net.send_codex('remote',first('player'))", "expect": "r and net.peer_count()==1", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity."
     },
     {
       "name": "net.play_sound", "form": "field", "c": "l_net_play_sound",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index."},
-        {"name": "speaker_id", "type": "integer", "doc": "SnapMap speaker id (first argument of notice_PlaySnapSpeaker)."},
-        {"name": "sound_id", "type": "integer", "doc": "SnapMap sound id (second argument of notice_PlaySnapSpeaker)."},
-        {"name": "flags", "type": "integer", "optional": true, "doc": "Optional third integer argument of notice_PlaySnapSpeaker; 0 when left out."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "speaker_id", "type": "integer", "doc": "SnapMap speaker id (first argument of notice_PlaySnapSpeaker)." },
+        { "name": "sound_id", "type": "integer", "doc": "SnapMap sound id (second argument of notice_PlaySnapSpeaker)." },
+        { "name": "flags", "type": "integer", "optional": true, "doc": "Optional third integer argument of notice_PlaySnapSpeaker; 0 when left out." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when delivered locally or queued for target peers."}
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.gamemsg.PlaySnapSound", "audio.node.snapmaps.audio.2d_speaker", "audio.node.snapmaps.audio.3d_speaker", "audio.node.snapmaps.audio.campaign_speaker", "audio.node.snapmaps.audio.demonic_speaker", "audio.node.snapmaps.audio.facility_speaker", "audio.node.snapmaps.audio.origin_speaker", "audio.node.snapmaps.audio.roomtone_speaker", "audio.node.snapmaps.audio.vega_speaker"],
-      "doc": "Sends stock SnapMap sound message 0x80 (PlaySnapSound) to the target player or all peers.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "assert(net.peer_count()==1); r=net.play_sound('remote',1,1,0)",
-        "expect": "r and net.peer_count()==1",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "assert(net.peer_count()==1); r=net.play_sound('remote',1,1,0)", "expect": "r and net.peer_count()==1", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Sends stock SnapMap sound message 0x80 (PlaySnapSound) to the target player or all peers."
     },
     {
       "name": "net.stop_sound", "form": "field", "c": "l_net_stop_sound",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index."},
-        {"name": "speaker_id", "type": "integer", "doc": "SnapMap speaker id to stop."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "speaker_id", "type": "integer", "doc": "SnapMap speaker id to stop." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when delivered locally or queued for target peers."}
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.gamemsg.StopSnapSound", "audio.node.snapmaps.audio.2d_speaker", "audio.node.snapmaps.audio.3d_speaker", "audio.node.snapmaps.audio.campaign_speaker", "audio.node.snapmaps.audio.demonic_speaker", "audio.node.snapmaps.audio.facility_speaker", "audio.node.snapmaps.audio.origin_speaker", "audio.node.snapmaps.audio.roomtone_speaker", "audio.node.snapmaps.audio.vega_speaker"],
-      "doc": "Sends stock SnapMap stop-sound message 0x81 (StopSnapSound) to the target player or all peers.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "assert(net.peer_count()==1); r=net.stop_sound('remote',1)",
-        "expect": "r and net.peer_count()==1",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "assert(net.peer_count()==1); r=net.stop_sound('remote',1)", "expect": "r and net.peer_count()==1", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Sends stock SnapMap stop-sound message 0x81 (StopSnapSound) to the target player or all peers."
     },
     {
       "name": "net.play_music", "form": "field", "c": "l_net_play_music",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index."},
-        {"name": "music_id", "type": "integer", "doc": "SnapMap music id."},
-        {"name": "music_type", "type": "integer", "optional": true, "doc": "snapMusicType_t value (0..3); 0 when left out."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "music_id", "type": "integer", "doc": "SnapMap music id." },
+        { "name": "music_type", "type": "integer", "optional": true, "doc": "snapMusicType_t value (0..3); 0 when left out." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when delivered locally or queued for target peers."}
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.gamemsg.PlaySnapMusic", "audio.node.snapmaps.audio.music_speaker", "snapmap.system.audio_music"],
-      "doc": "Sends stock SnapMap music message 0x82 (PlaySnapMusic) to the target player or all peers.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "assert(net.peer_count()==1); r=net.play_music('remote',1,0)",
-        "expect": "r and net.peer_count()==1",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "assert(net.peer_count()==1); r=net.play_music('remote',1,0)", "expect": "r and net.peer_count()==1", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Sends stock SnapMap music message 0x82 (PlaySnapMusic) to the target player or all peers."
     },
     {
       "name": "net.stop_music", "form": "field", "c": "l_net_stop_music",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index."},
-        {"name": "music_id", "type": "integer", "doc": "SnapMap music id to stop."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "music_id", "type": "integer", "doc": "SnapMap music id to stop." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when delivered locally or queued for target peers."}
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.gamemsg.StopSnapMusic", "audio.node.snapmaps.audio.music_speaker"],
-      "doc": "Sends stock SnapMap stop-music message 0x83 (StopSnapMusic) to the target player or all peers.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "assert(net.peer_count()==1); r=net.stop_music('remote',1)",
-        "expect": "r and net.peer_count()==1",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "assert(net.peer_count()==1); r=net.stop_music('remote',1)", "expect": "r and net.peer_count()==1", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Sends stock SnapMap stop-music message 0x83 (StopSnapMusic) to the target player or all peers."
     },
     {
       "name": "net.activate_camera", "form": "field", "c": "l_net_activate_camera",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index."},
-        {"name": "camera", "type": "entity|integer", "doc": "Networked SnapMap camera entity handle or its spawn id."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "camera", "type": "entity|integer", "doc": "Networked SnapMap camera entity handle or its spawn id." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when delivered locally or queued for target peers."}
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.system.send_targets", "game.Snapmap+.CameraControl", "render.message.idClientGameMsg_ActivateSnapCamera", "render.snapmap.idSnapMapAction_Camera_ActivateCamera", "snapmap.system.camera"],
-      "doc": "Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers.",
-      "probe": {
-        "fixture": "arena_player",
-        "lua": "p=player.local_player(); cam=assert(entity.all('camera')[1]); r=net.activate_camera('local',cam)",
-        "expect": "(function() local active=p:camera()==cam; return net.deactivate_camera('local',cam) and r and active end)()",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "arena_player", "lua": "p=player.local_player(); cam=assert(entity.all('camera')[1]); r=net.activate_camera('local',cam)", "expect": "(function() local active=p:camera()==cam; return net.deactivate_camera('local',cam) and r and active end)()", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Sends stock SnapMap camera-activate message 0x84 (ActivateSnapCamera) to the target player or all peers."
     },
     {
       "name": "net.deactivate_camera", "form": "field", "c": "l_net_deactivate_camera",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index."},
-        {"name": "camera", "type": "entity|integer", "doc": "Networked SnapMap camera entity handle or its spawn id."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "camera", "type": "entity|integer", "doc": "Networked SnapMap camera entity handle or its spawn id." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when delivered locally or queued for target peers."}
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.system.send_targets", "game.Snapmap+.CameraControl", "render.message.idClientGameMsg_DeactivateSnapCamera", "render.snapmap.idSnapMapAction_Camera_DeactivateCamera"],
-      "doc": "Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers.",
-      "probe": {
-        "fixture": "arena_player",
-        "lua": "p=player.local_player(); cam=assert(entity.all('camera')[1]); if not net.is_client() then assert(net.activate_camera('local',cam)) end; r=net.deactivate_camera('local',cam)",
-        "expect": "r and p:camera()~=cam",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "arena_player", "lua": "p=player.local_player(); cam=assert(entity.all('camera')[1]); if not net.is_client() then assert(net.activate_camera('local',cam)) end; r=net.deactivate_camera('local',cam)", "expect": "r and p:camera()~=cam", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Sends stock SnapMap camera-deactivate message 0x85 (DeactivateSnapCamera) to the target player or all peers."
     },
     {
       "name": "net.client_hide_show", "form": "field", "c": "l_net_client_hide_show",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index."},
-        {"name": "hide_ids", "type": "integer[]|nil", "optional": true, "doc": "Array of integer SnapMap ids to hide on the target client."},
-        {"name": "show_ids", "type": "integer[]|nil", "optional": true, "doc": "Array of integer SnapMap ids to show on the target client."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "Recipient: nil or \"all\" for everyone, \"remote\" for remote peers, \"local\" for the host, a player handle, or a peer index." },
+        { "name": "hide_ids", "type": "integer[]|nil", "optional": true, "doc": "Array of integer SnapMap ids to hide on the target client." },
+        { "name": "show_ids", "type": "integer[]|nil", "optional": true, "doc": "Array of integer SnapMap ids to show on the target client." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when delivered locally or queued for target peers."}
+        { "type": "boolean", "doc": "True when delivered locally or queued for target peers." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.gamemsg.UpdateSnapClientHideShow", "render.system.client_visual"],
-      "doc": "Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "assert(net.peer_count()==1); r=net.client_hide_show('remote',{1},{2})",
-        "expect": "r and net.peer_count()==1",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "assert(net.peer_count()==1); r=net.client_hide_show('remote',{1},{2})", "expect": "r and net.peer_count()==1", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Sends stock SnapMap hide/show message 0x18 (UpdateSnapClientHideShow) to the target player or all peers."
     },
     {
       "name": "net.send", "form": "field", "c": "l_net_send",
       "args": [
-        {"name": "target", "type": "player|peer|integer|string|nil", "doc": "On the host: nil or \"remote\" for all remote peers, \"all\" for remote peers plus local loopback, \"local\" or -1 for local loopback, a player, a peer, or a peer index (0..15). On a client: nil, \"host\", -1 or the host's peer to send to the host; \"local\" for loopback."},
-        {"name": "channel", "type": "string", "doc": "Mod-scoped channel name (1..64 bytes)."},
-        {"name": "...", "type": "any", "optional": true, "doc": "Up to 16 values: nil, boolean, number, string up to 512 bytes, vec3, table up to depth 4, or a networked entity (it arrives as nil where it does not exist); the packet holds at most 1024 bytes."}
+        { "name": "target", "type": "player|peer|integer|string|nil", "doc": "On the host: nil or \"remote\" for all remote peers, \"all\" for remote peers plus local loopback, \"local\" or -1 for local loopback, a player, a peer, or a peer index (0..15). On a client: nil, \"host\", -1 or the host's peer to send to the host; \"local\" for loopback." },
+        { "name": "channel", "type": "string", "doc": "Mod-scoped channel name (1..64 bytes)." },
+        { "name": "...", "type": "any", "optional": true, "doc": "Up to 16 values: nil, boolean, number, string up to 512 bytes, vec3, table up to depth 4, or a networked entity (it arrives as nil where it does not exist); the packet holds at most 1024 bytes." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when sent, or held in order until the peer has acknowledged enough of its reliable queue (at most 4000 unacknowledged bytes in flight, 16 KiB held per peer); false when that hold is full or the message is undeliverable."}
+        { "type": "boolean", "doc": "True when sent, or held in order until the peer has acknowledged enough of its reliable queue (at most 4000 unacknowledged bytes in flight, 16 KiB held per peer); false when that hold is full or the message is undeliverable." }
       ],
       "realm": "shared", "teardown": "net",
       "covers": ["net.product.messages", "net.system.send_targets", "net.system.remote_call", "render.message.idClientGameMsg_CameraShake", "render.message.idClientGameMsg_PlayerCameraShake"],
@@ -356,149 +253,107 @@
     {
       "name": "net.on", "form": "field", "c": "l_net_on",
       "args": [
-        {"name": "channel", "type": "string", "doc": "Mod-scoped channel name (1..64 bytes) to listen on."},
-        {"name": "handler", "type": "function", "doc": "Called as fn(sender, values..., channel): sender is the sending machine's peer index (-1 the host), then the values sent (with args, exactly one per type, nil for those not sent), then the channel."},
-        {"name": "opts", "type": "table", "optional": true, "doc": "args and from, below."}
+        { "name": "channel", "type": "string", "doc": "Mod-scoped channel name (1..64 bytes) to listen on." },
+        { "name": "handler", "type": "function", "doc": "Called as fn(sender, values..., channel): sender is the sending machine's peer index (-1 the host), then the values sent (with args, exactly one per type, nil for those not sent), then the channel." },
+        { "name": "opts", "type": "table", "optional": true, "doc": "args and from, below." }
       ],
       "returns": [
-        {"type": "net_hook", "doc": "A handle whose :remove() method unregisters this channel listener."}
+        { "type": "net_hook", "doc": "A handle whose :remove() method unregisters this channel listener." }
       ],
       "opts": [
-        {"name": "args", "type": "string[]", "doc": "The values' types, up to 16 of any, nil, boolean, number, integer, string, vec3, table, entity and player, each with ? to take nil too (\"entity?\"); a message that does not fit is dropped before the handler runs, with a line in the mod's log at most once a second. An entity must exist on this machine, and a player be a player."},
-        {"name": "from", "type": "string", "doc": "\"host\" takes messages from the host only, \"client\" from clients only, \"any\" (the default) from either."}
+        { "name": "args", "type": "string[]", "doc": "The values' types, up to 16 of any, nil, boolean, number, integer, string, vec3, table, entity and player, each with ? to take nil too (\"entity?\"); a message that does not fit is dropped before the handler runs, with a line in the mod's log at most once a second. An entity must exist on this machine, and a player be a player." },
+        { "name": "from", "type": "string", "doc": "\"host\" takes messages from the host only, \"client\" from clients only, \"any\" (the default) from either." }
       ],
       "realm": "shared", "teardown": "net",
       "covers": ["net.product.messages", "net.system.remote_call", "net.system.authority"],
-      "probe": {
-        "fixture": "coop",
-        "lua": "local a, b; net.on('probe_t', function(s, x, y) a = x + y end, { args = { 'integer', 'number' } }); net.on('probe_c', function() b = true end, { from = 'client' }); net.send('local', 'probe_t', 2, 3.5); net.send('local', 'probe_t', 'x', 1); net.send('local', 'probe_c', 1); r = a; r2 = b",
-        "expect": "r == 5.5 and ((net.is_client() and r2 == true) or (not net.is_client() and r2 == nil))",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      },
+      "probe": { "fixture": "coop", "lua": "local a, b; net.on('probe_t', function(s, x, y) a = x + y end, { args = { 'integer', 'number' } }); net.on('probe_c', function() b = true end, { from = 'client' }); net.send('local', 'probe_t', 2, 3.5); net.send('local', 'probe_t', 'x', 1); net.send('local', 'probe_c', 1); r = a; r2 = b", "expect": "r == 5.5 and ((net.is_client() and r2 == true) or (not net.is_client() and r2 == nil))", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
       "doc": "Registers a handler for a mod-scoped channel; with args and from it is a typed, directed channel, a remote call checked before the handler runs."
     },
     {
       "name": "net.set_var", "form": "field", "c": "l_net_set_var",
       "args": [
-        {"name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes)."},
-        {"name": "value", "type": "any", "optional": true, "doc": "Value to replicate (nil clears the variable; booleans, numbers, strings up to 512 bytes, vec3, tables up to depth 4 and networked entities are supported)."}
+        { "name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes)." },
+        { "name": "value", "type": "any", "optional": true, "doc": "Value to replicate (nil clears the variable; booleans, numbers, strings up to 512 bytes, vec3, tables up to depth 4 and networked entities are supported)." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when stored locally and sent or held for the remote peers; false when a peer's hold is full or this is not the host."}
+        { "type": "boolean", "doc": "True when stored locally and sent or held for the remote peers; false when a peer's hold is full or this is not the host." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.product.replicated_map_var", "net.system.late_join_state"],
-      "probe": {
-        "fixture": "coop",
-        "lua": "r=net.set_var('probe_map',23)",
-        "expect": "r and net.var('probe_map')==23 and net.set_var('probe_map',nil)",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      },
+      "probe": { "fixture": "coop", "lua": "r=net.set_var('probe_map',23)", "expect": "r and net.var('probe_map')==23 and net.set_var('probe_map',nil)", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
       "doc": "Sets a mod-scoped replicated network variable on the host, updates the local cache, broadcasts VAR_SET over wire byte 0x32, and notifies local net.on_var listeners; peers accept variable writes from the host only, and a client that joins later gets every variable once its scripts run."
     },
     {
       "name": "net.var", "form": "field", "c": "l_net_map_var",
       "args": [
-        {"name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes)."}
+        { "name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes)." }
       ],
       "returns": [
-        {"type": "any", "doc": "The latest replicated value for this mod's key, or nil when unset."}
+        { "type": "any", "doc": "The latest replicated value for this mod's key, or nil when unset." }
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.product.replicated_map_var", "net.system.late_join_state"],
-      "probe": {
-        "fixture": "coop",
-        "lua": "if net.is_client() then denied=not pcall(net.set_var,'probe_v',3) else r=net.set_var('probe_v',{n=3}) end",
-        "expect": "(net.is_client() and denied and net.var('probe_v')==nil) or (r and net.var('probe_v').n==3 and net.set_var('probe_v',nil))",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      },
+      "probe": { "fixture": "coop", "lua": "if net.is_client() then denied=not pcall(net.set_var,'probe_v',3) else r=net.set_var('probe_v',{n=3}) end", "expect": "(net.is_client() and denied and net.var('probe_v')==nil) or (r and net.var('probe_v').n==3 and net.set_var('probe_v',nil))", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
       "doc": "Reads the latest value of a replicated map variable owned by this mod."
     },
     {
       "name": "net.on_var", "form": "field", "c": "l_net_on_var",
       "args": [
-        {"name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes) to watch."},
-        {"name": "handler", "type": "function", "doc": "Called as fn(value, key) whenever this mod's replicated variable changes, and for each variable a late joiner receives."}
+        { "name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes) to watch." },
+        { "name": "handler", "type": "function", "doc": "Called as fn(value, key) whenever this mod's replicated variable changes, and for each variable a late joiner receives." }
       ],
       "returns": [
-        {"type": "net_hook", "doc": "A handle whose :remove() method unregisters this variable listener."}
+        { "type": "net_hook", "doc": "A handle whose :remove() method unregisters this variable listener." }
       ],
       "realm": "shared", "teardown": "net",
       "covers": ["net.product.replicated_map_var"],
-      "probe": {
-        "fixture": "coop",
-        "lua": "net.on_var('watch', function(v) r = v end); if net.is_client() then denied = not pcall(net.set_var, 'watch', 42) else net.set_var('watch', 42) end",
-        "expect": "(net.is_client() and denied and r == nil) or (not net.is_client() and r == 42)",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      },
+      "probe": { "fixture": "coop", "lua": "net.on_var('watch', function(v) r = v end); if net.is_client() then denied = not pcall(net.set_var, 'watch', 42) else net.set_var('watch', 42) end", "expect": "(net.is_client() and denied and r == nil) or (not net.is_client() and r == 42)", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
       "doc": "Registers a handler invoked whenever a mod-scoped replicated network variable is updated."
     },
     {
       "name": "net_hook.remove", "form": "field", "c": "l_net_hook_remove",
       "args": [],
       "returns": [
-        {"type": "boolean"}
+        { "type": "boolean" }
       ],
       "realm": "shared", "teardown": "net",
       "covers": ["net.product.messages"],
-      "probe": {
-        "fixture": "coop",
-        "lua": "local h = net.on('probe_remove', function() end); r = h:remove() and h:remove()",
-        "expect": "r == true",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      },
+      "probe": { "fixture": "coop", "lua": "local h = net.on('probe_remove', function() end); r = h:remove() and h:remove()", "expect": "r == true", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
       "doc": "Unregisters this net.on, net.on_var or on.net_var listener; removing twice does nothing."
     },
     {
       "name": "net.limits", "form": "field", "c": "l_net_limits",
       "args": [],
       "returns": [
-        {"type": "table", "doc": "packet (1024 bytes a frame), values (16 a message), string (512 bytes), table_depth (4), table_entries (128), name (64 bytes a channel or key), unacked (4000 bytes in flight a peer), engine_queue (8000, the engine's drop point), held (16384 bytes held a peer), receive (16384 bytes a second a sender), peers (16), players (12), map_vars (512) and entity_vars (1024)."}
+        { "type": "table", "doc": "packet (1024 bytes a frame), values (16 a message), string (512 bytes), table_depth (4), table_entries (128), name (64 bytes a channel or key), unacked (4000 bytes in flight a peer), engine_queue (8000, the engine's drop point), held (16384 bytes held a peer), receive (16384 bytes a second a sender), peers (16), players (12), map_vars (512) and entity_vars (1024)." }
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.system.limits"],
-      "probe": {
-        "fixture": "coop",
-        "lua": "local l = net.limits(); r = l.packet; r2 = l.values; r3 = l.unacked",
-        "expect": "r == 1024 and r2 == 16 and r3 == 4000",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      },
+      "probe": { "fixture": "coop", "lua": "local l = net.limits(); r = l.packet; r2 = l.values; r3 = l.unacked", "expect": "r == 1024 and r2 == 16 and r3 == 4000", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
       "doc": "Returns the networking limits: what one message may carry and how much may be in flight, held and received."
     },
     {
       "name": "set_net_var", "form": "method", "on": "entity", "c": "l_set_net_var",
       "args": [
-        {"name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes)."},
-        {"name": "value", "type": "any", "optional": true, "doc": "The value (nil clears it), as net.set_var takes."}
+        { "name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes)." },
+        { "name": "value", "type": "any", "optional": true, "doc": "The value (nil clears it), as net.set_var takes." }
       ],
       "returns": [
-        {"type": "boolean", "doc": "True when stored and sent or held for the peers; false when a peer's hold is full, the entity is gone or the map holds 1024 entity net vars already (with the reason)."},
-        {"type": "string|nil", "doc": "Why the value was not stored."}
+        { "type": "boolean", "doc": "True when stored and sent or held for the peers; false when a peer's hold is full, the entity is gone or the map holds 1024 entity net vars already (with the reason)." },
+        { "type": "string|nil", "doc": "Why the value was not stored." }
       ],
       "realm": "server", "teardown": "net",
       "covers": ["net.system.replicated_entity_var", "net.system.replicated_player_var"],
-      "probe": {
-        "fixture": "coop",
-        "lua": "p=first('player'); r=p:set_net_var('probe_n',{hp=5})",
-        "expect": "r and p:net_var('probe_n').hp==5 and p:set_net_var('probe_n',nil) and p:net_var('probe_n')==nil",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      },
+      "probe": { "fixture": "coop", "lua": "p=first('player'); r=p:set_net_var('probe_n',{hp=5})", "expect": "r and p:net_var('probe_n').hp==5 and p:set_net_var('probe_n',nil) and p:net_var('probe_n')==nil", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
       "doc": "Sets a mod-scoped variable on a networked entity on the host and replicates it to every peer, late joiners included; it is cleared when the entity leaves the map, and an entity that exists on this machine only refuses."
     },
     {
       "name": "net_var", "form": "method", "on": "entity", "c": "l_net_var",
       "args": [
-        {"name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes)."}
+        { "name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes)." }
       ],
       "returns": [
-        {"type": "any", "doc": "The entity's latest value for this mod's key, or nil when unset or the entity is gone."}
+        { "type": "any", "doc": "The entity's latest value for this mod's key, or nil when unset or the entity is gone." }
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.system.replicated_entity_var", "net.system.replicated_player_var"],
@@ -508,188 +363,155 @@
     {
       "name": "net_var", "form": "hook", "bus": "none", "c": "l_on_net_var",
       "args": [
-        {"name": "entity", "type": "entity", "doc": "A networked entity."},
-        {"name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes) to watch."}
+        { "name": "entity", "type": "entity", "doc": "A networked entity." },
+        { "name": "key", "type": "string", "doc": "Mod-scoped variable name (1..64 bytes) to watch." }
       ],
       "returns": [
-        {"type": "net_hook|nil", "doc": "A handle whose :remove() method unregisters the listener, or nil when the entity is gone."}
+        { "type": "net_hook|nil", "doc": "A handle whose :remove() method unregisters the listener, or nil when the entity is gone." }
       ],
       "handler": {
-        "args": [{"name": "entity", "type": "entity", "doc": "The entity whose variable changed."}, {"name": "value", "type": "any", "doc": "The new value; nil when it was cleared."}, {"name": "key", "type": "string", "doc": "The variable's name."}],
+        "args": [
+          { "name": "entity", "type": "entity", "doc": "The entity whose variable changed." },
+          { "name": "value", "type": "any", "doc": "The new value; nil when it was cleared." },
+          { "name": "key", "type": "string", "doc": "The variable's name." }
+        ],
         "returns": []
       },
-      "compose": "notify",
-      "realm": "shared", "teardown": "net",
+      "compose": "notify", "realm": "shared", "teardown": "net",
       "covers": ["net.system.replicated_entity_var"],
-      "probe": {
-        "fixture": "coop",
-        "lua": "local p = first('player'); local got; on.net_var(p, 'probe_w', function(e, v, k) got = v end); if net.is_client() then denied = not pcall(function() p:set_net_var('probe_w', 7) end) else p:set_net_var('probe_w', 7) end; r = got",
-        "expect": "(net.is_client() and denied and r == nil) or (not net.is_client() and r == 7)",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      },
+      "probe": { "fixture": "coop", "lua": "local p = first('player'); local got; on.net_var(p, 'probe_w', function(e, v, k) got = v end); if net.is_client() then denied = not pcall(function() p:set_net_var('probe_w', 7) end) else p:set_net_var('probe_w', 7) end; r = got", "expect": "(net.is_client() and denied and r == nil) or (not net.is_client() and r == 7)", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
       "doc": "Calls the handler whenever one of this mod's variables on the entity changes, on the host and on every client."
     },
     {
       "name": "net.is_admin", "form": "field", "c": "l_net_is_admin",
       "args": [],
       "returns": [
-        {"type": "boolean"}
+        { "type": "boolean" }
       ],
       "realm": "shared", "teardown": "none",
       "covers": ["net.lobby.admin"],
-      "doc": "Reports whether the acting lobby considers this machine its administrator.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "r=net.is_admin()",
-        "expect": "type(r)=='boolean' and r==net.is_admin()",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "probe": { "fixture": "coop", "lua": "r=net.is_admin()", "expect": "type(r)=='boolean' and r==net.is_admin()", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Reports whether the acting lobby considers this machine its administrator."
     },
     {
       "name": "net.say", "form": "field", "c": "l_net_say",
       "args": [
-        {"name": "text", "type": "string", "doc": "A nonempty line of at most 256 bytes."},
-        {"name": "team_only", "type": "boolean", "optional": true, "doc": "Restrict the game's normal recipients to your team when true, refusing if there is no team."}
+        { "name": "text", "type": "string", "doc": "A nonempty line of at most 256 bytes." },
+        { "name": "team_only", "type": "boolean", "optional": true, "doc": "Restrict the game's normal recipients to your team when true, refusing if there is no team." }
       ],
       "returns": [
-        {"type": "boolean"}
+        { "type": "boolean" }
       ],
       "realm": "shared", "teardown": "net",
-      "covers": ["net.chat.send"],
       "needs": ["NetSendChatText", "NetChatRecipients", "NetChatMembership", "NetLocalHud", "NetChatAppend", "IdStrCtor", "IdStrDtor"],
-      "probe": {
-        "fixture": "coop",
-        "lua": "assert(net.peer_count()==1); on.chat('net_line',function(p,t) if t=='Chat probe' then seen=p==net.peer(-1) end end); r=net.say('Chat probe')",
-        "expect": "on.unhook('chat','net_line') and r and seen",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      },
+      "covers": ["net.chat.send"],
+      "probe": { "fixture": "coop", "lua": "assert(net.peer_count()==1); on.chat('net_line',function(p,t) if t=='Chat probe' then seen=p==net.peer(-1) end end); r=net.say('Chat probe')", "expect": "on.unhook('chat','net_line') and r and seen", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
       "doc": "Sends a line as the local player (HUD only in solo without a lobby user), returning false when blocked or unavailable."
     },
     {
       "name": "net.print_chat", "form": "field", "c": "l_net_print_chat",
       "args": [
-        {"name": "text", "type": "string", "doc": "A nonempty line of at most 256 bytes."},
-        {"name": "opts", "type": "table", "optional": true}
+        { "name": "text", "type": "string", "doc": "A nonempty line of at most 256 bytes." },
+        { "name": "opts", "type": "table", "optional": true }
       ],
       "returns": [
-        {"type": "boolean"}
+        { "type": "boolean" }
+      ],
+      "opts": [
+        { "name": "speaker", "type": "string", "doc": "Local display label, empty by default." }
       ],
       "realm": "client", "teardown": "hud",
-      "covers": ["net.chat.print"],
       "needs": ["NetLocalHud", "NetChatAppend", "IdStrCtor", "IdStrDtor"],
-      "probe": {
-        "fixture": "coop",
-        "lua": "on.chat('net_local',function() seen=true end); r=net.print_chat('Local line',{speaker='Probe'})",
-        "expect": "on.unhook('chat','net_local') and r and not seen",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      },
-      "doc": "Adds a line to this machine's HUD chat feed without sending it to other players.",
-      "opts": [
-        {"name": "speaker", "type": "string", "doc": "Local display label, empty by default."}
-      ]
+      "covers": ["net.chat.print"],
+      "probe": { "fixture": "coop", "lua": "on.chat('net_local',function() seen=true end); r=net.print_chat('Local line',{speaker='Probe'})", "expect": "on.unhook('chat','net_local') and r and not seen", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Adds a line to this machine's HUD chat feed without sending it to other players."
     },
     {
-      "name": "peer_join", "form": "hook",
+      "name": "peer_join", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
-      "realm": "shared", "teardown": "hooks", "bus": "engine",
-      "compose": "notify",
       "handler": {
-        "args": [{"name": "peer", "type": "peer", "doc": "The person who joined. Their peer:player() is nil until they enter the map."}],
+        "args": [
+          { "name": "peer", "type": "peer", "doc": "The person who joined. Their peer:player() is nil until they enter the map." }
+        ],
         "returns": []
       },
-      "covers": ["net.join.lobby"],
+      "compose": "notify", "realm": "shared", "teardown": "hooks",
       "needs": ["NetLobbyAddUsers"],
-      "doc": "Reports each accepted user in the acting lobby.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "on.peer_join('net_presence',function(p) assert(p:exists()) end)",
-        "expect": "(function() for _,v in ipairs(on.list()) do if v.hook=='peer_join' and v.key=='net_presence' then return on.unhook('peer_join','net_presence') end end return false end)()",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "covers": ["net.join.lobby"],
+      "probe": { "fixture": "coop", "lua": "on.peer_join('net_presence',function(p) assert(p:exists()) end)", "expect": "(function() for _,v in ipairs(on.list()) do if v.hook=='peer_join' and v.key=='net_presence' then return on.unhook('peer_join','net_presence') end end return false end)()", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Reports each accepted user in the acting lobby."
     },
     {
-      "name": "player_join", "form": "hook",
+      "name": "player_join", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
-      "realm": "server", "teardown": "hooks", "bus": "engine",
-      "compose": "notify",
       "handler": {
-        "args": [{"name": "player", "type": "player"}],
+        "args": [
+          { "name": "player", "type": "player" }
+        ],
         "returns": []
       },
-      "covers": ["net.join.game", "net.system.late_join_state"],
+      "compose": "notify", "realm": "server", "teardown": "hooks",
       "needs": ["NetChallengeJoin"],
-      "doc": "Reports a player entering the map after the host submits the initial replicated variables.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "on.player_join('net_presence',function(p) assert(p:exists()) end)",
-        "expect": "(function() for _,v in ipairs(on.list()) do if v.hook=='player_join' and v.key=='net_presence' then return on.unhook('player_join','net_presence') end end return false end)()",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "covers": ["net.join.game", "net.system.late_join_state"],
+      "probe": { "fixture": "coop", "lua": "on.player_join('net_presence',function(p) assert(p:exists()) end)", "expect": "(function() for _,v in ipairs(on.list()) do if v.hook=='player_join' and v.key=='net_presence' then return on.unhook('player_join','net_presence') end end return false end)()", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Reports a player entering the map after the host submits the initial replicated variables."
     },
     {
-      "name": "peer_leave", "form": "hook",
+      "name": "peer_leave", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
-      "realm": "shared", "teardown": "hooks", "bus": "engine",
-      "compose": "notify",
       "handler": {
-        "args": [{"name": "peer", "type": "peer", "doc": "The person leaving. The handle resolves during the handler and is stale after it."}, {"name": "reason", "type": "string", "doc": "The local lobby's LOBBY_* disconnect state, or LOBBY_DISCONNECTED_UNKNOWN if unavailable. The game does not send a separate cause for each departing user."}],
+        "args": [
+          { "name": "peer", "type": "peer", "doc": "The person leaving. The handle resolves during the handler and is stale after it." },
+          { "name": "reason", "type": "string", "doc": "The local lobby's LOBBY_* disconnect state, or LOBBY_DISCONNECTED_UNKNOWN if unavailable. The game does not send a separate cause for each departing user." }
+        ],
         "returns": []
       },
-      "covers": ["net.leave.lobby", "net.leave.reason"],
+      "compose": "notify", "realm": "shared", "teardown": "hooks",
       "needs": ["NetLobbyRemoveUsers", "NetBackendPump", "NetDisconnectReason"],
-      "doc": "Reports a departing peer while the handle still resolves, with the local lobby's reason (possibly LOBBY_NOT_DISCONNECTED when a guest leaves).",
-      "probe": {
-        "fixture": "coop",
-        "lua": "on.peer_leave('net_presence',function(p) assert(p:exists()) end)",
-        "expect": "(function() for _,v in ipairs(on.list()) do if v.hook=='peer_leave' and v.key=='net_presence' then return on.unhook('peer_leave','net_presence') end end return false end)()",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "covers": ["net.leave.lobby", "net.leave.reason"],
+      "probe": { "fixture": "coop", "lua": "on.peer_leave('net_presence',function(p) assert(p:exists()) end)", "expect": "(function() for _,v in ipairs(on.list()) do if v.hook=='peer_leave' and v.key=='net_presence' then return on.unhook('peer_leave','net_presence') end end return false end)()", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Reports a departing peer while the handle still resolves, with the local lobby's reason (possibly LOBBY_NOT_DISCONNECTED when a guest leaves)."
     },
     {
-      "name": "chat", "form": "hook",
+      "name": "chat", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
-      "realm": "shared", "teardown": "hooks", "bus": "engine",
-      "compose": "notify",
       "handler": {
-        "args": [{"name": "peer", "type": "peer|nil", "doc": "The speaker identified by the lobby user ID, or nil when the lobby no longer lists them."}, {"name": "text", "type": "string"}, {"name": "team_only", "type": "boolean"}],
+        "args": [
+          { "name": "peer", "type": "peer|nil", "doc": "The speaker identified by the lobby user ID, or nil when the lobby no longer lists them." },
+          { "name": "text", "type": "string" },
+          { "name": "team_only", "type": "boolean" }
+        ],
         "returns": []
       },
-      "covers": ["net.chat.receive"],
+      "compose": "notify", "realm": "shared", "teardown": "hooks",
       "needs": ["NetChatProcess", "NetChatMembership"],
-      "doc": "Reports a line addressed to the local player when the game processes it.",
-      "probe": "via net:net.say"
+      "covers": ["net.chat.receive"],
+      "probe": "via net:net.say",
+      "doc": "Reports a line addressed to the local player when the game processes it."
     },
     {
-      "name": "before_chat", "form": "hook",
+      "name": "before_chat", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
-      "realm": "server", "teardown": "hooks", "bus": "engine",
-      "compose": "filter",
       "handler": {
-        "args": [{"name": "peer", "type": "peer|nil"}, {"name": "text", "type": "string"}, {"name": "team_only", "type": "boolean"}],
-        "returns": [{"type": "boolean|string|nil", "doc": "false blocks the line, a string replaces the text, and nil or true leaves it unchanged"}]
+        "args": [
+          { "name": "peer", "type": "peer|nil" },
+          { "name": "text", "type": "string" },
+          { "name": "team_only", "type": "boolean" }
+        ],
+        "returns": [
+          { "type": "boolean|string|nil", "doc": "false blocks the line, a string replaces the text, and nil or true leaves it unchanged" }
+        ]
       },
-      "covers": ["net.chat.filter"],
+      "compose": "filter", "realm": "server", "teardown": "hooks",
       "needs": ["NetQueueClientMessage"],
-      "doc": "Lets the host change or block incoming chat before relay and its own scripted lines before sending.",
-      "probe": {
-        "fixture": "coop",
-        "lua": "on.before_chat('net_block',function(p,t) seen=t; return false end); r=net.say('Block probe')",
-        "expect": "on.unhook('before_chat','net_block') and r==false and seen=='Block probe'",
-        "frames": 3,
-        "observe": {"read": "net_session", "field": "role", "op": "ne", "value": "client"}
-      }
+      "covers": ["net.chat.filter"],
+      "probe": { "fixture": "coop", "lua": "on.before_chat('net_block',function(p,t) seen=t; return false end); r=net.say('Block probe')", "expect": "on.unhook('before_chat','net_block') and r==false and seen=='Block probe'", "frames": 3, "observe": { "read": "net_session", "field": "role", "op": "ne", "value": "client" } },
+      "doc": "Lets the host change or block incoming chat before relay and its own scripted lines before sending."
     }
   ]
 }

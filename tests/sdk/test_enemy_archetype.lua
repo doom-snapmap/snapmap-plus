@@ -52,7 +52,14 @@ local function actor(def, pos)
   function e:stop() self.goal=nil end
   function e:trigger_pulled() return false end
   function e:damage_hit(hit) self.hit=hit; self.hp=self.hp-hit.amount end
-  function e:fire(decl,tag,x) self.shots[#self.shots+1]={decl,tag,x} end
+  function e:fire(decl,tag,x,spread) self.shots[#self.shots+1]={decl,tag,x,spread} end
+  function e:launch(decl,tag,vel)
+    local p = {decl=decl, tag=tag, vel=vel, set_gravity=function(self_p, g) self_p.grav = g end}
+    self.launches = self.launches or {}
+    self.launches[#self.launches+1] = p
+    return p
+  end
+  function e:tag(name) return self.pos + vec(4,0,12) end
   function e:flight_traversal() return false end
   function e:flight_enabled(b) self.air=b end
   function e:ragdoll_gravity(k) self.gravity=k end
@@ -146,8 +153,34 @@ assert(f.air==false and f.gravity==1.5 and not enemy.state(f))
 local turret = enemy.stationary_class({ambush={emerge_radius=50, emerge_duration=0.3}, yaw_limit=35,
   attacks={{kind="projectile",decl="orb",tag="muzzle",range=300,cue="fire",duration=0.5}}})
 turret:bind("turret")
+assert(enemy.turret_class == enemy.stationary_class)
 local gun = actor("turret")
-gun:spawn(foe)
+local reclaimed = 0
+local gun_teleporting = 1
+local gun_ready_on_spawn = false
+local base_gun_get = gun.get
+function gun:get(path)
+  if path == "aiVolatile.isTeleportingIn" then return gun_teleporting end
+  return base_gun_get and base_gun_get(self, path) or nil
+end
+function gun:reclaim(park)
+  assert(park == true)
+  reclaimed = reclaimed + 1
+  return gun_ready_on_spawn
+end
+gun.rows = {}
+gun.hooks.spawn(gun)
+assert(reclaimed == 1, "stationary turret must attempt reclaim/park immediately on spawn callback")
+gun_ready_on_spawn = true
+gun.pos = vec(0,0,.875)
+function gun:set_position() error("reset a settled turret") end
+gun:think(0)
+assert(reclaimed == 2 and enemy.suspended(gun) == "teleport" and enemy.state(gun).released == false,
+  "stationary turret must finish parking while suspended in teleport-in window")
+gun_teleporting = 0
+gun:think(0)
+assert(not enemy.suspended(gun))
+gun.rows = {{entity=foe,respect="peer",emotion="hate",awareness="confirmed"}}
 gun:think(0)
 gun.hooks.frames.fire(gun,{})
 assert(#gun.shots==0)
@@ -182,6 +215,110 @@ assert(not boss.child)
 boss.hp=35
 boss:think(0.01)
 assert(enemy.helper_ids(boss)[1]==boss.child.id and sm.of(boss).home.x==0)
+assert(boss.child:enemy()==foe)
+boss.child.rows={}
+assert(sm.acquire(sm.default_adapter(),boss.child)==foe)
+function boss.child:disposition() return "friendly",false end
+assert(sm.acquire(sm.default_adapter(),boss.child)==nil)
 boss.hooks.remove(boss)
 assert(boss.child.gone)
+enemy.ground_class({rotate_attacks=true, death_anim="death/death", attacks={
+  {kind="projectile", range=400, tag="muzzle", decl="shot"},
+  {kind="melee", hull=true, range=10, amount=3, frames={2,4}, fps=10,
+   hits={{amount=3},{amount=5}}, duration=.5},
+}}):bind("wide")
+local wide = actor("wide")
+function wide:bounds() return vec(-140,-80,0),vec(140,80,100) end
+function wide:force_animation(name,blend) self.dead_pose = name; assert(blend==0) end
+local close = actor(nil,vec(150,0,0))
+wide:spawn(close)
+wide:think(0)
+wide:think(.12)
+assert(close.hp==97 and #wide.shots==0)
+local fighter=enemy.state(wide).fighter
+wide.hp=0
+wide.hooks.death(wide)
+wide:think(1)
+assert(wide.dead_pose=="death/death" and not fighter.action and close.hp==97)
+-- All ready variants at the same priority must be reachable.
+enemy.ground_class({rotate_attacks=true,attacks={
+  {kind="projectile",decl="left",tag="a",range=500,duration=.2},
+  {kind="projectile",decl="right",tag="b",range=500,duration=.2},
+}}):bind("volley")
+local shooter = actor("volley")
+shooter:spawn(close)
+for i=1,3 do shooter:think(0); shooter:think(.21) end
+assert(shooter.shots[1][1]=="left" and shooter.shots[2][1]=="right" and shooter.shots[3][1]=="left")
+
+-- A target beyond contact range at the cue can still be reached mid-dive.
+enemy.flight_class({attacks={{kind="dive",amount=6,range=350,reach=75,
+  root_motion=true,contact=true,windup=.1,duration=1}}}):bind("diver")
+local diver = actor("diver")
+diver:spawn(close)
+diver:think(0)
+diver:think(.2)
+assert(close.hp==97)
+close.pos=vec(60,0,0)
+diver:think(.2)
+diver:think(.2)
+assert(close.hp==91)
+
+-- Bullet / hitscan attacks: decl-backed (forwards spread to e:fire) and pure-Lua zero-decl.
+do
+  enemy.stationary_class({attacks={
+    {kind="bullet", decl="rifle_shot", tag="barrel", spread=2.5, range=400, duration=0.2},
+  }}):bind("bullet_decl_turret")
+  local bt = actor("bullet_decl_turret")
+  function bt:reclaim() return true end
+  bt:spawn(close)
+  bt:think(0)
+  assert(#bt.shots == 1 and bt.shots[1][1] == "rifle_shot" and bt.shots[1][2] == "barrel"
+    and bt.shots[1][3] == close and bt.shots[1][4] == 2.5)
+
+  local prev_trace = physics.trace
+  physics.trace = function(p, q, opts)
+    assert(opts.ignore)
+    if opts.mins or opts.radius then return end
+    return {point = close.pos, entity = close}
+  end
+  local hp_before = close.hp
+  enemy.ground_class({attacks={
+    {kind="bullet", tag="barrel", amount=4, pellets=3, spread=3, archetype="rifle", range=400, duration=0.2},
+  }}):bind("bullet_lua_grunt")
+  local bg = actor("bullet_lua_grunt")
+  bg:spawn(close)
+  bg:think(0)
+  assert(close.hp == hp_before - 12 and close.hit.attacker == bg)
+  physics.trace = prev_trace
+
+  assert(not pcall(function()
+    enemy.ground_class({attacks={{kind="bullet", tag="barrel", range=200}}}):bind("bad_bullet")
+  end))
+  assert(not pcall(function()
+    enemy.ground_class({attacks={{kind="bullet", decl="s", tag="barrel", spread=200, range=200}}}):bind("bad_spread")
+  end))
+end
+
+-- Ballistic gravity-arcing projectile attacks solve upward launch velocity and set projectile gravity.
+do
+  local target_far = actor(nil, vec(430, 0, 0))
+  enemy.ground_class({attacks={
+    {kind="projectile", decl="hellknight_shot", tag="d3_rmissile", speed=664.2, gravity=333.33, range=600, duration=0.2},
+  }}):bind("ballistic_knight")
+  local bk = actor("ballistic_knight")
+  bk:spawn(target_far)
+  bk:think(0)
+  assert(bk.launches and #bk.launches == 1)
+  local l = bk.launches[1]
+  assert(l.decl == "hellknight_shot" and l.tag == "d3_rmissile" and math.abs(l.grav - 333.33) < 1e-4)
+  assert(l.vel.z > 80 and math.abs(l.vel:length() - 664.2) < 0.05)
+  -- Verify projectile lands at target center height at horizontal distance 426 (430 - tag.x=4):
+  local tof = (430 - 4) / l.vel.x
+  local z_at_target = 12 + l.vel.z * tof - 0.5 * 333.33 * tof * tof
+  assert(math.abs(z_at_target - 0) < 0.5)
+
+  assert(not pcall(function()
+    enemy.ground_class({attacks={{kind="projectile", decl="s", tag="t", gravity=300, range=200}}}):bind("bad_grav_no_speed")
+  end))
+end
 print("enemy archetypes passed")

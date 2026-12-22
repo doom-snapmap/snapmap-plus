@@ -243,6 +243,20 @@ static void test_stock_restore(void)
     CHECK(!UI_FIELD(g_other + SH_HUD_PLAYER_HUD_OFF, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t));
     CHECK(restores == 4);
     local = g_own;
+    for (int i = 0; i < 5; ++i) {
+        run(body);
+        *el = 9;
+        sh_script_hud_test_update(hud, restore, 0);
+        CHECK(*el == 2);
+        sh_script_hud_test_world(i == 0, i == 1 ? 2 : 3, i == 2, i != 3, i != 4);
+        sh_script_hud_clear_owner(SALT);
+        CHECK(*el == 2 && restores == 4);
+        *el = 32;
+        sh_script_hud_test_world(0, 3, 0, 1, 1);
+        sh_script_hud_test_update(hud, restore, 1);
+        CHECK(*el == 32 && restores == 4);
+        sh_script_hud_reset();
+    }
 }
 
 int main(void)

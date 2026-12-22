@@ -134,4 +134,59 @@ viewer = ply
 hooks.hud_paint({})
 client_gun:unregister()
 check("unregister restores reticle and clears hooks", paints == 2 and not hidden and next(hooks) == nil)
+client = false
+local ball = {pos=vec(320,32,0)}
+function ball:exists() return not self.gone end
+function ball:is_player() return false end
+function ball:is_projectile() return true end
+function ball:bounds() return vec(-1,-1,-1),vec(1,1,1) end
+function ball:position() return self.pos end
+function ball:velocity() return vec(-3000,0,0) end
+function ball:remove() self.gone=true; return true end
+function ply:exists() return true end
+function ply:alive() return true end
+function ply:launch(round,point,v)
+  check("return uses player launch", round=="reflected" and point.x<320 and point.x>90 and v.x==900)
+  return "shot"
+end
+function physics.entities_near() return {ply,ball} end
+function physics.trace() return nil end
+function physics.trace_box() return nil end
+local beam = weapon.tractor_beam({speed=900,round=function(e) return "reflected" end})
+local eye, aim = vec(0,0,0),vec(1,0,0)
+check("no capture behind user", not beam:find(ply,eye,aim*(-1)))
+local target=beam:find(ply,eye,aim)
+local grip=beam:catch(ply,target,0)
+check("single claim consumes original shot", ball.gone and grip and not beam:catch(ply,target,0))
+check("inertial hold", beam:hold(grip,eye,aim,.1).x < 300)
+check("one return only", beam:release(grip,aim)=="shot" and not beam:release(grip,aim))
+
+-- Incoming chest-aimed projectile (-30z below eye) inside shooter's outer AABB is caught cleanly,
+-- while off-axis props at the same lateral offset stay unselected.
+local chest_ball = {pos=vec(50,0,-30)}
+function chest_ball:exists() return not self.gone end
+function chest_ball:is_player() return false end
+function chest_ball:is_projectile() return true end
+function chest_ball:bounds() return vec(-1,-1,-1),vec(1,1,1) end
+function chest_ball:position() return self.pos end
+function chest_ball:velocity() return vec(-650,0,-10) end
+function chest_ball:remove() self.gone=true; return true end
+local off_prop = {pos=vec(50,0,-30)}
+function off_prop:exists() return true end
+function off_prop:is_player() return false end
+function off_prop:is_projectile() return false end
+function off_prop:monster_type() return nil end
+function off_prop:is_pushable() return true end
+function off_prop:bounds() return vec(-4,-4,-4),vec(4,4,4) end
+function off_prop:position() return self.pos end
+function off_prop:velocity() return vec(0,0,0) end
+local shooter_box = {monster_type=function() return 1 end}
+function physics.entities_near() return {ply, off_prop, chest_ball} end
+function physics.trace() return {fraction=0.8, entity=shooter_box} end
+local found_chest = beam:find(ply, eye, aim)
+check("chest-aimed projectile caught despite eye offset and shooter box", found_chest and found_chest.entity == chest_ball)
+chest_ball.pos = vec(480, 150, 0)
+check("far off-axis projectile outside cone is rejected", not beam:find(ply, eye, aim))
+chest_ball.gone = true
+check("off-axis prop keeps pinpoint picking cone", not beam:find(ply, eye, aim))
 print(string.format("%d cases, %d passed, 0 failed", cases, cases))

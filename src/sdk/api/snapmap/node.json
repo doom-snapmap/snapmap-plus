@@ -2,434 +2,158 @@
   "doc": "Script nodes placed in the map and the map's own variables, so a script and the map's logic can call each other.",
   "namespaces": [
     {
-      "name": "snapmap",
-      "call": ".",
-      "lua": "SnapMap",
-      "readonly": "Use snapmap.node to find a Script node. The snapmap table cannot be changed.",
-      "doc": "The map's Script nodes.",
-      "global": true
+      "name": "snapmap", "global": true, "call": ".", "lua": "SnapMap", "readonly": "Use snapmap.node to find a Script node. The snapmap table cannot be changed.",
+      "doc": "The map's Script nodes."
     },
     {
-      "name": "vars",
-      "global": true,
-      "call": ".",
-      "lua": "Vars",
-      "readonly": "\"vars\" reads and writes the map's variables through vars.get and vars.set; it cannot be changed",
+      "name": "vars", "global": true, "call": ".", "lua": "Vars", "readonly": "\"vars\" reads and writes the map's variables through vars.get and vars.set; it cannot be changed",
       "doc": "Named map variables, player and team resources, cached entities and custom events."
     },
     {
-      "name": "node",
-      "global": false,
-      "call": ":",
-      "lua": "Node",
+      "name": "node", "global": false, "call": ":", "lua": "Node",
       "doc": "A handle from snapmap.node(name). It looks up matching nodes when fired.",
       "fields": [
-        {
-          "name": "name",
-          "type": "string",
-          "doc": "The name the node was asked for, as written."
-        }
+        { "name": "name", "type": "string", "doc": "The name the node was asked for, as written." }
       ]
     }
   ],
   "api": [
     {
-      "name": "snapmap.node",
-      "form": "field",
-      "c": "sh_script_node_lua_node",
+      "name": "snapmap.node", "form": "field", "c": "sh_script_node_lua_node",
       "args": [
-        {
-          "name": "name",
-          "type": "string",
-          "doc": "The name given to a Script node in the editor; case does not matter."
-        }
+        { "name": "name", "type": "string", "doc": "The name given to a Script node in the editor; case does not matter." }
       ],
       "returns": [
-        {
-          "type": "node"
-        }
+        { "type": "node" }
       ],
-      "realm": "shared",
-      "teardown": "none",
-      "covers": [
-        "snapmap.idSnapMapAction_Logic_Fire.DoAction"
-      ],
-      "doc": "Returns a handle for the Script nodes of the map that have this name, so the script can fire them.",
-      "probe": {
-        "fixture": "logic",
-        "lua": "h=snapmap.node('script')",
-        "expect": "h.name=='script'",
-        "frames": 3
-      }
+      "realm": "shared", "teardown": "none",
+      "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction"],
+      "probe": { "fixture": "logic", "lua": "h=snapmap.node('script')", "expect": "h.name=='script'", "frames": 3 },
+      "doc": "Returns a handle for the Script nodes of the map that have this name, so the script can fire them."
     },
     {
-      "name": "vars.get",
-      "form": "field",
-      "c": "sh_script_node_lua_vars_get",
+      "name": "vars.get", "form": "field", "c": "sh_script_node_lua_vars_get",
       "args": [
-        {
-          "name": "name",
-          "type": "string",
-          "doc": "The variable's name in the map; case does not matter."
-        },
-        {
-          "name": "who",
-          "type": "player|integer",
-          "doc": "Player handle or zero-based player slot for a Player Resource, or a zero-based team for a Team Resource. Omit for other variables.",
-          "optional": true
-        }
+        { "name": "name", "type": "string", "doc": "The variable's name in the map; case does not matter." },
+        { "name": "who", "type": "player|integer", "doc": "Player handle or zero-based player slot for a Player Resource, or a zero-based team for a Team Resource. Omit for other variables.", "optional": true }
       ],
       "returns": [
-        {
-          "type": "integer|number|boolean|string|table|entity|nil",
-          "doc": "The stored value. A Color has r, g, b and a components. An empty cache or an unavailable map returns nil."
-        }
+        { "type": "integer|number|boolean|string|table|entity|nil", "doc": "The stored value. A Color has r, g, b and a components. An empty cache or an unavailable map returns nil." }
       ],
-      "realm": "server",
-      "client_callable": true,
-      "teardown": "none",
-      "covers": [
-        "snapmap.idSnapGameVariables.integer",
-        "snapmap.idSnapGameVariables.number",
-        "snapmap.idSnapGameVariables.boolean",
-        "snapmap.idSnapGameVariables.string",
-        "snapmap.system.resources_shop",
-        "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b",
-        "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g",
-        "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r",
-        "render.snapmap.idSnapMapAction_ColorVar_Operation",
-        "snapmap.idSnapGameVariables.color",
-        "snapmap.idSnapGameVariables.playerResource",
-        "snapmap.idSnapGameVariables.teamResource",
-        "snapmap.idSnapGameVariables.persistentInteger",
-        "snapmap.idGameChallenge_Coop_Variables.SetCachedEntity"
-      ],
-      "doc": "Reads a map variable.",
-      "probe": {
-        "fixture": "logic",
-        "lua": "before=vars.get('probe_integer')",
-        "expect": "type(before)=='number' and vars.get('probe_integer')==before",
-        "frames": 3
-      }
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["snapmap.idSnapGameVariables.integer", "snapmap.idSnapGameVariables.number", "snapmap.idSnapGameVariables.boolean", "snapmap.idSnapGameVariables.string", "snapmap.system.resources_shop", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r", "render.snapmap.idSnapMapAction_ColorVar_Operation", "snapmap.idSnapGameVariables.color", "snapmap.idSnapGameVariables.playerResource", "snapmap.idSnapGameVariables.teamResource", "snapmap.idSnapGameVariables.persistentInteger", "snapmap.idGameChallenge_Coop_Variables.SetCachedEntity"],
+      "probe": { "fixture": "logic", "lua": "before=vars.get('probe_integer')", "expect": "type(before)=='number' and vars.get('probe_integer')==before", "frames": 3 },
+      "doc": "Reads a map variable."
     },
     {
-      "name": "vars.set",
-      "form": "field",
-      "c": "sh_script_node_lua_vars_set",
+      "name": "vars.set", "form": "field", "c": "sh_script_node_lua_vars_set",
       "args": [
-        {
-          "name": "name",
-          "type": "string",
-          "doc": "The variable's name in the map; case does not matter."
-        },
-        {
-          "name": "value",
-          "type": "integer|number|boolean|string|table|entity|nil",
-          "doc": "Use the variable type in the map. A Color takes {r,g,b,a} fields. A Cached Entity takes a live entity or nil to clear it."
-        },
-        {
-          "name": "who",
-          "type": "player|integer",
-          "doc": "Player handle or zero-based player slot for a Player Resource, or a zero-based team for a Team Resource. Omit for other variables.",
-          "optional": true
-        }
+        { "name": "name", "type": "string", "doc": "The variable's name in the map; case does not matter." },
+        { "name": "value", "type": "integer|number|boolean|string|table|entity|nil", "doc": "Use the variable type in the map. A Color takes {r,g,b,a} fields. A Cached Entity takes a live entity or nil to clear it." },
+        { "name": "who", "type": "player|integer", "doc": "Player handle or zero-based player slot for a Player Resource, or a zero-based team for a Team Resource. Omit for other variables.", "optional": true }
       ],
       "returns": [
-        {
-          "type": "boolean",
-          "doc": "True when the map accepted the write, even if the value stayed the same."
-        },
-        {
-          "type": "integer|number|boolean|string|table|entity|nil",
-          "doc": "The stored value. A Color has r, g, b and a components. An empty cache or an unavailable map returns nil."
-        }
+        { "type": "boolean", "doc": "True when the map accepted the write, even if the value stayed the same." },
+        { "type": "integer|number|boolean|string|table|entity|nil", "doc": "The stored value. A Color has r, g, b and a components. An empty cache or an unavailable map returns nil." }
       ],
-      "realm": "server",
-      "teardown": "entity",
-      "covers": [
-        "snapmap.idSnapGameVariables.integer",
-        "snapmap.idSnapGameVariables.number",
-        "snapmap.idSnapGameVariables.boolean",
-        "snapmap.idSnapGameVariables.string",
-        "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b",
-        "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g",
-        "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r",
-        "render.snapmap.idSnapMapAction_ColorVar_Operation",
-        "snapmap.idSnapGameVariables.color",
-        "snapmap.idSnapGameVariables.playerResource",
-        "snapmap.idSnapGameVariables.teamResource",
-        "snapmap.idSnapGameVariables.persistentInteger",
-        "snapmap.idGameChallenge_Coop_Variables.SetCachedEntity"
-      ],
-      "doc": "Applies the variable bounds, notifies map logic on change and restores Persistent Integer writes at map end.",
-      "needs": [
-        "NodeVarChanged",
-        "NodeResourceChanged",
-        "NodeCachedEntitySet",
-        "NodeCachedEntityClearCall"
-      ],
-      "probe": {
-        "fixture": "logic",
-        "lua": "player1=first('player') ok,value=vars.set('probe_integer',37) ok=ok and vars.set('probe_color',{r=.25,g=.5,b=.75,a=1}) and vars.set('probe_coins',17,player1) and vars.set('probe_team',18,1) and vars.set('probe_persistent',19) and vars.set('probe_cached',player1)",
-        "expect": "ok and value==37 and vars.get('probe_integer')==37 and vars.get('probe_color').g==.5 and vars.get('probe_coins',player1)==17 and vars.get('probe_team',1)==18 and vars.get('probe_persistent')==19 and vars.get('probe_cached')==player1 and vars.set('probe_cached',nil) and vars.get('probe_cached')==nil",
-        "frames": 3,
-        "observe": {
-          "read": "reflect_read",
-          "params": {
-            "target": "singleton:idGameLocal",
-            "path": "snapGame.variables.integer[0]"
-          },
-          "field": "value",
-          "op": "eq",
-          "value": 37
-        }
-      }
+      "realm": "server", "teardown": "entity",
+      "needs": ["NodeVarChanged", "NodeResourceChanged", "NodeCachedEntitySet", "NodeCachedEntityClearCall"],
+      "covers": ["snapmap.idSnapGameVariables.integer", "snapmap.idSnapGameVariables.number", "snapmap.idSnapGameVariables.boolean", "snapmap.idSnapGameVariables.string", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_b", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_g", "render.snapmap.idSnapMapAction_ColorVar_Channel_Operation.set_r", "render.snapmap.idSnapMapAction_ColorVar_Operation", "snapmap.idSnapGameVariables.color", "snapmap.idSnapGameVariables.playerResource", "snapmap.idSnapGameVariables.teamResource", "snapmap.idSnapGameVariables.persistentInteger", "snapmap.idGameChallenge_Coop_Variables.SetCachedEntity"],
+      "probe": { "fixture": "logic", "lua": "player1=first('player') ok,value=vars.set('probe_integer',37) ok=ok and vars.set('probe_color',{r=.25,g=.5,b=.75,a=1}) and vars.set('probe_coins',17,player1) and vars.set('probe_team',18,1) and vars.set('probe_persistent',19) and vars.set('probe_cached',player1)", "expect": "ok and value==37 and vars.get('probe_integer')==37 and vars.get('probe_color').g==.5 and vars.get('probe_coins',player1)==17 and vars.get('probe_team',1)==18 and vars.get('probe_persistent')==19 and vars.get('probe_cached')==player1 and vars.set('probe_cached',nil) and vars.get('probe_cached')==nil", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "snapGame.variables.integer[0]" }, "field": "value", "op": "eq", "value": 37 } },
+      "doc": "Applies the variable bounds, notifies map logic on change and restores Persistent Integer writes at map end."
     },
     {
-      "name": "node.fire",
-      "form": "field",
-      "c": "node_fire",
+      "name": "node.fire", "form": "field", "c": "node_fire",
       "args": [
-        {
-          "name": "activator",
-          "type": "entity",
-          "optional": true,
-          "doc": "The entity the node treats as having triggered it."
-        }
+        { "name": "activator", "type": "entity", "optional": true, "doc": "The entity the node treats as having triggered it." }
       ],
       "returns": [
-        {
-          "type": "boolean",
-          "doc": "True if at least one matching Script node fired."
-        },
-        {
-          "type": "integer",
-          "doc": "How many Script nodes with that name fired; 0 when the map has none."
-        }
+        { "type": "boolean", "doc": "True if at least one matching Script node fired." },
+        { "type": "integer", "doc": "How many Script nodes with that name fired; 0 when the map has none." }
       ],
-      "realm": "server",
-      "teardown": "entity",
-      "covers": [
-        "snapmap.idSnapMapAction_Logic_Fire.DoAction"
-      ],
-      "doc": "Fires every Script node of this mod in the map that has this name, running whatever the map connects to it.",
-      "probe": {
-        "fixture": "logic",
-        "lua": "ok,count=snapmap.node('script'):fire(first('player'))",
-        "expect": "ok and count==1",
-        "frames": 3
-      }
+      "realm": "server", "teardown": "entity",
+      "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction"],
+      "probe": { "fixture": "logic", "lua": "ok,count=snapmap.node('script'):fire(first('player'))", "expect": "ok and count==1", "frames": 3 },
+      "doc": "Fires every Script node of this mod in the map that has this name, running whatever the map connects to it."
     },
     {
-      "name": "node_input",
-      "form": "hook",
-      "bus": "none",
-      "c": "l_on_node_input",
+      "name": "node_input", "form": "hook", "bus": "none", "c": "l_on_node_input",
       "args": [
-        {
-          "name": "node_type",
-          "type": "string",
-          "doc": "The custom logic node's type name, leaf name, display name or \"*\"."
-        },
-        {
-          "name": "input_pin",
-          "type": "string",
-          "doc": "The name of the input pin on the custom logic node."
-        }
+        { "name": "node_type", "type": "string", "doc": "The custom logic node's type name, leaf name, display name or \"*\"." },
+        { "name": "input_pin", "type": "string", "doc": "The name of the input pin on the custom logic node." }
       ],
       "returns": [],
       "handler": {
         "args": [
-          {
-            "name": "node_ent",
-            "type": "entity",
-            "doc": "The placed logic node entity whose input pin was triggered."
-          },
-          {
-            "name": "activator",
-            "type": "entity|nil",
-            "doc": "The entity that triggered the wire, if any."
-          },
-          {
-            "name": "props",
-            "type": "table",
-            "doc": "The placed node's decoded sh_props table."
-          }
+          { "name": "node_ent", "type": "entity", "doc": "The placed logic node entity whose input pin was triggered." },
+          { "name": "activator", "type": "entity|nil", "doc": "The entity that triggered the wire, if any." },
+          { "name": "props", "type": "table", "doc": "The placed node's decoded sh_props table." }
         ],
         "returns": []
       },
-      "compose": "notify",
-      "realm": "server",
-      "teardown": "hooks",
-      "covers": [
-        "snapmap.idSnapMapAction_Logic_Fire.DoAction",
-        "audio.node.snapmaps.listener.audio.finished",
-        "audio.node.snapmaps.listener.callout.finished",
-        "audio.node.snapmaps.listener.player.intensity_changed",
-        "audio.node.snapmaps.listener.team.intensity_changed"
-      ],
-      "doc": "Calls the handler when a custom logic node's named input pin is triggered.",
-      "probe": {
-        "fixture": "logic",
-        "lua": "on.node_input('*','test',function(n,who,p) seen=p.enabled end) ok=probe_custom:input('action/logic/fire',first('player'))",
-        "expect": "ok and seen",
-        "frames": 3
-      }
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction", "audio.node.snapmaps.listener.audio.finished", "audio.node.snapmaps.listener.callout.finished", "audio.node.snapmaps.listener.player.intensity_changed", "audio.node.snapmaps.listener.team.intensity_changed"],
+      "probe": { "fixture": "logic", "lua": "on.node_input('*','test',function(n,who,p) seen=p.enabled end) ok=probe_custom:input('action/logic/fire',first('player'))", "expect": "ok and seen", "frames": 3 },
+      "doc": "Calls the handler when a custom logic node's named input pin is triggered."
     },
     {
-      "name": "fire_output",
-      "form": "method",
-      "on": "entity",
-      "c": "l_fire_output",
+      "name": "fire_output", "form": "method", "on": "entity", "c": "l_fire_output",
       "args": [
-        {
-          "name": "output_pin",
-          "type": "string",
-          "doc": "A listener path such as listener/logic/logic_fired or a custom pin name."
-        },
-        {
-          "name": "activator",
-          "type": "entity",
-          "optional": true,
-          "doc": "The entity the output treats as having triggered it."
-        }
+        { "name": "output_pin", "type": "string", "doc": "A listener path such as listener/logic/logic_fired or a custom pin name." },
+        { "name": "activator", "type": "entity", "optional": true, "doc": "The entity the output treats as having triggered it." }
       ],
       "returns": [
-        {
-          "type": "boolean",
-          "doc": "True when at least one matching output pin listener fired."
-        }
+        { "type": "boolean", "doc": "True when at least one matching output pin listener fired." }
       ],
-      "realm": "server",
-      "teardown": "entity",
-      "covers": [
-        "snapmap.idSnapMapAction_Logic_Fire.DoAction",
-        "snapmap.mechanism.output",
-        "snapmap.palette.output_pins"
-      ],
-      "doc": "Fires matching stock or custom outputs wired from this entity with each listener's configured delay.",
-      "probe": {
-        "fixture": "logic",
-        "lua": "on.wire('output',function(l) if l==on_relay then seen=true end end) ok=relay:fire_output('listener/logic/logic_fired')",
-        "expect": "ok and seen",
-        "frames": 3
-      }
+      "realm": "server", "teardown": "entity",
+      "covers": ["snapmap.idSnapMapAction_Logic_Fire.DoAction", "snapmap.mechanism.output", "snapmap.palette.output_pins"],
+      "probe": { "fixture": "logic", "lua": "on.wire('output',function(l) if l==on_relay then seen=true end end) ok=relay:fire_output('listener/logic/logic_fired')", "expect": "ok and seen", "frames": 3 },
+      "doc": "Fires matching stock or custom outputs wired from this entity with each listener's configured delay."
     },
     {
-      "name": "node_props",
-      "form": "method",
-      "on": "entity",
-      "c": "l_node_props",
+      "name": "node_props", "form": "method", "on": "entity", "c": "l_node_props",
       "args": [],
       "returns": [
-        {
-          "type": "table",
-          "doc": "A table of the entity's typed sh_props values; empty when none are declared."
-        }
+        { "type": "table", "doc": "A table of the entity's typed sh_props values; empty when none are declared." }
       ],
-      "realm": "server",
-      "client_callable": true,
-      "teardown": "none",
-      "covers": [
-        "snapmap.mechanism.properties"
-      ],
-      "doc": "Reads the typed sh_props table stored on a placed custom logic node entity.",
-      "probe": {
-        "fixture": "logic",
-        "lua": "p=probe_custom:node_props()",
-        "expect": "p.enabled==true and probe_custom:node_props().enabled",
-        "frames": 3
-      }
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["snapmap.mechanism.properties"],
+      "probe": { "fixture": "logic", "lua": "p=probe_custom:node_props()", "expect": "p.enabled==true and probe_custom:node_props().enabled", "frames": 3 },
+      "doc": "Reads the typed sh_props table stored on a placed custom logic node entity."
     },
     {
-      "name": "vars.fire",
-      "form": "field",
-      "c": "l_vars_fire",
+      "name": "vars.fire", "form": "field", "c": "l_vars_fire",
       "args": [
-        {
-          "name": "name",
-          "type": "string",
-          "doc": "Custom Event name in this map."
-        },
-        {
-          "name": "activator",
-          "type": "entity",
-          "doc": "The entity that triggered the action.",
-          "optional": true
-        }
+        { "name": "name", "type": "string", "doc": "Custom Event name in this map." },
+        { "name": "activator", "type": "entity", "doc": "The entity that triggered the action.", "optional": true }
       ],
       "returns": [
-        {
-          "type": "boolean"
-        }
+        { "type": "boolean" }
       ],
-      "realm": "server",
-      "teardown": "entity",
-      "covers": [
-        "snapmap.idSnapMapCustomEvent.Fire"
-      ],
-      "doc": "Fires a placed Custom Event by name, once, with the optional activator.",
-      "needs": [
-        "NodeCustomEventFire"
-      ],
-      "probe": {
-        "fixture": "logic",
-        "lua": "on.wire('custom',function(l) if l==custom_fired then seen=true end end) ok=vars.fire('probe_event',first('player'))",
-        "expect": "ok and seen",
-        "frames": 3
-      }
+      "realm": "server", "teardown": "entity",
+      "needs": ["NodeCustomEventFire"],
+      "covers": ["snapmap.idSnapMapCustomEvent.Fire"],
+      "probe": { "fixture": "logic", "lua": "on.wire('custom',function(l) if l==custom_fired then seen=true end end) ok=vars.fire('probe_event',first('player'))", "expect": "ok and seen", "frames": 3 },
+      "doc": "Fires a placed Custom Event by name, once, with the optional activator."
     },
     {
-      "name": "variable",
-      "form": "hook",
-      "bus": "engine",
+      "name": "variable", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
       "handler": {
         "args": [
-          {
-            "name": "name",
-            "type": "string",
-            "doc": "Map variable name."
-          },
-          {
-            "name": "value",
-            "type": "integer|number|boolean|string|table|entity|nil",
-            "doc": "New value, as returned by vars.get."
-          },
-          {
-            "name": "who",
-            "type": "integer|nil",
-            "doc": "Player or team slot for a resource, otherwise nil."
-          }
+          { "name": "name", "type": "string", "doc": "Map variable name." },
+          { "name": "value", "type": "integer|number|boolean|string|table|entity|nil", "doc": "New value, as returned by vars.get." },
+          { "name": "who", "type": "integer|nil", "doc": "Player or team slot for a resource, otherwise nil." }
         ],
         "returns": []
       },
       "compose": "notify",
-      "realm": "server",
-      "teardown": "hooks",
-      "covers": [
-        "snapmap.idGameChallenge_Coop.VarChanged",
-        "snapmap.idGameChallenge_Coop.ResourceChanged"
-      ],
-      "doc": "Runs after map logic processes a change, including changes to resources.",
       "site": "snapmap:variable",
-      "probe": {
-        "fixture": "logic",
-        "lua": "vars.set('probe_integer',41) on.variable('changed',function(k,v,w) if k=='probe_integer' and w==nil then seen=v end end) ok=vars.set('probe_integer',42)",
-        "expect": "ok and seen==42 and vars.get('probe_integer')==42",
-        "frames": 3,
-        "observe": {
-          "read": "reflect_read",
-          "params": {
-            "target": "singleton:idGameLocal",
-            "path": "snapGame.variables.integer[0]"
-          },
-          "field": "value",
-          "op": "eq",
-          "value": 42
-        }
-      }
+      "realm": "server", "teardown": "hooks",
+      "covers": ["snapmap.idGameChallenge_Coop.VarChanged", "snapmap.idGameChallenge_Coop.ResourceChanged"],
+      "probe": { "fixture": "logic", "lua": "vars.set('probe_integer',41) on.variable('changed',function(k,v,w) if k=='probe_integer' and w==nil then seen=v end end) ok=vars.set('probe_integer',42)", "expect": "ok and seen==42 and vars.get('probe_integer')==42", "frames": 3, "observe": { "read": "reflect_read", "params": { "target": "singleton:idGameLocal", "path": "snapGame.variables.integer[0]" }, "field": "value", "op": "eq", "value": 42 } },
+      "doc": "Runs after map logic processes a change, including changes to resources."
     }
   ]
 }

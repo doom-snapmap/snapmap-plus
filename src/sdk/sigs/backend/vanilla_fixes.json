@@ -906,6 +906,16 @@
       ],
       "rva_vk": "0x12ABA8E",
       "rva_gl": "0x12AB16E"
+    },
+    {
+      "name": "VfMd6DecodeAnim",
+      "doc": "idMD6Anim R1 frame decoder (FUN_1417384c0 / FUN_141739310): its tail-padding loop writes [skel->numJoints .. paddedJoints) without clamping to maxJoints, corrupting prev_origin_scale (+0x90) and prev_origin_trans (+0x120 -> (-1,-1,-1) delta/tick) when called with maxJoints=8 on >8-joint skeletons (e.g. 9, 17, 18 joints).",
+      "pattern": "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 F8 FB FF FF",
+      "rva_vk": "0x17384C0",
+      "rva_gl": "0x1739310",
+      "detours": [
+        { "in": "backend/vanilla_fixes.c", "steal": 21 }
+      ]
     }
   ]
 }

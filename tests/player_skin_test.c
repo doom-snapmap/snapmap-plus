@@ -152,6 +152,7 @@ static void *world(void *object) { return object; }
 static int swap_walk(void *p, void *model, void *web)
 {
     CHECK(p == players[0] && web == &stock[5]);
+    PTR(p, 0x3db0) = walk;
     PTR(walk, 0xe90) = model;
     return 1;
 }
@@ -176,7 +177,11 @@ static void test_walk(void *p)
     clear_attachments = clear;
     customize = dress;
     set_model = swap_walk;
-    PTR(p, 0x3db0) = walk;
+    static unsigned char retired[0xf10];
+    PTR(retired, 0xe90) = &stock[0];
+    PTR(p, 0x3db0) = retired;
+    PTR(p, 0x44490) = retired;
+    PTR(p, 0x44498) = retired;
     PTR(p, 0x44c48) = &stock[5];
     PTR(walk, 0xe90) = &stock[0];
     PTR(body, 0xe90) = mock_def;
@@ -185,6 +190,10 @@ static void test_walk(void *p)
     *(int *)(players[0] + 0xb438) = 15;
     locomotion(p, &slots[0]);
     CHECK(PTR(walk, 0xe90) == mock_def && !*(int *)(players[0] + 0xb438));
+    CHECK(PTR(p, 0x44490) == walk && PTR(p, 0x44498) == walk);
+    PTR(p, 0x44490) = body;
+    follow_wound_animator(p, retired);
+    CHECK(PTR(p, 0x44490) == body && PTR(p, 0x44498) == walk);
     test_visibility(p);
     CHECK(sh_skin_input(3, p, NULL));
     PTR(body, 0x6d0) = slots[0].body;

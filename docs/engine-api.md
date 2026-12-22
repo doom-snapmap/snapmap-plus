@@ -139,7 +139,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `hud`, `world` | 54 | 1 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap` | 16 | 6 |
 | [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 58 | 1 |
-| [`weapon`](api/weapon.md) | `combat`, `weapon` | 68 | 19 |
+| [`weapon`](api/weapon.md) | `combat`, `weapon` | 69 | 19 |
 
 <!-- api-reference:end -->
 
@@ -189,13 +189,13 @@ Plain-text files in `entities/*.decl` starting with `type enemy`, `type entity`,
 
 ## Lua Domain Kits
 
-The backend embeds 14 Lua libraries from `src/sdk/lua/` (generated into `src/backend/script/script_sdk_lua.c` by `node tools/gen_script_sdk.js`):
+The backend embeds 15 Lua libraries from `src/sdk/lua/` (generated into `src/backend/script/script_sdk_lua.c` by `node tools/gen_script_sdk.js`):
 
 - `local world = require("world")` - [event-driven volumes](authoring.md#watching-a-volume) (`volume_watcher`), lights (`set_light_color`, `light_on`, `light_off`, `light_toggle`) and physics (`impulse`, `set_velocity`).
 - `local hud = require("hud")` - [player and weapon HUDs](authoring.md#player-and-weapon-huds), virtual canvases, shared widget suppression, retained HUD primitives (`panel`, `bar`, `reticle`, `world_marker`, `stock_element`) and cursor hit-test helpers (`cursor_hit_test`, `cursor_in_circle`) over `on.hud_paint` and `hud.*`.
 - `local combat = require("combat")` - weapon-agnostic combat, melee arcs, and damage archetypes (`resolve_archetype`, `resolve_gore`, `damage_hit`, `cone_hits`, `swing`).
 - `local player_kit = require("player")` - third-person camera (`third_person_camera`), swimming volumes (`water_volume`), and action-RPG movement/combat helpers (`dodge`, `omni_roll`, `lock_on`, `parry_window`, `action_controller`).
-- `local weapon = require("weapon")` - scripted weapon (SWEP) kit supporting single-mode and multi-mod weapons (`weapon.register(def_name, spec)`, `weapon.damage_hit`).
+- `local weapon = require("weapon")` - scripted weapon (SWEP) kit supporting single-mode and multi-mod weapons (`weapon.register(def_name, spec)`, `weapon.damage_hit`) and server-side gravity-gun capture (`weapon.tractor_beam(options)`).
 - `local enemy = require("enemy")` - enemy brain lifecycle binder (`enemy.bind(def, brain)`), supported by 9 Enemy SDK submodules:
   - `enemy_archetype` (`ground`, `flight`, `stationary` or `turret`, `boss`, `ambush_stationary`),
   - `enemy_locomotion` (pluggable ground/perch locomotion driver),
@@ -300,7 +300,8 @@ facing and `reach` again at contact. Attacks run before subclass think hooks.
 | --- | --- |
 | `melee` | Deal `amount` or a `damage` declaration with optional `impulse` and `archetype`. |
 | `charge`, `leap`, `dive` | Close for contact with a separate `reach` (96). Use an authored leap or charge clip with `root_motion = true` when the clip supplies travel. |
-| `projectile` | Fire `decl` at the opponent from `tag` or alternating `tags`. |
+| `projectile` | Fire `decl` at the opponent from `tag` or alternating `tags` with optional `spread`, or solve a ballistic launch arc when `gravity` and `speed` are given (`arc = "low"` or `"high"`, optional `lead`). |
+| `bullet`, `hitscan` | Fire hitscan `decl` with optional `spread`, or trace `pellets` rays with `spread`, `reach`, `amount` or `damage`, `archetype`, `tracer`, `decal` and `sound`. |
 | `trigger` | Ask native fire control to pull a ready weapon and release it when the action ends. |
 | `shockwave` | Apply the radius and knockback of `damage` around the actor. |
 | `summon` | Spawn `decl` at `tag` or alternating `tags` on the actor's team and register ownership. Bind scripted children with `helper = true`. |

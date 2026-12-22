@@ -22,7 +22,10 @@
 #include "../../../engine_globals.h"
 #include "../../../entity.h"
 #include "../../../hook.h"
+#include "../../../modserve.h"
 #include "../../../nav_preview.h"
+#include "../../../safe_read.h"
+#include "../../../../fault_shield/recovery.h"
 #endif
 
 typedef char sh_hud_check_vert_size[sizeof(sh_hud_draw_vert) == 48 ? 1 : -1];
@@ -86,8 +89,52 @@ static struct {
     uint32_t spawn, elements, special, mask, special_mask;
 } g_applied;
 
+/* RestoreState dereferences gameLocal->currGameSpawnInfo even when the
+ * embedded player HUD still resolves. Error(6) can clear the world first. */
+#ifdef SH_SCRIPT_PURE
+static int test_error, test_load = 3, test_recovery, test_world = 1, test_session = 1;
+void sh_script_hud_test_world(int error, int load, int recovery, int world, int session)
+{
+    test_error = error;
+    test_load = load;
+    test_recovery = recovery;
+    test_world = world;
+    test_session = session;
+}
+#else
+static const volatile uint8_t *hud_error;
+static uint8_t *volatile *hud_game;
+#endif
+
+static int playable(int error, int game_state, int redirect)
+{
+    return !error && game_state == 3 && redirect != 1;
+}
+
+static int hud_world_live(void)
+{
+#ifdef SH_SCRIPT_PURE
+    return playable(test_error, test_load, test_recovery) && test_world && test_session;
+#else
+    /* SnapMap Play enters via idSnapMapManager without running LoadNamedResourceBlock,
+     * leaving idLib load_state at 2 for the entire Play session while Editor sits at 3.
+     * Check SnapMap Play session + idGameLocal::gamestate (+0x29A1CC == 3, GAMESTATE_ACTIVE)
+     * + idGameLocal::HasSpawnInfo (+0x45338 -> +0x18 != 0, matching RestoreState). */
+    uint8_t *game;
+    void *spawn_info = NULL;
+    int game_state = 0, spawn_mode = 0;
+    if (!hud_error || sh_modserve_engine_in_play() != 1) return 0;
+    game = (hud_game && *hud_game) ? *hud_game : (uint8_t *)sh_entity_gamemgr();
+    if (!game || !sh_read_i32(game + 0x29A1CCu, &game_state)) return 0;
+    if (!playable(*hud_error, game_state, recovery_redirected_this_frame())) return 0;
+    return sh_read_ptr(game + 0x45338u, &spawn_info) && spawn_info != NULL &&
+           sh_read_i32((const uint8_t *)spawn_info + 0x18u, &spawn_mode) && spawn_mode != 0;
+#endif
+}
+
 static void *local_hud(uint32_t *spawn)
 {
+    if (!hud_world_live()) return NULL;
     const sh_script_engine *e = sh_script_api_engine();
     void *player = sh_script_api_local_player();
     if (!player || !e || !e->spawn_id) return NULL;
@@ -123,6 +170,11 @@ static void restore_live_masks(void *updating, int suppressed)
     if (!InterlockedExchange(&g_stock_restore_pending, 0) && !suppressed) return;
     if (!(g_applied.mask | g_applied.special_mask)) return;
     __try {
+        if (!hud_world_live()) {
+            /* This world is gone. A subsequent map can reuse the spawn id. */
+            memset(&g_applied, 0, sizeof g_applied);
+            return;
+        }
         void *hud = local_hud(&spawn);
         if (!hud || (updating && hud != updating)) {
             InterlockedExchange(&g_stock_restore_pending, 1);
@@ -131,7 +183,11 @@ static void restore_live_masks(void *updating, int suppressed)
         if (spawn == g_applied.spawn) {
             uint32_t *el = &UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t);
             uint32_t *sp = &UI_FIELD(hud, SH_HUD_PLAYER_SPECIAL_OFF, uint32_t);
+#ifdef SH_SCRIPT_PURE
             if (g_fn_hud_restore_state) g_fn_hud_restore_state(hud);
+#else
+            if (g_fn_hud_restore_state && hud_game && *hud_game) g_fn_hud_restore_state(hud);
+#endif
             *el = (*el & ~g_applied.mask) | (g_applied.elements & g_applied.mask);
             *sp = (*sp & ~g_applied.special_mask) | (g_applied.special & g_applied.special_mask);
         }
@@ -2055,6 +2111,7 @@ static void detour_player_hud_internal_update(void *hud, void *render_state)
     int suppress = hud_suppressed_by_menu_or_pause() ||
                    (sh_script_hud_op_count() == 0 && hud_local_player_dead_or_incap());
     if (hud) restore_live_masks(hud, suppress);
+    if (hud && !suppress) apply_live_masks(hud);
     ((player_hud_update_fn)g_tramp_hud_update)(hud, render_state);
     if (hud && !suppress) apply_live_masks(hud);
 }
@@ -2182,6 +2239,8 @@ int sh_script_hud_install(const uint8_t *module_base)
         g_fn_is_in_game_menu = (player_bool_fn)r.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_PlayerShouldShowCursor, &r) == SIG_OK)
         g_fn_should_show_cursor = (player_bool_fn)r.addr;
+    hud_error = (const volatile uint8_t *)glb_resolve(module_base, "error_state", NULL);
+    hud_game = (uint8_t *volatile *)glb_resolve(module_base, "game_manager_slot", NULL);
     g_common_ptr_addr = (void **)glb_resolve(module_base, "validator_manager", NULL);
     g_shell_ptr_slot = (void **)glb_resolve(module_base, "shell_ptr_slot", NULL);
 

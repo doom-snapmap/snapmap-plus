@@ -90,6 +90,10 @@ typedef struct sh_script_damage_hit {
     int   has_force_gib;
     int   force_gib;
     void *threat_base_decl;  /* optional idDeclDamage* override for parms.baseDamageDecl (+0x618) */
+    int   has_point;         /* 1: explicit world impact point for skeletal hitTestGroup trace */
+    float point[3];
+    int   has_from;          /* 1: explicit world shot origin for skeletal hitTestGroup trace */
+    float from[3];
 } sh_script_damage_hit;
 
 /* Exact 132-byte (0x84) DOOM 2016 decalParams_t layout (verified identical on VK and GL build 13954591). */
@@ -185,6 +189,11 @@ typedef struct sh_script_combat_engine {
     /* Bind parent-entity ownership on an idEntityFx entity (for native FX_HURT_TRIGGER attribution). */
     int (*set_effect_owner)(void *fx_ent, void *owner);
     int (*trace_mask)(const float *, const float *, uint32_t, uint32_t, struct sh_script_trace *);
+    /* 1 when decl is an idDeclProjectile with hitscan == true (+0xC8). */
+    int (*is_hitscan_proj)(const void *decl);
+    /* Execute native hitscan bullet trace, impact effects, damage, fireSound and 3D tracers for an AI shooter. */
+    int (*fire_hitscan)(void *self, const void *decl, const float origin[3], const float axis[9],
+                        int has_spread, float spread_deg);
 } sh_script_combat_engine;
 
 void sh_script_combat_set_engine(const sh_script_combat_engine *engine);
@@ -232,7 +241,8 @@ void sh_fx_hard_reset(void);
  * Return the projectile handle, or 0 if allocation failed. Any thread. */
 sh_script_handle sh_script_combat_launch(uint32_t projectile_spawn_id, sh_script_handle owner, int mod);
 /* On a synchronous scripted launch, replace the actor's mod with the caller's
- * even for a joint launch. Return 1 only for an origin and axis override. */
+ * even when the event supplies its own joint transform. */
+enum { SH_LAUNCH_NATIVE, SH_LAUNCH_OVERRIDE, SH_LAUNCH_JOINT };
 int sh_script_combat_launch_from(sh_script_handle owner, void *actor, void *projectile, int *mod, float origin[3], float axis[9]);
 
 /* The launch record alone, for a projectile whose handle exists. Any thread. */
@@ -286,6 +296,10 @@ int sh_script_combat_post_proj_impact(sh_script_handle projectile, const char *d
 /* Boot: resolves the signatures, the decl registry and the fx condition table, fills the engine and registers the
  * calls. Returns 1 when usable; 0 with one plain log line (the calls then answer nil). */
 int sh_script_combat_install(const sig_result *results, size_t count, const uint8_t *module_base);
+/* Upgrade an outer-box or scripted impact on idAI2 into a CONTENTS_SHOTCLIP hitTestGroup trace_t (type == 4, joint)
+ * when the ray along `dir` intersects one of `victim`'s skeletal hit spheres and `parms` allows headshots (> 0). */
+int sh_script_combat_resolve_ai_shot_trace(void *victim, void *inflictor, const float *pt, int is_from,
+                                           const float dir[3], const void *parms, uint8_t out_trace[0x80]);
 #endif
 
 #include "../../../signatures.h"
@@ -335,6 +349,12 @@ static const unsigned char k_combat_fx_stop_prologue[SH_COMBAT_FX_STOP_STOLEN] =
 };
 /* What that function reads (both renderers; the test compares the bytes): the manager's decl and actions, the
  * decl's items, and the item and action fields its fade branch tests. */
+typedef void (*sh_fx_request_fn)(void *, int, const float *, const float *, int, int, void *, unsigned char);
+int sh_fx_request(sh_fx_request_fn request, void *mgr, int index, const float *origin, const float *axis,
+                  int time, int tag, void *updater, unsigned char pure_origin);
+#define SH_FX_MGR_ANIMATOR        0x28u
+#define SH_FX_ANIMATOR_JOINTS     0xE98u
+#define SH_FX_ACTION_TAG_COUNT    0x88u
 #define SH_FX_MGR_DECL            0x18u    /* idFXManager: its idDeclFX* */
 #define SH_FX_MGR_RANDOM          0x48u    /* RNG advanced only on an accepted request */
 #define SH_FX_MGR_ACTIONS         0x58u    /*              idFXActionData array, one per item */
@@ -410,6 +430,19 @@ static const unsigned char k_combat_fx_request_prologue[SH_COMBAT_FX_REQUEST_STO
 #define SH_COMBAT_MAT_DECAL_FLAGS 0x68u    /* idMaterial: decal/surface flags (bit 0x20 = image atlas decal) */
 #define SH_COMBAT_MAT_ATLAS_BIT   0x20u
 #define SH_COMBAT_DECAL_MAX_LIFE_MS 120000 /* non-persistent idRenderModelDecal hard lifetime cap */
+#define SH_COMBAT_DECL_PROJ_HITSCAN   0x0C8u  /* idDeclProjectile: bool hitscan */
+#define SH_COMBAT_DECL_PROJ_FIRE_SND  0x0D0u  /* idDeclProjectile: idSoundShader* fireSound */
+#define SH_COMBAT_DECL_PROJ_MAX_RANGE 0x398u  /* idDeclProjectile: int maxRange */
+#define SH_COMBAT_DECL_PROJ_COUNT     0x3D0u  /* idDeclProjectile: int spawnCount */
+#define SH_COMBAT_DECL_PROJ_SPREAD    0x3D8u  /* idDeclProjectile: int spawnSpreadDegrees */
+#define SH_COMBAT_DECL_PROJ_TRACER_MTR  0x3E8u /* idDeclProjectile: tracerInfo.tracerMtr */
+#define SH_COMBAT_DECL_PROJ_TRACERS     0x400u /* idDeclProjectile: tracerInfo.tracers */
+#define SH_COMBAT_DECL_PROJ_TRACER_SPD  0x410u /* idDeclProjectile: tracerInfo.tracerSpeed */
+#define SH_COMBAT_DECL_PROJ_TRACER_LEN  0x414u /* idDeclProjectile: tracerInfo.tracerLength */
+#define SH_COMBAT_DECL_PROJ_TRACER_HGT  0x418u /* idDeclProjectile: tracerInfo.tracerHeight */
+#define SH_COMBAT_DECL_PROJ_TRACER_LIFE 0x428u /* idDeclProjectile: tracerInfo.tracerLifetime */
+#define SH_COMBAT_DECL_PROJ_TRACER_FADE 0x42Cu /* idDeclProjectile: tracerInfo.tracerFadeOutTime */
+#define SH_COMBAT_GM_TRACERS_MODEL    0xB4C28u /* idGameLocal: idRenderModelTracers* */
 
 /* Where a ray from `o` along the unit direction `d` enters and leaves a box
  * (center `c`, axis rows forward, left, up, half sizes `h`): 1 with both

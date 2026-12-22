@@ -137,6 +137,7 @@ static inline const uint8_t *sh_hud_font_loader(const uint8_t *site)
 typedef void *(*sh_hud_load_font_fn)(void *, const char *, int, int);
 #ifdef SH_SCRIPT_PURE
 void sh_script_hud_test_font(void *list, sh_hud_load_font_fn load);
+void sh_script_hud_test_world(int error, int load, int recovery, int world, int session);
 void sh_script_hud_test_update(void *hud, void (*restore)(void *), int suppressed);
 #else
 int sh_script_hud_install(const uint8_t *module_base);

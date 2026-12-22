@@ -339,6 +339,27 @@ static void skin_layers(void *p, const skin_slot *s)
         skin_visibility(PTR(body, 0x3db0), p == sh_script_api_local_player());
 }
 
+/* PlayerSetModel replaces the movement animator and rebuilds the entity
+ * FX manager. The embedded gore component owns another manager whose
+ * borrowed tree animator otherwise outlives that model. Only follow an
+ * existing attachment to the displaced animator (never the sync body). */
+static void follow_wound_animator(void *p, void *previous)
+{
+    uint8_t *manager = (uint8_t *)p + 0x43da0 + 0x6c8;
+    if (!previous) return;
+    /* idTreeAnimator derives from idRenderModel. Both borrowed slots
+     * can alias the retiring model, or point at independent objects. */
+    if (PTR(manager, 0x28) == previous) PTR(manager, 0x28) = PTR(p, 0x3db0);
+    if (PTR(manager, 0x30) == previous) PTR(manager, 0x30) = PTR(p, 0x3db0);
+}
+
+static void rebuild_player_model(void *p, model_fn rebuild)
+{
+    void *previous = PTR(p, 0x3db0);
+    rebuild(p);
+    follow_wound_animator(p, previous);
+}
+
 /* The aligned entity owns the sync mesh. Ordinary locomotion is drawn by
  * idPlayer itself. Use the resolved mesh of the aligned entity, including
  * inherited renderModelInfo, after the game accepts the new sync body. */
@@ -360,6 +381,7 @@ static void locomotion(void *p, skin_slot *s)
     if (!target) return;
     if (target != active) {
         if (!set_model(p, target, PTR(p, 0x44c48))) return;
+        follow_wound_animator(p, model);
         model = PTR(p, 0x3db0);
         if (!model || PTR(model, 0xe90) != target) return;
         s->refresh = 1;
@@ -388,7 +410,8 @@ static void customization_hook(void *p)
     int slot = playing && sh_script_hooks_on_game_thread() ? slot_of(p) : -1;
     skin_slot *s = current(p, slot);
     if (!s || !s->normal || (s->mp_body && s->mp_hands)) {
-        update_customization(p);
+        if (slot < 0) update_customization(p);
+        else rebuild_player_model(p, update_customization);
         return;
     }
     /* Keep the native update (including its revision and network work).
@@ -398,7 +421,7 @@ static void customization_hook(void *p)
     unsigned char selector = BYTE_AT(p, 0x45eb5);
     __try {
         if (!s->mp_body && !s->mp_hands) BYTE_AT(p, 0x45eb5) = 1;
-        update_customization(p);
+        rebuild_player_model(p, update_customization);
     } __finally {
         BYTE_AT(p, 0x45eb5) = selector;
     }
@@ -437,7 +460,7 @@ static void models(void *p, model_fn original, int phase)
         if (*key && !choose(p, slot, sh_skin_find(&available, key, NULL))) choose(p, slot, 0);
     }
     s = current(p, slot);
-    if (!s || !s->normal) { original(p); return; }
+    if (!s || !s->normal) { rebuild_player_model(p, original); return; }
     /* Use the stock Doom-hands branch only during selection. The map's
      * useSPModels byte is also consulted by respawn and must not leak. */
     void *fp = PTR(p, 0xb4c8), *d1 = PTR(p, 0xb4d0), *tp = PTR(p, 0xb398);
@@ -448,7 +471,7 @@ static void models(void *p, model_fn original, int phase)
         PTR(p, 0xb4d0) = s->classic;
         PTR(p, 0xb398) = s->body;
         BYTE_AT(p, 0x45eb5) = 1;
-        original(p);
+        rebuild_player_model(p, original);
         if (phase || s->refresh) skin_layers(p, s);
         if (!phase && inside_models == 1) locomotion(p, s);
 #ifdef SH_DIAG

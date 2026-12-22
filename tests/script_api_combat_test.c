@@ -250,8 +250,10 @@ static int f_event(void *ent, const char *name, const sh_script_earg *a, int n, 
             float d = *direct, g = *global;
             *direct = 0.75f;
             *global = 2.0f;
-            if (sh_script_combat_launch_from(owner, e, p, &mod, o, ax)) { memcpy(p->pos, o, 12); memcpy(p->ax, ax, 36); g_launch_from++; }
-            CHECK(*(float *)((char *)p + SH_COMBAT_PROJ_SCALE) == 1.5f);
+            int source = sh_script_combat_launch_from(owner, e, p, &mod, o, ax);
+            CHECK(source == SH_LAUNCH_OVERRIDE || source == SH_LAUNCH_JOINT);
+            if (source == SH_LAUNCH_OVERRIDE) { memcpy(p->pos, o, 12); memcpy(p->ax, ax, 36); g_launch_from++; }
+            CHECK(*(float *)((char *)p + SH_COMBAT_PROJ_SCALE) == (e->kind == SH_SCRIPT_KIND_PLAYER ? 1.0f : 1.5f));
             *direct = d;
             *global = g;
         }
@@ -1116,6 +1118,15 @@ static void test_stock_launch(void)
         CHECK(owner == stock && mod == sh_script_hooks_mod_find(SALT));
     }
     CHECK(g_ents[g_nents-1].pos[2] == 30);
+    run("api = 1\non.spawn('ai/brute', function()\n"
+        "  local player=ent(2); assert(not player:is_projectile())\n"
+        "  local q=assert(player:launch('rocket',{20,0,10},{900,0,0}))\n"
+        "  assert(q:is_projectile() and not ent(3):is_projectile())\n"
+        "end)\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING);
+    CHECK(sh_script_combat_launched(g_ents[g_nents-1].id, &mod, &owner));
+    CHECK(owner == sh_script_handles_find(g_ents[E_PLAYER].id, NULL));
+    CHECK(g_ents[g_nents-1].pos[0] == 20 && g_ents[g_nents-1].vel[0] == 900);
 }
 
 /* Nested in a Lua callback, after the sweep. The shot is pending until the next sweep. */
@@ -1251,7 +1262,7 @@ static void test_launch(void)
     refused("api = 1\non.spawn('ai/brute', function(self)\n  self:launch('rocket', 'muzzle')\nend)\n",
             "3", "\"launch\" needs the velocity (x, y and z in units per second), got nothing");
     refused("api = 1\non.spawn('ai/brute', function(self)\n  ent(3):launch('rocket', 'muzzle', {x = 1, y = 0, z = 0})\nend)\n",
-            "3", "\"launch\" works on demons; this entity is not one");
+            "3", "\"launch\" needs a player or demon");
 }
 
 static void test_gravity(void)

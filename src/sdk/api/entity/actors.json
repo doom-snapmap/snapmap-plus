@@ -3,229 +3,64 @@
   "doc": "Actor health and combat notifications.",
   "api": [
     {
-      "name": "health_fraction",
-      "form": "method",
-      "on": "actor",
-      "c": "l_health_fraction",
+      "name": "health_fraction", "form": "method", "on": "actor", "c": "l_health_fraction",
       "args": [],
       "returns": [
-        {
-          "type": "number|nil"
-        }
+        { "type": "number|nil" }
       ],
-      "realm": "server",
-      "client_callable": true,
-      "teardown": "none",
-      "covers": [
-        "entity.classes.actor"
-      ],
-      "probe": {
-        "fixture": "arena_ai",
-        "lua": "e=assert(entity.all('ai')[1]); v=e:health_fraction()",
-        "expect": "v>0 and math.abs(e:health_fraction()-e:health()/e:max_health())<0.001",
-        "frames": 3
-      },
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["entity.classes.actor"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); v=e:health_fraction()", "expect": "v>0 and math.abs(e:health_fraction()-e:health()/e:max_health())<0.001", "frames": 3 },
       "doc": "Returns current health divided by maximum health, or nil without a positive maximum."
     },
     {
-      "name": "before_damage",
-      "form": "hook",
-      "bus": "engine",
+      "name": "before_damage", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
       "handler": {
         "args": [
-          {
-            "name": "victim",
-            "type": "entity"
-          },
-          {
-            "name": "hit",
-            "type": "table",
-            "doc": "{ attacker = entity|nil, inflictor = entity|nil, damage = string (damage decl name), scale = number (damage multiplier), direction = vec3 (only when known) } The parms view exposes idDamageParms for this callback only and location gives the hit body ID when known."
-          }
+          { "name": "victim", "type": "entity" },
+          { "name": "hit", "type": "table", "doc": "{ attacker = entity|nil, inflictor = entity|nil, damage = string (damage decl name), scale = number (damage multiplier), direction = vec3 (only when known) } The parms view exposes idDamageParms for this callback only and location gives the hit body ID when known." }
         ],
         "returns": [
-          {
-            "type": "boolean|number|table|nil",
-            "name": "verdict",
-            "doc": "nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those"
-          }
+          { "type": "boolean|number|table|nil", "name": "verdict", "doc": "nil or true leaves the damage; false, 0 or a negative number cancels it; a positive number multiplies the scale; a table { cancel = boolean, scale = number (replaces the scale), target = entity (hits that entity instead) } does each of those" }
         ]
       },
-      "compose": "filter",
-      "realm": "server",
-      "teardown": "hooks",
-      "covers": [
-        "entity.idEntity.slot130_Damage",
-        "ai.idAI2.slot128_ReactToDamage",
-        "ai.idAI2.slot130_Damage",
-        "ai.capability.death_and_damage",
-        "player.idPlayer.Damage",
-        "player.idDemonPlayer.Damage",
-        "weapon.idDamageableEntity.Damage",
-        "weapon.idDynamicEntity_Damageable.Damage",
-        "weapon.idHologram.Damage",
-        "weapon.idProjectile.Damage",
-        "weapon.idProp_WeaponStatic.Damage",
-        "weapon.idTrigger_Damage.Damage",
-        "weapon.idVolume_Trigger_Editable_Damageable.Damage",
-        "weapon.idAFEntity_Corpse.Damage",
-        "weapon.idAFEntity_Dummy.Damage",
-        "weapon.idAnimatedEntity.Damage",
-        "weapon.idAnimated_AnimWeb.Damage",
-        "weapon.idAnimated_AnimWeb_Samuel.Damage",
-        "weapon.idAnimated_DemonicBait.Damage",
-        "weapon.idAnimated_DemonicEcho.Damage",
-        "weapon.idAnimated_SMM_Pillar.Damage",
-        "weapon.idBreakable.Damage",
-        "weapon.idCorpse.Damage",
-        "weapon.idDesignSystemsEntity.Damage",
-        "weapon.idDesignSystems_ForceFieldGate.Damage",
-        "weapon.idDesignSystems_Turret.Damage",
-        "weapon.idDestroyableProp.Damage",
-        "weapon.idDynamicEntity.Damage",
-        "weapon.idGoreEntity.Damage",
-        "weapon.idInteractable.Damage",
-        "weapon.idJostleAnimated.Damage",
-        "weapon.idJostleSpring.Damage",
-        "weapon.idJostleSwivel.Damage",
-        "weapon.idMover.Damage",
-        "weapon.idProp2.Damage",
-        "weapon.idProp_Breakable.Damage",
-        "weapon.idProp_Explosive.Damage",
-        "weapon.idProp_FlagMode_Flag.Damage",
-        "weapon.idProp_Moveable.Damage",
-        "weapon.idRailTurret.Damage",
-        "weapon.idTurret.Damage",
-        "weapon.idVolume_MatterBallCore.Damage",
-        "weapon.idWaveShield.Damage",
-        "weapon.idWorldDestructibleEntity.Damage",
-        "weapon.idDeclDamage.parms_view"
-      ],
-      "probe": {
-        "fixture": "arena_ai",
-        "lua": "e=assert(entity.all('ai')[1]); seen=false; h=e:health(); on.before_damage('deny',function(v,x) if v==e then seen=true; return false end end); e:damage_hit({amount=1,archetype='shotgun',gore=false})",
-        "expect": "(function() on.before_damage('deny',nil); return seen and e:health()==h end)()",
-        "frames": 3
-      },
+      "compose": "filter", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.slot130_Damage", "ai.idAI2.slot128_ReactToDamage", "ai.idAI2.slot130_Damage", "ai.capability.death_and_damage", "player.idPlayer.Damage", "player.idDemonPlayer.Damage", "weapon.idDamageableEntity.Damage", "weapon.idDynamicEntity_Damageable.Damage", "weapon.idHologram.Damage", "weapon.idProjectile.Damage", "weapon.idProp_WeaponStatic.Damage", "weapon.idTrigger_Damage.Damage", "weapon.idVolume_Trigger_Editable_Damageable.Damage", "weapon.idAFEntity_Corpse.Damage", "weapon.idAFEntity_Dummy.Damage", "weapon.idAnimatedEntity.Damage", "weapon.idAnimated_AnimWeb.Damage", "weapon.idAnimated_AnimWeb_Samuel.Damage", "weapon.idAnimated_DemonicBait.Damage", "weapon.idAnimated_DemonicEcho.Damage", "weapon.idAnimated_SMM_Pillar.Damage", "weapon.idBreakable.Damage", "weapon.idCorpse.Damage", "weapon.idDesignSystemsEntity.Damage", "weapon.idDesignSystems_ForceFieldGate.Damage", "weapon.idDesignSystems_Turret.Damage", "weapon.idDestroyableProp.Damage", "weapon.idDynamicEntity.Damage", "weapon.idGoreEntity.Damage", "weapon.idInteractable.Damage", "weapon.idJostleAnimated.Damage", "weapon.idJostleSpring.Damage", "weapon.idJostleSwivel.Damage", "weapon.idMover.Damage", "weapon.idProp2.Damage", "weapon.idProp_Breakable.Damage", "weapon.idProp_Explosive.Damage", "weapon.idProp_FlagMode_Flag.Damage", "weapon.idProp_Moveable.Damage", "weapon.idRailTurret.Damage", "weapon.idTurret.Damage", "weapon.idVolume_MatterBallCore.Damage", "weapon.idWaveShield.Damage", "weapon.idWorldDestructibleEntity.Damage", "weapon.idDeclDamage.parms_view"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); seen=false; h=e:health(); on.before_damage('deny',function(v,x) if v==e then seen=true; return false end end); e:damage_hit({amount=1,archetype='shotgun',gore=false})", "expect": "(function() on.before_damage('deny',nil); return seen and e:health()==h end)()", "frames": 3 },
       "doc": "Runs before damage to a damageable entity and can cancel, scale or redirect the hit."
     },
     {
-      "name": "after_damage",
-      "form": "hook",
-      "bus": "engine",
+      "name": "after_damage", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
       "handler": {
         "args": [
-          {
-            "name": "victim",
-            "type": "entity"
-          },
-          {
-            "name": "hit",
-            "type": "table",
-            "doc": "As before_damage's hit, plus dealt = number, health = number (what remains) and killed = boolean. The parms view exposes idDamageParms for this callback only and location gives the hit body ID when known."
-          }
+          { "name": "victim", "type": "entity" },
+          { "name": "hit", "type": "table", "doc": "As before_damage's hit, plus dealt = number, health = number (what remains) and killed = boolean. The parms view exposes idDamageParms for this callback only and location gives the hit body ID when known." }
         ],
         "returns": []
       },
-      "compose": "notify",
-      "realm": "server",
-      "teardown": "hooks",
-      "covers": [
-        "entity.idEntity.slot130_Damage",
-        "ai.idAI2.slot130_Damage",
-        "player.idPlayer.damage_taken",
-        "weapon.idDamageableEntity.Damage",
-        "weapon.idDynamicEntity_Damageable.Damage",
-        "weapon.idHologram.Damage",
-        "weapon.idProjectile.Damage",
-        "weapon.idProp_WeaponStatic.Damage",
-        "weapon.idTrigger_Damage.Damage",
-        "weapon.idVolume_Trigger_Editable_Damageable.Damage",
-        "weapon.idAFEntity_Corpse.Damage",
-        "weapon.idAFEntity_Dummy.Damage",
-        "weapon.idAnimatedEntity.Damage",
-        "weapon.idAnimated_AnimWeb.Damage",
-        "weapon.idAnimated_AnimWeb_Samuel.Damage",
-        "weapon.idAnimated_DemonicBait.Damage",
-        "weapon.idAnimated_DemonicEcho.Damage",
-        "weapon.idAnimated_SMM_Pillar.Damage",
-        "weapon.idBreakable.Damage",
-        "weapon.idCorpse.Damage",
-        "weapon.idDesignSystemsEntity.Damage",
-        "weapon.idDesignSystems_ForceFieldGate.Damage",
-        "weapon.idDesignSystems_Turret.Damage",
-        "weapon.idDestroyableProp.Damage",
-        "weapon.idDynamicEntity.Damage",
-        "weapon.idGoreEntity.Damage",
-        "weapon.idInteractable.Damage",
-        "weapon.idJostleAnimated.Damage",
-        "weapon.idJostleSpring.Damage",
-        "weapon.idJostleSwivel.Damage",
-        "weapon.idMover.Damage",
-        "weapon.idProp2.Damage",
-        "weapon.idProp_Breakable.Damage",
-        "weapon.idProp_Explosive.Damage",
-        "weapon.idProp_FlagMode_Flag.Damage",
-        "weapon.idProp_Moveable.Damage",
-        "weapon.idRailTurret.Damage",
-        "weapon.idTurret.Damage",
-        "weapon.idVolume_MatterBallCore.Damage",
-        "weapon.idWaveShield.Damage",
-        "weapon.idWorldDestructibleEntity.Damage",
-        "weapon.idDeclDamage.parms_view",
-        "weapon.idEntity.after_damage"
-      ],
-      "probe": {
-        "fixture": "arena_ai",
-        "lua": "e=assert(entity.all('ai')[1]); seen=nil; h=e:health(); on.after_damage('obs',function(v,x) if v==e then seen=x end end); e:damage_hit({amount=1,archetype='shotgun',gore=false})",
-        "expect": "(function() on.after_damage('obs',nil); return seen~=nil and type(seen.health)=='number' and seen.health<h and seen.killed==false end)()",
-        "frames": 3
-      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.slot130_Damage", "ai.idAI2.slot130_Damage", "player.idPlayer.damage_taken", "weapon.idDamageableEntity.Damage", "weapon.idDynamicEntity_Damageable.Damage", "weapon.idHologram.Damage", "weapon.idProjectile.Damage", "weapon.idProp_WeaponStatic.Damage", "weapon.idTrigger_Damage.Damage", "weapon.idVolume_Trigger_Editable_Damageable.Damage", "weapon.idAFEntity_Corpse.Damage", "weapon.idAFEntity_Dummy.Damage", "weapon.idAnimatedEntity.Damage", "weapon.idAnimated_AnimWeb.Damage", "weapon.idAnimated_AnimWeb_Samuel.Damage", "weapon.idAnimated_DemonicBait.Damage", "weapon.idAnimated_DemonicEcho.Damage", "weapon.idAnimated_SMM_Pillar.Damage", "weapon.idBreakable.Damage", "weapon.idCorpse.Damage", "weapon.idDesignSystemsEntity.Damage", "weapon.idDesignSystems_ForceFieldGate.Damage", "weapon.idDesignSystems_Turret.Damage", "weapon.idDestroyableProp.Damage", "weapon.idDynamicEntity.Damage", "weapon.idGoreEntity.Damage", "weapon.idInteractable.Damage", "weapon.idJostleAnimated.Damage", "weapon.idJostleSpring.Damage", "weapon.idJostleSwivel.Damage", "weapon.idMover.Damage", "weapon.idProp2.Damage", "weapon.idProp_Breakable.Damage", "weapon.idProp_Explosive.Damage", "weapon.idProp_FlagMode_Flag.Damage", "weapon.idProp_Moveable.Damage", "weapon.idRailTurret.Damage", "weapon.idTurret.Damage", "weapon.idVolume_MatterBallCore.Damage", "weapon.idWaveShield.Damage", "weapon.idWorldDestructibleEntity.Damage", "weapon.idDeclDamage.parms_view", "weapon.idEntity.after_damage"],
+      "probe": { "fixture": "arena_ai", "lua": "e=assert(entity.all('ai')[1]); seen=nil; h=e:health(); on.after_damage('obs',function(v,x) if v==e then seen=x end end); e:damage_hit({amount=1,archetype='shotgun',gore=false})", "expect": "(function() on.after_damage('obs',nil); return seen~=nil and type(seen.health)=='number' and seen.health<h and seen.killed==false end)()", "frames": 3 },
       "doc": "Calls the handler after an entity has taken damage, with what was applied."
     },
     {
-      "name": "kill",
-      "form": "hook",
-      "bus": "engine",
+      "name": "kill", "form": "hook", "bus": "engine",
       "args": [],
       "returns": [],
       "handler": {
         "args": [
-          {
-            "name": "victim",
-            "type": "entity",
-            "doc": "The actor that died."
-          },
-          {
-            "name": "info",
-            "type": "table",
-            "doc": "{ attacker = entity|nil, inflictor = entity|nil, damage = string|nil, damage_types = integer, pos = vec3|nil }."
-          }
+          { "name": "victim", "type": "entity", "doc": "The actor that died." },
+          { "name": "info", "type": "table", "doc": "{ attacker = entity|nil, inflictor = entity|nil, damage = string|nil, damage_types = integer, pos = vec3|nil }." }
         ],
         "returns": []
       },
-      "compose": "notify",
-      "realm": "server",
-      "teardown": "hooks",
-      "covers": [
-        "entity.idEntity.slot129_KilledNotification",
-        "ai.idAI2.slot061_DeathFxAndFade",
-        "ai.idAI2.slot299_Killed",
-        "ai.idAI2.slot327_SuicideAfterSync",
-        "ai.capability.death_and_damage",
-        "player.idPlayer.Killed",
-        "player.idDemonPlayer.Killed"
-      ],
-      "probe": {
-        "fixture": "arena_ai",
-        "lua": "base=assert(entity.all('ai')[1]); e=assert(entity.spawn(native(base:definition()),base:position()+physics.vec3(160,0,0))); seen=0; on.kill('death',function(v,x) if v==e then seen=seen+1 end end); e:damage_hit({amount=100000,archetype='shotgun'})",
-        "expect": "(function() on.kill('death',nil); return seen==1 and not e:alive() and base:alive() end)()",
-        "frames": 12
-      },
+      "compose": "notify", "realm": "server", "teardown": "hooks",
+      "covers": ["entity.idEntity.slot129_KilledNotification", "ai.idAI2.slot061_DeathFxAndFade", "ai.idAI2.slot299_Killed", "ai.idAI2.slot327_SuicideAfterSync", "ai.capability.death_and_damage", "player.idPlayer.Killed", "player.idDemonPlayer.Killed"],
+      "probe": { "fixture": "arena_ai", "lua": "base=assert(entity.all('ai')[1]); e=assert(entity.spawn(native(base:definition()),base:position()+physics.vec3(160,0,0))); seen=0; on.kill('death',function(v,x) if v==e then seen=seen+1 end end); e:damage_hit({amount=100000,archetype='shotgun'})", "expect": "(function() on.kill('death',nil); return seen==1 and not e:alive() and base:alive() end)()", "frames": 12 },
       "doc": "Calls the handler once whenever any actor dies in the map, whether stock or modded."
     }
   ]

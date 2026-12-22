@@ -14,8 +14,9 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 | `weapon.explode(position, damage [, effect [, attacker]])` | `entity\|nil` | server | entity | Deals area damage at a point and optionally spawns an effect entity there. |
 | `e:emp_stun([enable [, opts]])` | `boolean` | server | none | Starts or stops the native EMP electrocution stun loop and optional stock arcing visual FX on this AI entity. Options: `fx` (boolean) Play plasma effects by default. |
 | `act:set_burn([enable [, opts]])` | `boolean` | server | entity | Starts, updates or extinguishes native idFireManager burn FX tiers (FX_BURN_1/2/3_START and FX_BURN_ACQUIRE/LOST) on this AI entity. Options: `intensity` (number) Initial burn intensity from 0 to 1; `rate` (number) Change in intensity per second; `force_lower` (boolean) Allow a lower tier to replace a higher one; `attacker` (entity) Actor credited with the burn. |
-| `ai:fire(projectile, origin, target)` | `projectile\|nil` | server | entity | Launches a projectile from a demon toward an entity or a position at the projectile's own speed. |
-| `ai:launch(projectile, origin, velocity)` | `projectile\|nil` | server | entity | Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved. |
+| `ai:fire(projectile, origin, target [, spread])` | `projectile\|boolean\|nil` | server | entity | Fires a projectile or hitscan bullet decl from a demon toward an entity or a position. |
+| `act:launch(projectile, origin, velocity)` | `projectile\|nil` | server | entity | Launches a fresh projectile credited to the player or demon at the supplied velocity without firing the equipped weapon or consuming ammo. |
+| `e:is_projectile()` | `boolean` | server | none | Checks whether the entity is a projectile, including shots fired by other actors. |
 | `e:incoming_projectiles(size)` | `table` | server | none | Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive. |
 | `p:steer(target [, speed])` | `boolean\|nil` | server | entity | Turns a projectile launched for this mod toward a target. |
 | `p:explode()` | `boolean\|nil` | server | none | Immediately detonates a projectile launched for this mod. |

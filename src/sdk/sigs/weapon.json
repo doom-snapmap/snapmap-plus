@@ -559,6 +559,15 @@
       "detours": [
         { "in": "backend/script/script_hook_sites.c", "steal": 18 }
       ]
+    },
+    {
+      "name": "PlayerLoadoutGiveLoadout",
+      "pattern": "48 85 D2 0F 84 B8 03 00 00 55 57 41 57 48 83 EC 40",
+      "rva_vk": "0x9F72B0",
+      "rva_gl": "0x9F6510",
+      "detours": [
+        { "in": "backend/script/api/weapon/script_weapon_hooks.c", "steal": 17, "relocates": "0x3" }
+      ]
     }
   ]
 }

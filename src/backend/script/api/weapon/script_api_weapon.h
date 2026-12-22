@@ -332,6 +332,8 @@ float sh_weapon_spread_value(float result, float base, float kick, float pose_mi
 #define SH_WEAP_LEVEL_STATS_MAX_CAP      1024
 #define SH_WEAP_SELECT_DECL_STOLEN       15
 #define SH_WEAP_SELECT_DECL_CAST_OFF     0x16Bu
+#define SH_WEAP_LOADOUT_GIVE_STOLEN      17
+#define SH_WEAP_LOADOUT_GIVE_JCC_OFF     3
 #define SH_DECL_STATE_OFF                0x002Cu
 #define SH_DECL_STATE_BAD_MASK           0x07u   /* bit 0 failed, bit 1 unloaded, bit 2 MakeDefault */
 
@@ -444,6 +446,9 @@ int sh_weapon_loop_zoom_allowed(const uint8_t *flags, int dest_state, const char
 #define SH_WEAPON_CHARGE_OFF             0x1768u
 #define SH_FIREPARMS_HOLOGRAM_OFF        0x01E2u
 #define SH_GIVE_ITEM_DECL_OFF            0x0CA8u
+#define SH_LOADOUT_WEAPONS_LIST_OFF      0x0C88u
+#define SH_LOADOUT_WEAPONS_NUM_OFF       0x0C90u
+#define SH_DECL_INVENTORY_COUNT_OFF      0x0168u
 #define SH_USEABLE_COMP_OWNER_PTR_OFF    0x0010u
 #define SH_USEABLE_COMP_DECL_OFF         0x0030u
 #define SH_ENTITY_EVENT_LINKS_OFF        0x0020u

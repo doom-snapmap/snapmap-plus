@@ -13,6 +13,11 @@ local Entity = {}
 ---@return boolean ok
 function Entity:emp_stun(enable, opts) end
 
+---Checks whether the entity is a projectile, including shots fired by other actors.
+---Realm: server. Leaves behind: none.
+---@return boolean result # true for idProjectile and its subclasses
+function Entity:is_projectile() end
+
 ---Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive.
 ---Realm: server. Leaves behind: none.
 ---@param size Vec3 the box in game units: x forward, y left, z up; it stands on the entity's origin and turns with it
@@ -29,6 +34,14 @@ local Actor = {}
 ---@param opts? { intensity?: number, rate?: number, force_lower?: boolean, attacker?: Entity } Optional settings.
 ---@return boolean ok
 function Actor:set_burn(enable, opts) end
+
+---Launches a fresh projectile credited to the player or demon at the supplied velocity without firing the equipped weapon or consuming ammo.
+---Realm: server. Leaves behind: entity.
+---@param projectile string name of a projectile decl
+---@param origin string|Vec3 a tag or joint of the actor, or a world position
+---@param velocity Vec3 game units per second, not zero
+---@return Projectile|nil projectile # nil when it could not be launched
+function Actor:launch(projectile, origin, velocity) end
 
 ---Lists occupied status slots, empty for actors without a status component.
 ---Realm: server. Leaves behind: none.
@@ -56,21 +69,14 @@ function Actor:add_status_effect(decl, opts) end
 ---@class AI
 local AI = {}
 
----Launches a projectile from a demon toward an entity or a position at the projectile's own speed.
+---Fires a projectile or hitscan bullet decl from a demon toward an entity or a position.
 ---Realm: server. Leaves behind: entity.
 ---@param projectile string name of a projectile decl
 ---@param origin string|Vec3 a tag or joint of the demon, or a world position
 ---@param target Entity|Vec3 an entity to aim at or a position to fly toward
----@return Projectile|nil projectile # nil when it could not be launched
-function AI:fire(projectile, origin, target) end
-
----Launches a projectile from a demon with exactly the given velocity so a script can fly it along an arc it solved.
----Realm: server. Leaves behind: entity.
----@param projectile string name of a projectile decl
----@param origin string|Vec3 a tag or joint of the demon, or a world position
----@param velocity Vec3 game units per second, not zero
----@return Projectile|nil projectile # nil when it could not be launched
-function AI:launch(projectile, origin, velocity) end
+---@param spread? number cone half-angle in degrees from 0 to 180 for hitscan projectile decls; defaults to the decl's spawnSpreadDegrees
+---@return Projectile|boolean|nil projectile # the launched projectile, true when a hitscan projectile decl fired, or nil when it could not be fired
+function AI:fire(projectile, origin, target, spread) end
 
 ---The weapon module's calls on the player kind, which the player module declares.
 ---@class Player

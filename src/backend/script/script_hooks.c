@@ -1335,7 +1335,40 @@ static float ai_damage_detour(void *ai, void *inflictor, void *attacker, void *p
     typedef float (*ai_damage_fn)(void *, void *, void *, void *, float, const float *, void *, int);
     ai_damage_fn apply = (ai_damage_fn)g_ch[CH_AI_DAMAGE].tramp;
     void *redirect = NULL;
+    uint8_t resolved_trace[0x80];
     float dealt;
+    /* Convex idProjectile sweeps stop against CONTENTS_AI (trace.c.type != 4), which prevents idAI2::Damage_Calculate
+     * from resolving skeletal hitTestGroup spheres (headshots, weakpoints, locational gore). Upgrade direct
+     * projectile hits via a point CONTENTS_SHOTCLIP query along the impact centerline before dispatching damage. */
+    if (num_traces == 1 && traces && direction && inflictor && inflictor != ai) {
+        int32_t ctype = 4;
+        float pt[3] = {0, 0, 0};
+        int have_pt = 0;
+        __try {
+            const uint8_t *tr = (const uint8_t *)traces;
+            ctype = *(const int32_t *)(tr + 0x34u);
+            if (ctype != 4) {
+                const float *endpos = (const float *)(tr + 0x04u);
+                const float *cpoint = (const float *)(tr + SH_COMBAT_TRACE_POINT);
+                if (endpos[0] != 0.0f || endpos[1] != 0.0f || endpos[2] != 0.0f) {
+                    memcpy(pt, endpos, sizeof pt);
+                    have_pt = 1;
+                } else if (cpoint[0] != 0.0f || cpoint[1] != 0.0f || cpoint[2] != 0.0f) {
+                    memcpy(pt, cpoint, sizeof pt);
+                    have_pt = 1;
+                }
+            }
+        } __except (av_only(GetExceptionCode())) {
+            have_pt = 0;
+        }
+        if (have_pt && ctype != 4) {
+            const char *icls = sh_script_reflect_class_of(inflictor);
+            if (icls && sh_script_reflect_is_a(icls, "idProjectile") &&
+                sh_script_combat_resolve_ai_shot_trace(ai, inflictor, pt, 0, direction, parms, resolved_trace)) {
+                traces = resolved_trace;
+            }
+        }
+    }
     if (!before_damage_check(ai, inflictor, attacker, parms, &scale, direction, num_traces > 0 ? traces : NULL, &redirect)) return 0.0f;
     if (redirect) {
         void *slot = NULL;
@@ -1589,8 +1622,8 @@ static void launch_detour(void *projectile, void *owner, const float *origin, co
     sh_script_handle self;
     float from[3], heading[9];
     self = owner ? sh_script_hooks_handle_of(owner, &mod) : 0;
-    /* a script's ai:fire from a tag: the launch starts there (the engine's event gave the origin) */
-    if (self && sh_script_combat_launch_from(self, owner, projectile, &mod, from, heading)) {
+    int source = self ? sh_script_combat_launch_from(self, owner, projectile, &mod, from, heading) : SH_LAUNCH_NATIVE;
+    if (source == SH_LAUNCH_OVERRIDE) {
         origin = from;
         axis = heading;
 #ifdef SH_DIAG
@@ -1609,6 +1642,12 @@ static void launch_detour(void *projectile, void *owner, const float *origin, co
 #endif
     }
     ((launch_fn)g_ch[CH_LAUNCH].tramp)(projectile, owner, origin, axis, a5, a6, a7, a8);
+    /* A scripted player launch is its caller's shot, including a native
+     * decl. Do not route it as a second shot from the equipped weapon. */
+    if (source != SH_LAUNCH_NATIVE && sh_script_api_kind(owner) == SH_SCRIPT_KIND_PLAYER) {
+        sh_script_combat_launch(spawn_id_of(projectile), self, mod);
+        return;
+    }
     if (g_routing && owner && projectile && sh_script_hook_active(SH_SCRIPT_HOOK_WEAPON_PROJECTILE) &&
         sh_script_api_kind(owner) == SH_SCRIPT_KIND_PLAYER) {
         name = decl_name(read_ptr(projectile, SH_COMBAT_PROJ_DECL));

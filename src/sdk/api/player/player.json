@@ -23,7 +23,9 @@
     {
       "name": "player.skins", "form": "field", "c": "l_skins",
       "args": [],
-      "returns": [{ "type": "table[]", "doc": "An array of records with id (canonical key), name and mod (salt or nil for stock)." }],
+      "returns": [
+        { "type": "table[]", "doc": "An array of records with id (canonical key), name and mod (salt or nil for stock)." }
+      ],
       "realm": "server", "teardown": "none",
       "covers": ["player.idPlayer.skin"],
       "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=player.skins()", "expect": "#v>=3 and v[1].id=='default' and v[2].id=='bare_hands' and v[3].id=='praetor' and v[1].mod==nil", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
@@ -32,7 +34,9 @@
     {
       "name": "skin", "form": "method", "on": "player", "c": "l_skin",
       "args": [],
-      "returns": [{ "type": "string|nil", "doc": "Canonical skin key, or nil for an unavailable player." }],
+      "returns": [
+        { "type": "string|nil", "doc": "Canonical skin key, or nil for an unavailable player." }
+      ],
       "realm": "server", "teardown": "none",
       "covers": ["player.idPlayer.skin"],
       "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); v=p:skin()", "expect": "v=='default'", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
@@ -40,8 +44,12 @@
     },
     {
       "name": "set_skin", "form": "method", "on": "player", "c": "l_set_skin",
-      "args": [{ "name": "skin", "type": "string" }],
-      "returns": [{ "type": "boolean", "doc": "True if the host accepted the selection." }],
+      "args": [
+        { "name": "skin", "type": "string" }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True if the host accepted the selection." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPlayer.skin"],
       "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); r=p:set_skin('praetor')", "expect": "r and p:skin()=='praetor' and not p:set_skin('!')", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
@@ -50,7 +58,9 @@
     {
       "name": "reset_skin", "form": "method", "on": "player", "c": "l_reset_skin",
       "args": [],
-      "returns": [{ "type": "boolean", "doc": "True if the host accepted the reset." }],
+      "returns": [
+        { "type": "boolean", "doc": "True if the host accepted the reset." }
+      ],
       "realm": "server", "teardown": "entity",
       "covers": ["player.idPlayer.skin"],
       "probe": { "fixture": "arena_player", "frames": 4, "lua": "p=assert(player.local_player()); p:set_skin('bare_hands'); r=p:reset_skin()", "expect": "r and p:skin()=='default'", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },

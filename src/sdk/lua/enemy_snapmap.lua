@@ -19,6 +19,15 @@ P.JUMP = 256            -- a move past this in one think is the engine's (a tele
 
 local records = setmetatable({}, { __mode = "k" })
 local selected = setmetatable({}, { __mode = "k" })
+local inherited = setmetatable({}, { __mode = "k" })
+
+-- Summon may return before the child's spawn callback. Keep the first
+-- pursuit separate from placement and relinquish it once senses catch up.
+function P.inherit_target(e, foe)
+  if not target.hostile(e, foe) then return end
+  inherited[e] = foe
+  e:set_enemy(foe)
+end
 
 function P.face_body(e, target, fraction, min_angle)
   return e:face_body(target, fraction, min_angle)
@@ -156,7 +165,7 @@ local function refresh()
 end
 
 function P.forget(e)
-  selected[e] = nil
+  selected[e], inherited[e] = nil, nil
   if encounters[e] ~= nil then unlink(e) end
   if nodes[e] then
     nodes[e] = nil
@@ -247,6 +256,16 @@ function P.acquire(A, e)
   -- enemy() can already be nil for noTarget or a removed handle. Keep the
   -- last selection until its pursuit and native focus have been retired.
   local list = target.relations(A, e, target.FIND)
+  local seed = inherited[e]
+  if seed then
+    if #list > 0 or not target.hostile(e, seed) then
+      inherited[e] = nil
+    else
+      if t ~= seed and A.set_enemy(e, seed) == false then return nil end
+      selected[e] = seed
+      return seed
+    end
+  end
   if A.prefer_target then
     local preferred = {}
     for _, row in ipairs(list) do
@@ -372,9 +391,14 @@ function P.control(A, e, state, search, leave, raw_orders)
   state.changed_target = current ~= t or (t ~= nil and state.claiming == true)
   local goal = P.order_goal(A, e)
   if not search then
-    if state.released and e.reclaim and e:reclaim(true) == false then
-      state.claiming = true
-      return nil, goal
+    if state.released then
+      local ready
+      if A.reclaim then ready = A.reclaim(e)
+      elseif e.reclaim then ready = P.reclaim(e) end
+      if ready == false then
+        state.released, state.claiming = true, true
+        return nil, goal
+      end
     end
     state.released, state.claiming = false, nil
     return t, goal

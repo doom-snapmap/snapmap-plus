@@ -809,7 +809,24 @@ Guard:extend({shield = {half_angle = 55, scale = 0.25}}):bind("armored_guard")
 Use the node names from your own animation web. For a volley, set
 `kind = "projectile"`, `decl = "bolt"`, `tags = {"left", "right"}`,
 `count = 2` and `interval = 0.15`. Supply a projectile and both muzzle tags.
-For a mount, use the same attacks with `yaw_limit` and `pitch_limit`. Add
+Add `gravity` and `speed` (plus optional `arc = "high"` and `lead`) for a
+gravity-arcing lob, or set `kind = "bullet"` for hitscan firearms and turrets.
+The first ready melee attack takes precedence over ranged attacks. Set a
+numeric `priority` on a row to change that order. Higher values go first,
+melee defaults to 1, other kinds to 0, and ties keep declaration order.
+Use `contact = true` on a leap, charge or dive to hold the hit until
+the target enters reach or the action ends.
+Set `rotate_attacks = true` on the class to cycle through ready variants
+with equal priority. For a combo with distinct damage on each contact,
+pair `frames` with a `hits` list of `{damage=..., amount=...}` rows.
+Use `hull = true` for distances between collision boxes at selection and
+impact. Use `frames = {3, 8, 15}, fps = 24` for an uneven volley.
+Bind a summon with `helper = true`. A summon attack passes its hostile
+target to the child while its own senses start. A scripted summon can call
+`enemy.own(owner, child, target)` for the same behavior.
+Set `death_anim` to the death node for a boss with a scripted death.
+For a mount, use `enemy.turret_class` (an alias for `stationary_class`)
+with static movement, `yaw_limit` and `pitch_limit`. Add
 `ambush = {emerge_radius = 320}` for a pop-up mount. See the
 [combat parent options](engine-api.md#combat-parents) for timing and movement.
 

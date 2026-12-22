@@ -57,6 +57,24 @@ int sh_fx_sound_held(int type, unsigned flags, int restart_before_end)
     return type == SH_FX_TYPE_SOUND && (flags & playing) == playing && !restart_before_end;
 }
 
+/* Both renderers lower the condition dispatch to eight arguments.
+ * A tagged request resolves joints through ta even when the retired
+ * tree still has a valid MD6 decl. Never start such an attachment. */
+int sh_fx_request(sh_fx_request_fn request, void *mgr, int index, const float *origin, const float *axis,
+                  int time, int tag, void *updater, unsigned char pure_origin)
+{
+    const uint8_t *m = mgr, *actions, *tree;
+    if (!m || index < 0) return 0;
+    actions = *(const uint8_t * const *)(m + SH_FX_MGR_ACTIONS);
+    if (!actions || index >= *(const int *)(m + SH_FX_MGR_ACTIONS + 8)) return 0;
+    if (*(const int *)(actions + (size_t)index * SH_FX_ACTION_SIZE + SH_FX_ACTION_TAG_COUNT) > 0) {
+        tree = *(const uint8_t * const *)(m + SH_FX_MGR_ANIMATOR);
+        if (tree && !*(const void * const *)(tree + SH_FX_ANIMATOR_JOINTS)) return 0;
+    }
+    request(mgr, index, origin, axis, time, tag, updater, pure_origin);
+    return 1;
+}
+
 void *sh_fx_model_birth(const void *manager, int index, uint32_t previous_random)
 {
     const uint8_t *mgr = (const uint8_t *)manager;
@@ -407,7 +425,7 @@ int sh_script_combat_launch_from(sh_script_handle owner, void *actor, void *proj
         __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ?
               EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { }
     }
-    return have;
+    return have ? SH_LAUNCH_OVERRIDE : scripted ? SH_LAUNCH_JOINT : SH_LAUNCH_NATIVE;
 }
 
 /* ai:fire: catch the launch its own event makes (the event runs at once on
@@ -869,6 +887,10 @@ int sh_script_combat_apply_hit(lua_State *L, void *victim)
     lua_getfield(L, 2, "from");
     if (!lua_isnil(L, -1)) {
         have_from = sh_script_api_check_point(L, -1, "damage_hit", "from", from);
+        if (have_from) {
+            hit.has_from = 1;
+            memcpy(hit.from, from, sizeof hit.from);
+        }
     }
     lua_pop(L, 1);
 
@@ -876,6 +898,8 @@ int sh_script_combat_apply_hit(lua_State *L, void *victim)
     if (!lua_isnil(L, -1)) {
         sh_script_api_check_vec(L, -1, "damage_hit", "point", pt);
         have_point = 1;
+        hit.has_point = 1;
+        memcpy(hit.point, pt, sizeof hit.point);
     }
     lua_pop(L, 1);
 
@@ -2219,13 +2243,14 @@ static int launch_from(lua_State *L, const char *call, void *self, sh_script_han
     sh_script_api_check_room(L, call);
     if (!g_ce.entity_name(how->target ? how->target : self, name, sizeof name) || !name[0]) return nil1(L);
     if (!joint) memcpy(tag_pos, origin, sizeof tag_pos);
-    if (!joint || (e && e->tag && e->tag(self, joint, tag_pos, NULL) == 1)) {
+    if (!joint || (how->velocity ? point_of(self, joint, tag_pos, NULL)
+                                 : (e && e->tag && e->tag(self, joint, tag_pos, NULL) == 1))) {
         if (how->velocity) { aim[0] = tag_pos[0] + how->velocity[0]; aim[1] = tag_pos[1] + how->velocity[1]; aim[2] = tag_pos[2] + how->velocity[2]; }
         else if (how->point) memcpy(aim, how->point, sizeof aim);
         else if (!e || !e->bounds_center || !e->bounds_center(how->target, aim)) return nil1(L);
         from_tag = aim_axis(tag_pos, aim, tag_axis);
     }
-    (void)sh_script_ai_park(self, self_h);   /* a demon a script fires from is the script's, as one it moves */
+    if (sh_script_api_kind(self) == SH_SCRIPT_KIND_AI) (void)sh_script_ai_park(self, self_h);
     a[0] = sh_script_earg_no_anim();
     memset(&a[1], 0, sizeof a[1]); a[1].type = 'd'; a[1].p = decl;
     memset(&a[2], 0, sizeof a[2]); a[2].type = '2'; a[2].s = joint ? joint : "origin";
@@ -2251,12 +2276,36 @@ static int launch_from(lua_State *L, const char *call, void *self, sh_script_han
     return 1;
 }
 
-/* ai:fire(projectile, tag or joint, target) -> p: toward an entity or a
- * position, at the projectile's own speed. */
+static int fire_hitscan_from(lua_State *L, void *self, sh_script_handle self_h, const void *decl,
+                             const char *joint, const float origin[3], const launch_aim *how,
+                             int has_spread, float spread_deg)
+{
+    const sh_script_engine *e = eng();
+    float tag_pos[3], tag_axis[9], aim[3];
+    if (!self || !decl || !CE(fire_hitscan) || (!how->point && !how->target)) return nil1(L);
+    if (!joint) {
+        memcpy(tag_pos, origin, sizeof tag_pos);
+    } else if (!point_of(self, joint, tag_pos, NULL)) {
+        if (!e || ((!e->bounds_center || !e->bounds_center(self, tag_pos)) &&
+                   (!e->origin || !e->origin(self, tag_pos))))
+            return nil1(L);
+    }
+    if (how->point) memcpy(aim, how->point, sizeof aim);
+    else if (!e || !e->bounds_center || !e->bounds_center(how->target, aim)) return nil1(L);
+    if (!aim_axis(tag_pos, aim, tag_axis)) return nil1(L);
+    if (sh_script_api_kind(self) == SH_SCRIPT_KIND_AI) (void)sh_script_ai_park(self, self_h);
+    if (!g_ce.fire_hitscan(self, decl, tag_pos, tag_axis, has_spread, spread_deg)) return nil1(L);
+    return bool1(L, 1);
+}
+
+/* ai:fire(projectile, tag or joint, target, [spread]) -> p or true: toward an entity or a
+ * position, at the projectile's own speed or as a native hitscan bullet trace. */
 static int l_fire(lua_State *L)
 {
     sh_script_handle self_h = 0;
     float point[3], origin[3];
+    double spread = 0.0;
+    int has_spread;
     launch_aim how = { NULL, NULL, NULL };
     void *self = sh_script_api_entity(L, 1, "fire", &self_h);
     void *decl = check_decl(L, 2, "fire", "projectile", "the projectile");
@@ -2270,8 +2319,13 @@ static int l_fire(lua_State *L)
         sh_script_api_check_vec(L, 4, "fire", "the target", point);
         how.point = point;
     }
+    has_spread = sh_script_api_opt_number(L, 5, "fire", "the spread in degrees", &spread);
+    if (has_spread && !(spread >= 0.0 && spread <= 180.0))
+        sh_script_refuse(L, "\"fire\" needs spread between 0 and 180 degrees, got %g", spread);
     if (self && sh_script_api_kind(self) != SH_SCRIPT_KIND_AI)
         sh_script_refuse(L, "\"fire\" works on demons; this entity is not one");
+    if (decl && CE(is_hitscan_proj) && g_ce.is_hitscan_proj(decl))
+        return fire_hitscan_from(L, self, self_h, decl, joint, origin, &how, has_spread, (float)spread);
     return launch_from(L, "fire", self, self_h, decl, joint, origin, &how);
 }
 
@@ -2291,10 +2345,16 @@ static int l_launch(lua_State *L)
                          lua_isnoneornil(L, 4) ? "nothing" : luaL_typename(L, 4));
     sh_script_api_check_vec(L, 4, "launch", "the velocity", vel);
     if (!(vlen(vel) > 0)) sh_script_refuse(L, "\"launch\" needs a velocity that is not zero");
-    if (self && sh_script_api_kind(self) != SH_SCRIPT_KIND_AI)
-        sh_script_refuse(L, "\"launch\" works on demons; this entity is not one");
+    if (self && sh_script_api_kind(self) != SH_SCRIPT_KIND_AI && sh_script_api_kind(self) != SH_SCRIPT_KIND_PLAYER)
+        sh_script_refuse(L, "\"launch\" needs a player or demon");
     how.velocity = vel;
     return launch_from(L, "launch", self, self_h, decl, joint, origin, &how);
+}
+
+static int l_is_projectile(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "is_projectile", NULL);
+    return bool1(L, ent && CE(is_projectile) && g_ce.is_projectile(ent));
 }
 
 typedef struct incoming_hit { void *p; double seconds; } incoming_hit;
@@ -2452,6 +2512,16 @@ typedef void  (*deferred_add_decal_fn)(void *mgr, const sh_script_decal_params *
 typedef void  (*fire_add_burning_fn)(void *fire_mgr, void *ent, void *attacker, float intensity,
                                      unsigned char force_lower, float burn_rate, void *burn_decl, void *detonate_decl);
 typedef void  (*fire_remove_burning_fn)(void *fire_mgr, void *ent);
+typedef void *(*fire_parms_ctor_fn)(void *parms);
+typedef void  (*fire_parms_dtor_fn)(void *parms);
+typedef unsigned char (*fire_parms_exec_fn)(void *game, void *parms, void *results, void *decal_results);
+typedef unsigned char (*resolve_fire_hits_fn)(void *game, void *parms, void *results, void *deferred, void *decal_results);
+typedef void  (*managed_ptr_set_fn)(void *mptr, void *ent);
+typedef void  (*deferred_fire_dtor_fn)(void *deferred);
+typedef void  (*render_tracers_add_fn)(void *tracers_model, const void *tracer_mtr, const float start[3],
+                                       const float dir[3], const float end[3], float speed, float length,
+                                       float height, unsigned char shorten_near, float min_time,
+                                       int lifetime_ms, int fadeout_ms);
 
 static const uint8_t *g_base;
 static size_t        g_text_lo, g_text_hi;   /* the image's executable range, RVAs */
@@ -2468,6 +2538,14 @@ static int                 g_fx_bfg_stun = -1;
 static deferred_add_decal_fn  g_deferred_add_decal;
 static fire_add_burning_fn    g_fire_add_burning;
 static fire_remove_burning_fn g_fire_remove_burning;
+static fire_parms_ctor_fn     g_fire_parms_ctor;
+static fire_parms_dtor_fn     g_fire_parms_dtor;
+static fire_parms_exec_fn     g_fire_parms_exec;
+static resolve_fire_hits_fn   g_resolve_fire_hits;
+static managed_ptr_set_fn     g_managed_ptr_set;
+static deferred_fire_dtor_fn  g_deferred_fire_dtor;
+static render_tracers_add_fn  g_render_tracers_add;
+static volatile LONG          g_ai_hitscan_counter;
 
 #define SH_DECAL_RING_MAX 256
 static void *g_decal_gm;
@@ -2489,6 +2567,7 @@ static void         *g_decl_register;
 static type_fn       g_decl_type;
 static find_decl_fn  g_decl_find;
 static uintptr_t     g_vt_ai;
+static void         *g_mask_query;
 static const uint8_t *g_fx_table;
 static int           g_fx_count;
 static char *g_log_last;   /* the last line logged, malloc'd */
@@ -2605,6 +2684,104 @@ static int c_actor_damage(void *victim, void *decl, void *inflictor, void *attac
     return ok;
 }
 
+int sh_script_combat_resolve_ai_shot_trace(void *victim, void *inflictor, const float *pt, int is_from,
+                                           const float dir[3], const void *parms, uint8_t out_trace[0x80])
+{
+    typedef void *(*query_fn)(void *, uint64_t *, void *, const float *, const float *, void *, const float *,
+                              uint32_t, uint32_t, unsigned char, const char *, uint32_t);
+    static const float axes[9] = {1,0,0,0,1,0,0,0,1};
+    static int hs_checked = 0;
+    static uint32_t hs_off = 0x10Cu;
+    const sh_script_engine *e = sh_script_api_engine();
+    unsigned char *gm = sh_entity_gamemgr();
+    uint32_t victim_sid, ignore1, ignore2 = SH_SCRIPT_SPAWN_ID_NONE;
+    float d[3], start[3], end[3], vpos[3];
+    uint64_t handle = 0, raw[16];
+    int attempt;
+
+    if (!gm || !g_mask_query || !victim || !pt || !dir || !out_trace || !e || !e->spawn_id) return 0;
+    if (!g_vt_ai || (uintptr_t)read_ptr(victim, 0) != g_vt_ai) return 0;
+    if (!hs_checked) {
+        const sh_rf_host *host = sh_script_reflect_host();
+        sh_rf_field f;
+        if (host && sh_rf_find_field(host, "idDamageParms", "headshotAddDamageScale", &f) && f.size == sizeof(float))
+            hs_off = (uint32_t)f.offset;
+        hs_checked = 1;
+    }
+    if (parms) {
+        float hs_scale = 0.0f;
+        __try { hs_scale = *(const float *)((const uint8_t *)parms + hs_off); }
+        __except (av_only(GetExceptionCode())) { hs_scale = 0.0f; }
+        /* Splash/AOE damage sets headshotAddDamageScale = 0; never route it into head multiplication. */
+        if (!(hs_scale > 0.0f)) return 0;
+    }
+    victim_sid = e->spawn_id(victim);
+    if (victim_sid == SH_SCRIPT_SPAWN_ID_NONE || victim_sid == SH_SCRIPT_SPAWN_ID_WORLD) return 0;
+    ignore1 = (inflictor && inflictor != victim) ? e->spawn_id(inflictor) : SH_SCRIPT_SPAWN_ID_NONE;
+
+    d[0] = dir[0]; d[1] = dir[1]; d[2] = dir[2];
+    if (!normalize(d)) return 0;
+
+    if (is_from) {
+        float reach = 256.0f;
+        if ((e->bounds_center && e->bounds_center(victim, vpos)) || (e->origin && e->origin(victim, vpos))) {
+            float dx = vpos[0] - pt[0], dy = vpos[1] - pt[1], dz = vpos[2] - pt[2];
+            reach = (float)sqrt((double)dx * dx + (double)dy * dy + (double)dz * dz) + 160.0f;
+        }
+        memcpy(start, pt, sizeof start);
+        end[0] = pt[0] + d[0] * reach;
+        end[1] = pt[1] + d[1] * reach;
+        end[2] = pt[2] + d[2] * reach;
+    } else {
+        start[0] = pt[0] - d[0] * 64.0f;
+        start[1] = pt[1] - d[1] * 64.0f;
+        start[2] = pt[2] - d[2] * 64.0f;
+        end[0] = pt[0] + d[0] * 128.0f;
+        end[1] = pt[1] + d[1] * 128.0f;
+        end[2] = pt[2] + d[2] * 128.0f;
+    }
+
+    /* Point raycast (clip == NULL) against CONTENTS_SHOTCLIP (0x80) tests idAI2 hitTestGroup spheres directly
+     * and populates trace.c.type = 4 (CONTACT_HITTESTSPHERE) and trace.c.joint (+0x68). */
+    for (attempt = 0; attempt < 2; attempt++) {
+        uint32_t hit_sid;
+        float frac;
+        int32_t ctype;
+        int16_t joint;
+        handle = 0;
+        memset(raw, 0, sizeof raw);
+        __try {
+            ((query_fn)g_mask_query)(gm + 0xe0878, &handle, raw, start, end, NULL, axes, 0x80u,
+                                     ignore1, 0, "script shotclip", ignore2);
+        } __except (av_only(GetExceptionCode())) {
+            return 0;
+        }
+        memcpy(&frac, raw, sizeof frac);
+        if (!(frac < 1.0f)) return 0;
+        memcpy(&hit_sid, (const uint8_t *)raw + SH_COMBAT_TRACE_VICTIM_SID, sizeof hit_sid);
+        if (hit_sid == victim_sid) {
+            memcpy(&ctype, (const uint8_t *)raw + 0x34u, sizeof ctype);
+            memcpy(&joint, (const uint8_t *)raw + 0x68u, sizeof joint);
+            if (ctype == 4 && joint >= 0) {
+                memcpy(out_trace, raw, 0x80u);
+                return 1;
+            }
+            return 0;
+        }
+        if (attempt == 0 && hit_sid != SH_SCRIPT_SPAWN_ID_NONE && hit_sid != SH_SCRIPT_SPAWN_ID_WORLD) {
+            ignore2 = hit_sid;
+            if (!is_from) {
+                start[0] = pt[0] - d[0] * 12.0f;
+                start[1] = pt[1] - d[1] * 12.0f;
+                start[2] = pt[2] - d[2] * 12.0f;
+            }
+            continue;
+        }
+        break;
+    }
+    return 0;
+}
+
 /* Extended actor damage: deep-copied by value inside idAI2::Damage (FUN_140373ae0) and idPlayer::Damage
  * (FUN_140365ff0), so applying per-hit overrides to a stack copy of idDamageParms never mutates the live decl. */
 static int c_actor_damage_ex(void *victim, void *decl, void *inflictor, void *attacker,
@@ -2651,9 +2828,19 @@ static int c_actor_damage_ex(void *victim, void *decl, void *inflictor, void *at
     }
     memcpy(d, dir, sizeof d);
     scale = attacker_damage_scale(attacker) * (hit->scale >= 0.0f ? hit->scale : 1.0f);
-    ok = 0;
-    __try { fn(victim, inflictor, attacker, (void *)local_parms, scale, d, NULL); ok = 1; }
-    __except (av_only(GetExceptionCode())) { ok = 0; }
+    {
+        uint8_t shot_trace[0x80];
+        void *trace_ptr = NULL;
+        if (slot == (void *)g_ai_damage && (hit->has_point || hit->has_from)) {
+            if (sh_script_combat_resolve_ai_shot_trace(victim, inflictor,
+                                                       hit->has_point ? hit->point : hit->from,
+                                                       hit->has_point ? 0 : 1, d, local_parms, shot_trace))
+                trace_ptr = shot_trace;
+        }
+        ok = 0;
+        __try { fn(victim, inflictor, attacker, (void *)local_parms, scale, d, trace_ptr); ok = 1; }
+        __except (av_only(GetExceptionCode())) { ok = 0; }
+    }
     return ok;
 }
 
@@ -2695,7 +2882,6 @@ static int c_is_projectile(void *ent)
     return cls && sh_script_reflect_is_a(cls, "idProjectile");
 }
 
-static void *g_mask_query;
 static int emit_path(unsigned char *manager, int ms, const sh_render_path *path)
 {
     typedef void (*release_fn)(void *);
@@ -3114,6 +3300,186 @@ static int c_set_effect_owner(void *fx_ent, void *owner)
     return ok;
 }
 
+static int c_is_hitscan_proj(const void *decl)
+{
+    int is_hs = 0;
+    if (!decl) return 0;
+    __try {
+        is_hs = *((const uint8_t *)decl + SH_COMBAT_DECL_PROJ_HITSCAN) != 0;
+    } __except (av_only(GetExceptionCode())) { is_hs = 0; }
+    return is_hs;
+}
+
+static uint32_t hitscan_rng_step(uint32_t *state)
+{
+    uint32_t x = *state;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    *state = x;
+    return x;
+}
+
+static void perturb_cone_axis(const float base_axis[9], float spread_deg, int pellet, int n_pellets,
+                              uint32_t *rng, float out_axis[9])
+{
+    double u1, u2, cos_max, cos_theta, sin_theta, phi;
+    float ray[3];
+    if (!(spread_deg > 0.0f)) {
+        memcpy(out_axis, base_axis, 9 * sizeof(float));
+        return;
+    }
+    if (spread_deg > 180.0f) spread_deg = 180.0f;
+    u1 = (double)(hitscan_rng_step(rng) & 0xFFFFFFu) / 16777216.0;
+    u2 = (double)(hitscan_rng_step(rng) & 0xFFFFFFu) / 16777216.0;
+    if (n_pellets > 1) {
+        u1 = ((double)pellet + u1) / (double)n_pellets;
+        u2 = ((double)pellet * 0.6180339887498949) + (u2 / (double)n_pellets);
+        u2 -= floor(u2);
+    }
+    cos_max = cos((double)spread_deg * (PI / 180.0));
+    cos_theta = 1.0 - u1 * (1.0 - cos_max);
+    sin_theta = sqrt(fmax(0.0, 1.0 - cos_theta * cos_theta));
+    phi = 2.0 * PI * u2;
+    for (int j = 0; j < 3; j++) {
+        ray[j] = (float)((double)base_axis[j] * cos_theta +
+                         sin_theta * (cos(phi) * (double)base_axis[3 + j] +
+                                      sin(phi) * (double)base_axis[6 + j]));
+    }
+    if (!normalize(ray)) {
+        memcpy(out_axis, base_axis, 9 * sizeof(float));
+        return;
+    }
+    dir_axis(ray, out_axis);
+}
+
+static int c_fire_hitscan(void *self, const void *decl, const float origin[3], const float axis[9],
+                          int has_spread, float spread_deg)
+{
+    uint8_t parms[0x280];
+    uint8_t combined_res[0xA00];
+    uint8_t single_res[0xA00];
+    uint8_t deferred[0x240];
+    void *gm = sh_entity_gamemgr();
+    void *fire_snd = NULL;
+    const void *tracer_mtr = NULL;
+    void *tracers_model = NULL;
+    int n_pellets = 1, decl_range = 4096, tracers_stride = 0, tracer_life = 1000, tracer_fade = 150;
+    float max_range = 4096.0f, eff_spread = 0.0f, dmg_scale = 1.0f;
+    float tracer_spd = 7000.0f, tracer_len = 450.0f, tracer_hgt = 3.0f;
+    int parms_live = 0, deferred_live = 0, fired = 0, ok = 0;
+    LONG shot_seq;
+    uint32_t rng;
+
+    if (!gm || !self || !decl || !origin || !axis ||
+        !g_fire_parms_ctor || !g_fire_parms_dtor || !g_fire_parms_exec ||
+        !g_resolve_fire_hits || !g_managed_ptr_set || !g_deferred_fire_dtor)
+        return 0;
+
+    shot_seq = InterlockedIncrement(&g_ai_hitscan_counter);
+    rng = ((uint32_t)shot_seq * 0x9E3779B9u) ^ (uint32_t)(uintptr_t)self ^ GetTickCount();
+    if (!rng) rng = 0xA5A55A5Au;
+
+    memset(parms, 0, sizeof parms);
+    memset(combined_res, 0, sizeof combined_res);
+    memset(deferred, 0, sizeof deferred);
+
+    __try {
+        const uint8_t *d = (const uint8_t *)decl;
+        int i, got = 0;
+
+        n_pellets = *(const int *)(d + SH_COMBAT_DECL_PROJ_COUNT);
+        if (n_pellets < 1) n_pellets = 1;
+        if (n_pellets > 16) n_pellets = 16;
+        decl_range = *(const int *)(d + SH_COMBAT_DECL_PROJ_MAX_RANGE);
+        max_range = (decl_range > 0) ? (float)decl_range : 4096.0f;
+        eff_spread = has_spread ? spread_deg : (float)(*(const int *)(d + SH_COMBAT_DECL_PROJ_SPREAD));
+        if (eff_spread < 0.0f) eff_spread = 0.0f;
+        fire_snd = *(void *const *)(d + SH_COMBAT_DECL_PROJ_FIRE_SND);
+        tracer_mtr = *(const void *const *)(d + SH_COMBAT_DECL_PROJ_TRACER_MTR);
+        tracers_stride = *(const int *)(d + SH_COMBAT_DECL_PROJ_TRACERS);
+        tracer_spd = *(const float *)(d + SH_COMBAT_DECL_PROJ_TRACER_SPD);
+        tracer_len = *(const float *)(d + SH_COMBAT_DECL_PROJ_TRACER_LEN);
+        tracer_hgt = *(const float *)(d + SH_COMBAT_DECL_PROJ_TRACER_HGT);
+        tracer_life = *(const int *)(d + SH_COMBAT_DECL_PROJ_TRACER_LIFE);
+        tracer_fade = *(const int *)(d + SH_COMBAT_DECL_PROJ_TRACER_FADE);
+        if (!(tracer_spd > 0.0f)) tracer_spd = 7000.0f;
+        if (!(tracer_len > 0.0f)) tracer_len = 450.0f;
+        if (!(tracer_hgt > 0.0f)) tracer_hgt = 2.0f;
+        if (tracer_life <= 0) tracer_life = 1000;
+        if (tracer_fade < 0) tracer_fade = 100;
+        tracers_model = read_ptr(gm, SH_COMBAT_GM_TRACERS_MODEL);
+
+        for (i = 0; i < 16; i++) {
+            uint8_t *mp = deferred + 8u + (size_t)i * 0x20u;
+            *(uint32_t *)(mp + 0) = 0x1FFFFFEu;
+            *(uint32_t *)(mp + 4) = 0x1FFFFFEu;
+        }
+        *(uint32_t *)(deferred + 0x218u) = 0x50000u;
+        deferred_live = 1;
+
+        g_fire_parms_ctor(parms);
+        parms_live = 1;
+        g_managed_ptr_set(parms, self);
+        memcpy(parms + 0x0D8u, origin, 3 * sizeof(float));
+        memcpy(parms + 0x0F0u, axis, 9 * sizeof(float));
+        *(const void **)(parms + 0x138u) = decl;
+        dmg_scale = attacker_damage_scale(self);
+        *(float *)(parms + 0x1E4u) *= dmg_scale;
+        *(float *)(parms + 0x20Cu) = max_range;
+
+        for (i = 0; i < n_pellets; i++) {
+            float pellet_axis[9];
+            perturb_cone_axis(axis, eff_spread, i, n_pellets, &rng, pellet_axis);
+            memcpy(parms + 0x114u, pellet_axis, 9 * sizeof(float));
+            memset(single_res, 0, sizeof single_res);
+            if (!g_fire_parms_exec(gm, parms, single_res, NULL) || *(const int *)single_res < 1)
+                continue;
+            memcpy(combined_res + 0x004u + (size_t)got * 0x80u, single_res + 0x004u, 0x80u);
+            memcpy(combined_res + 0x884u + (size_t)got * 12u,   single_res + 0x884u, 12u);
+            memcpy(combined_res + 0x944u + (size_t)got * 4u,    single_res + 0x944u, 4u);
+            got++;
+        }
+
+        if (got > 0) {
+            *(int *)combined_res = got;
+            memcpy(parms + 0x114u, axis, 9 * sizeof(float));
+            (void)g_resolve_fire_hits(gm, parms, combined_res, deferred, NULL);
+            fired = 1;
+            if (g_render_tracers_add && tracers_model && tracer_mtr && tracers_stride > 0 &&
+                (((unsigned)(shot_seq - 1) % (unsigned)tracers_stride) == 0u)) {
+                for (i = 0; i < got; i++) {
+                    const float *end_pt = (const float *)(combined_res + 0x004u + (size_t)i * 0x80u + 0x04u);
+                    const float *ray_dir = (const float *)(combined_res + 0x884u + (size_t)i * 12u);
+                    g_render_tracers_add(tracers_model, tracer_mtr, origin, ray_dir, end_pt,
+                                         tracer_spd, tracer_len, tracer_hgt, 1u, 0.05f,
+                                         tracer_life, tracer_fade);
+                }
+            }
+        }
+        ok = fired;
+    } __except (av_only(GetExceptionCode())) {
+        ok = 0;
+    }
+
+    __try {
+        if (parms_live) g_fire_parms_dtor(parms);
+        if (deferred_live) g_deferred_fire_dtor(deferred);
+    } __except (av_only(GetExceptionCode())) {
+    }
+
+    if (ok && fire_snd) {
+        sh_script_earg a[2];
+        int chan = sh_script_combat_channel("weapon");
+        memset(a, 0, sizeof a);
+        a[0].type = 'd';
+        a[0].p = fire_snd;
+        a[1] = sh_script_earg_int(chan >= 0 ? chan : 0);
+        (void)sh_script_api_event(self, "startSoundShader", a, 2, NULL);
+    }
+    return ok;
+}
+
 /* The FX manager's stop of one action. For an action of a decl named with end_effects_at_once that the rule ends
  * at once, the fading bit is set first, so the game's own stop skips its fade branch and clears the action. */
 typedef void (*fx_action_stop_fn)(void *mgr, int index, int now, unsigned char immediate, unsigned char recycle);
@@ -3143,24 +3509,22 @@ static void fx_action_stop_detour(void *mgr, int index, int now, unsigned char i
 }
 
 /* A held sound keeps its voice. An accepted model birth gets one seed on its private render model. */
-typedef void (*fx_action_request_fn)(void *mgr, intptr_t index, void *a3, void *a4, intptr_t a5, intptr_t a6,
-                                     void *a7, intptr_t a8);
-static fx_action_request_fn g_fx_request_target, g_fx_request_orig;
+static sh_fx_request_fn g_fx_request_target, g_fx_request_orig;
 static int g_fx_request_failed;
 static void (*g_fx_model_vector)(void *, void *, const float *);
 static volatile LONG g_fx_model_births;
 
-static void fx_action_request_detour(void *mgr, intptr_t index, void *a3, void *a4, intptr_t a5, intptr_t a6,
-                                     void *a7, intptr_t a8)
+static void fx_action_request_detour(void *mgr, int i, const float *origin, const float *axis,
+                                     int time, int tag, void *updater, unsigned char pure_origin)
 {
-    int i = (int)index;
     uint32_t random_before = mgr && g_fx_model_vector ? *(const uint32_t *)((const uint8_t *)mgr + SH_FX_MGR_RANDOM) : 0;
     if (g_fx_hard_n && mgr && i >= 0) {
         int held = 0;
         __try {
             const uint8_t *decl = *(const uint8_t * const *)((const uint8_t *)mgr + SH_FX_MGR_DECL);
             const uint8_t *acts = *(const uint8_t * const *)((const uint8_t *)mgr + SH_FX_MGR_ACTIONS);
-            if (decl && acts && i < *(const int *)(decl + SH_FX_DECL_COUNT)) {
+            if (decl && acts && i < *(const int *)(decl + SH_FX_DECL_COUNT) &&
+                i < *(const int *)((const uint8_t *)mgr + SH_FX_MGR_ACTIONS + 8)) {
                 const uint8_t *item = *(const uint8_t * const *)(decl + SH_FX_DECL_ITEMS) + (size_t)i * SH_FX_ITEM_SIZE;
                 const uint8_t *act = acts + (size_t)i * SH_FX_ACTION_SIZE;
                 if (sh_fx_sound_held(*(const int *)(item + SH_FX_ITEM_TYPE), *(const uint32_t *)(act + SH_FX_ACTION_FLAGS),
@@ -3171,7 +3535,7 @@ static void fx_action_request_detour(void *mgr, intptr_t index, void *a3, void *
         } __except (av_only(GetExceptionCode())) { held = 0; }
         if (held) return;
     }
-    g_fx_request_orig(mgr, index, a3, a4, a5, a6, a7, a8);
+    if (!sh_fx_request(g_fx_request_orig, mgr, i, origin, axis, time, tag, updater, pure_origin)) return;
     if (g_fx_model_vector) {
         void *model = sh_fx_model_birth(mgr, i, random_before);
         if (model) {
@@ -3207,7 +3571,7 @@ static int fx_request_hook(void)
         combat_log("Effects: could not prepare action requests (%s).", hook_last_failure());
         return 0;
     }
-    g_fx_request_orig = (fx_action_request_fn)tramp;
+    g_fx_request_orig = (sh_fx_request_fn)tramp;
     if (hook_commit(tramp) != B2_PATCH_OK) {
         if (hook_unpatch(tramp)) g_fx_request_orig = NULL;
         g_fx_request_failed = 1;
@@ -3277,7 +3641,8 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
         c_decl, c_radius_damage, c_explode, c_pain_reaction, c_entity_name, c_fx_condition, c_world,
         c_start_fx, c_stop_fx, c_actor_damage, c_fx_hard_stops, c_is_projectile, NULL, c_twitch_weight,
         NULL, sh_ribbon_view_position, c_actor_damage_ex, c_emp_stun, c_draw_beam, c_beam_reset,
-        c_project_decal, c_remove_decal, c_decal_reset, c_set_burn, c_set_effect_owner, c_trace_mask
+        c_project_decal, c_remove_decal, c_decal_reset, c_set_burn, c_set_effect_owner, c_trace_mask,
+        c_is_hitscan_proj, c_fire_hitscan
     };
     const IMAGE_NT_HEADERS64 *nt;
     const IMAGE_SECTION_HEADER *sec;
@@ -3317,7 +3682,7 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
     if (sh_sig_resolve_id(module_base, SH_SIG_CombatFxActionStop, &r) == SIG_OK)
         g_fx_stop_target = (fx_action_stop_fn)r.addr;   /* without it and the request end_effects_at_once answers false */
     if (sh_sig_resolve_id(module_base, SH_SIG_CombatFxActionRequest, &r) == SIG_OK)
-        g_fx_request_target = (fx_action_request_fn)r.addr;   /* without it sound requests stay the game's */
+        g_fx_request_target = (sh_fx_request_fn)r.addr;   /* without it sound requests stay the game's */
     if (sh_sig_resolve_id(module_base, SH_SIG_ModelSetParmVec4, &r) == SIG_OK)
         g_fx_model_vector = (void (*)(void *, void *, const float *))r.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_CombatAiEmpStunEnter, &r) == SIG_OK) {
@@ -3340,6 +3705,20 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
         g_fire_add_burning = (fire_add_burning_fn)r.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_CombatFireRemoveBurning, &r) == SIG_OK)
         g_fire_remove_burning = (fire_remove_burning_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatFireParmsCtor, &r) == SIG_OK)
+        g_fire_parms_ctor = (fire_parms_ctor_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatFireParmsDtor, &r) == SIG_OK)
+        g_fire_parms_dtor = (fire_parms_dtor_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatFireParmsExec, &r) == SIG_OK)
+        g_fire_parms_exec = (fire_parms_exec_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatResolveFireHits, &r) == SIG_OK)
+        g_resolve_fire_hits = (resolve_fire_hits_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_BossManagedAssign, &r) == SIG_OK)
+        g_managed_ptr_set = (managed_ptr_set_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_CombatDeferredFireDtor, &r) == SIG_OK)
+        g_deferred_fire_dtor = (deferred_fire_dtor_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_RenderModelTracersAdd, &r) == SIG_OK)
+        g_render_tracers_add = (render_tracers_add_fn)r.addr;
     g_decl_anchor = (const uint8_t *)clean(results, count, "DeclRegistryAnchor");
     g_decl_register = clean(results, count, "DeclRegisterFile");
     g_decl_type = (type_fn)clean(results, count, "DeclTypeByName");
@@ -3369,7 +3748,7 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
         g_fx_bfg_stun = c_fx_condition("FX_BFG_STUN");
     }
     sh_script_combat_set_engine(&engine);
-    if (!g_fx_model_vector || !fx_request_hook())
+    if (!fx_request_hook() || !g_fx_model_vector)
         sh_feature_off("model particle random start frames", "the game's model effect calls were unavailable");
     sh_script_combat_register();
     backend_log("SCRIPTS: combat calls resolved");

@@ -137,6 +137,11 @@ int sh_script_combat_launch_from(sh_script_handle owner, void *actor, void *proj
 { (void)owner; (void)actor; (void)projectile; (void)mod; (void)origin; (void)axis; return 0; }
 void sh_script_combat_note_hit(sh_script_handle victim, const char *decl, sh_script_handle attacker, float damage)
 { (void)victim; (void)decl; (void)attacker; (void)damage; }
+int sh_script_combat_resolve_ai_shot_trace(void *victim, void *ignore_ent, const float point[3], int have_from,
+                                           const float dir_or_from[3], const void *parms, uint8_t out_trace[0x80])
+{ (void)victim; (void)ignore_ent; (void)point; (void)have_from; (void)dir_or_from; (void)parms; (void)out_trace; return 0; }
+const char *sh_script_reflect_class_of(const void *obj) { (void)obj; return NULL; }
+int sh_script_reflect_is_a(const char *cls, const char *ancestor) { (void)cls; (void)ancestor; return 0; }
 int sh_script_combat_last_hit(sh_script_handle victim, char **decl, sh_script_handle *attacker)
 { (void)victim; if (decl) *decl = NULL; if (attacker) *attacker = 0; return 0; }
 int sh_script_combat_first_death(sh_script_handle victim) { (void)victim; return 0; }
