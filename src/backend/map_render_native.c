@@ -24,6 +24,10 @@ static int g_ready;
 static LONG g_faulted;
 static sh_patch_handle g_patch;
 static void *g_relay;
+typedef void *(*instance_env_fn)(const unsigned char *,int);
+static instance_env_fn g_instance_env;
+static sh_patch_handle g_env_patches[2];
+static void *g_env_relays[2];
 /* idCVar::Set(cvar, text, force) and the r_zfar idCVar (value float +0x34). */
 typedef unsigned char (*cvar_set_fn)(void *,const char *,unsigned char);
 static cvar_set_fn g_set;
@@ -76,12 +80,47 @@ static void publish(const sh_map_render *settings,int valid,int quiet)
         "RENDER: selected this map's original module environments"):
         "RENDER: no valid map rendering metadata; native environment retained");
 }
-/* Native conversion (SnapMapEditToSnapBuild) serves Play only and works on a build copy of the editable map; it
- * uses the open map's setting. */
+static int is_default_base_env(const void *env)
+{
+    const char *name;
+    if (!env) return 0;
+    name = *(const char *const *)((const unsigned char *)env + 8);
+    return name && !strcmp(name, "snapmap/base") &&
+           !sh_modserve_replaces_resource("generated/decls/env/snapmap/base.decl");
+}
+
+/* Native conversion (SnapMapEditToSnapBuild) serves Play only and works on a disposable build copy of the editable
+ * map. SnapMap initializes every placed module instance's Default Atmosphere (+0x38) to "snapmap/base" (non-NULL),
+ * which prevents BuildRenderWorld from falling back to the module decl's own environment (+0x78). Clearing +0x38 on
+ * Default instances whose module defines +0x78 lets BuildRenderWorld register the module's environment area without
+ * mutating the saved editor map or overriding an authored Atmosphere choice. */
+static void apply_module_default_envs(void *map)
+{
+    unsigned char *records;
+    int i, n;
+    if (!map || InterlockedCompareExchange(&g_faulted, 0, 0)) return;
+    __try {
+        records = *(unsigned char **)((unsigned char *)map + 0x750);
+        n = *(const int *)((const unsigned char *)map + 0x758);
+        if (!records || n <= 0 || n > 4096) return;
+        for (i = 0; i < n; i++) {
+            unsigned char *rec = records + (size_t)i * 0x98;
+            const unsigned char *mod = *(const unsigned char *const *)rec;
+            void *mod_env = mod ? *(void *const *)(mod + 0x78) : NULL;
+            if (mod_env && is_default_base_env(*(void *const *)(rec + 0x38)))
+                *(void **)(rec + 0x38) = NULL;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (!InterlockedExchange(&g_faulted, 1))
+            backend_log("RENDER: module default environment disabled after an engine exception");
+    }
+}
+
 void sh_map_render_build(void *map)
 {
     sh_map_render settings;int valid=sh_map_render_read(map,&settings);
     publish(&settings,valid,0);
+    apply_module_default_envs(map);
 }
 /* After a successful parse: select the parsed map's setting, already current in map_settings.c. NULL clears the
  * selection silently. */
@@ -195,9 +234,28 @@ static float render_clip(void *block,void *decl,uintptr_t context)
     return sh_editor_zoom_far_plane(render_clip_value(block,decl,context));
 }
 
-static void *near_relay(uintptr_t call)
+static void *editor_instance_env(const unsigned char *list, int index)
 {
-    SYSTEM_INFO info;uintptr_t step,center,delta;void *handler=(void*)render_clip;
+    void *env = g_instance_env(list, index);
+    if (!g_game_type || *g_game_type != 1 || InterlockedCompareExchange(&g_faulted, 0, 0))
+        return env;
+    __try {
+        if (list && index >= 0 && index < *(const int *)(list + 8) && is_default_base_env(env)) {
+            const unsigned char *records = *(const unsigned char *const *)list;
+            const unsigned char *mod = records ? *(const unsigned char *const *)(records + (size_t)index * 0x98) : NULL;
+            void *mod_env = mod ? *(void *const *)(mod + 0x78) : NULL;
+            if (mod_env) return mod_env;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        if (!InterlockedExchange(&g_faulted, 1))
+            backend_log("RENDER: editor module environment disabled after an engine exception");
+    }
+    return env;
+}
+
+static void *near_relay(uintptr_t call,void *handler)
+{
+    SYSTEM_INFO info;uintptr_t step,center,delta;
     GetSystemInfo(&info);step=info.dwAllocationGranularity;center=call&~(step-1);
     for(delta=step;delta<0x7fff0000u;delta+=step) {
         uintptr_t candidates[]={center>=delta?center-delta:0,center+delta};int i;
@@ -222,13 +280,26 @@ int sh_map_render_decode_read(uintptr_t site,unsigned char bytes[5],uintptr_t *c
     memcpy(bytes,(void*)site,5);if(bytes[0]!=0xe8)return 0;
     memcpy(&relative,bytes+1,4);*callee=site+5+relative;return 1;
 }
+static int patch_rel32_call(const sig_result *site,const unsigned char before[5],void *handler,
+                            void **out_relay,sh_patch_handle *out_patch)
+{
+    unsigned char after[5];int32_t relative;intptr_t distance;
+    void *relay=near_relay(site->addr,handler);
+    if(!relay)return 0;
+    distance=(intptr_t)relay-(intptr_t)(site->addr+5);
+    if(distance<INT32_MIN||distance>INT32_MAX){VirtualFree(relay,0,MEM_RELEASE);return 0;}
+    relative=(int32_t)distance;after[0]=0xe8;memcpy(after+1,&relative,4);
+    if(code_patch_sig(site,before,after,5,out_patch)!=B2_PATCH_OK){VirtualFree(relay,0,MEM_RELEASE);return 0;}
+    *out_relay=relay;return 1;
+}
 int sh_map_render_install(const sig_result *results,size_t count,const uint8_t *base)
 {
-    const sig_result *read,*decl,*set;unsigned char before[5],after[5];int32_t relative;
-    intptr_t distance;void **slot;unsigned char *system;void **vars;int i,n;
+    const sig_result *read,*decl,*set,*env_a,*env_b;unsigned char before[5],env_before[2][5];
+    void **slot;unsigned char *system;void **vars;int i,n;
     if(g_patch.live)return g_relay!=NULL;
     read=sig_ok(results,count,"RenderClipRead");decl=sig_ok(results,count,"RenderParmFromOp");
     set=sig_ok(results,count,"CvarSetString");
+    env_a=sig_ok(results,count,"EditorModuleEnvCallA");env_b=sig_ok(results,count,"EditorModuleEnvCallB");
     if(!read||!decl)return 0;
     __try {
         slot=(void**)glb_resolve(base,"cvar_system_slot",NULL);if(!slot||!*slot)return 0;
@@ -248,14 +319,17 @@ int sh_map_render_install(const sig_result *results,size_t count,const uint8_t *
             if(!sh_map_render_decode_read(read->addr,before,&callee))return 0;
             g_float=(parm_float_fn)callee;}
         g_decl=(parm_decl_fn)decl->addr;
-        g_relay=near_relay(read->addr);if(!g_relay)return 0;
-        distance=(intptr_t)g_relay-(intptr_t)(read->addr+5);
-        if(distance<INT32_MIN||distance>INT32_MAX)goto fail;
-        relative=(int32_t)distance;after[0]=0xe8;memcpy(after+1,&relative,4);
-        if(code_patch_sig(read,before,after,5,&g_patch)!=B2_PATCH_OK)goto fail;
+        if(!patch_rel32_call(read,before,(void*)render_clip,&g_relay,&g_patch))return 0;
+        if(env_a&&env_b) {
+            uintptr_t callee_a=0,callee_b=0;
+            if(sh_map_render_decode_read(env_a->addr,env_before[0],&callee_a)&&
+               sh_map_render_decode_read(env_b->addr,env_before[1],&callee_b)&&callee_a==callee_b) {
+                g_instance_env=(instance_env_fn)callee_a;
+                if(!patch_rel32_call(env_a,env_before[0],(void*)editor_instance_env,&g_env_relays[0],&g_env_patches[0])||
+                   !patch_rel32_call(env_b,env_before[1],(void*)editor_instance_env,&g_env_relays[1],&g_env_patches[1]))
+                    backend_log("RENDER: editor module default environment hook partially unavailable");
+            }
+        }
         backend_log("RENDER: native per-map view distance installed");return 1;
-fail:
-        if(!g_patch.live){VirtualFree(g_relay,0,MEM_RELEASE);g_relay=NULL;}
     } __except(EXCEPTION_EXECUTE_HANDLER){return 0;}
-    return 0;
 }

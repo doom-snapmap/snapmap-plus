@@ -75,6 +75,10 @@ local function solid(p)
         self.pos,self.a=self.to or self.pos,self.turn or self.a
         self.moving=false
     end
+    function e:set_solid(on)
+        self.no_clip=not on
+        return true
+    end
     return e
 end
 local lift=solid(zero)
@@ -128,11 +132,18 @@ audio={
         return {stop=function() end,set_position=function() end}
     end
 }
-render={environment_area=function(name,lo,hi)
-    assert(not remote and name=="sky")
-    areas=areas+1
-    return {remove=function() areas=areas-1 end}
-end}
+local fx_played={}
+render={
+    environment_area=function(name,lo,hi)
+        assert(not remote and name=="sky")
+        areas=areas+1
+        return {remove=function() areas=areas-1 end}
+    end,
+    play_effect=function(name,pos)
+        fx_played[#fx_played+1]={name=name,pos=pos}
+        return true
+    end
+}
 local world=library()
 local rooms,enter,leave,first,empty,locks,removed={},0,0,0,0,0,0
 local reg=world.register_module("test",{
@@ -198,8 +209,12 @@ rotor:arrive(); tick(1); assert(not rot:state().moving)
 local mover=world.mover(rooms[2],{entity=left,path={{0,0,0},{10,0,0}},ping_pong=true})
 same(left.to,v(100,10,0))
 left:arrive(); tick(1); same(left.to,v(100,0,0)); mover:remove()
-local hinged=world.door(rooms[5],{entity=right,open_angles={yaw=90}})
-hinged:open(); near(right.turn.yaw,90); hinged:remove()
+local hinged=world.door(rooms[5],{entity=right,open_angles={yaw=90},open_solid=false,fx_start="door_dust_start",fx_stop="door_dust_end"})
+hinged:open(); near(right.turn.yaw,90); assert(#fx_played==1 and fx_played[1].name=="door_dust_start")
+right:arrive(); tick(.1); assert(right.no_clip and #fx_played==2 and fx_played[2].name=="door_dust_end")
+assert(hinged:close() and not right.no_clip)
+right:arrive(); tick(.1); hinged:open(); right:arrive(); tick(.1); assert(right.no_clip)
+hinged:remove(); assert(not right.no_clip)
 
 local zone={center=zero,half_extents={1,1,1},damage=7,actors="all",grace=.2,interval=.1}
 ai.pos=zero
@@ -231,6 +246,7 @@ ply.pos=v(102,0,0); tick(.01); ply.pos=v(100,0,0); tick(.01); assert(travel==2)
 outbound:remove(); inbound:remove()
 local used=0
 local button=world.interactable(r,{entity=lift,at=zero,signal="go",reach=4,hold_time=.2,cooldown=1,los=true,
+    fx="use_spark",sound="use_click",
     on_use=function(_,who) assert(who==ply); used=used+1 end})
 local function press(dt)
     hooks.before_player_input(ply,{held=function(_,b) return b=="USE" end})
@@ -238,7 +254,7 @@ local function press(dt)
 end
 button:set_locked(true); press(.3); button:set_locked(false)
 obstacle=true; press(.3); obstacle=false; press(.1); assert(used==0)
-press(.21); press(.1); assert(used==1 and lift.signal_name=="go")
+press(.21); press(.1); assert(used==1 and lift.signal_name=="go" and fx_played[#fx_played].name=="use_spark")
 tick(.01); press(.3); assert(used==1); tick(1); press(.1); press(.3); assert(used==2)
 local lamp=actor(zero,false)
 function lamp:intensity() return self.power or 1 end

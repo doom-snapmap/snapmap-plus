@@ -2178,6 +2178,8 @@ const char *mb_entity_field_type(const char *field, size_t length, int list, siz
 
 static const char *mb_contextual_field(const mb_scan *sc, const char *key, size_t len)
 {
+    if (!strcmp(sc->decl_type, "snapModule") && mb_ieq_n(key, len, "environment") && mb_in_block(sc, "module"))
+        return "env";
     if (sc->is_md6 && mb_ieq_n(key, len, "sound")) return "sound";
     if (sc->is_md6 && mb_ieq_n(key, len, "rumble")) return "rumble";
     if (sc->is_entitydef) {

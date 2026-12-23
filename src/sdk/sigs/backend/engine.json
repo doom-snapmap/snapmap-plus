@@ -151,6 +151,21 @@
       "rva_gl": "0x17B9F75"
     },
     {
+      "name": "EditorModuleEnvCallA",
+      "pattern": [
+        "E8 ?? ?? ?? ?? 48 3B C3 74 3F 48 8B 05 ?? ?? ?? ?? 49 39 86 30 04 00 00",
+        "0F 95 C0"
+      ],
+      "rva_vk": "0x124308D",
+      "rva_gl": "0x12426BD"
+    },
+    {
+      "name": "EditorModuleEnvCallB",
+      "pattern": "E8 ?? ?? ?? ?? 83 BF 68 02 00 00 04 75 07 48 8B 86 D8 35 02 00",
+      "rva_vk": "0x12431DC",
+      "rva_gl": "0x124280C"
+    },
+    {
       "name": "RenderParmFromOp",
       "pattern": [
         "0F B7 41 02 B9 3F 09 00 00 66 3B C1 7D ?? 48 8B 0D ?? ?? ?? ?? 0F BF D0",

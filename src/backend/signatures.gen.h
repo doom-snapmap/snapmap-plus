@@ -233,6 +233,8 @@ typedef enum sh_sig_id {
     SH_SIG_EditorGdmShow,
     SH_SIG_EditorLoadMap,
     SH_SIG_EditorMapToJson,
+    SH_SIG_EditorModuleEnvCallA,
+    SH_SIG_EditorModuleEnvCallB,
     SH_SIG_EditorObjectPick,
     SH_SIG_EditorUiEvent,
     SH_SIG_EnterAddPrefabGrab,

@@ -3170,6 +3170,30 @@ static void test_kept_holds(void)
     CHECK(sh_modserve_holds_raise(&head, &h) == 0 && clip2.level == 1);
     li.entries = images; li.count = 1;
     CHECK(sh_modserve_holds_raise(NULL, &h) == 0);
+    {
+        /* A bundle snapModule held in a private module palette at level 4 keeps its module.environment idDeclEnv. */
+        static const fx_file mod_files[] = {
+            { "maps/modules/mods/khmod000/room.decl", "{\n\tedit = { module = { environment = \"mods/khmod000/room_env\"; } }\n}\n",
+              -1, "snapModule", "maps/modules/mods/khmod000/room.decl",
+              "[{\"type\":\"env\",\"name\":\"mods/khmod000/room_env\"}]", '6' },
+            { "generated/decls/env/mods/khmod000/room_env.decl", "{\n\trenderParms { fogScale 1.0 }\n}\n",
+              -1, "env", "mods/khmod000/room_env", NULL, '7' },
+        };
+        static kh_res mod_decl, mod_env;
+        static kh_res *mods[2], *envs[2];
+        static kh_list lmod, lenv;
+        kh_list *mhead = &lmod;
+        char mroot[MAX_PATH];
+        _snprintf_s(mroot, sizeof mroot, _TRUNCATE, "%s\\holds_mod\\mods", top);
+        mkdirs(mroot);
+        make_bundle(mroot, "khmod000", "khmod000", '8', NULL, mod_files, 2, NULL);
+        CHECK(sh_modserve_index_build(mroot) == 1);
+        lmod.type = "snapModule"; lmod.cls = "idDeclSnapModule"; lmod.next = &lenv; lmod.entries = mods; lmod.count = 1;
+        lenv.type = "env"; lenv.cls = "idDeclEnv"; lenv.next = NULL; lenv.entries = envs; lenv.count = 1;
+        mod_decl.name = "maps/modules/mods/khmod000/room.decl"; mod_decl.level = 4; mods[0] = &mod_decl;
+        mod_env.name = "mods/khmod000/room_env"; mod_env.level = 1; envs[0] = &mod_env;
+        CHECK(sh_modserve_holds_raise(&mhead, &h) == 1 && h.roots == 1 && h.raised == 1 && mod_env.level == 4);
+    }
 }
 
 /* ------------------------------------------------------------------ models kept decls hold */

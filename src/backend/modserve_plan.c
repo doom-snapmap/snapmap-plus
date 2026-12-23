@@ -1686,7 +1686,8 @@ int ms_prepare_holds(ms_index *x)
     }
     for (int i = 0; i < x->nfiles; ++i) {
         const ms_file *f = &x->files[i];
-        if (!f->is_decl || !f->served || ms_surface(f) || !f->ptype || !f->pname || !x->bundles[f->bundle].admitted) continue;
+        int is_module = f->ptype && !_stricmp(f->ptype, "snapModule");
+        if ((!f->is_decl && !is_module) || !f->served || ms_surface(f) || !f->ptype || !f->pname || !x->bundles[f->bundle].admitted) continue;
         ms_hold *root = &x->hold_roots[x->nhold_roots++];
         root->type = f->ptype;
         root->name = f->pname;

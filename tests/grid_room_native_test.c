@@ -265,7 +265,10 @@ static unsigned char load_variant(void *palette,void *palette_decl,void *palette
     assert(*(int*)(heap_state+0xc4)>=1&&*(int*)(heap_state+0xc4)<=2);strcpy(copy,name);
     *(void**)record=wrapper;*(void**)wrapper=module;*(void**)(module+8)=copy;
     {sh_grid_size size;
-        if(strstr(name,"mods/t.arena/")){float b[6]={-3456,-6656,-1024,4352,-384,2688};memcpy(module+0xa0,b,sizeof b);}
+        if(strstr(name,"mods/t.arena/")){
+            unsigned char *env=allocate(0xa0);*(unsigned*)(env+0x28)=1;*(void**)(wrapper+0x78)=env;
+            {float b[6]={-3456,-6656,-1024,4352,-384,2688};memcpy(module+0xa0,b,sizeof b);}
+        }
         else {assert(sh_grid_parse_name(name,&size));geometry(module,&size);}}
     *(void**)(wrapper+0x80)=allocate(0x240);*(void**)(wrapper+0x88)=allocate(0x80);
     *(void**)(p+0x10)=record;*(int*)(p+0x18)=1;
@@ -484,6 +487,8 @@ static void bundle_module_checks(void)
     count=g_count;
     assert(!g_entries[count-1]->size.kind&&!strcmp(g_entries[count-1]->module,ARENA)&&g_entries[count-1]->state==2);
     assert(g_entries[count-1]->size.xyz[2]==3712);   /* the containment fallback's height */
+    {unsigned char *w=*(unsigned char**)r,*env=w?*(unsigned char**)(w+0x78):NULL;
+     assert(env&&*(unsigned*)(env+0x28)==4);}        /* module default idDeclEnv retained with private wrapper */
     /* Cached by name in any case; the membership probe agrees. */
     assert(find_variant(editor+0x206c0,"MAPS/MODULES/MODS/T.ARENA/ARENA.DECL")==r&&loads==before+1);
     assert(has_variant(editor+0x206c0,ARENA)&&loads==before+1);

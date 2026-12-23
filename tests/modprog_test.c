@@ -1063,13 +1063,45 @@ static void test_real_world_irradiance(void)
               sh_modprog_read(vert, &v, &vn) == SH_MB_STOCK_OK &&
               sh_modprog_read(frag, &f, &fn) == SH_MB_STOCK_OK && sv && sf);
         if (d && b && v && f && sv && sf && sh_mb_rp_stages(b, bn, off, len) == 1) {
+            const char *vstage = (const char *)b + off[0];
+            const char *amb = strstr(vstage, "gpuambientparms");
+            const char *ovr = strstr(vstage, "in_Color.xyz * in_Color.xyz * ( in_Color.w * in_Color.w * 4.0 )");
+            const char *yflip = strstr(vstage, "gl_Position.y = -gl_Position.y;");
             CHECK(rd_be32(b) == 0xb68800adu && rd_be32(b + 4) == decl_sum((const char *)d, dn));
+            CHECK(strstr((const char *)d, "if ( $hardwareSkinning.x == 0.0 ) {") != NULL &&
+                  !strstr((const char *)d, "!( $gpuAmbientParms.x > 0.0"));
             CHECK(strstr((const char *)d, "vertex.color.xyz * vertex.color.xyz * ( vertex.color.w * vertex.color.w * 4.0 )") != NULL);
-            CHECK(strstr((const char *)b + off[0], "in_Color.xyz * in_Color.xyz * ( in_Color.w * in_Color.w * 4.0 )") != NULL);
+            CHECK(strstr((const char *)d, "result.texcoord9 = float4( 0.0, 0.0, 0.0, 0.0 );") != NULL &&
+                  strstr((const char *)d, "result.texcoord10 = float4( 0.0, 0.0, 0.0, 0.0 );") != NULL);
+            CHECK(amb && ovr && yflip && amb < ovr && ovr < yflip);
             CHECK(rd_be32(v) == 4 && rd_be32(v + 4) == sh_mb_md5fold(b + off[0], len[0]) && rd_be32(v + 12) == vn - 16);
             CHECK(rd_be32(f) == 4 && rd_be32(f + 4) == sh_mb_md5fold(b + off[1], len[1]) && rd_be32(f + 12) == fn - 16);
             CHECK(vn > svn && fn == sfn && !memcmp(f, sf, fn));
             CHECK(count_textures(b, bn) > 0 && count_textures(b, bn) <= 32);
+            /* Verify the spliced SPIR-V main ends with the conditional tc8/tc9/tc10 stores after both SH branches. */
+            {
+                mod vm = { (const uint32_t *)(v + 16), (vn - 16) / 4 };
+                uint32_t mainid = named(&vm, "main"), tc8 = named(&vm, "vofi_TexCoord8"),
+                         tc9 = named(&vm, "vofi_TexCoord9"), tc10 = named(&vm, "vofi_TexCoord10");
+                size_t at, last_sh_store = 0, last_tc8 = 0, last_tc9 = 0, last_tc10 = 0, ret_at = 0;
+                int in_main = 0, tc8_stores = 0;
+                FOR_INS(&vm, at) {
+                    uint32_t op = vm.w[at] & 0xffff;
+                    if (op == 54) in_main = vm.w[at + 2] == mainid;
+                    if (!in_main) continue;
+                    if (op == 62 && vm.w[at + 1] == tc8) {
+                        tc8_stores++;
+                        if (tc8_stores <= 2) last_sh_store = at;
+                        last_tc8 = at;
+                    }
+                    if (op == 62 && vm.w[at + 1] == tc9) last_tc9 = at;
+                    if (op == 62 && vm.w[at + 1] == tc10) last_tc10 = at;
+                    if (op == 253) ret_at = at;
+                    if (op == 56) break;
+                }
+                CHECK(tc8_stores == 3 && last_sh_store > 0 &&
+                      last_tc8 > last_sh_store && last_tc9 > last_tc8 && last_tc10 > last_tc9 && ret_at > last_tc10);
+            }
             if (g_dump) {
                 char path[MAX_PATH];
                 snprintf(path, sizeof path, "%s/world-%s-%u.spv", g_dump, bases[i], perm);

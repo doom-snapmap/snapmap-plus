@@ -471,6 +471,7 @@ static void install_features(const sig_result *results, size_t db)
         sh_grid_native_set_module_source(bundle_module_served);
         sh_grid_native_set_revision(sh_module_revision);
         sh_grid_native_set_validator(validate_module_record);
+        sh_grid_native_set_keeper(sh_modserve_keep);
         sh_grid_native_set_standins(sh_cache_module_standin);
         if(!sh_module_height_install(results,db))backend_log("MODULE: zero-portal placement unavailable");
         if(!sh_module_picker_install(results,db))backend_log("MODULE: Blueprint picker unavailable");

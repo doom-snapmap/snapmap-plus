@@ -915,11 +915,22 @@ local function mechanism(room,s,kind,parts)
         publish(self)
         return true
     end
-    function f:cleanup()
-        halt()
-        if playing then playing:stop(0) end
-        if self.original~=nil then audio.set_portal_openness(s.portal_sound_door,self.original) end
-    end
+        local function restore_solid()
+            if not client() then
+                for _,part in ipairs(parts) do
+                    if part.cleared and part.ent and part.ent:exists() and part.ent.set_solid then
+                        part.ent:set_solid(true)
+                    end
+                    part.cleared=false
+                end
+            end
+        end
+        function f:cleanup()
+            halt()
+            restore_solid()
+            if playing then playing:stop(0) end
+            if self.original~=nil then audio.set_portal_openness(s.portal_sound_door,self.original) end
+        end
     function f:enable(b)
         if not b then self:stop()
         elseif kind=="rotator" then self:start() end
@@ -930,6 +941,7 @@ local function mechanism(room,s,kind,parts)
         if kind=="door" and i==2 and not obstruction and (st.locked or st.lockdown) then return false,"locked" end
         if not parts[1].path[i] then return false,"invalid_stop" end
         if st.moving and st.target==i then return true end
+        restore_solid()
         local duration=0
         for _,part in ipairs(parts) do
             local info,why=solid(part.ent)
@@ -960,6 +972,7 @@ local function mechanism(room,s,kind,parts)
                 e:run_event("rotateToShortest",dest.angles)
             end
         end
+        if s.fx_start and st.at then render.play_effect(s.fx_start,st.at) end
         one_shot(f,st.at,"sound_start")
         f:apply(st)
         publish(f)
@@ -1018,7 +1031,15 @@ local function mechanism(room,s,kind,parts)
         elseif arrived then
             st.stop,st.target,st.moving,st.arrived=st.target,nil,false,clock
             st.at=parts[1].ent:position()
+            if kind=="door" and st.stop==2 and s.open_solid==false then
+                for _,part in ipairs(parts) do
+                    if part.ent and part.ent:exists() and part.ent.set_solid and part.ent:set_solid(false) then
+                        part.cleared=true
+                    end
+                end
+            end
             self:apply(st)
+            if s.fx_stop and st.at then render.play_effect(s.fx_stop,st.at) end
             one_shot(self,st.at,"sound_stop")
             publish(self)
             invoke(s.on_arrive,room,st.stop,self)
@@ -1416,6 +1437,7 @@ function M.interactable(room,s)
                         keep[a]=true
                         until_time=clock+(s.cooldown or 0)
                         self.status.used=clock
+                        cue(self,self.status.at,s.fx,"sound")
                         publish(self)
                         if ent and s.signal then ent:signal(s.signal,a) end
                         if ent and s.input then ent:input(s.input,a) end

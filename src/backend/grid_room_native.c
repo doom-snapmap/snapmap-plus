@@ -64,6 +64,8 @@ static grid_native_entry **g_entries;
 static unsigned g_count,g_capacity;
 static int (*g_validate_module)(const void *,const void *);
 void sh_grid_native_set_validator(int (*validate)(const void *,const void *)){g_validate_module=validate;}
+static int (*g_keep_resource)(void *);
+void sh_grid_native_set_keeper(int (*keep)(void *)){g_keep_resource=keep;}
 static int (*g_revision)(const char *,char *);
 static unsigned char *g_stock_records;
 static void *g_stock_palette;
@@ -315,6 +317,16 @@ static void *load_private(void *palette,const sh_grid_size *size,const char *mod
            !*(void**)((unsigned char*)*(void**)result+0x88)) {
             g_step="private palette: the loaded wrapper lacks its declaration, card or templates";result=NULL;__leave;}
         *(unsigned*)((unsigned char*)loaded+0x28)=4;
+        if(g_keep_resource)(void)g_keep_resource(loaded);
+        {void *env=*(void**)((unsigned char*)*(void**)result+0x78);
+            if(env&&*(unsigned*)((unsigned char*)env+0x28)!=4){
+                if(g_keep_resource){
+                    if(!g_keep_resource(env))*(void**)((unsigned char*)*(void**)result+0x78)=NULL;
+                }else{
+                    *(unsigned*)((unsigned char*)env+0x28)=4;
+                }
+            }
+        }
         if(!grid){
             if(g_revision){
                 const char *decl_name=*(const char**)((char*)loaded+8);

@@ -2215,8 +2215,11 @@ static void test_modules(const char *top)
     for(int i=0;i<4;i++){
         snprintf(names[i],128,"maps/modules/mods/" SALT "/%s.decl",keys[i]);
         snprintf(path,sizeof path,"map-modules/%s.decl",keys[i]);
-        snprintf(text,sizeof text,"{\n type module\n title \"Hall %d\"\n source room\n finish \"materials/wall%d\"\n size { 2048, 2048, 512 }\n portals %s\n ambient true\n}\n",i,i,i?"four_way":"none");
+        snprintf(text,sizeof text,"{\n type module\n title \"Hall %d\"\n source room\n finish \"materials/wall%d\"\n environment \"environments/env%d\"\n size { 2048, 2048, 512 }\n portals %s\n ambient true\n}\n",i,i,i,i?"four_way":"none");
         for(char *p=path;*p;p++)if(*p=='/')*p='\\';
+        mt_write(folder,path,text);
+        snprintf(path,sizeof path,"environments\\env%d.decl",i);
+        snprintf(text,sizeof text,"{\n inherit { default }\n renderParms { fogScale 0.001 }\n}\n");
         mt_write(folder,path,text);
         snprintf(path,sizeof path,"materials\\wall%d.decl",i);
         snprintf(text,sizeof text,"{\ndiffusemap \"mods/" SALT "/wall%d_d.tga\"\n}\n",i);
@@ -2262,6 +2265,7 @@ static void test_modules(const char *top)
             snprintf(path,sizeof path,"map-modules/%s/mover_%d.bcm",keys[j],j);CHECK(keep_at(&b,keep,path)==expected);
             snprintf(path,sizeof path,"decls/snapmoduleinfo/%s.decl",keys[j]);CHECK(keep_at(&b,keep,path)==expected);
             snprintf(path,sizeof path,"materials/wall%d.decl",j);CHECK(keep_at(&b,keep,path)==expected);
+            snprintf(path,sizeof path,"environments/env%d.decl",j);CHECK(keep_at(&b,keep,path)==expected);
             snprintf(path,sizeof path,"images/wall%d_d.bimage",j);CHECK(keep_at(&b,keep,path)==expected);
             snprintf(path,sizeof path,"map-modules/palettes/mega_blessed/%s.bmodel",keys[j]);CHECK(keep_at(&b,keep,path)==expected);
             snprintf(path,sizeof path,"scripts/room%d.lua",j);CHECK(keep_at(&b,keep,path)==expected);

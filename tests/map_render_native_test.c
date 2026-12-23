@@ -43,6 +43,18 @@ int sh_modserve_replaces_resource(const char *request)
     return authored_base;
 }
 static void *lookup(void *op){return resources[*(unsigned short*)((unsigned char*)op+2)];}
+static void *fake_outside_env;
+static void *fake_instance_env(const unsigned char *list, int index)
+{
+    const unsigned char *records;
+    void *env;
+    if (!list || index == -1 || index == *(const int *)(list + 8))
+        return fake_outside_env;
+    records = *(const unsigned char *const *)list;
+    env = *(void *const *)(records + (size_t)index * 0x98 + 0x38);
+    if (env) return env;
+    return *(void *const *)(*(const unsigned char *const *)(records + (size_t)index * 0x98) + 0x78);
+}
 static float get_float(void *b,void *d,uintptr_t c)
 {(void)d;(void)c;return (*(float**)((unsigned char*)b+24))[4];}
 #define FOG_OPS 10
@@ -208,23 +220,71 @@ static int synthetic_main(void)
     sh_map_render_build(edit);assert(g_ready&&!g_runtime.unlocked);
     assert(!sh_map_render_read(NULL,&settings));
     settings.unlocked=2;assert(!sh_map_render_write(edit,&settings));
+    /* Default module instances ("snapmap/base") fall back to module.environment (+0x78) in both
+     * Editor GetInstanceEnvironment and Play SnapMapEditToSnapBuild, while stock modules without
+     * +0x78, authored Atmosphere overrides, and mods replacing snapmap/base keep their own env. */
+    {
+        unsigned char build_map[0x800]={0},records[3*0x98]={0};
+        unsigned char mod_custom[0x88]={0},mod_stock[0x88]={0};
+        unsigned char env_base[16]={0},env_mod[16]={0},env_hell[16]={0},env_out[16]={0};
+        *(const char**)(env_base+8)="snapmap/base";
+        *(const char**)(env_mod+8)="mods/rjuu2psi/nacht";
+        *(const char**)(env_hell+8)="snapmap/hell";
+        *(const char**)(env_out+8)="snapmap/outside";
+        *(void**)(mod_custom+0x78)=env_mod;
+        *(void**)(mod_stock+0x78)=NULL;
+        /* Instance 0: custom module with Default Atmosphere -> resolves to env_mod. */
+        *(void**)(records+0*0x98)=mod_custom;
+        *(void**)(records+0*0x98+0x38)=env_base;
+        /* Instance 1: custom module with explicit authored Atmosphere -> keeps env_hell. */
+        *(void**)(records+1*0x98)=mod_custom;
+        *(void**)(records+1*0x98+0x38)=env_hell;
+        /* Instance 2: stock module with Default Atmosphere -> keeps env_base. */
+        *(void**)(records+2*0x98)=mod_stock;
+        *(void**)(records+2*0x98+0x38)=env_base;
+        *(void**)(build_map+0x750)=records;
+        *(int*)(build_map+0x758)=3;
+
+        g_instance_env=fake_instance_env;
+        fake_outside_env=env_out;
+        assert(editor_instance_env(build_map+0x750,0)==env_mod);
+        assert(editor_instance_env(build_map+0x750,1)==env_hell);
+        assert(editor_instance_env(build_map+0x750,2)==env_base);
+        assert(editor_instance_env(build_map+0x750,-1)==env_out);
+        assert(editor_instance_env(build_map+0x750,3)==env_out);
+
+        /* If a mod replaces snapmap/base.decl itself, Default stays snapmap/base. */
+        authored_base=1;
+        assert(editor_instance_env(build_map+0x750,0)==env_base);
+        sh_map_render_build(build_map);
+        assert(*(void**)(records+0*0x98+0x38)==env_base);
+        authored_base=0;
+
+        /* Normal Play build clears +0x38 only on Default instances whose module defines +0x78. */
+        sh_map_render_build(build_map);
+        assert(*(void**)(records+0*0x98+0x38)==NULL);
+        assert(*(void**)(records+1*0x98+0x38)==env_hell);
+        assert(*(void**)(records+2*0x98+0x38)==env_base);
+    }
     puts("map_render_native_test: passed");return 0;
 }
 
 /* The decode the DLL's bind runs (sh_map_render_install calls the same sh_map_render_decode_read) on each real
- * executable: RenderClipRead is an E8 call to a function inside the image. */
+ * executable: RenderClipRead, EditorModuleEnvCallA, and EditorModuleEnvCallB are E8 calls inside the image. */
 static void check_image(const char *path)
 {
     const sh_build_identity *identity;
     uint8_t *base = image_open(path, &identity);
     sig_result *results;
     size_t n, cap = sig_db_count();
-    const uint8_t *read;
+    const uint8_t *read, *env_a, *env_b;
     if (!base) return;
     results = (sig_result *)calloc(cap, sizeof *results);
     if (!results) { g_image_fail = 1; free(base); return; }
     n = sig_resolve_all(base, results, cap);
     read = image_site(base, results, n, "RenderClipRead", identity->vulkan);
+    env_a = image_site(base, results, n, "EditorModuleEnvCallA", identity->vulkan);
+    env_b = image_site(base, results, n, "EditorModuleEnvCallB", identity->vulkan);
     if (read) {
         uint32_t size = ((IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew))->OptionalHeader.SizeOfImage;
         unsigned char bytes[5];
@@ -234,6 +294,19 @@ static void check_image(const char *path)
                ok ? "decoded" : "NOT decoded", ok ? (unsigned)(callee - (uintptr_t)base) : 0u);
         IMG_CHECK(ok);
         IMG_CHECK(!ok || (callee > (uintptr_t)base && callee < (uintptr_t)base + size));
+    }
+    if (env_a && env_b) {
+        uint32_t size = ((IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew))->OptionalHeader.SizeOfImage;
+        unsigned char bytes_a[5], bytes_b[5];
+        uintptr_t callee_a = 0, callee_b = 0;
+        int ok_a = sh_map_render_decode_read((uintptr_t)env_a, bytes_a, &callee_a);
+        int ok_b = sh_map_render_decode_read((uintptr_t)env_b, bytes_b, &callee_b);
+        printf("  EditorModuleEnvCallA/B rva 0x%x / 0x%x: callee rva 0x%x / 0x%x\n",
+               (unsigned)(env_a - base), (unsigned)(env_b - base),
+               ok_a ? (unsigned)(callee_a - (uintptr_t)base) : 0u,
+               ok_b ? (unsigned)(callee_b - (uintptr_t)base) : 0u);
+        IMG_CHECK(ok_a && ok_b && callee_a == callee_b);
+        IMG_CHECK(!ok_a || (callee_a > (uintptr_t)base && callee_a < (uintptr_t)base + size));
     }
     free(results);
     (void)sh_host_test_bind_image(NULL, NULL);

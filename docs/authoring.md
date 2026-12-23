@@ -413,7 +413,9 @@ This room has a floor at zero and a door in the middle of each wall.
 `title` also accepts the spelling `name`. Use `theme` for the stock theme key,
 `icon` for the card image and `category` or `tab` for the Blueprint group.
 For a generated room, `finish` selects the surface material and `sky` selects
-the ceiling material. `environment` selects the environment declaration.
+the ceiling material. `environment` selects the default environment declaration
+used in the editor and Play whenever a placed copy keeps the Default Atmosphere,
+and travels with the module slice.
 See [Blueprint groups](editor.md#group-and-place-modules) for an example.
 
 For a detached room, set `portals none` and provide a way to reach it in the
