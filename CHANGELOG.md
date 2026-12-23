@@ -3,6 +3,24 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.22 -- 2026-12-22 (beta)
+
+**Custom Blueprint modules and full HUD themes**
+
+Place custom room modules and imported DOOM levels directly in Blueprint mode, complete with their own lighting, fog, and interactive room mechanics. You can also switch full HUD themes, crosshairs, and fonts during Play with the new Player HUD node.
+
+### New
+- Place custom room modules and imported DOOM campaign or multiplayer levels directly from Blueprint Add, with 3D previews in Studio and built-in outdoor lighting and fog.
+- Modded rooms can include synced elevators, doors, moving platforms, jump pads, hazards, teleporters, and usable switches that work across rotated or mirrored copies in co-op.
+- The Player HUD logic node in the Custom tab switches full HUD themes, crosshairs, and custom fonts during Play, while keeping DOOM's visor cohesive by default.
+
+### Improved
+- Custom weapons and enemies support physics tractor-beam capture, hitscan bullet tracers, arched projectiles, centerline headshots, and multi-hit attacks timed to exact animation frames.
+- Exporting GLB models and animations from Studio now uses standard meter scale so exported assets open at real-world size in Blender.
+
+### Fixed
+- Player Loadout grants reserve ammo for modded weapons that use reserves, and custom weapon HUDs keep stock HUD elements hidden throughout Play.
+
 ## v1.0.0-beta.21 -- 2026-12-20 (beta)
 
 **Explore campaign levels and switch player skins**
