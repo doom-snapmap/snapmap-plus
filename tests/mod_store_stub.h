@@ -25,6 +25,7 @@ typedef struct stub_state {
     HANDLE thread;
     int port;
     volatile LONG stop;
+    volatile LONG active;
     CRITICAL_SECTION cs;
     int requests;
     size_t large_body;           /* opt into capturing full multipart PUTs */
@@ -139,15 +140,27 @@ static void stub_serve_one(SOCKET s)
     free(head);
 }
 
+static DWORD WINAPI stub_conn_thread(LPVOID arg)
+{
+    SOCKET c = (SOCKET)(uintptr_t)arg;
+    stub_serve_one(c);
+    shutdown(c, SD_SEND);
+    closesocket(c);
+    InterlockedDecrement(&g_stub.active);
+    return 0;
+}
+
 static DWORD WINAPI stub_thread(LPVOID unused)
 {
     (void)unused;
     while (!InterlockedCompareExchange(&g_stub.stop, 0, 0)) {
+        HANDLE h;
         SOCKET c = accept(g_stub.listener, NULL, NULL);
         if (c == INVALID_SOCKET) break;
-        stub_serve_one(c);
-        shutdown(c, SD_SEND);
-        closesocket(c);
+        InterlockedIncrement(&g_stub.active);
+        h = CreateThread(NULL, 0, stub_conn_thread, (LPVOID)(uintptr_t)c, 0, NULL);
+        if (h) CloseHandle(h);
+        else stub_conn_thread((LPVOID)(uintptr_t)c);
     }
     return 0;
 }
@@ -177,9 +190,12 @@ static int stub_start(void)
 
 static void stub_stop(void)
 {
+    int w;
     InterlockedExchange(&g_stub.stop, 1);
     closesocket(g_stub.listener);
     if (g_stub.thread) { WaitForSingleObject(g_stub.thread, 5000); CloseHandle(g_stub.thread); }
+    for (w = 0; w < 500 && InterlockedCompareExchange(&g_stub.active, 0, 0) > 0; w++) Sleep(10);
+    DeleteCriticalSection(&g_stub.cs);
     WSACleanup();
 }
 
