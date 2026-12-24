@@ -12,62 +12,62 @@ Calls that give a script control of a demon: movement orders, aim, weapons, anim
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `ai.destructible(entitydef, spec)` | `boolean, string\|nil` | server | entity | Registers how each piece of the named entityDef is thrown when it breaks until map end, with no effect on clients. |
+| `ai.destructible(entitydef, spec)` | `boolean, string\|nil` | server (`client_callable`) | entity | Registers how each piece of the named entityDef is thrown when it breaks until map end, with no effect on clients. |
 | `ai:move_to(pos [, tolerance [, opts]])` | `boolean` | server | entity | Orders the demon to walk or run to a position and takes it under script control. Options: `run` (boolean) Run to the target; `strafe` (boolean) Move sideways; `aim_while_moving` (boolean) Aim while following. |
 | `ai:move_to_entity(target [, tolerance [, opts]])` | `boolean` | server | entity | Orders the demon to move to where an entity stands now, reissuing the order only when the entity has moved a fair distance since the last one. Options: `run` (boolean) Run to the target; `strafe` (boolean) Move sideways; `aim_while_moving` (boolean) Aim while following; `replan` (number) Minimum target movement before reissuing an active order, default 32 game units or the arrival distance if greater. |
 | `ai:pursue(target [, opts])` | `boolean` | server | entity | Orders the demon to follow a moving entity using the game's own pursuit of an entity goal. Options: `radius` (number) Distance in game units (inches) at which it counts as arrived, 0 to 4096; `run` (boolean) Run to the target; `strafe` (boolean) Move sideways; `aim_while_moving` (boolean) Aim while following; `stop_at_target` (boolean) True to stop on arrival; default false, which keeps following. |
 | `ai:stop()` | `boolean` | server | entity | Cancels the demon's current move and makes it stand idle. |
-| `ai:move_done()` | `boolean\|nil, boolean\|nil` | server | none | Reports whether the demon's last move order has finished and whether it failed. |
+| `ai:move_done()` | `boolean\|nil, boolean\|nil` | server (`client_callable`) | none | Reports whether the demon's last move order has finished and whether it failed. |
 | `ai:face(target [, opts])` | `boolean` | server | entity | Turns the demon to face an entity or a position, using a turn animation when it needs one. Options: `travel` (number) Maximum turn step in game units. |
 | `ai:aim_at([target])` | `boolean` | server | entity | Aims the demon's weapon at an entity, or stops aiming when given nil. |
 | `ai:set_enemy([enemy [, opts]])` | `boolean` | server | entity | Sets the enemy, selects a player when omitted, or clears combat targeting with nil and {clear=true}. Options: `clear` (boolean) With nil, drop the enemy, pursuit and focus without selecting a player; `lock` (boolean) Lock an explicit enemy, default true; `player` (integer) When enemy is nil, select closest (0), farthest (1), lowest health (2) or highest health (3). |
 | `ai:combat_mods()` | `number\|nil, number\|nil, boolean\|nil` | server | none | Reads live glory kill policy and the damage factor already applied to hits and scripted launches. |
 | `ai:stagger_policy()` | `number\|nil, boolean\|nil` | server | none | Reads the conductor's current stagger settings, including changes from logic wires. |
-| `ai:enemy()` | `entity\|nil` | server | none | Returns the demon's current enemy, or nil when it has none. |
-| `ai:can_see(target [, opts])` | `boolean\|nil` | server | none | Tells whether the demon's senses saw the entity within the last second and no world geometry blocks its view. Options: `raise` (number) Height above the target point in game units. Defaults to 40. |
-| `ai:angle_to(target)` | `number\|nil` | server | none | Returns the angle in degrees between the demon's facing and an entity or position. |
-| `ai:aware()` | `boolean\|nil` | server | none | Tells whether the demon is aware of its enemy. |
-| `ai:awareness([target])` | `string\|nil` | server | none | Returns how aware the demon is of an entity, or of its enemy when none is named. |
-| `ai:path_length(target)` | `number\|nil, string\|nil` | server | none | Returns how far the demon would walk to reach an entity or position, asking the game's navigation. |
-| `ai:can_reach(target)` | `boolean\|nil` | server | none | Tells whether the game's navigation finds a path from the demon to an entity or position. |
-| `ai:find_position([opts])` | `vec3\|nil, string\|nil` | server | none | Finds a reachable standing point around a target at a wanted distance, preferring points that see the target and are close to walk to. Options: `target` (entity\|vec3) Center of the search, default the current enemy; `min` (number) Minimum distance in game units, default zero; `max` (number) Maximum distance in game units, default 2048; `ideal` (number) Preferred distance, default the midpoint; `count` (integer) Candidate count, at least two, default eight; `path_weight` (number) Weight of travel distance, default 0.5; `max_path` (number) Longest walk in game units, default zero for no limit; `visible` (boolean) Require visibility, default true; `raise` (number) Height above target in game units, default 40; `eye_height` (number) Eye height above each candidate in game units, default the current eye height. |
+| `ai:enemy()` | `entity\|nil` | server (`client_callable`) | none | Returns the demon's current enemy, or nil when it has none. |
+| `ai:can_see(target [, opts])` | `boolean\|nil` | server (`client_callable`) | none | Tells whether the demon's senses saw the entity within the last second and no world geometry blocks its view. Options: `raise` (number) Height above the target point in game units. Defaults to 40. |
+| `ai:angle_to(target)` | `number\|nil` | server (`client_callable`) | none | Returns the angle in degrees between the demon's facing and an entity or position. |
+| `ai:aware()` | `boolean\|nil` | server (`client_callable`) | none | Tells whether the demon is aware of its enemy. |
+| `ai:awareness([target])` | `string\|nil` | server (`client_callable`) | none | Returns how aware the demon is of an entity, or of its enemy when none is named. |
+| `ai:path_length(target)` | `number\|nil, string\|nil` | server (`client_callable`) | none | Returns how far the demon would walk to reach an entity or position, asking the game's navigation. |
+| `ai:can_reach(target)` | `boolean\|nil` | server (`client_callable`) | none | Tells whether the game's navigation finds a path from the demon to an entity or position. |
+| `ai:find_position([opts])` | `vec3\|nil, string\|nil` | server (`client_callable`) | none | Finds a reachable standing point around a target at a wanted distance, preferring points that see the target and are close to walk to. Options: `target` (entity\|vec3) Center of the search, default the current enemy; `min` (number) Minimum distance in game units, default zero; `max` (number) Maximum distance in game units, default 2048; `ideal` (number) Preferred distance, default the midpoint; `count` (integer) Candidate count, at least two, default eight; `path_weight` (number) Weight of travel distance, default 0.5; `max_path` (number) Longest walk in game units, default zero for no limit; `visible` (boolean) Require visibility, default true; `raise` (number) Height above target in game units, default 40; `eye_height` (number) Eye height above each candidate in game units, default the current eye height. |
 | `ai:trigger(on [, hand])` | `boolean` | server | entity | Pulls or releases the trigger of the weapon in one of the demon's hands. |
-| `ai:trigger_pulled([hand])` | `boolean\|nil` | server | none | Tells whether the trigger of the weapon in a hand is held, as during a burst. |
+| `ai:trigger_pulled([hand])` | `boolean\|nil` | server (`client_callable`) | none | Tells whether the trigger of the weapon in a hand is held, as during a burst. |
 | `ai:equip(item)` | `boolean, string\|nil` | server | entity | Puts an item from the demon's inventory in its hand. |
 | `ai:laser(tag, on)` | `boolean` | server | entity | Shows or hides the demon's laser targeter lasers at a model tag. |
 | `ai:laser_sweep(name)` | `boolean` | server | entity | Starts a named sweep of the demon's laser targeter. |
 | `ai:focus_tag([tag])` | `boolean` | server | entity | Makes the demon aim from a named model tag, or back from the default when given nil. |
-| `ai:turn_done([opts])` | `boolean\|nil` | server | none | Tells whether the demon now faces the target of its last face order. Options: `degrees` (number) Maximum facing error from 0 to 180 degrees, default 10. |
+| `ai:turn_done([opts])` | `boolean\|nil` | server (`client_callable`) | none | Tells whether the demon now faces the target of its last face order. Options: `degrees` (number) Maximum facing error from 0 to 180 degrees, default 10. |
 | `ai:laser_state(tag, on)` | `boolean` | server | entity | Shows or hides the lasers at a tag as an attack animation's own frame command does. |
 | `ai:recoil(weight)` | `boolean` | server | entity | Sets how strongly the demon's weapon recoil animation plays. |
-| `ai:weapon_ready([hand])` | `boolean\|nil` | server | none | Tells whether the weapon in a hand may fire again after its wait between bursts. |
+| `ai:weapon_ready([hand])` | `boolean\|nil` | server (`client_callable`) | none | Tells whether the weapon in a hand may fire again after its wait between bursts. |
 | `ai:weapon_use(name)` | `boolean` | server | entity | Selects a named weapon use behavior from the demon's behavior decl. |
 | `ai:aim_point([pos])` | `boolean` | server | entity | Aims the demon's weapon at a fixed position, or stops aiming when given nil. |
-| `ai:animation_fits(node [, opts])` | `boolean\|nil, integer\|string\|nil` | server | none | Tests whether an animation of a node would carry the demon somewhere acceptable from where it stands. Options: `tests` (string) Space-separated test words such as "TF_BOUNDS TF_NAV_ENDPOINT"; default VALIDATE_ANIM_DELTA; `side` (integer) One animation of the node to test, 0 to 63; absent tries them all; `seed` (integer) A shuffle seed from 1 for the order the animations are tried. |
+| `ai:animation_fits(node [, opts])` | `boolean\|nil, integer\|string\|nil` | server (`client_callable`) | none | Tests whether an animation of a node would carry the demon somewhere acceptable from where it stands. Options: `tests` (string) Space-separated test words such as "TF_BOUNDS TF_NAV_ENDPOINT"; default VALIDATE_ANIM_DELTA; `side` (integer) One animation of the node to test, 0 to 63; absent tries them all; `seed` (integer) A shuffle seed from 1 for the order the animations are tried. |
 | `ai:force_animation_via(dest, via [, blend [, opts]])` | `boolean` | server | entity | Plays one animation node at once whatever the web is doing, then continues to a destination node. Options: `timeout_frames` (integer) Give up after this many frames without seeing the intermediate node, default 600. |
-| `ai:firing_position(settings)` | `vec3\|nil, string\|nil` | server | none | Asks the game's own position search for a place from which the demon can fire at a target. |
-| `ai:path_points(target [, with_length])` | `vec3[]\|nil, number\|string\|nil` | server | none | Returns the points of the route the demon would walk to an entity or position. |
-| `ai:spline_clear(target, spline, seconds [, flags])` | `boolean\|nil, vec3[]` | server | none | Tests whether a curved path from the demon to where a target will be is free of world geometry. |
-| `ai:clear_walk_line(target)` | `boolean\|nil` | server | none | Tests whether a straight walk from the demon to a point stands on the floor and is clear of world geometry. |
+| `ai:firing_position(settings)` | `vec3\|nil, string\|nil` | server (`client_callable`) | none | Asks the game's own position search for a place from which the demon can fire at a target. |
+| `ai:path_points(target [, with_length])` | `vec3[]\|nil, number\|string\|nil` | server (`client_callable`) | none | Returns the points of the route the demon would walk to an entity or position. |
+| `ai:spline_clear(target, spline, seconds [, flags])` | `boolean\|nil, vec3[]` | server (`client_callable`) | none | Tests whether a curved path from the demon to where a target will be is free of world geometry. |
+| `ai:clear_walk_line(target)` | `boolean\|nil` | server (`client_callable`) | none | Tests whether a straight walk from the demon to a point stands on the floor and is clear of world geometry. |
 | `ai:reset_motion_correction()` | `boolean` | server | entity | Clears the game's correction of the demon's animated motion. |
-| `ai:is_on_ground()` | `boolean\|nil` | server | none | Tells whether the demon is standing on the ground. |
+| `ai:is_on_ground()` | `boolean\|nil` | server (`client_callable`) | none | Tells whether the demon is standing on the ground. |
 | `ai:flight_enabled([enabled])` | `boolean\|nil` | server | entity | Reads or sets whether a flying demon's flight controller is on. |
-| `ai:flight_traversal()` | `boolean\|nil` | server | none | Tells whether a flying demon is in the middle of a flight traversal. |
-| `ai:level_flight()` | `boolean` | server | none | Tells whether a flying demon is flying level. |
-| `ai:flight_bank()` | `number\|nil` | server | none | Returns how far a flying demon is banked. |
-| `ai:flight_traversals_ahead()` | `boolean\|nil` | server | none | Tells whether a flying demon's route still has a traversal ahead. |
-| `ai:charge_destination()` | `vec3\|nil` | server | none | Returns the point a charging demon is heading for. |
+| `ai:flight_traversal()` | `boolean\|nil` | server (`client_callable`) | none | Tells whether a flying demon is in the middle of a flight traversal. |
+| `ai:level_flight()` | `boolean` | server (`client_callable`) | none | Tells whether a flying demon is flying level. |
+| `ai:flight_bank()` | `number\|nil` | server (`client_callable`) | none | Returns how far a flying demon is banked. |
+| `ai:flight_traversals_ahead()` | `boolean\|nil` | server (`client_callable`) | none | Tells whether a flying demon's route still has a traversal ahead. |
+| `ai:charge_destination()` | `vec3\|nil` | server (`client_callable`) | none | Returns the point a charging demon is heading for. |
 | `ai:configure_charge(settings)` | `boolean` | server | entity | Sets the parameters of a charging demon's charge attack. |
 | `ai:detonate()` | `boolean` | server | entity | Makes a charging demon explode at once. |
-| `ai:flight_area(pos [, max_distance])` | `vec3\|nil` | server | none | Finds the point of a flying demon's flight map nearest to a position. |
-| `e:monster_type()` | `string\|nil` | server | none | Returns the game's monster type of a demon, or nil for any other entity. |
+| `ai:flight_area(pos [, max_distance])` | `vec3\|nil` | server (`client_callable`) | none | Finds the point of a flying demon's flight map nearest to a position. |
+| `e:monster_type()` | `string\|nil` | server (`client_callable`) | none | Returns the game's monster type of a demon, or nil for any other entity. |
 | `ai:pain_string([text])` | `boolean` | server | entity | Makes the demon pick its pain animations among those tagged with a pain graph string. |
 | `ai:block_pain(reaction, seconds)` | `boolean` | server | entity | Stops the game's damage table from choosing a pain reaction for the demon for a number of seconds. |
-| `ai:request_pain(reaction [, damage])` | `boolean, string\|nil` | server | entity | Asks the demon to play a pain reaction as if it had been hit, unless a stronger pain plays or the reaction is blocked. |
+| `ai:request_pain(reaction [, damage [, joint]])` | `boolean, string\|nil` | server | entity | Asks the demon to play a pain reaction as if it had been hit, unless a stronger pain plays or the reaction is blocked. |
 | `ai:fire_mode([mode])` | `boolean, string\|nil, string\|nil` | server | entity | Sets how the demon's fire control decides to pull the trigger, or reads the fire modes in force when called with no argument. |
 | `ai:pull_trigger([check [, hand]])` | `boolean\|nil` | server | entity | Pulls a weapon's trigger through the demon's fire control. |
 | `ai:release_trigger([hand])` | `boolean` | server | entity | Releases the trigger of the weapon in a hand. |
-| `ai:muzzle_on_target([test [, hand]])` | `boolean\|nil, table` | server | none | Runs the game's test of whether the demon's muzzle points at its aim focus and returns the focus state it read. |
+| `ai:muzzle_on_target([test [, hand]])` | `boolean\|nil, table` | server (`client_callable`) | none | Runs the game's test of whether the demon's muzzle points at its aim focus and returns the focus state it read. |
 | `ai:focus([target [, aim_point]])` | `boolean\|nil` | server | entity | Sets the aim focus the demon's fire control needs, so its muzzle test can pass. |
 | `ai:hold([turn])` | `boolean\|nil, string\|nil` | server | entity | Ends the demon's move and holds it idle so its body turns toward the aim focus. |
 | `ai:tracking([enabled])` | `boolean\|nil` | server | entity | Reads or sets the demon's head and aim tracking, which the aim point needs to be valid. |
@@ -75,10 +75,10 @@ Calls that give a script control of a demon: movement orders, aim, weapons, anim
 | `ai:laser_add(tag [, ribbon])` | `boolean, string\|nil` | server | entity | Gives the demon's laser targeter a laser at a model tag, drawn as a ribbon from the tag to what it hits. |
 | `ai:laser_remove(tag)` | `boolean` | server | entity | Removes the laser at a model tag from the demon's laser targeter. |
 | `ai:rear_footsteps(front, rear)` | `boolean, string\|nil` | server | entity | Plays a different footstep table for the demon's rear feet than for its front feet. |
-| `e:wound_hides(wound, meshes)` | `boolean, string\|nil` | server | entity | Hides the named meshes of a demon or gore entity when the game shows a gore wound. |
-| `e:wound_effect(wound, condition)` | `boolean, string\|nil` | server | entity | Registers an effect that starts when a gore wound actually opens on a demon or gore entity. |
+| `e:wound_hides(wound, meshes)` | `boolean, string\|nil` | server (`client_callable`) | entity | Hides the named meshes of a demon or gore entity when the game shows a gore wound. |
+| `e:wound_effect(wound, condition)` | `boolean, string\|nil` | server (`client_callable`) | entity | Registers an effect that starts when a gore wound actually opens on a demon or gore entity. |
 | `ai:wound_disables_hit_group(wound, group)` | `boolean, string\|nil` | server | entity | Makes a hit group stop taking hits once a gore wound opens on the demon. |
-| `ai:held([hand])` | `string\|nil` | server | none | Returns the item the demon holds in a hand. |
+| `ai:held([hand])` | `string\|nil` | server (`client_callable`) | none | Returns the item the demon holds in a hand. |
 | `ai:posed_legs()` | `boolean, string\|nil` | server | entity | Lets a demon whose clips pose their own legs drive its leg rig from the blended clips, so added layers carry through; call once after spawn. |
 | `ai:fk_reference_pose()` | `boolean, string\|nil` | server | entity | Makes the demon's fk effectors take their reference pose from their fkGraph's reference animation; call once after spawn. |
 | `ai:eternal_interrupts()` | `boolean, string\|nil` | server | entity | Makes the demon's animation orders blend over a running blend the way DOOM Eternal's do, instead of waiting; call once after spawn. |
@@ -88,8 +88,8 @@ Calls that give a script control of a demon: movement orders, aim, weapons, anim
 | `ai:release([scripted_combat])` | `boolean` | server | entity | Hands the demon back to its own behavior and drops any held order, forced animation, facing or move, until the script next commands it. |
 | `ai:reclaim([scripted_combat])` | `boolean` | server | entity | Takes script control of the demon's body back from its own behavior and reports whether the body is ready. |
 | `ai:anim_variable(name, value)` | `boolean` | server | entity | Sets a variable of the demon's animation web by name. |
-| `ai:relations()` | `table[]\|nil` | server | none | Returns the demon's relations to the entities it senses, with how aware it is of each. |
-| `e:off_limits()` | `boolean\|nil` | server | none | Tells whether the game marks an actor off-limits to the demons around it, as a sync interaction's instigator is. |
+| `ai:relations()` | `table[]\|nil` | server (`client_callable`) | none | Returns the demon's relations to the entities it senses, with how aware it is of each. |
+| `e:off_limits()` | `boolean\|nil` | server (`client_callable`) | none | Tells whether the game marks an actor off-limits to the demons around it, as a sync interaction's instigator is. |
 | `ai.manager()` | `ai_manager\|nil` | server | none | The AI manager handle while the game has one, else nil. |
 
 ## ai/body
@@ -98,7 +98,7 @@ An entity's sync partners, open wounds and ragdoll constraints and gravity.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `e:wounds_open()` | `string[]\|nil, string\|nil` | server | none | Lists the gore nodes where a demon has an open or pending wound. |
+| `e:wounds_open()` | `string[]\|nil, string\|nil` | server (`client_callable`) | none | Lists the gore nodes where a demon has an open or pending wound. |
 
 ## ai/bot
 
@@ -117,7 +117,7 @@ Script-dealt damage, hitscans, projectiles, effects, sounds, tags and the pain a
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `e:pain()` | `string\|nil` | server | none | Answers the pain reaction a demon is playing now. |
+| `e:pain()` | `string\|nil` | server (`client_callable`) | none | Answers the pain reaction a demon is playing now. |
 | `ai:twitch_response(rows)` | `boolean` | server | entity | Sets how strongly a demon's hit-reaction animation answers damage, by damage band or by named damage. |
 
 ## ai/fsm
@@ -139,12 +139,12 @@ Navigation on the live demon navigation store.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `ai:nav_area([position [, opts]])` | `table\|nil` | server | none | Finds the area under a point on the demon navigation mesh. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `tree` (integer) Navigation tree index starting at zero. |
-| `ai:nav_areas([opts])` | `table[]\|nil` | server | none | Lists matching areas in ascending order up to the file count. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `require_travel` (integer) Require every specified travel bit; `first` (integer) First area number to consider; `limit` (integer) Maximum number of results. |
-| `ai:nav_route(goal [, opts])` | `table\|nil` | server | none | Looks up a route from the demon to a goal or area center. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `tree` (integer) Navigation tree index starting at zero; `travel_flags` (integer) Allowed travel mask. Defaults to the demon mask; `from` (vec3) Start point. Defaults to the demon position; `route_flags` (integer) Routing flags; `user` (integer) Routing user from 0 to 65535; `budget` (integer) Cache miss budget, zero for the default. |
-| `ai:nav_trace_to_area(to [, area [, opts]])` | `table\|nil` | server | none | Traces the floor to the destination area. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `tree` (integer) Navigation tree index starting at zero; `travel_flags` (integer) Allowed travel mask. Defaults to the demon mask; `from` (vec3) Start point. Defaults to the demon position; `same_up` (boolean) Require the same up direction; `flat` (boolean) Use a flat floor test; `clip` (boolean) Clip at the destination. Defaults to true. |
-| `ai:nav_trace(to [, opts])` | `table\|nil` | server | none | Traces the floor toward a point. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `tree` (integer) Navigation tree index starting at zero; `travel_flags` (integer) Allowed travel mask. Defaults to the demon mask; `from` (vec3) Start point. Defaults to the demon position; `same_up` (boolean) Require the same up direction; `flat` (boolean) Use a flat floor test; `clip` (boolean) Clip at the destination. Defaults to true. |
-| `ai:nav_trace_fraction(to [, opts])` | `number\|nil` | server | none | Measures how far the floor carries a line, returning one for identical horizontal coordinates on a loaded mesh. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `tree` (integer) Navigation tree index starting at zero; `travel_flags` (integer) Allowed travel mask. Defaults to the demon mask; `from` (vec3) Start point. Defaults to the demon position. |
+| `ai:nav_area([position [, opts]])` | `table\|nil` | server (`client_callable`) | none | Finds the area under a point on the demon navigation mesh. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `tree` (integer) Navigation tree index starting at zero. |
+| `ai:nav_areas([opts])` | `table[]\|nil` | server (`client_callable`) | none | Lists matching areas in ascending order up to the file count. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `require_travel` (integer) Require every specified travel bit; `first` (integer) First area number to consider; `limit` (integer) Maximum number of results. |
+| `ai:nav_route(goal [, opts])` | `table\|nil` | server (`client_callable`) | none | Looks up a route from the demon to a goal or area center. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `tree` (integer) Navigation tree index starting at zero; `travel_flags` (integer) Allowed travel mask. Defaults to the demon mask; `from` (vec3) Start point. Defaults to the demon position; `route_flags` (integer) Routing flags; `user` (integer) Routing user from 0 to 65535; `budget` (integer) Cache miss budget, zero for the default. |
+| `ai:nav_trace_to_area(to [, area [, opts]])` | `table\|nil` | server (`client_callable`) | none | Traces the floor to the destination area. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `tree` (integer) Navigation tree index starting at zero; `travel_flags` (integer) Allowed travel mask. Defaults to the demon mask; `from` (vec3) Start point. Defaults to the demon position; `same_up` (boolean) Require the same up direction; `flat` (boolean) Use a flat floor test; `clip` (boolean) Clip at the destination. Defaults to true. |
+| `ai:nav_trace(to [, opts])` | `table\|nil` | server (`client_callable`) | none | Traces the floor toward a point. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `tree` (integer) Navigation tree index starting at zero; `travel_flags` (integer) Allowed travel mask. Defaults to the demon mask; `from` (vec3) Start point. Defaults to the demon position; `same_up` (boolean) Require the same up direction; `flat` (boolean) Use a flat floor test; `clip` (boolean) Clip at the destination. Defaults to true. |
+| `ai:nav_trace_fraction(to [, opts])` | `number\|nil` | server (`client_callable`) | none | Measures how far the floor carries a line, returning one for identical horizontal coordinates on a loaded mesh. Options: `area_flags` (integer) Include areas with any matching bit. Defaults to all flags; `exclude_travel` (integer) Exclude areas with any matching travel bit; `tree` (integer) Navigation tree index starting at zero; `travel_flags` (integer) Allowed travel mask. Defaults to the demon mask; `from` (vec3) Start point. Defaults to the demon position. |
 
 ## ai/perception
 
@@ -152,9 +152,9 @@ A demon's perception and current state.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `ai:disposition(other)` | `string\|nil, boolean\|nil, boolean\|nil` | server | none | Checks the targeting relation and the separate hostility test. |
-| `ai:eye_position()` | `vec3\|nil` | server | none | Returns the world position of the eyes. |
-| `ai:state([machine])` | `string\|table\|nil` | server | none | Reads the active states by machine name, including alert_cycle, while preserving your own script data. |
+| `ai:disposition(other)` | `string\|nil, boolean\|nil, boolean\|nil` | server (`client_callable`) | none | Checks the targeting relation and the separate hostility test. |
+| `ai:eye_position()` | `vec3\|nil` | server (`client_callable`) | none | Returns the world position of the eyes. |
+| `ai:state([machine])` | `string\|table\|nil` | server (`client_callable`) | none | Reads the active states by machine name, including alert_cycle, while preserving your own script data. |
 | `ai:send_stimulus(stimulus [, opts])` | `boolean` | server | entity | Queues a stimulus for this demon using an AI event declaration. Options: `kind` (string) Preset or declaration, default sound; `origin` (vec3) Stimulus position, defaulting to the source position; `source` (entity) Originator, defaulting to the receiver; `instigator` (entity) Instigator, defaulting to the source; `radius` (number) Optional delivery range in game units; `volume` (number) Nonnegative multiplier on the delivery range. Zero silences the event. |
 
 | Hook | Handler returns | Combines | Realm | What it does |

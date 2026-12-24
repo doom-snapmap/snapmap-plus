@@ -7,13 +7,13 @@
 local Entity = {}
 
 ---Sets how see-through the entity is.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param opacity number 0 invisible to 1 solid; values outside are clamped.
 ---@return boolean # true when applied
 function Entity:set_opacity(opacity) end
 
 ---Sets a shader parameter on the entity's render model.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param name_or_index string|integer Numeric renderParm name or zero-based store index.
 ---@param value number|table A scalar or array of up to four numbers.
 ---@param opts? { y?: number, z?: number, w?: number }
@@ -21,7 +21,7 @@ function Entity:set_opacity(opacity) end
 function Entity:set_render_parm(name_or_index, value, opts) end
 
 ---Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param enable boolean true to start mirroring, false to stop.
 ---@return boolean # true when the mirroring was set or cleared
 function Entity:mirror_parent_looks(enable) end
@@ -55,7 +55,7 @@ function Entity:start_fx(condition) end
 function Entity:stop_fx(condition) end
 
 ---Tells whether a clear line runs from a tag or joint of this entity to another entity.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param other Entity Entity to look at.
 ---@param tag string a model tag or joint of this entity to look from
 ---@param opts? { target_offset?: number|Vec3, target_tag?: string, mask?: integer|string }

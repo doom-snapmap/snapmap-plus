@@ -195,6 +195,8 @@ const char *mb_req_value(const mpj *v, const char *name, char *num, size_t num_c
 char *mb_requirements(const mpj *req, char **cause);
 int mb_set_shadows(sh_mb_bundle *b, const mpj *arr);
 const sh_mb_stock_ops *mb_stock(void);
+unsigned char *mb_read_prefix(const wchar_t *root, const char *path, size_t max, size_t *len);
+char *mb_mesh_skeleton(const unsigned char *d, size_t len);
 const char *mb_entity_field_type(const char *field, size_t length, int list, size_t index);
 char *mb_path_dup(const char *s, size_t n);
 int mb_descriptor_root(sh_mb_bundle *b, const mpj *root, const mpj *block, int building);
@@ -264,14 +266,15 @@ int mb_write_wfile(const wchar_t *path, const void *data, size_t len);
 int mb_is_hex64(const mpj *v);
 long long mb_now(void);
 int mb_units_of_read(sh_mb_bundle *out, const mpj *block);
+int mb_source_format(const mpj *block);
 const char *mb_identity(const mpj *block);
 wchar_t *mb_manifest_path(const wchar_t *folder, int create);
 mpj *mb_read_manifest(const wchar_t *root, const char *salt);
-char *mb_campaign_source(const char *text, size_t len, size_t *written);
+int mb_source_current(const sh_mb_bundle *b, const char *text, size_t size, char **cause);
 int mb_source_update(const sh_mb_bundle *b, const char *text, size_t size, char **update, size_t *len, char **cause);
 char *mb_pretty(const char *compact, size_t n);
 char *mb_salt_source(const char *text, size_t n, const char *from, const char *salt, const char *ownership, size_t *out_len);
-int mb_plan_campaign_cvars(sh_mb_bundle *b, const char *text, size_t len, int needed);
+int mb_plan_campaign_cvars(sh_mb_bundle *b, const char *raw, size_t raw_len, int needed, const char *assembled);
 char *mb_block_text(const sh_mb_bundle *b, int inline_source);
 char *mb_author_synth(const sh_mb_bundle *b, size_t *out_len);
 

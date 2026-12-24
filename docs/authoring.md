@@ -19,10 +19,12 @@ its identity and keeps its names apart from the game's and from every other mod'
 | `entities/` | entity definitions (`.decl`), including [Archetype Compiler](engine-api.md#snapmap-archetype-compilers) files (`type prop`, `type light`, `type trigger`, `type volume`, `type weapon`, `type pickup`, `type fx_emitter`, `type door`, `type hazard`, `type entity`, `type enemy`, and `type logic_node`) | entityDef |
 | `sounds/` | sound definitions (`.decl`), Wwise banks (`.bnk`, in `sounds/` itself) and plain sound files (`.wav`) | sound |
 | `audio/` | plain sound files (`.wav`) a script plays, and lines of speech (`.decl` beginning `type speech`), which Snapmap+ records as `audio/<name>.wav` when it builds the mod | |
+| `player/` | [skins](#player-skin-files), [HUDs and crosshairs](#player-hud-files) in separate `.decl` files | Player selections |
 | `fonts/` | custom HUD fonts (`.ttf`, `.otf` compiled to bitmap atlases on Refresh, or pre-baked `.json` glyph atlases) | |
 | `scripts/` | Lua scripts using the [DOOM 2016 Engine API and Domain Kits](engine-api.md) (`.lua`), and in `scripts/lib/` the ones loaded with `require` | |
 | `movies/` | Flash movies (`.bswf`) and their atlases | swf |
-| `map-modules/` | SnapMap modules and the files the game opens beside them | snapModule |
+| `map-modules/` | SnapMap modules, companion files and optional [source recipes](#stock-room-recipes) | snapModule |
+| `gameplay/` | Console settings and commands in [requirements.json](#console-settings-and-commands), explicit registrations in [carriers.json](#explicit-registrations) | |
 | `virtual-textures/` | a private virtual-texture family (`vt-baker.md`) | |
 | `atlases/decals/`, `atlases/lights/`, `atlases/transparency/` | atlas images a converter writes | |
 | `editor/` | Toybox tiles and tabs, property sheets, settings and translated labels | SnapMap editor |
@@ -64,7 +66,12 @@ An articulated figure can name a custom collision shape with `model custom( "col
 Place its compiled hull at `collision/<path>.bcm`. SnapMap+ includes that hull when a map uses the figure.
 
 Snapmap+ keeps the permanent ID in `mod.json` and writes build information to `.build/manifest.json`.
+An existing `"snapmap-plus"` object can hold just the `"salt"`. Older identities with
+`"format": 2` still work. Keep the ID unchanged when reorganizing a mod.
 You can leave `.build/` out of source control and ZIPs. Refresh recreates it from the mod's files.
+When content needs the two campaign blacklist settings, Refresh records the plan there.
+Your `requirements` and any older `campaign_cvars` history stay as written. The build applies
+the settings to the effective mod and its shared unit. Leave out those settings when making a new mod.
 
 After editing a mod's files, press **Refresh** to build your changes. Opening the Mods tab displays the current library. Placing or removing a modded object updates **This map** automatically. You can browse Toybox previews without asking Snapmap+ to rebuild anything.
 
@@ -164,7 +171,7 @@ its kind>.`
   apply where the mod is active. Local editor tweaks keep their labels in the editor and local Play.
 - Text typed into a map (a subtitle, an objective, a HUD message) can name one of the mod's strings as
   `#str_<key>`, exactly as the key is written here. The map must use the mod: place one of its objects, or turn on
-  **Use in this map** for it in the Mods tab. A map carries the strings its text can name with the mod.
+  **Apply to map** for it in the Mods tab. A map carries the strings its text can name with the mod.
 - A script names a mod asset without its folder. `render.play_effect("sparks", pos)` plays `effects/sparks.decl`
   and `entity.spawn("crate", pos)` places `entities/crate.decl`. Use `native("...")` for DOOM's assets.
 - A published map carries the files of your mod that what it places reaches. A script reaches every file it names
@@ -187,106 +194,69 @@ Other uses of the stock event keep their own settings.
 
 ## A small mod from an empty folder
 
-A crate that throws sparks and glows when it is hit. It draws the game's own SnapMap crate and the game's own sparks,
-so the mod carries no binary file.
+New mod with the example enabled opens `entities/example_crate.decl`. You can also
+start in an empty folder with the following two files. The game supplies the model and
+icon. The prop compiler supplies the entity, Toybox tile and strings.
 
-1. Make the folder yourself (or run `sh_mods new "<name>"` in the console to start a folder with an example crate of its own):
-
-   ```
-   %LOCALAPPDATA%\snapmap-plus\mods\spark-crate\
-     mod.json
-     entities\crate.decl
-     effects\crate_sparks.decl
-     editor\toybox.json
-     editor\strings.json
-     scripts\crate.lua
-   ```
-
-2. `mod.json`, the mod's own part (Snapmap+ adds its ID under `"snapmap-plus"`, the first time it scans the folder):
+1. `mod.json` names the mod. Refresh adds its permanent identity.
 
    ```json
    {
-     "name": "Spark crate",
-     "description": "A crate that throws sparks when it is hit.",
-     "author": "you"
+     "name": "Example crate",
+     "description": "",
+     "author": ""
    }
    ```
 
-3. `entities/crate.decl`, the game's SnapMap crate under a name of the mod's own:
+2. `entities/example_crate.decl` is the only content file you need.
 
-   ```
+   ```text
    {
-   	class = "idProp_Coop";
-   	edit = {
-   		renderModelInfo = {
-   			model = "models/snapmaps/props/new/crate01.lwo";
-   		}
-   		clipModelInfo = {
-   			type = "CLIPMODEL_AUTO";
-   		}
-   		dynamicObstacle = true;
-   	}
-   }
-   ```
-
-4. `effects/crate_sparks.decl`, a [Graphics SDK effect](graphics-sdk.md#effects) that plays one of the game's own
-   spark particles:
-
-   ```
-   {
-   	type		effect
-   	particles {
-   		use		env/sparks/sparks_med_01
-   	}
-   }
-   ```
-
-5. `editor/toybox.json` gives the crate a tile and a tab.
-
-   ```json
-   {
-     "tabs": { "crates": { "title": "crate_category" } },
-     "tiles": {
-       "crate": {
-         "entity": "entities/crate",
-         "base": "prop/prop_base",
-         "title": "crate_name",
-         "description": "crate_desc",
-         "icon": "textures/guis/snapmaps/entity_icons/prop/crate01",
-         "tab": "crates"
+       type prop
+       name "Example crate"
+       description "A solid crate you can place in your map."
+       category "Examples"
+       model native("models/snapmaps/props/new/crate01.lwo")
+       icon native("textures/guis/snapmaps/entity_icons/prop/crate01")
+       collision yes
+       edit {
+           dynamicObstacle = true;
        }
-     }
    }
    ```
 
-6. `editor/strings.json` supplies the labels.
+Press **Refresh** in the Mods tab. Find **Example crate** under **Examples** in the Toybox.
+Try changing its name and refreshing again. The filename gives the object its permanent ID.
+Keep that filename after publishing a map.
 
-   ```json
+### Adding behavior to the crate
+
+You can now add two optional files without changing the descriptor.
+
+3. `effects/crate_sparks.decl` plays one of the game's [particles](graphics-sdk.md#effects).
+
+   ```text
    {
-     "crate_name": "Spark crate",
-     "crate_desc": "Throws sparks and glows when it is hit.",
-     "crate_category": "Spark crate"
+       type effect
+       particles {
+           use env/sparks/sparks_med_01
+       }
    }
    ```
 
-7. `scripts/crate.lua` runs the effect when the crate takes damage.
+4. `scripts/crate.lua` plays the effect and an orange glow when the crate takes damage.
 
    ```lua
    api = 1
-
-   on.damage("crate", function(crate, hit)
-     render.play_effect("crate_sparks", crate)   -- the effect plays on the crate and follows it
-     crate:glow(1, 0.45, 0.1, 0.3)   -- an orange glow, fading in over 0.3 seconds
+   owns("entities/example_crate")
+   on.damage("example_crate", function(crate, hit)
+     render.play_effect("crate_sparks", crate)
+     crate:glow(1, 0.45, 0.1, 0.3)
    end)
    ```
 
-8. Press **Refresh** in the Mods tab. The build reads every file as the game will and says in one sentence what to
-   change if something is wrong. Open SnapMap; the crate is in the Toybox under **Spark crate**.
-
-What the game is handed is the same files under the mod's identity: `entities/crate.decl` is served as
-`generated/decls/entitydef/mods/<salt>/crate.decl`, the row's `entityDef` as `mods/<salt>/crate`, `#str_crate_name`
-as `#str_<salt>_crate_name`. A material of your own goes in `materials/` and is named the same way
-(`customMaterial = "materials/crate_rust"`); the [Graphics SDK](graphics-sdk.md) shows two.
+Refresh again. The script follows this crate into the map. For custom tabs, translations
+or inspector sheets, keep the corresponding editor files under `editor/`.
 
 ## A choice in Object Properties
 
@@ -329,18 +299,39 @@ The Toybox places an encounter. Its conductor chooses the actor to spawn. The ac
 its parents supply the demon's health, model and behavior. Both a directly placed Baron and the Toybox
 Baron can therefore use the same combat behavior.
 
-To give a port a SnapMap encounter class, add a row beside the stock rows in your copy of the encounter
-conductor (`native/generated/decls/entitydef/ai/conductor/coop/snapmap_default.decl`).
+For one placeable demon, save the following as `entities/guard.decl`. This example
+uses a model at `meshes/guard.md6.decl` with a cooked skeleton containing a joint named
+`head`. Leave out the two headshot fields when the model has no head joint.
 
-```
-item[18] = {
-	aiType = "SPAWN_AI_TYPE_MANCUBUS 524288";
-	entityDef = "entities/my_demon";
+```text
+{
+    type enemy
+    name "Guard"
+    description "A close-range fighter."
+    standin hellknight
+    model "meshes/guard.md6"
+    health 650
+    toybox yes
+    tab "Demons"
+    category "Guards"
+    head_joint head
+    headshot_scale 2
 }
 ```
 
-Use the stock demon's flag and a number unique to your mod for each port. Use that same number in its single encounter
-(`memberType = "524288";`) and, if supplied, its score (`aiType = "524288";`). Doomforge writes these rows for you.
+`toybox yes` adds a single-demon encounter, its placeable wrapper, the stand-in's
+editor appearance, the Toybox labels and the two conductor entries. Give `icon` a
+material name to customize the tile. Omit `toybox` or set it to `no` for a summoned
+helper or a later boss phase. You can bind its script directly to `guard` either way.
+
+Refresh checks `head_joint` against the rig and supplies a headshot damage group
+and an aim point. The scale defaults to 2 and must be positive. Explicit `damage`
+and `targeting` declarations take precedence for their respective fields.
+
+The compiler assigns an encounter identity within the mod. SnapMap resolves it
+alongside other mods and honors saved map assignments. Keep existing hand-authored
+encounters and `native/` conductor changes in place when retaining their published
+IDs. Define each encounter once. No manual conductor copy is needed for new actors.
 
 A Follow Path action wired to a path point gives the game control of the demon while it follows that path.
 A demon with a scripted ranged attack can follow it even when its attack never requests a move.
@@ -475,6 +466,55 @@ room even when the script registers a tick handler. A second module at
 of a room share the same files. Deleting the last copy drops that room's
 exclusive files from the map unless another reference still needs them.
 
+### Stock room recipes
+
+A converter that can rebuild a room from installed assets can put its reconstruction
+record in `map-modules/hall.source.json` beside `map-modules/hall.decl`. Use the room
+ID as the filename. The JSON object is the original `module_sources.modules.hall`
+entry, with the source name, recipe, resource references and file inventory including
+digests. Carry it with the source folder. Only the selected build products become
+game files. A format-2 release retains the reconstruction record in its descriptor.
+
+Keep old inline `module_sources` records for other IDs or give each its own sidecar.
+Refresh rejects two sources for the same ID. A simple `source room` declaration
+needs no sidecar.
+
+### Console settings and commands
+
+Save intentional requirements as `gameplay/requirements.json`. Include only the
+fields you use. Activation and deactivation commands are arrays of single console lines.
+
+```json
+{
+  "cvars": { "g_weaponDoomMPUseDoomHands": "1" },
+  "commands": { "activate": ["echo enter"], "deactivate": ["echo leave"] }
+}
+```
+
+Inline `mod.json` requirements still work. Define each console variable and each
+command list in one location. Refresh checks variable names without regard to case.
+Keep generated campaign settings out of both files. Refresh records them in `.build/`.
+
+### Explicit registrations
+
+Use `gameplay/carriers.json` when a converted pack needs to register files explicitly.
+Move each complete list or object out of `mod.json` with its original paths and order.
+Keep each key in one file. Refresh combines them in memory and leaves both sources intact.
+
+```json
+{
+  "hands_subwebs": ["decls/hands_subweb/rifle.decl"],
+  "attachment_tags": ["meshes/rifle/hands.md6", "meshes/rifle/body.md6"],
+  "animation_events": ["meshes/rifle/hands.md6"]
+}
+```
+
+`hands_subwebs` lists graph fragments. The other two lists name models that
+provide attachment tags and clip events. The same file accepts the `fonts`
+list and the `companions` and `scenes` objects used by grouped entities.
+The registrations follow their selected content into the map. The source JSON
+stays in the mod folder. A typed weapon with a generated rig needs no lists.
+
 ## How a map uses a mod
 
 Put your files in the top-level folders for their types. Snapmap+ decides how the map uses the mod from what it offers.
@@ -484,8 +524,13 @@ Put your files in the top-level folders for their types. Snapmap+ decides how th
 | HUD themes, crosshairs and fonts | Choose each item on a **Player HUD** node in **\*Custom**. | The selected scripts, materials, glyph metrics and images with their dependencies. |
 | Player skins | Choose the skin on a **Player Skin** node in **\*Custom**, or use its key in a script. | The selected models and their dependencies. |
 | Toybox objects, modules or encounter demons | Place an object or room, use a demon, or reference an asset in an entity edit. | Each object or asset the map uses, its dependencies and the mod's shared support. |
-| Changes to the game with nothing to place | Select **Use in this map** in the Mods tab or enter `sh_mods map add "<mod folder>"`. | The mod's whole-map changes. Choose **Remove from map** to turn them off. |
+| Changes to the game with nothing to place | Select **Apply to map** in the Mods tab or enter `sh_mods map add "<mod folder>"`. | The mod's whole-map changes. Choose **Remove from map** to turn them off. |
 | Only editor tweaks | Install the mod on your computer. | Nothing. The Mods tab says **Not used by maps**. |
+
+The **Enabled** switch in Mods controls which local and Workshop mods are available in your editor.
+It leaves the mod folder and subscription intact. Close a map that uses the mod before disabling it.
+Enable a disabled dependency from the map notice. Placing an object or choosing a skin or HUD in a
+logic node includes the corresponding content automatically.
 
 Shared support can change gameplay. It includes edits and replacements under `native/`, console settings and commands,
 unowned scripts, shared HUD and scene content, player models and strings. If you want mappers to choose a gameplay
@@ -499,18 +544,28 @@ Use **Files** and **Why included** to see which object or asset needs a file, or
 When two active mods set the same field, replace a file, request different values for a console setting or
 answer an exclusive script hook, **Choices between mods** lets you choose which one the map uses.
 
-**Which script belongs to which object.** A script belongs to an object when it binds to the object
-(`enemy.bind("<name>", brain)` and the other binds, through a required library too), when it names one of the mod's own
-entity or weapon decls in an asset call, or when it says so with `owns("<object>")`:
+**Which script belongs to which object.** Use the author's path to declare an owner.
+A script may have several owners. Give each one a separate line.
 
 ```lua
 api = 1
-owns("entities/crate")          -- this script travels with every map that places the crate
+owns("entities/crate")
 ```
 
-A script that belongs to an object travels with it. An unowned entry script or a script with a map-wide hook
-such as `on.map_start` travels in shared support for a placeable mod or with **Use in this map** for a whole-map mod.
-Mentioning a name in a string can pull in a dependency. Use `owns("entities/crate")` to declare the owner.
+Refresh checks literal paths against physical and compiler-generated objects, including
+weapon pickups. Correct a missing or ambiguous name in the indicated script. The
+owner can be an entity, weapon, module or Toybox row. Explicit owners take priority
+even for an entry that registers a tick hook. A selected HUD or crosshair brings its
+own script and the libraries it requires.
+
+The compiler also recognizes direct literal kit bindings such as
+`enemy.ground_class({...}):bind("guard")`, `weapon.class({...}):bind("rifle")`,
+`weapon.register("rifle", spec)` and `world.register_module("hall", spec)`. Use
+`owns` for computed IDs, wrapper functions and ambiguous aliases. A mod library
+with the same name as a kit takes precedence. Use `uses("effects/boss_")` for
+assets your script looks up by prefix. Ordinary bindings and asset calls can also
+identify owners. Unowned entry scripts and unscoped map-wide hooks travel in shared
+support or with **Apply to map** for a whole-map mod.
 
 The editor's Play shows you the map as a player will get it. While you play, your mod serves only the pieces the map
 carries: what the placed objects reach, and what the mod gives the whole map. If the game asks for another file of
@@ -524,19 +579,25 @@ wears them, in the maps that use the mod.
 ```
 %LOCALAPPDATA%\snapmap-plus\mods\bare-hands\
   mod.json
+  gameplay\requirements.json
   entities\player_tp_body_bare.decl
   meshes\tp_body_bare.md6.decl
   native\generated\decls\entitydef\player\coop.decl
 ```
 
-`mod.json` names the mod and the console setting the hands slots need while a map uses it:
+`mod.json` lists the mod.
 
 ```json
 {
   "name": "Bare Hands",
-  "description": "Bare arms in the maps that use this mod.",
-  "requirements": { "cvars": { "g_weaponDoomMPUseDoomHands": "1" } }
+  "description": "Bare arms in the maps that use this mod."
 }
+```
+
+`gameplay/requirements.json` applies the console setting while the map uses the mod.
+
+```json
+{ "cvars": { "g_weaponDoomMPUseDoomHands": "1" } }
 ```
 
 `meshes/tp_body_bare.md6.decl` is the multiplayer body's model with the campaign's bare arms mesh:
@@ -775,7 +836,23 @@ activator to the next wire only when the input succeeds.
 Enable **Apply On Spawn** to apply the selection at spawn and respawn. If several
 nodes enable it, the last one in map order supplies the spawn selection.
 
-To offer a skin, add a list like this to `mod.json`.
+### Player skin files
+
+Save this as `player/skins/doom3_marine.decl`. The filename supplies the ID.
+
+```text
+{
+    type player_skin
+    name "DOOM 3 Marine"
+    description "Marine armor and gloves."
+    first_person "meshes/skins/doom3_marine/fp_hands.md6"
+    third_person "entities/skins/doom3_marine/tp_body"
+    fallback default
+}
+```
+
+Existing `mod.json` lists still work. The equivalent entry follows. Give each ID once across
+both sources. Keep the same ID when moving an entry so saved selections still work.
 
 ```json
 {
@@ -805,7 +882,7 @@ movement skeleton. Check the result in third person and during a Glory Kill.
 
 The node saves `edit.sh_props.sh_player_skin` as a key and
 `edit.sh_props.sh_apply_on_spawn` as a boolean. Selecting
-`mods/<salt>/player_skins/doom3_marine` includes the skin without **Use in this map**.
+`mods/<salt>/player_skins/doom3_marine` includes the skin without **Apply to map**.
 A missing selection logs a warning and applies Default Armor. For a mod that
 also ships weapons, use `owns("entities/my_pickup")` or the weapon declaration
 in its entry script. Keep weapon-only assets reachable from that weapon.
@@ -830,18 +907,27 @@ weapon reticle. No HUD hides the stock widgets. A crosshair choice can hide
 the weapon reticle or draw a dot, cross, circle or chevron. A font choice
 overrides Lua HUD text unless the call sets `allow_override = false`.
 
-Add any of these arrays to `mod.json`. Each selection includes its files
-with the map or prefab without a separate **Use in this map** step.
+### Player HUD files
+
+Put the theme in `player/huds/visor.decl` and its drawing code in `scripts/huds/visor.lua`.
+
+```text
+{ type hud, name "Visor", script "scripts/huds/visor.lua" }
+```
+
+For a material crosshair, save this as `player/crosshairs/ring.decl`.
+
+```text
+{ type crosshair, name "Ring", material "materials/hud/ring", size 48 }
+```
+
+Each selection includes its files with the map or prefab without a separate **Apply to map** step. Existing `mod.json` arrays work
+too. A helper script can use `owns("player_huds/visor")` or `owns("crosshairs/ring")`
+to load with the corresponding entry script. To give a font a custom label, add
+this list to `gameplay/carriers.json`.
 
 ```json
 {
-  "name": "Visor",
-  "player_huds": [
-    {"id": "visor", "name": "Visor", "script": "scripts/huds/visor.lua"}
-  ],
-  "crosshairs": [
-    {"id": "ring", "name": "Ring", "material": "materials/hud/ring", "size": 48}
-  ],
   "fonts": [
     {"id": "panel", "name": "Panel Bold", "file": "fonts/panel.ttf"}
   ]
@@ -1011,6 +1097,97 @@ limits is reported: the product fits every mod into them.
 A converter (Doomforge) writes this same folder: it composes the game's own layout and translates it as its last
 step (snaphak-re `doomforge/doom2016/modfolder/authoring.py`), checking that the product's reading of every text gives
 back the bytes the converter meant the game to read.
+
+## A weapon with a magazine
+
+For a weapon in `entities/field_rifle.decl`, use `clip` to set the number of rounds.
+The following fields assume a compatible base, models and a reload animation. Put your own
+ammo in `decls/ammo/rifle_rounds.decl`. Give it a reserve `count`, a `maxCount` and
+`sharedAmmoPoolDecl = NULL`. The weapon and its ammo must be in the same mod for native
+magazine handling. `starting_ammo` controls a pickup's grant separately.
+
+```text
+{
+    type weapon
+    name "Field Rifle"
+    ammo "decls/ammo/rifle_rounds"
+    clip 30
+    fire_interval 100
+}
+```
+
+This sets a 100 millisecond firing interval and a full-magazine reload with one round per shot.
+Variants inherit those settings. Use the native `edit` block for a different reload amount.
+Existing weapons without `clip` keep their current settings.
+
+For optional R-key handling and magazine HUD data, add `scripts/field_rifle.lua`.
+
+```lua
+api = 1
+owns("entities/field_rifle")
+local weapon = require("weapon")
+local rifle = weapon.class({ reload = true }):bind("field_rifle")
+```
+
+`owns` tells the slicer which entry to include. `:bind` selects this mod's weapon at run time.
+The kit reads the native magazine, forwards a reload request from the client and asks the
+hands to play the reload action. The engine moves the rounds. Use `on_reload(player, phase,
+mode, handle)` on the host to observe `"start"` and `"finish"`. Returning `false` from
+`on_fire(player, name, info, handle)` replaces the native shot. Leave it out for normal fire.
+`cooldown` and `alt_cooldown` are seconds. The class also accepts `alt_fire`, `on_deploy`,
+`on_holster`, `draw_hud`, `reticle` and `hud` as in `weapon.register`. Call
+`rifle:unregister()` to remove its hooks. For multiple modes use `weapon.register`.
+
+### Viewmodel clips and frame cues
+
+Omit `family` for an independent weapon. The compiler derives a symbolic family from
+the mod ID and full weapon path. Set the same symbolic name on related weapons to
+share a family. Existing numeric values still work. Low numeric values select stock
+masks and can join unrelated weapons.
+
+For a moving viewmodel, add this block inside `type weapon`. It uses the view model
+`meshes/rifle/view.md6.decl`, local cooked clips and a sound declaration. Supply a
+compatible rig for each track. The optional `hands` and `body` fields can replace
+the stock bases with your own `.md6` names.
+
+```text
+viewmodel {
+    model "meshes/rifle/view.md6"
+    attach righthandattach
+    muzzle tag_flash
+    clip idle {
+        animation "animations/rifle/idle.md6anim"
+        loop yes
+    }
+    clip shoot {
+        animation "animations/rifle/fire.md6anim"
+        view_animation "animations/rifle/bolt.md6anim"
+        fps 30
+        at 1 sound "decls/sound/common"
+        at 1 fire
+        at 2 hide mag
+        at 3 show mag
+        at 4 fx FX_CINEMATIC_5
+        at 5 event done
+    }
+    clip reload {
+        animation "animations/rifle/reload.md6anim"
+        at 8 reload
+    }
+}
+```
+
+Author frames start at 1. Refresh resolves `.md6anim` references to `.bmd6anim` files,
+checks available frame counts and converts cues to native frames. `fps` must be
+positive. The optional `view_animation` receives the visual cues. The hands track
+carries the firing, sound, reload and notification events. Use an `FX_` condition
+for `fx` and a mesh name for `hide` or `show`. Put cues for a reused clip in one place.
+
+The compiler supplies the additive hands graph, model attachments and frame events.
+Use either this block or the existing `viewmodel "meshes/rifle/view.md6"` with
+a hand-authored `subweb`. A referenced local graph and its carriers can be discovered
+without registration arrays. [Explicit registrations](#explicit-registrations)
+still control discovery of hand-authored files.
 
 ## Player and weapon HUDs
 

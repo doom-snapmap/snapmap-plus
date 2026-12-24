@@ -1300,13 +1300,95 @@ static void ms_block_salt(const wchar_t *folder, char out[SH_SALT_LEN + 1])
     wchar_t *p = ms_wjoin(folder, L"mod.json");
     size_t len = 0;
     char *text = p ? ms_read_text(p, (size_t)-1, &len) : NULL;
-    mpj *j = text ? mpj_parse(text, len) : NULL;
+    size_t start = text && len >= 3 && !memcmp(text, "\xef\xbb\xbf", 3) ? 3 : 0;
+    mpj *j = text ? mpj_parse_decoded(text + start, len - start, 128) : NULL;
     const mpj *block = j ? mpj_get(j, SH_MB_BLOCK_KEY) : NULL, *s = block ? mpj_get(block, "salt") : NULL;
     out[0] = 0;
     if (s && s->type == MPJ_STR && s->text && sh_salt_valid(s->text, strlen(s->text))) strcpy_s(out, SH_SALT_LEN + 1, s->text);
     mpj_free(j);
     free(text);
     free(p);
+}
+
+/* The record is read once per profile, and replaced under the same named
+ * lock as its other sections. Never wait for the store with a reader lock
+ * held. A failed read is retried and never overwritten by an empty set. */
+#define MS_DISABLED_SECTION "disabledMods"
+static SRWLOCK g_disabled_lock = SRWLOCK_INIT;
+static const char *g_disabled_root;
+static mpj *g_disabled;
+
+static mpj *ms_disabled_read(const char *root)
+{
+    char *text = NULL;
+    int found = sh_mb_record_get(root, MS_DISABLED_SECTION, &text);
+    mpj *doc = !found ? mpj_new(MPJ_OBJ) : text ? mpj_parse(text, strlen(text)) : NULL;
+    free(text);
+    if (doc && doc->type != MPJ_OBJ) { mpj_free(doc); return NULL; }
+    return doc;
+}
+
+static void ms_disabled_publish(const char *root, mpj *doc)
+{
+    AcquireSRWLockExclusive(&g_disabled_lock);
+    mpj *old = g_disabled;
+    g_disabled = doc;
+    g_disabled_root = root;
+    ReleaseSRWLockExclusive(&g_disabled_lock);
+    mpj_free(old);
+}
+
+/* NULL asks whether the library has any exclusions at all. */
+int sh_ms_disabled(const char *salt)
+{
+    const char *root = sh_ms_root();
+    if (!root) return 0;
+    AcquireSRWLockShared(&g_disabled_lock);
+    if (g_disabled_root != root) {
+        ReleaseSRWLockShared(&g_disabled_lock);
+        sh_mb_record_lock(root);
+        mpj *doc = ms_disabled_read(root);
+        if (doc) ms_disabled_publish(root, doc);
+        sh_mb_record_unlock();
+        if (!doc) return 0;
+        AcquireSRWLockShared(&g_disabled_lock);
+    }
+    int disabled = salt ? mpj_get(g_disabled, salt) != NULL : g_disabled->n > 0;
+    ReleaseSRWLockShared(&g_disabled_lock);
+    return disabled;
+}
+
+int sh_ms_disabled_folder(const char *root, const char *folder)
+{
+    const char *profile = sh_ms_root();
+    if (!profile || _stricmp(root, profile) || !sh_ms_disabled(NULL)) return 0;
+    char salt[SH_SALT_LEN + 1] = "";
+    wchar_t *path = sh_mb_wpath(folder);
+    if (path) ms_block_salt(path, salt);
+    free(path);
+    return *salt && sh_ms_disabled(salt);
+}
+
+int sh_ms_set_disabled(const char *salt, int disabled)
+{
+    const char *root = sh_ms_root();
+    char *json = NULL;
+    int ok = 0;
+    if (!root || !salt || !sh_salt_valid(salt, strlen(salt))) return 0;
+    sh_mb_record_lock(root);
+    mpj *doc = ms_disabled_read(root);
+    if (doc) {
+        if (!disabled) mpj_drop(doc, salt);
+        else if (!mpj_set(doc, salt, mpj_new_int(1))) goto done;
+        if (doc->n && !(json = mpj_dump(doc, NULL))) goto done;
+        if ((ok = sh_mb_record_put(root, MS_DISABLED_SECTION, json)) != 0)
+            ms_disabled_publish(root, doc);
+    }
+done:
+    sh_mb_record_unlock();
+    if (!ok) mpj_free(doc);
+    free(json);
+    return ok;
 }
 
 static mpj *ms_subscriptions_record(void)
@@ -2429,62 +2511,6 @@ static int ms_author_folder(const wchar_t *name)
     free(u);
     return r;
 }
-/* The starter crate keeps stock event and render fields in its native template. */
-static const char MS_EXAMPLE_DEF[] =
-    "{\r\n"
-    "\tclass = \"idProp_Coop\";\r\n"
-    "\teditorVars {\r\n"
-    "\t\trotatable = false;\r\n"
-    "\t\tshowOrientation = false;\r\n"
-    "\t\tshowFixedBox = false;\r\n"
-    "\t\tshowInRenderMode = false;\r\n"
-    "\t\tplaceable = false;\r\n"
-    "\t\tplaceableInLayers = false;\r\n"
-    "\t\tcolor = ( 1, 1, 1, 1 );\r\n"
-    "\t\toriginOffset = ( 0, 0, 0 );\r\n"
-    "\t\tmaterial = \"\";\r\n"
-    "\t\teditorName = \"\";\r\n"
-    "\t\tdescription = \"\";\r\n"
-    "\t}\r\n"
-    "\tedit = {\r\n"
-    "\t\trenderModelInfo = {\r\n"
-    "\t\t\tmodel = \"models/snapmaps/props/new/crate01.lwo\";\r\n"
-    "\t\t}\r\n"
-    "\t\tclipModelInfo = {\r\n"
-    "\t\t\ttype = \"CLIPMODEL_AUTO\";\r\n"
-    "\t\t}\r\n"
-    "\t\tdynamicObstacle = true;\r\n"
-    "\t}\r\n"
-    "}\r\n";
-
-/* Written in the mod's own names (modauthor.h): no salt. */
-static const char MS_EXAMPLE_TEMPLATE[] =
-    "{\r\n"
-    "\tedit = {\r\n"
-    "\t\tcategoryNameTag = \"#str_category\";\r\n"
-    "\t\trenderInfo = {\r\n"
-    "\t\t\tsize = {\r\n"
-    "\t\t\t\tx = 54.3767967224;\r\n"
-    "\t\t\t\ty = 54.3779754639;\r\n"
-    "\t\t\t\tz = 53.595500946;\r\n"
-    "\t\t\t}\r\n"
-    "\t\t\tarrowSize = {\r\n"
-    "\t\t\t\tx = 2;\r\n"
-    "\t\t\t\ty = 2;\r\n"
-    "\t\t\t\tz = 1;\r\n"
-    "\t\t\t}\r\n"
-    "\t\t}\r\n"
-    "\t\teventInfo = {\r\n"
-    "\t\t\tselectedEvent = {\r\n"
-    "\t\t\t\tsound = \"play_pickup_heavy_crates\";\r\n"
-    "\t\t\t}\r\n"
-    "\t\t\tplacedEvent = {\r\n"
-    "\t\t\t\tsound = \"play_putdown_heavy_crates\";\r\n"
-    "\t\t\t}\r\n"
-    "\t\t}\r\n"
-    "\t}\r\n"
-    "}\r\n";
-
 static int ms_example_file(const wchar_t *dir, const char *rel, const char *text)
 {
     wchar_t *path = ms_wjoin_utf8(dir, rel);
@@ -2493,26 +2519,26 @@ static int ms_example_file(const wchar_t *dir, const char *rel, const char *text
     return ok;
 }
 
-static int ms_write_example(const wchar_t *dir, const char *escaped_name, char **rel_out)
+/* The prop compiler supplies the entity, its Toybox tile and labels. */
+static int ms_write_example(const wchar_t *dir, char **rel_out)
 {
-    static const char layout[] =
-        "{\r\n  \"tabs\": { \"props\": { \"title\": \"category\" } },\r\n"
-        "  \"tiles\": {\r\n    \"example_crate\": {\r\n"
-        "      \"entity\": \"entities/example_crate\",\r\n"
-        "      \"base\": \"prop/prop_base\",\r\n"
-        "      \"template\": \"editor/templates/example_crate.decl\",\r\n"
-        "      \"title\": \"example_crate_name\",\r\n      \"description\": \"example_crate_desc\",\r\n"
-        "      \"icon\": \"textures/guis/snapmaps/entity_icons/prop/crate01\",\r\n"
-        "      \"tab\": \"props\"\r\n    }\r\n  }\r\n}\r\n";
-    char *strings = sh_textf("{\r\n  \"category\": \"%s\",\r\n"
-                             "  \"example_crate_name\": \"Example crate\",\r\n"
-                             "  \"example_crate_desc\": \"A crate your new mod adds. Change it in the mod's files.\"\r\n}\r\n", escaped_name);
-    int ok = strings && ms_example_file(dir, "entities/example_crate.decl", MS_EXAMPLE_DEF) &&
-        ms_example_file(dir, "editor/templates/example_crate.decl", MS_EXAMPLE_TEMPLATE) &&
-        ms_example_file(dir, "editor/strings.json", strings) && ms_example_file(dir, "editor/toybox.json", layout);
-    free(strings);
-    if (ok && rel_out) ok = (*rel_out = sh_text("editor/toybox.json")) != NULL;
-    return ok;
+    static const char path[] = "entities/example_crate.decl";
+    static const char prop[] =
+        "{\r\n"
+        "    type prop\r\n"
+        "    name \"Example crate\"\r\n"
+        "    description \"A solid crate you can place in your map.\"\r\n"
+        "    category \"Examples\"\r\n"
+        "    model native(\"models/snapmaps/props/new/crate01.lwo\")\r\n"
+        "    icon native(\"textures/guis/snapmaps/entity_icons/prop/crate01\")\r\n"
+        "    collision yes\r\n"
+        "    edit {\r\n"
+        "        dynamicObstacle = true;\r\n"
+        "    }\r\n"
+        "}\r\n";
+    if (!ms_example_file(dir, path, prop)) return 0;
+    if (rel_out) *rel_out = sh_text(path);
+    return !rel_out || *rel_out != NULL;
 }
 
 /* `s` as a JSON string body (no quotes), malloc'd. */
@@ -2577,7 +2603,7 @@ static int ms_new_mod(const char *name, int example, char salt_out[SH_MB_ID_MAX 
                     esc, SH_MB_FORMAT, salt);
     if (!text) { ms_cause(cause, "out of memory"); goto done; }
     if (!ms_write_text(desc, text, strlen(text))) { ms_cause(cause, "cannot write the mod.json of %s", leaf); goto done; }
-    if (example && !ms_write_example(dir, esc, example_out)) {
+    if (example && !ms_write_example(dir, example_out)) {
         ms_cause(cause, "cannot write the example files of %s: %s", leaf, ms_why(GetLastError(), leaf, 1, 0));
         goto done;
     }
@@ -3083,10 +3109,12 @@ static int ms_install_locked(const char *folder, int to_root, const char *as,
     if (!final || !ms_work_names(final, &staging, &old)) { ms_cause(cause, "out of memory"); goto done; }
     if (ms_exists(staging)) ms_rmtree(staging, root);
     if (!ms_mkdirs(staging)) { ms_cause(cause, "cannot create the folder %s in your mods folder: %s", name, ms_why(GetLastError(), name, 1, 0)); goto done; }
-    {
-        wchar_t *editor = ms_wjoin(src, L"editor"), *dest = ms_wjoin(staging, L"editor");
-        int copied = editor && dest && (!ms_exists(editor) || ms_copy_tree(editor, dest, cause));
-        free(editor); free(dest);
+    /* These author files become descriptor rows, so b.files has no entry for them. */
+    static const wchar_t *const catalogs[] = { L"editor", L"player", L"gameplay", NULL };
+    for (int j = 0; catalogs[j]; ++j) {
+        wchar_t *from = ms_wjoin(src, catalogs[j]), *dest = ms_wjoin(staging, catalogs[j]);
+        int copied = from && dest && (!ms_exists(from) || ms_copy_tree(from, dest, cause));
+        free(from); free(dest);
         if (!copied) { ms_rmtree(staging, root); goto done; }
     }
     for (i = 0; i < b.file_count; i++) {
@@ -3106,6 +3134,18 @@ static int ms_install_locked(const char *folder, int to_root, const char *as,
             wchar_t *output=ms_wjoin_utf8(staging,b.files[i].path);
             copied=input&&output&&sh_ms_copy_file(input,output);
             free(input);free(output);
+        }
+        if (copied && b.files[i].is_module && !_strnicmp(b.files[i].path, "map-modules/", 12)) {
+            size_t n = strlen(b.files[i].path);
+            if (n > 5 && !_stricmp(b.files[i].path + n - 5, ".decl")) {
+                char *recipe = sh_textf("%.*s.source.json", (int)(n - 5), b.files[i].path);
+                wchar_t *input = recipe ? ms_wjoin_utf8(src, recipe) : NULL;
+                wchar_t *output = recipe ? ms_wjoin_utf8(staging, recipe) : NULL;
+                copied = input && output && (!ms_exists(input) || sh_ms_copy_file(input, output));
+                free(recipe);
+                free(input);
+                free(output);
+            }
         }
         free(from);
         free(to);
@@ -3254,8 +3294,12 @@ static int ms_programs_current(const sh_mb_bundle *bundle)
     return 1;
 }
 
+/* Boot skips disabled files. An explicit Refresh can repair a disabled
+ * mod's stale or missing build without admitting it to the serving index. */
+typedef enum ms_sync_mode { MS_REFRESH, MS_BOOT, MS_BOOT_YIELD } ms_sync_mode;
+
 /* An SDK update can change a program even when the author's tree is identical. */
-static size_t ms_sync_scan(const wchar_t *root, ms_sf **out)
+static size_t ms_sync_scan(const wchar_t *root, ms_sf **out, ms_sync_mode mode)
 {
     ms_found_list found;
     ms_sf *v;
@@ -3275,6 +3319,16 @@ static size_t ms_sync_scan(const wchar_t *root, ms_sf **out)
         f->state = sh_mb_descriptor_state(f->folder);
         if (f->state == SH_MB_DESC_BUILT) {
             char tree[SH_MB_HASH_HEX + 1];
+            /* Retain the identity for duplicate-folder resolution without opening
+             * its build, walking its content or rebuilding a disabled mod. */
+            if (mode != MS_REFRESH && sh_ms_disabled(NULL)) {
+                ms_block_salt(found.items[i].folder, f->salt);
+                if (*f->salt && sh_ms_disabled(f->salt)) {
+                    f->current = 1;
+                    n++;
+                    continue;
+                }
+            }
             int loaded = sh_mb_load_folder(f->folder, &b);
             if (sh_salt_valid(b.id, strlen(b.id))) strcpy_s(f->salt, sizeof f->salt, b.id);
             f->built = b.built;
@@ -3314,11 +3368,12 @@ static size_t ms_sf_keeper(const mpj *rec, const ms_sf *v, size_t n, size_t i)
 /* The scan. With `yield` (the boot build) the store is handed to any thread
  * waiting for it between two folders, so the build never holds up a store
  * operation for longer than one folder's build. */
-static void ms_sync_locked(const wchar_t *root, const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yield)
+static void ms_sync_locked(const wchar_t *root, const sh_mb_resolver *resolver, sh_ms_sync_stats *st, ms_sync_mode mode)
 {
     ms_sf *v = NULL;
     size_t n, i;
-    n = ms_sync_scan(root, &v);
+    int yield = mode == MS_BOOT_YIELD;
+    n = ms_sync_scan(root, &v, mode);
     st->folders = (unsigned)n;
     /* 1. A new mod gets its salt; its folder keeps its name. */
     for (i = 0; i < n; i++) {
@@ -3421,7 +3476,7 @@ static void ms_sync_locked(const wchar_t *root, const sh_mb_resolver *resolver, 
     ms_sf_free(v, n);
 }
 
-static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yield)
+static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, ms_sync_mode mode)
 {
     sh_ms_sync_stats local;
     wchar_t *root;
@@ -3432,7 +3487,7 @@ static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yie
     if (!root) return 0;
     if (!ms_exists(root)) { free(root); return 1; }
     modlibrary_lock();
-    __try { ms_sync_locked(root, resolver, st, yield); }
+    __try { ms_sync_locked(root, resolver, st, mode); }
     __finally {
         modlibrary_unlock();
         free(root);
@@ -3441,7 +3496,7 @@ static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, int yie
     return 1;
 }
 
-int sh_ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st) { return ms_sync(resolver, st, 0); }
+int sh_ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st) { return ms_sync(resolver, st, MS_REFRESH); }
 
 int sh_ms_sync_pending(void)
 {
@@ -3454,7 +3509,7 @@ int sh_ms_sync_pending(void)
     if (!root) return -1;
     if (!ms_exists(root)) { free(root); return 0; }
     modlibrary_lock();
-    n = ms_sync_scan(root, &v);
+    n = ms_sync_scan(root, &v, MS_BOOT);
     rec = ms_salts_record();
     for (i = 0; i < n; i++) {
         if (v[i].state == SH_MB_DESC_FRESH) pending++;
@@ -3590,7 +3645,7 @@ static void ms_boot_run(int pending, int yield)
     }
     ms_log("MODS: store: boot: %d folder(s) not built yet (or changed since their build); building them, as a rescan "
            "would", pending);
-    if (!ms_sync(&g_boot_resolver, &st, yield)) {
+    if (!ms_sync(&g_boot_resolver, &st, yield ? MS_BOOT_YIELD : MS_BOOT)) {
         ms_log("MODS: store: boot: the store could not be read; nothing built");
         if (g_boot_finish) (void)g_boot_finish(0);
         return;

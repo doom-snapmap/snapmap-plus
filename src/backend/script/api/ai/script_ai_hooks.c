@@ -473,6 +473,7 @@ static int e_step_state(void *ai, sh_ai_step_state *out)
             int status = wait ? *(const int *)(wait + SH_AI_WAIT_STATUS) : -1;
             out->moving = *(const int *)(fsm + SH_AI_FSM_STATE) == SH_AI_FSM_STATE_MOVE;
             out->stage = *(const int *)(fsm + SH_AI_FSM_STAGE);
+            out->idle_seconds = *(const float *)(fsm + SH_AI_FSM_IDLE_SECONDS);
             out->waiting = status == SH_AI_AWCMD_WAITING || status == SH_AI_AWCMD_READY;
             out->idle_turn = (*(const int *)(fsm + SH_AI_FSM_MOVE_FLAGS) & SH_AI_FSM_IDLE_TURN_FLAG)
                                  ? *(const int *)(fsm + SH_AI_FSM_IDLE_TURN) : -1;
@@ -855,8 +856,18 @@ static int has_native_path(const uint8_t *alert)
 /* The stock path state returns to ac_default or yields to a native interaction, pain or death. */
 static int e_body_status(void *ai, enum sh_ai_body_query query)
 {
-    const uint8_t *fsm = (const uint8_t *)alert_fsm_of(ai);
+    const uint8_t *fsm;
     int busy = -1;
+    if (query == SH_AI_BODY_REACTING) {
+        /* Death precedes the alert-cycle transition. Only the two additive
+         * twitch reactions (1 and 2) leave the combat animation in control. */
+        __try {
+            float hp = *(const float *)((const uint8_t *)ai + AI_HEALTH_CUR);
+            int pain = *(const int *)((const uint8_t *)ai + SH_COMBAT_AI_PAIN);
+            return hp <= 0.0f || pain > 2;
+        } __except (sh_ai_av_only(GetExceptionCode())) { return -1; }
+    }
+    fsm = (const uint8_t *)alert_fsm_of(ai);
     if (!fsm || !fsm_rf_ready()) return -1;
     __try {
         const char *state = sh_ai_state_name_of(*(const uint8_t *const *)(fsm + g_fsm_o_cur), g_fsm_o_data, g_fsm_o_state);
@@ -979,6 +990,8 @@ static void pain_take_commit(void)
 typedef int      (*ps_intensity_fn)(void *ai, void *damage_info, float damage);
 typedef int      (*ps_dir_fn)(void *dirs, const float *dir, int n);
 typedef void    *(*ps_group_fn)(void *ai, int *out, uint16_t joint);
+typedef int (*ps_group_index_fn)(const void *groups, int kind, uint16_t joint);
+static ps_group_index_fn g_pain_group_index;
 typedef uint64_t (*ps_check_fn)(void *ai, void *damage_info, uint16_t *joint, int intensity, const float *dir,
                                 void *row, int *dir_index, int *reaction, const char **str_a, const char **str_b,
                                 int *index, uint8_t *flag_a, uint8_t *flag_b, uint8_t *flag_c);
@@ -1089,7 +1102,7 @@ static const char *ps_gate(void *ai, int reaction)
     return NULL;
 }
 
-static int e_request_pain(void *ai, int reaction, float damage, char *why, size_t cap)
+static int e_request_pain(void *ai, int reaction, float damage, int location, char *why, size_t cap)
 {
     __declspec(align(16)) uint8_t req[0x6A0];
     __declspec(align(16)) uint8_t row[0x40];
@@ -1101,6 +1114,15 @@ static int e_request_pain(void *ai, int reaction, float damage, char *why, size_
     int intensity = 1, dir_index = 0, group = 0, index = 0, asked = reaction, code = 0, flags;
     uint8_t flag_a = 1, flag_b = 0, flag_c = 0, taken = 0;
     if (!g_ps.check || !g_pain_code || !g_fsm_request_target) return -1;
+    if (location >= 0) {
+        const sh_script_engine *engine = sh_script_api_engine();
+        float pose[12];
+        int frame;
+        if (!engine || !engine->joint_snapshot ||
+            !engine->joint_snapshot(ai, &location, 1, pose, &frame))
+            return ps_why(why, cap, "the joint is not in the demon's published pose");
+        joint = (uint16_t)location;
+    }
     if (reaction <= SH_COMBAT_PAIN_NONE || reaction >= SH_AI_PAIN_REACTIONS) return ps_why(why, cap, "it is not a pain reaction");
     __try {
         refused = ps_gate(ai, reaction);
@@ -1125,9 +1147,29 @@ static int e_request_pain(void *ai, int reaction, float damage, char *why, size_
         g_ps.group(ai, &group, joint);
         memset(row, 0, sizeof row);
         str_a = str_b = g_ps.empty;
-        if (!(uint8_t)g_ps.check(ai, damage_info, &joint, intensity, dir, row, &dir_index, &asked, &str_a, &str_b,
-                                 &index, &flag_a, &flag_b, &flag_c))
-            return ps_why(why, cap, "the pain graph has no clip for it");
+        {
+            /* The damage pass supplies the pain group (kind 1) separately
+             * from the damage group (kind 0). CheckPainAnim otherwise uses
+             * the damage name, which need not be a location in the web. */
+            int *pending = (int *)(a + AI_PAIN_JOINT_GROUP);
+            int saved = *pending, selected = -1;
+            uint8_t found;
+            if (location >= 0) {
+                const uint8_t *animator = *(const uint8_t *const *)(a + 0x3DB0);
+                const uint8_t *model = animator ? *(const uint8_t *const *)(animator + 0xE90) : NULL;
+                if (!model || !g_pain_group_index) return -1;
+                selected = g_pain_group_index(model + 0xC0, 1, joint);
+                if (selected < 0) return ps_why(why, cap, "the joint has no pain group");
+            }
+            __try {
+                if (selected >= 0) *pending = selected;
+                found = (uint8_t)g_ps.check(ai, damage_info, &joint, intensity, dir, row, &dir_index, &asked,
+                                            &str_a, &str_b, &index, &flag_a, &flag_b, &flag_c);
+            } __finally {
+                if (selected >= 0) *pending = saved;
+            }
+            if (!found) return ps_why(why, cap, "the pain graph has no clip for it");
+        }
         {
             const char **left = (const char **)(a + SH_AI_PS_OFF_PAIN_STRINGS);
             if (left[0] && left[0][0]) { str_b = left[0]; g_ps.str_assign(&left[0], g_ps.empty); }
@@ -2851,7 +2893,7 @@ static const sh_sig_id k_ai_sig[] = {
     SH_SIG_AiFxPhysPlace, SH_SIG_AiWeaponUse, SH_SIG_AiDamageWound,
     SH_SIG_AiWebScalarSet, SH_SIG_AiUpdateRelations, SH_SIG_AiBestRelation,
     SH_SIG_AiFsmMove, SH_SIG_AiGameTime, SH_SIG_AiResetMotionCorrection,
-    SH_SIG_AnimatedSphereContact
+    SH_SIG_AnimatedSphereContact, SH_SIG_AiPainGroupIndex
 };
 typedef char k_ai_sig_matches_enum[sizeof k_ai_sig / sizeof k_ai_sig[0] == SH_AI_SIG_COUNT ? 1 : -1];
 
@@ -2968,6 +3010,7 @@ int sh_script_ai_install(const uint8_t *module_base)
         sh_script_api_on_frame(pain_take_step);
         ps_resolve(site);
     } else ai_log("Mod scripts: a demon a script drives will play no pain reaction or death clip in this session.");
+    g_pain_group_index = (ps_group_index_fn)r[SH_AI_SIG_PAIN_GROUP_INDEX].addr;
     if (!g_ps.check) g_live.request_pain = NULL;
     /* the step calls read the stage where the move update does and end a command with the context's call;
      * without either, an order is given as it comes */

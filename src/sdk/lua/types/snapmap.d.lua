@@ -14,7 +14,7 @@ local Entity = {}
 function Entity:fire_output(output_pin, activator) end
 
 ---Reads the typed sh_props table stored on a placed custom logic node entity.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return table # A table of the entity's typed sh_props values; empty when none are declared.
 function Entity:node_props() end
 
@@ -75,7 +75,7 @@ function Timeline:timeline_resume() end
 function Timeline:timeline_seek(ms) end
 
 ---Returns how many milliseconds a Timeline has been playing.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return integer # Milliseconds the Timeline has been running; -1 when it is stopped or cannot be read.
 function Timeline:timeline_elapsed() end
 
@@ -108,7 +108,7 @@ function snapmap.module_entities(index, filter) end
 vars = {}
 
 ---Reads a map variable.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param name string The variable's name in the map; case does not matter.
 ---@param who? Player|integer Player handle or zero-based player slot for a Player Resource, or a zero-based team for a Team Resource. Omit for other variables.
 ---@return integer|number|boolean|string|table|Entity|nil # The stored value. A Color has r, g, b and a components. An empty cache or an unavailable map returns nil.

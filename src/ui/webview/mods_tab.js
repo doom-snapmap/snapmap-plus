@@ -41,7 +41,7 @@ var modsTab = (function () {
   var EMPTY_TEXT = 'No mods yet. Add a mod folder or ZIP you have with Install.';
   /* The two *Preview actions are dry runs that answer with the confirmation's consequence list; mapAddMod has the
      whole open map use the selected mod (its row names the map root) and removes nothing, so it has none. */
-  var ACTIONS = ['install', 'rescan', 'openFolder', 'openFile', 'mapAddMod',
+  var ACTIONS = ['enableMod', 'disableMod', 'install', 'rescan', 'openFolder', 'openFile', 'mapAddMod',
                  'mapRemoveModPreview', 'mapRemoveMod', 'uninstallPreview', 'uninstall', 'chooseRegistry',
                  'modFiles', 'modFileText', 'modMesh', 'content'];
   /* The Files view's two reads change nothing: the host answers them without a fresh document. */
@@ -60,7 +60,7 @@ var modsTab = (function () {
   /* A map needs the files its rows list and a mod folder provides them; whether a Play can download them depends on
      the map, so the line says only what is true in every case. */
   var NOT_INSTALLED = 'not installed on this computer';
-  var MAP_CAUSES = {missing: NOT_INSTALLED, incomplete: 'installed, but it lacks files this map uses',
+  var MAP_CAUSES = {disabled: 'disabled in Mods', missing: NOT_INSTALLED, incomplete: 'installed, but it lacks files this map uses',
                     skipped: 'installed, but it cannot be used right now'};
   /* Under the Uninstall confirmation's scope line: what Ctrl+Z and the Recycle Bin can still do. */
   /* The uninstall of a mod that needs attention is said as what it does to the folder: it serves nothing, so
@@ -323,6 +323,7 @@ var modsTab = (function () {
             size: num(b.size), files: num(b.files), state: state, cause: str(b.cause),
             folderFiles: num(b.folderFiles == null ? b.files : b.folderFiles),
             folderSize: num(b.folderSize == null ? b.size : b.folderSize),
+            disabled: bool(b.disabled), placeable: bool(b.placeable), mapWide: bool(b.mapWide),
             editorRows: num(b.editorRows), modules: num(b.modules),
             moduleRows: arr(b.moduleRows).filter(obj).map(function (row) {
               return {name: str(row.name), title: str(row.title), revision: str(row.revision),
@@ -508,7 +509,7 @@ var modsTab = (function () {
     listed: 'An earlier save listed it. The next save drops it, or remove it now.',
     published: 'The map holds its own published copy of this mod.'
   };
-  var USE_TEXT = 'Use in this map', REMOVE_TEXT = 'Remove from map';
+  var REMOVE_TEXT = 'Remove from map';
   function sameId(a, b) { return !!a && !!b && a.toLowerCase() === b.toLowerCase(); }
   /* The map's entry of a mod: by its namespace, else by its folder. */
   function mapEntry(map, b) {
@@ -517,9 +518,11 @@ var modsTab = (function () {
     for (i = 0; b && i < list.length; i++) if (list[i].key && list[i].key === b.key) return list[i];
     return null;
   }
-  /* What an author can place of it: its Toybox rows, its modules, or demons it lists for SnapMap's encounters. */
+  /* The backend includes catalogs and generated logic nodes with no authored
+     Toybox rows. Older documents can still describe a tile or module. */
   function placeable(b) {
-    return !!b && (b.editorRows > 0 || b.modules > 0 || !!(b.facts && b.facts.conductor.length));
+    return !!b && (b.placeable || b.editorRows > 0 || b.modules > 0 || !!(b.scripts && b.scripts.node) ||
+                   !!(b.facts && b.facts.conductor.length));
   }
   /* "2 objects placed (Tyrant and Arachnotron)": the objects the map places of the mod. */
   function objectsText(e) {
@@ -537,19 +540,25 @@ var modsTab = (function () {
   }
   function capital(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
   /* The one state of a mod and the open map: {state, head, line, action ('use', 'remove' or ''), entry, glyph}.
-     A mod joins a map through its content or Use in this map. */
+     Only a verified whole-map mod may be explicitly added. */
   function mapState(map, b) {
     var e, out;
+    if (b && b.disabled && !(mapEntry(map, b) || {}).pinned)
+      return {state: 'disabled', head: 'Disabled', line: 'Enable this mod to make its content available in the editor.',
+              action: '', entry: null};
     if (b && b.facts && b.facts.editorOnly)
       return {state: 'editorOnly', head: MAP_STATE.editorOnly, line: MAP_LINES.editorOnly, action: '', entry: null};
+    var whole = b && b.mapWide && !placeable(b) && (!b.workshop || (b.hasFolder && b.workshopState !== 'shadowed'));
+    var how = b && b.workshop && !b.hasFolder ? b.workshopSentence :
+              'Choose its content in the editor to add it to a map.';
     if (!map || !map.open)
-      return {state: 'noMap', head: MAP_STATE.noMap, line: placeable(b) ? MAP_LINES.placeNoMap : MAP_LINES.wholeNoMap,
+      return {state: 'noMap', head: MAP_STATE.noMap, line: whole ? MAP_LINES.wholeNoMap : b && b.editorRows ? MAP_LINES.placeNoMap : how,
               action: '', entry: null};
     e = mapEntry(map, b);
     if (!e) {
       out = {state: 'out', head: MAP_STATE.out, action: '', entry: null};
-      if (placeable(b)) out.line = MAP_LINES.place;
-      else { out.line = MAP_LINES.whole; out.action = 'use'; }
+      if (whole) { out.line = MAP_LINES.whole; out.action = 'use'; }
+      else out.line = b && b.editorRows ? MAP_LINES.place : how;
       return out;
     }
     return {state: e.usesMap ? 'map' : placedObjects(e) ? 'objects' : 'listed', head: MAP_STATE.inPrefix + usesText(e),
@@ -640,6 +649,7 @@ var modsTab = (function () {
   }
   /* The row's second line: the size, and whether the mod runs scripts. */
   function subText(b) {
+    if (b && b.disabled) return 'Disabled';
     if (b && b.workshop && !b.hasFolder)
       return WORKSHOP_SUB[b.workshopState] || (b.size > 0 ? formatSize(b.size) : WORKSHOP_SUB.waiting);
     if (b && b.workshop && (b.workshopState === 'downloading' || b.workshopState === 'applying'))
@@ -1010,7 +1020,7 @@ var modsTab = (function () {
     /* Install and Refresh build off the game's thread for as long as it takes; the host
        says when the game takes the change (modsProgress, phase "game"). */
     var GAME_PHASE_TEXT = 'Bringing the change into the game...';
-    var BUSY_TEXT = {install: 'Installing and building...', rescan: 'Reading your mods and building what changed...',
+    var BUSY_TEXT = {enableMod: 'Enabling mod...', disableMod: 'Disabling mod...', install: 'Installing and building...', rescan: 'Reading your mods and building what changed...',
                      mapRemoveModPreview: 'Reading what removing it changes...', uninstallPreview: 'Reading what uninstalling it changes...',
                      mapRemoveMod: 'Removing the mod from the map...', uninstall: 'Uninstalling...',
                      mapAddMod: 'Adding the mod to the map...', chooseRegistry: 'Saving the choice...',
@@ -1088,9 +1098,10 @@ var modsTab = (function () {
       return name ? 'Get ' + name + ' from the Workshop' : 'Get from the Workshop';
     }
     function recoverableMissingMods() {
-      if (!loaded || !model.map || !model.map.open || !model.map.mods || !env.workshop) return [];
+      if (!loaded || !model.map || !model.map.open || !model.map.mods) return [];
       return model.map.mods.filter(function (r) {
-        return r.state === 'missing' && /^[a-z][a-z0-9]{7}$/.test(r.salt) && !env.workshop.subscribed(r.salt);
+        if (r.state === 'disabled') return true;
+        return env.workshop && r.state === 'missing' && /^[a-z][a-z0-9]{7}$/.test(r.salt) && !env.workshop.subscribed(r.salt);
       });
     }
     function renderMissingBanner() {
@@ -1105,6 +1116,17 @@ var modsTab = (function () {
         var rawName = str(r.name).trim();
         var item = el('div', 'st-banner warn mods-missing-item');
         item.setAttribute('data-id', r.salt);
+        if (r.state === 'disabled') {
+          item.className = 'st-banner info mods-missing-item';
+          item.appendChild(icon('circle-info'));
+          item.appendChild(el('span', 'st-banner-text', 'This map uses ' + (rawName || 'a mod') + ', currently disabled.'));
+          var enable = textButton('btn primary st-btn small', 'Enable', 'Enable ' + (rawName || 'this mod'));
+          enable.disabled = !!busy || wsBusy;
+          enable.addEventListener('click', function () { act('enableMod', r.salt); });
+          item.appendChild(enable);
+          box.appendChild(item);
+          return;
+        }
         item.appendChild(icon('triangle-alert'));
         item.appendChild(el('span', 'st-banner-text',
           'This map is missing ' + (rawName ? rawName : 'a mod') + '.'));
@@ -1126,6 +1148,8 @@ var modsTab = (function () {
         var n = byId(id);
         if (n) n.disabled = !!busy || (!sel && id === 'modsUninstallBtn');
       });
+      var toggle = byId('modsEnabled');
+      if (toggle) toggle.disabled = !!busy || workshopBusy();
       var pb = byId('modsPublishBtn');
       if (pb) pb.disabled = !!busy;
       var usb = byId('modsUnsubscribeBtn');
@@ -1175,23 +1199,11 @@ var modsTab = (function () {
         modal.opener = btn;
         act('mapRemoveModPreview', b.workshop ? b.salt : b.key);
       }
-      if (s.action && !placeable(b) && !editorOnly(b)) {
-        var label = el('label', 'ti-toggle');
-        btn = el('input', 'ti-toggle-input');
-        btn.type = 'checkbox';
-        btn.checked = s.action === 'remove';
+      if (s.action === 'use') {
+        btn = textButton('btn st-btn small', 'Apply to map', 'Apply ' + title(b) + ' to this whole map');
         btn.disabled = !!busy;
-        btn.setAttribute('role', 'switch');
-        btn.setAttribute('aria-label', USE_TEXT);
-        btn.addEventListener('change', function () {
-          btn.checked = s.action === 'remove';
-          if (s.action === 'use') act('mapAddMod', b.key);
-          else remove();
-        });
-        label.appendChild(btn);
-        label.appendChild(el('span', 'ti-toggle-track'));
-        label.appendChild(el('span', 'ti-toggle-text', USE_TEXT));
-        acts.appendChild(label);
+        btn.addEventListener('click', function () { act('mapAddMod', b.key); });
+        acts.appendChild(btn);
       } else if (s.action === 'remove') {
         btn = textButton('btn st-btn small danger', REMOVE_TEXT, 'Remove ' + title(b) + ' from this map', 'trash-2');
         btn.disabled = !!busy;
@@ -1360,9 +1372,9 @@ var modsTab = (function () {
       if (used) row.setAttribute('data-in-map', 'true');
       /* One glyph: needs attention wins, then a stopped script, then in this map, then installed;
          the cause is the hover. */
-      row.title = info.cause + (used ? (/\.$/.test(info.cause) ? ' ' : '. ') + ms.head + '.' : '');
+      row.title = b.disabled ? 'Disabled in this editor' : info.cause + (used ? (/\.$/.test(info.cause) ? ' ' : '. ') + ms.head + '.' : '');
       row.appendChild(statusIcon(info.tone === 'ok' && used ? IN_MAP_GLYPH : info));
-      var text = el('div', 'mods-row-text' + (info.tone === 'warn' ? ' mods-row-dim' : ''));
+      var text = el('div', 'mods-row-text' + (b.disabled || info.tone === 'warn' ? ' mods-row-dim' : ''));
       text.appendChild(el('div', 'mods-row-name', title(b)));
       text.appendChild(el('div', 'mods-row-sub', subText(b)));
       row.appendChild(text);
@@ -1779,8 +1791,8 @@ var modsTab = (function () {
       inmap.id = 'modsInMap';
       inmap.setAttribute('data-section', 'inmap');
       renderInMap();
-      if (b.tiles.length || b.editorRows || b.editorRowNames.length) renderTiles(body, b);
-      if (b.moduleRows.length) renderModules(body, b);
+      if (!b.disabled && (b.tiles.length || b.editorRows || b.editorRowNames.length)) renderTiles(body, b);
+      if (!b.disabled && b.moduleRows.length) renderModules(body, b);
       renderTechnicalDetails(body, b);
     }
     function renderHero(box, b, info) {
@@ -1792,6 +1804,23 @@ var modsTab = (function () {
         var pills = el('span', 'mods-detail-pills');
         pills.appendChild(pill(info.label, info.tone === 'stop' ? 'danger' : 'warn'));
         head.appendChild(pills);
+      }
+      if (/^[a-z][a-z0-9]{7}$/.test(b.salt) && (b.disabled || b.state === 'ready') &&
+          (!b.workshop || (b.hasFolder && b.workshopState !== 'shadowed'))) {
+        var label = head.appendChild(el('label', 'ti-toggle'));
+        var toggle = label.appendChild(el('input', 'ti-toggle-input'));
+        toggle.id = 'modsEnabled';
+        toggle.type = 'checkbox';
+        toggle.checked = !b.disabled;
+        toggle.disabled = !!busy || workshopBusy();
+        toggle.setAttribute('role', 'switch');
+        toggle.setAttribute('aria-label', 'Enable ' + title(b) + ' in the editor');
+        toggle.addEventListener('change', function () {
+          toggle.checked = !b.disabled;
+          act(b.disabled ? 'enableMod' : 'disableMod', b.salt);
+        });
+        label.appendChild(el('span', 'ti-toggle-track'));
+        label.appendChild(el('span', 'ti-toggle-text', b.disabled ? 'Disabled' : 'Enabled'));
       }
       hero.appendChild(head);
       var meta = hero.appendChild(el('div', 'mods-hero-meta st-dot-meta'));
@@ -2114,7 +2143,11 @@ var modsTab = (function () {
       var rawName = str(r.name).trim();
       var actions = el('div', 'mods-map-actions');
       /* A mod the map uses that is on no folder here: the row offers the Workshop (the id is the mod's own). */
-      if (r.state === 'missing' && env.workshop && /^[a-z][a-z0-9]{7}$/.test(r.salt) && !env.workshop.subscribed(r.salt)) {
+      if (r.state === 'disabled') {
+        actions.appendChild(modalButton('Enable', 'primary', function () {
+          act('enableMod', r.salt);
+        }, 'Enable ' + name + ' in the editor'));
+      } else if (r.state === 'missing' && env.workshop && /^[a-z][a-z0-9]{7}$/.test(r.salt) && !env.workshop.subscribed(r.salt)) {
         var getBtn = modalButton('Get from Workshop', 'primary', function () {
           env.workshop.subscribe(r.salt, rawName);
         }, missingGetLabel(r));
@@ -2706,7 +2739,7 @@ var modsTab = (function () {
       }
       if (has(READS, action)) { onFilesResult(action, ok, message, data); return true; }
       if (action === 'content') { onContentResult(ok, message, data); return true; }
-      if (ok && (action === 'rescan' || action === 'install')) tileCache.clear();
+      if (ok && (action === 'rescan' || action === 'install' || action === 'enableMod' || action === 'disableMod')) tileCache.clear();
       var wasQuiet = quiet && action === 'rescan';
       quiet = false;
       setBusy('');
@@ -2827,7 +2860,7 @@ var modsTab = (function () {
       setScriptedMaps: setScriptedMaps,
       /* The Entities tab: what a placed entity is to its mod's scripts (scriptEntityInfo), from the
          last document; ensureLoaded asks for one (no rescan) when none came yet. */
-      scriptInfo: function (inherit, name) { return scriptEntityInfo(allMods(), inherit, name); },
+      scriptInfo: function (inherit, name) { return scriptEntityInfo(allMods().filter(function (b) { return !b.disabled; }), inherit, name); },
       ensureLoaded: ensureLoaded,
       refresh: refresh,
       /* The Prefabs tab: a mod's state in the open map, by its namespace (mapState). */

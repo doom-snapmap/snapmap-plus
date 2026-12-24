@@ -9,16 +9,23 @@ const section = guide.match(/^## A small mod from an empty folder\n([\s\S]*?)(?=
 const files = [...section.matchAll(/^\d+\. `([\w./-]+)`[^\n]*(?:\n(?!\d+\. |   ```)[^\n]*)*?\n   ```[^\n]*\n([\s\S]*?)^   ```/gm)];
 const watcher = guide.match(/^### Watching a volume\n[\s\S]*?^```lua\n([\s\S]*?)^```/m)[1];
 assert.deepEqual(files.map(file => file[1]), [
-  'mod.json', 'entities/crate.decl', 'effects/crate_sparks.decl',
-  'editor/toybox.json', 'editor/strings.json', 'scripts/crate.lua',
+  'mod.json', 'entities/example_crate.decl', 'effects/crate_sparks.decl',
+  'scripts/crate.lua',
 ]);
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'smp-author-example-'));
 try {
+  const library = fs.readFileSync(path.join(__dirname, '../src/backend/modlibrary.c'), 'utf8');
+  const example = library.match(/static const char prop\[\] =([\s\S]*?);\s*if \(!ms_example_file/)[1];
+  const starter = [...example.matchAll(/^\s*(".*")$/gm)].map(m => JSON.parse(m[1])).join('').replace(/\r\n/g, '\n');
+  assert.equal(starter, files[1][2].replace(/^   /gm, ''));
   for (const [,name,body] of files) {
     const dest = path.join(folder, name);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, body.replace(/^   /gm, ''));
+    if (name === 'entities/example_crate.decl') {
+      execFileSync(path.join(__dirname, 'obj/modlook_mod_test.exe'), ['--author-example', folder, ...process.argv.slice(2)], { stdio: 'inherit' });
+    }
   }
   execFileSync(path.join(__dirname, 'obj/modlook_mod_test.exe'), ['--author-example', folder, ...process.argv.slice(2)], { stdio: 'inherit' });
 
@@ -29,7 +36,8 @@ try {
   execFileSync(lua, ['-e', `
     local damage, effect, glow
     local box = { glow = function(self, r, g, b, t) glow = r == 1 and g == 0.45 and b == 0.1 and t == 0.3 end }
-    on = { damage = function(def, fn) assert(def == "crate"); damage = fn end }
+    function owns(path) assert(path == "entities/example_crate") end
+    on = { damage = function(def, fn) assert(def == "example_crate"); damage = fn end }
     render = { play_effect = function(name, e) effect = name == "crate_sparks" and e == box end }
     ${crate}
     assert(api == 1)

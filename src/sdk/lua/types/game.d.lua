@@ -75,12 +75,12 @@ local GameLocal = {}
 game = {}
 
 ---Returns the player difficulty from easy (0) through nightmare (4).
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return integer|nil
 function game.difficulty() end
 
 ---Reads this mod's map setting, returning false for an unknown ID.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param id string
 ---@return boolean|number|string
 function game.map_setting(id) end

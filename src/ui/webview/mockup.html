@@ -1263,6 +1263,8 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       abTabMount.wb.dispatch(d);
       if (d.kind === 'assetResult') return;
     }
+    if (d.kind === 'mods' && d.data && typeof d.data.catalogRevision === 'string')
+      abModsPublished(d.data.catalogRevision);
     if (typeof modsUi !== 'undefined' && modsUi.onMessage(d)) return;
     if (d.kind === 'installMismatch') {
       document.getElementById('installMismatch').hidden = false;

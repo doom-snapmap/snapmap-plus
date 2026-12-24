@@ -16,6 +16,7 @@
 #include "script_wound_spheres.h"
 #include "../../script_sdk.h"
 #include "../../script_runtime.h"
+#include "../../../diag_status.h"
 #include "../../script_api_common.h"
 #include "../render/script_api_combat.h"
 #include "../../script_internal.h"
@@ -39,6 +40,7 @@ typedef struct ai_rec {
     int path_count, path_cap;
     uint32_t path_frame, path_round;
     int        native_path;
+    int        scripted_search;  /* release(true) until the next claim or ordinary release */
     int        empty_order;
     uint32_t   order_frame;
     int        aborts_sent;      /* setScriptAbort 0 0 and setScriptAbortFlags 0 0 posted */
@@ -50,6 +52,7 @@ typedef struct ai_rec {
     float      dest[3];
     float      tolerance;
     int        facing;           /* a face order is standing: 1 an entity, 2 a position */
+    int        held_turn;        /* script's standing idle turn type + 1, zero without a hold */
     sh_script_handle face_ent;
     float      face_pos[3];
     unsigned   hand_noted;       /* equip notes already given, a bit per hand */
@@ -425,6 +428,7 @@ static ai_rec *park_body(void *ai, sh_script_handle h, int scripted_combat)
     ai_rec *r = rec_of(h);
     if (!r || r->native_path) return NULL;
     if (!g_engine->park(ai, scripted_combat)) return NULL;
+    r->scripted_search = 0;
     if (!r->aborts_sent) {
         sh_ai_arg a[2];
         a[0] = arg_b(0); a[1] = arg_b(0);
@@ -495,6 +499,7 @@ static int issue_move(void *ai, ai_rec *r, sh_ai_arg goal, float tol, move_flags
         end_pursuit(ai, r);
     } else if (!issue_entity_move(ai, r, a)) return 0;
     anim_wait_drop(r);     /* the move's own animations take the web: an order still held back is over */
+    r->held_turn = 0;
     sh_ai_move_issue(&r->move, g_engine->frame());
     /* The entity event tracks its own destination and reached distance. */
     r->has_dest = point;
@@ -592,6 +597,7 @@ static int l_stop(lua_State *L)
     a[0] = arg_i(0); a[1] = arg_i(SH_AI_IDLETURN_COMBAT);
     if (run(ai, SH_AI_EV_IDLE, a, 2, NULL)) {
         end_pursuit(ai, r);
+        r->held_turn = 0;
         r->move.state = SH_AI_MOVE_NONE;
         r->has_dest = 0;
         return action(L, 1);
@@ -690,6 +696,7 @@ static int l_face(lua_State *L)
         a[3] = arg_b(1); a[4] = arg_v(dir);
         if (run(ai, SH_AI_EV_MOVE_TO_POINT, a, 5, NULL)) {
             end_pursuit(ai, r);
+            r->held_turn = 0;
             sh_ai_move_issue(&r->move, g_engine->frame());
             r->has_dest = 1;
             memcpy(r->dest, at, sizeof at);
@@ -1651,6 +1658,7 @@ static int l_hold(lua_State *L)
     }
     if (ran) {
         end_pursuit(ai, r);
+        r->held_turn = turn + 1;
         r->move.state = SH_AI_MOVE_NONE;
         r->has_dest = 0;
         r->facing = 0;
@@ -2038,6 +2046,42 @@ static void force_via_reset(void) { while (g_nforce) force_via_drop(g_nforce - 1
  * and goes there when the clip ends (sh_ai_force_via_next). */
 static uint32_t g_seen_frame;
 
+static int animation_interrupted(void *ai)
+{
+#ifdef SH_DIAG
+    if (ai == sh_diag_hold_entity) return 1;
+#endif
+    return g_engine->body_status && g_engine->body_status(ai, SH_AI_BODY_REACTING) != 0;
+}
+
+#ifdef SH_DIAG
+/* A paused pose cannot finish a step. Cancel the active wait as well as the
+ * destination. A native transition can start another step during the pin. */
+static void prepare_inspector_hold(void)
+{
+    static sh_script_handle last;
+    void *held = sh_diag_hold_entity;
+    if (held) {
+        for (int i = 0; i < g_nrecs; ++i) {
+            ai_rec *r = g_recs[i];
+            if (!r->handle || g_engine->entity(r->handle) != held) continue;
+            sh_ai_step_state st;
+            int in_flight = step_in_flight(held, &st);
+            if (last == r->handle && !st.moving) return;
+            last = r->handle;
+            end_pursuit(held, r);
+            if (g_engine->clear_move) g_engine->clear_move(held);
+            if (in_flight && g_engine->step_interrupt) (void)g_engine->step_interrupt(held);
+            if (g_engine->reset_motion_correction) g_engine->reset_motion_correction(held);
+            r->has_dest = r->facing = 0;
+            r->move.state = SH_AI_MOVE_NONE;
+            return;
+        }
+    }
+    last = 0;
+}
+#endif
+
 static void force_via_step(void)
 {
     int i;
@@ -2051,6 +2095,9 @@ static void force_via_step(void)
         force_via_reset();
     }
     g_seen_frame = frame;
+#ifdef SH_DIAG
+    prepare_inspector_hold();
+#endif
     for (i = 0; i < g_nforce; i++) {
         ai_force_via *f = &g_force_via[i];
         void *ai;
@@ -2058,7 +2105,7 @@ static void force_via_step(void)
         unsigned flags;
         char *dest = sh_script_api_anim_dest_of(f->handle);
         ai = g_engine->entity(f->handle);
-        if (!ai || !dest || _stricmp(dest, f->dest)) {
+        if (!ai || !dest || _stricmp(dest, f->dest) || animation_interrupted(ai)) {
             force_via_drop(i--);                      /* gone, or another animation was asked for since */
             continue;
         }
@@ -2613,7 +2660,7 @@ static int l_request_pain(lua_State *L)
     const char *name;
     char why[96] = "";
     double damage = 0.0;
-    int reaction = -1, i, r;
+    int reaction = -1, i, r, joint = -1;
     void *ai;
     if (lua_type(L, 2) != LUA_TSTRING)
         sh_script_refuse(L, "\"request_pain\" needs a pain reaction name, as \"PAIN_FALTER\", got %s",
@@ -2628,10 +2675,15 @@ static int l_request_pain(lua_State *L)
         damage = sh_script_api_check_number(L, 3, "request_pain", "the damage the pain answers");
         if (!(damage >= 0.0 && damage <= 1e9)) sh_script_refuse(L, "\"request_pain\" needs a damage from 0 to 1e9, got %g", damage);
     }
+    if (!lua_isnoneornil(L, 4)) {
+        lua_Integer id = luaL_checkinteger(L, 4);
+        if (id < 0 || id > 255) sh_script_refuse(L, "\"request_pain\" needs a joint index from joints()");
+        joint = (int)id;
+    }
     NEED_OP(L, request_pain, "request_pain");
     ai = self_ai(L, "request_pain", NULL);
     if (!ai) { lua_pushboolean(L, 0); lua_pushstring(L, "the demon is gone"); return 2; }
-    r = g_engine->request_pain(ai, reaction, (float)damage, why, sizeof why);
+    r = g_engine->request_pain(ai, reaction, (float)damage, joint, why, sizeof why);
     if (r > 0) { lua_pushboolean(L, 1); return 1; }
     lua_pushboolean(L, 0);
     lua_pushstring(L, r < 0 ? "the game's pain start is unavailable in this session" : why);
@@ -2711,6 +2763,33 @@ int sh_script_ai_anim(void *ai, sh_script_handle h, const char *dest, const char
     return anim_give(ai, r, dest, via, force);
 }
 
+/* A turn to the actor's own origin can fail to select a step. Likewise
+ * returning from a via can leave an entity goal with no locomotion. Both
+ * stay in MOVE on an unblended idle, with no travel or step to complete.
+ * Allow the normal transition (about 0.23 s), then cancel the unstarted
+ * move. A standing focus can choose a new step. The script sees a failed
+ * travel order and can replan. Do not take over native orders or steps. */
+static void finish_stalled_move(void *ai, ai_rec *r)
+{
+    sh_ai_step_state s = { 0 };
+    int held;
+    if (!ai || r->native_path || !g_engine->step_state || !g_engine->clear_move || !g_engine->body_status ||
+        g_engine->step_state(ai, &s) != 1 || !s.moving || s.stage != SH_AI_STAGE_MOVE ||
+        !(s.idle_seconds >= 0.45f)) return;
+    held = s.idle_turn >= 0 && r->held_turn == s.idle_turn + 1;
+    /* The SDK also hands a lost target to the scripted search branch.
+     * It can start a search goal while the web stays in combat idle.
+     * Cancel only that stalled goal. Leave search in charge of the body. */
+    if (!held && !r->scripted_search && (s.idle_turn >= 0 || r->move.state != SH_AI_MOVE_RUNNING)) return;
+    if (animation_interrupted(ai) || g_engine->body_status(ai, SH_AI_BODY_BUSY) != 0 ||
+        g_engine->clear_move(ai) != 1) return;
+    if (!held && !r->scripted_search) {
+        end_pursuit(ai, r);
+        r->has_dest = r->facing = 0;
+        r->move.state = SH_AI_MOVE_FAILED;
+    }
+}
+
 /* Every frame: an order held back is given once its step has ended. */
 static void anim_wait_step(void)
 {
@@ -2720,9 +2799,13 @@ static void anim_wait_step(void)
         ai_rec *r = g_recs[i];
         sh_ai_step_state st;
         void *ai;
-        if (!r->wait_dest) continue;
+        if (!r->wait_dest && !r->held_turn && !r->scripted_search && r->move.state != SH_AI_MOVE_RUNNING) continue;
         ai = r->handle ? g_engine->entity(r->handle) : NULL;
-        if (!ai || !park(ai, r->handle)) { anim_wait_drop(r); continue; }
+        if (!r->wait_dest) {
+            finish_stalled_move(ai, r);
+            continue;
+        }
+        if (!ai || animation_interrupted(ai) || !park(ai, r->handle)) { anim_wait_drop(r); continue; }
         if (step_in_flight(ai, &st)) continue;
         (void)anim_give(ai, r, r->wait_dest, r->wait_via, r->wait_kind);
         anim_wait_drop(r);
@@ -2859,6 +2942,8 @@ static int release_body(void *ai, sh_script_handle h, int scripted_combat)
         end_pursuit(ai, r);
         anim_wait_drop(r);
         r->walk = 0;
+        r->scripted_search = scripted_combat;
+        r->held_turn = 0;
         r->facing = 0;
         r->has_dest = 0;
         r->move.state = SH_AI_MOVE_ARRIVED;

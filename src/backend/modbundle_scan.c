@@ -1002,16 +1002,57 @@ static int mbs_arg(const char *t, size_t n, size_t i, const char **s, size_t *le
 typedef struct mbs_alias { const char *name; size_t len; char lib; } mbs_alias;
 typedef struct mbs_scan {
     mbs_alias alias[32];
-    int naliases;
+    int naliases, local_name, function_args, depth;
+    int scopes[32];
     size_t native_done;        /* a native(...) reported as its call's argument: not reported again by itself */
 } mbs_scan;
 
-/* The kind of a required module for the asset calls made through it: weapon ('w': register takes a weapon decl's
- * name); any other ('e': bind takes an entity's name, as the Enemy SDK's enemy.bind and the kits and libraries that
- * wrap it do). */
+/* Keep the historical dot-bind convention for wrapper libraries. Only
+ * known kits can imply ownership from a chained constructor. */
 static char mbs_lib_kind(const char *lib, size_t lib_len)
 {
-    return lib_len == 6 && !memcmp(lib, "weapon", 6) ? 'w' : lib_len ? 'e' : 0;
+    if (lib_len == 6 && !memcmp(lib, "weapon", 6)) return 'w';
+    if (lib_len == 5 && !memcmp(lib, "enemy", 5)) return 'e';
+    if (lib_len == 5 && !memcmp(lib, "world", 5)) return 'm';
+    return lib_len ? 'b' : 0;
+}
+
+static int mbs_constructor(char lib, const char *word, size_t len)
+{
+    static const char *const enemy[] = { "ground_class", "flight_class", "stationary_class",
+                                        "turret_class", "boss_class", NULL };
+    if (lib != 'e' && lib != 'w') return 0;
+    if (len == 5 && !memcmp(word, "class", 5)) return 1;
+    for (int k = 0; lib == 'e' && enemy[k]; ++k)
+        if (strlen(enemy[k]) == len && !memcmp(word, enemy[k], len)) return 1;
+    return 0;
+}
+
+/* Consume a balanced constructor argument, including comments, strings and
+ * nested callbacks. Return just past the immediately chained :bind. */
+static size_t mbs_class_bind(const char *t, size_t n, size_t pos)
+{
+    int line = 0, depth = 0;
+    pos = mbs_skip_space(t, n, pos, &line);
+    if (pos >= n || (t[pos] != '(' && t[pos] != '{')) return 0;
+    do {
+        pos = mbs_skip_space(t, n, pos, &line);
+        if (pos >= n) return 0;
+        char c = t[pos];
+        if (c == '"' || c == '\'') { pos = mbs_skip_short(t, n, pos, &line, NULL); continue; }
+        if (c == '[') {
+            int level = mbs_long_level(t, n, pos);
+            if (level >= 0) { pos = mbs_skip_long(t, n, pos, level, &line); continue; }
+        }
+        if (c == '(' || c == '{' || c == '[') ++depth;
+        if (c == ')' || c == '}' || c == ']') --depth;
+        ++pos;
+    } while (depth);
+    pos = mbs_skip_space(t, n, pos, &line);
+    if (pos >= n || t[pos] != ':') return 0;
+    pos = mbs_skip_space(t, n, pos + 1, &line);
+    if (pos + 4 >= n || memcmp(t + pos, "bind", 4) || mbs_ident(t[pos + 4])) return 0;
+    return pos + 4;
 }
 
 /* require("<lib>") at `at` is assigned to a name: remember it for its asset calls. */
@@ -1027,6 +1068,10 @@ static void mbs_note_alias(mbs_scan *st, const char *t, size_t at, const char *l
     s = e;
     while (s && mbs_ident(t[s - 1])) s--;
     if (s == e || !mbs_ident_start(t[s])) return;
+    size_t pre = s;
+    while (pre && isspace((unsigned char)t[pre - 1])) --pre;
+    if (pre && (t[pre - 1] == '.' || t[pre - 1] == ':' || t[pre - 1] == ',')) return;
+    st->scopes[st->naliases] = st->depth;
     st->alias[st->naliases].name = t + s;
     st->alias[st->naliases].len = e - s;
     st->alias[st->naliases++].lib = which;
@@ -1062,7 +1107,13 @@ static void mbs_asset_call(mbs_scan *st, const char *t, size_t n, size_t s, size
         j = mbs_skip_space(t, n, j + 1, &l2);
         for (e = j; e < n && mbs_ident(t[e]); e++) {}
         if (lib == 'E' && e - j == 5 && !memcmp(t + j, "spawn", 5)) call = "spawn";
-        else if (lib == 'e' && e - j == 4 && !memcmp(t + j, "bind", 4)) call = "enemy.bind";
+        else if ((lib == 'e' || lib == 'b') && e - j == 4 && !memcmp(t + j, "bind", 4)) call = "enemy.bind";
+        else if (lib == 'm' && e - j == 15 && !memcmp(t + j, "register_module", 15)) call = "world.register_module";
+        else if (mbs_constructor(lib, t + j, e - j)) {
+            e = mbs_class_bind(t, n, e);
+            if (!e) return;
+            call = lib == 'e' ? "enemy.class" : "weapon.class";
+        }
         else if (lib == 'w' && e - j == 8 && !memcmp(t + j, "register", 8)) call = "weapon.register";
         else if (lib == 'h' && e - j == 5 && !memcmp(t + j, "image", 5)) call = "hud.image";
         else if (lib == 'h' && e - j == 9 && !memcmp(t + j, "image_rot", 9)) call = "hud.image_rot";
@@ -1144,6 +1195,30 @@ void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *c
             size_t nlen = 0;
             while (i < n && mbs_ident(t[i])) i++;
             wl = i - s;
+            if (!field) {
+                /* Lose an alias conservatively on assignment, shadowing or
+                 * scope exit. Requiring a kit again establishes a new one. */
+                int dummy = 0;
+                size_t after = mbs_skip_space(t, n, i, &dummy);
+                int assign = after < n && t[after] == '=' && (after + 1 == n || t[after + 1] != '=');
+                int ending = (wl == 3 && !memcmp(t+s, "end", 3)) || (wl == 5 && !memcmp(t+s, "until", 5));
+                int branch = (wl == 4 && !memcmp(t+s, "else", 4)) || (wl == 6 && !memcmp(t+s, "elseif", 6));
+                if (ending && st.depth) --st.depth;
+                for (int a = st.naliases - 1; a >= 0; --a) {
+                    if (st.scopes[a] > st.depth || (branch && st.scopes[a] == st.depth) ||
+                        ((assign || st.local_name || st.function_args) && st.alias[a].len == wl &&
+                         !memcmp(st.alias[a].name, t + s, wl))) {
+                        --st.naliases;
+                        st.alias[a] = st.alias[st.naliases];
+                        st.scopes[a] = st.scopes[st.naliases];
+                    }
+                }
+                if (wl == 8 && !memcmp(t+s, "function", 8)) { st.function_args = 1; ++st.depth; }
+                else if ((wl == 2 && (!memcmp(t+s, "do", 2) || !memcmp(t+s, "if", 2))) ||
+                         (wl == 6 && !memcmp(t+s, "repeat", 6))) ++st.depth;
+                st.local_name = (wl == 5 && !memcmp(t+s, "local", 5)) || (wl == 3 && !memcmp(t+s, "for", 3)) ||
+                                (st.local_name && after < n && t[after] == ',');
+            }
             if (field == 2 && ((wl == 10 && !memcmp(t + s, "play_sound", 10)) ||
                                (wl == 9 && !memcmp(t + s, "set_sound", 9))))
                 mbs_asset_call(&st, t, n, s, wl, i, line, fn, context, ':');
@@ -1215,6 +1290,7 @@ void sh_mb_script_scan(const char *t, size_t n, sh_mb_script_call_fn fn, void *c
             field = 0;
             continue;
         }
+        if (c == ')') st.function_args = 0;
         if (c == '.') {
             if (i + 1 < n && t[i + 1] == '.') { i += 2; while (i < n && t[i] == '.') i++; field = 0; }
             else { i++; field = 1; }

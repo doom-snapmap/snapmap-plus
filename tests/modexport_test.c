@@ -376,9 +376,22 @@ static void placed_banks(const char *root)
     fclose(file);
     mt_write(folder, "mod.json", "{\"name\":\"Bank test\"}");
     mt_write(folder, "entities\\box.decl", "{ inherit = \"snapmaps/props/crate\"; }");
+    mt_write(folder, "decls\\snapeditorentitydef\\crate.decl",
+             "{ edit = { entityDef = \"mods/banktest/box\"; } }");
     CHECK(build_mod(folder, "banktest") && sh_mb_load_folder(folder, &b) && b.validated);
     g_serve[slot].salt = "banktest";
     strcpy_s(g_serve[slot].folder, sizeof g_serve[slot].folder, folder);
+    g_nserve++;
+    CHECK(!sh_modpin_prepare_banks("banktest", SH_MODMANIFEST_LOCAL_BUILD));
+    CHECK(sh_modpin_prepare_banks("banktest", b.hash));
+    /* A completed worker pass primes the placed row and its target. A second
+     * publication of this build needs no folder or second graph walk. */
+    g_nserve = slot;
+    CHECK(sh_modpin_prepare_banks("banktest", b.hash));
+    const char *placed[] = { "mods/banktest/crate", "mods/banktest/box" };
+    local_row(&row, "banktest", "Bank test", placed, 2);
+    CHECK(sh_modpin_row_banks(&row, b.hash, count_bank, &count) && count == 0);
+    sh_modmanifest_row_free(&row);
     g_nserve++;
     local_row(&row, "banktest", "Bank test", names, 1);
     /* The box reaches no bank, and the mod gives a map nothing of its own: no bank is the row's. */
@@ -394,6 +407,30 @@ static void placed_banks(const char *root)
     CHECK(!sh_modpin_row_banks(&row, b.hash, count_bank, &count));
     CHECK(!row.pinned && cache_empty(root));
     sh_modmanifest_row_free(&row);
+
+    /* A trace has no manifest hash. It cannot substitute for a later export's proof. */
+    g_nserve = slot + 1;
+    local_row(&row, "banktest", "Bank test", names, 1);
+    sh_unit unit = {0};
+    sh_unit_env env = { fixture_game, NULL };
+    CHECK(sh_unit_of(&b, folder, names[0], &env, &unit, NULL));
+    sh_unit trace = {0};
+    sh_unit_bank_reader *reader = sh_unit_bank_open(&b, folder);
+    CHECK(reader && sh_unit_bank_trace(reader, names[0], &trace, NULL));
+    sh_unit_bank_close(reader);
+    CHECK(!trace.hash[0] && !trace.manifest && trace.keep && unit.keep && !memcmp(trace.keep, unit.keep, b.file_count));
+    sh_unit_free(&trace);
+    CHECK(unit.hash[0]);
+    char out[MAX_PATH * 2];
+    _snprintf_s(out, sizeof out, _TRUNCATE, "%s\\bank-export", root);
+    mt_write(folder, "entities\\box.decl", "{ edit = { } }");
+    CHECK(sh_modpin_row(&row, NULL, 0, out, NULL) == SH_MODPIN_UNPROVED && !row.pinned);
+    mt_write(folder, "entities\\box.decl", "{ inherit = \"snapmaps/props/crate\"; }");
+    CHECK(sh_modpin_row(&row, NULL, 0, out, NULL) == SH_MODPIN_PINNED);
+    CHECK(row.unit_count && !strcmp(row.units[0], unit.hash));
+    sh_unit_free(&unit);
+    sh_modmanifest_row_free(&row);
+    g_nserve = slot;
     sh_mb_free(&b);
 }
 

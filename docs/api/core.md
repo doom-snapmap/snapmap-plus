@@ -52,21 +52,21 @@ Calls that reach the whole game: engine and SnapMap events, console variables, m
 |---|---|---|---|---|
 | `handle:run_event(name [, ...])` | `any` | server | entity, time | Runs a named engine event on the receiver at once and returns its answer. |
 | `handle:queue_event(name [, ...])` | `boolean\|nil` | server | entity, time | Queues a named engine event on the receiver to run later. |
-| `events.info(name)` | `table\|nil` | server | none | Describes the arguments, result, documentation and permitted operations of an engine event. |
-| `decl(type, name)` | `decl` | server | none | Looks up a decl by type and name and returns an object to read and write it. |
-| `decl:get([path])` | `any` | server | none | Reads one of the decl's fields by name. |
+| `events.info(name)` | `table\|nil` | server (`client_callable`) | none | Describes the arguments, result, documentation and permitted operations of an engine event. |
+| `decl(type, name)` | `decl` | server (`client_callable`) | none | Looks up a decl by type and name and returns an object to read and write it. |
+| `decl:get([path])` | `any` | server (`client_callable`) | none | Reads one of the decl's fields by name. |
 | `decl:set(path, value)` | `boolean` | server | decl | Writes one of the decl's fields by name; the change is put back when the map ends. |
-| `decl:fields([path])` | `table` | server | none | Lists the fields the decl (or the object at a path in it) has. |
-| `decl:name()` | `string\|nil` | server | none | Returns the decl's name. |
-| `decl:type()` | `string` | server | none | Returns the decl's type, as it was named in the call that made it. |
-| `decl:exists()` | `boolean` | server | none | Returns true while the declaration is registered under its original name. |
-| `decl:class()` | `string\|nil` | server | none | Returns the declaration's reflected class when the registry describes it. |
+| `decl:fields([path])` | `table` | server (`client_callable`) | none | Lists the fields the decl (or the object at a path in it) has. |
+| `decl:name()` | `string\|nil` | server (`client_callable`) | none | Returns the decl's name. |
+| `decl:type()` | `string` | server (`client_callable`) | none | Returns the decl's type, as it was named in the call that made it. |
+| `decl:exists()` | `boolean` | server (`client_callable`) | none | Returns true while the declaration is registered under its original name. |
+| `decl:class()` | `string\|nil` | server (`client_callable`) | none | Returns the declaration's reflected class when the registry describes it. |
 | `console.get(name)` | `number\|string\|boolean\|nil` | shared | none | Reads this mod's variable or an offered game variable by name. |
 | `console.set(name, value)` | `boolean` | shared | cvar | Changes this mod's variable or a writable game setting for the current map. |
 | `console.command(name, fn [, help])` | `boolean` | shared | command | Registers a command under the mod salt and calls its handler with an array of arguments next tick. |
 | `console.run(text)` | `boolean` | shared | none | Queues one allowed command or one of this mod's own commands. |
 | `create_decl(type, name, text_or_table)` | `decl\|nil` | shared | decl | Creates a fileless declaration under this mod or reuses its own declaration after reload. |
-| `decl:list(type [, prefix_or_opts])` | `table` | server | none | Lists loaded names with decl.list(type, prefix_or_opts), optionally filtering by prefix and mod. |
+| `decl:list(type [, prefix_or_opts])` | `table` | server (`client_callable`) | none | Lists loaded names with decl.list(type, prefix_or_opts), optionally filtering by prefix and mod. |
 | `decl:precache(type, name)` | `boolean` | server | none | Loads an offered decl ahead of use with decl.precache(type, name). |
 | `console.variable(name, default_value [, opts])` | `boolean` | server | command | Registers a map-local variable read or set by name with console.get and console.set, or by typing <salt>_<name> with an optional value in the console. Options: `type` (string) number, integer, string or boolean, inferred from the default when omitted; `min` (number) Inclusive lower limit for numbers; `max` (number) Inclusive upper limit for numbers; `description` (string) One line of console help. |
 
@@ -76,12 +76,12 @@ Reading and writing the game's own fields by name, and its enumerations.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `handle:get([path])` | `any` | server | none | Reads one of the handle's engine fields by name. |
+| `handle:get([path])` | `any` | server (`client_callable`) | none | Reads one of the handle's engine fields by name. |
 | `handle:set(path, value)` | `boolean` | server | decl | Writes one of the handle's engine fields by name. |
-| `handle:fields([path])` | `table\|nil` | server | none | Lists the engine fields the entity (or the object at a path in it) has. |
-| `handle:class()` | `string\|nil` | server | none | Returns the name of the handle's engine class. |
-| `e:bounds()` | `vec3\|nil, vec3\|nil` | server | none | Returns the corners of the entity's bounding box, or nil when it cannot be read. |
-| `enum(name)` | `table` | server | none | Returns a game enumeration as a table from member name to number. |
+| `handle:fields([path])` | `table\|nil` | server (`client_callable`) | none | Lists the engine fields the entity (or the object at a path in it) has. |
+| `handle:class()` | `string\|nil` | server (`client_callable`) | none | Returns the name of the handle's engine class. |
+| `e:bounds()` | `vec3\|nil, vec3\|nil` | server (`client_callable`) | none | Returns the corners of the entity's bounding box, or nil when it cannot be read. |
+| `enum(name)` | `table` | server (`client_callable`) | none | Returns a game enumeration as a table from member name to number. |
 
 ## core/runtime
 
@@ -92,8 +92,8 @@ How a script registers what it handles: per-entityDef events, Script node inputs
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `on.enemy(entitydef)` | `on, boolean` | server | none | Returns registration calls bound to one enemy's scripted behavior, so its handlers belong to that enemy alone. |
-| `on.add(hook, key [, handler [, opts]])` | `boolean` | server | hooks | Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first. |
-| `on.unhook(hook, key [, event_key])` | `boolean` | server | hooks | Removes a hook by key, or both event registrations with on.unhook("event", name, key). |
+| `on.add(hook, key [, handler [, opts]])` | `boolean` | server (`client_callable`) | hooks | Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first. |
+| `on.unhook(hook, key [, event_key])` | `boolean` | server (`client_callable`) | hooks | Removes a hook by key, or both event registrations with on.unhook("event", name, key). |
 | `on.list()` | `table` | shared | none | Lists this mod's registrations on the hook bus and the entity bus, for diagnosis. |
 | `handle:exists()` | `boolean` | shared | none | Returns true while this handle still resolves to its object. |
 | `e:data()` | `table\|nil` | shared | none | Returns a table private to this mod where the script keeps its own values for the entity, dropped with the entity. |

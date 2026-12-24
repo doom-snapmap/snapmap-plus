@@ -1711,6 +1711,12 @@ static int l_start_fx(lua_State *L)
     return bool1(L, ent && cond >= 0 && CE(start_fx) && g_ce.start_fx(ent, cond));
 }
 
+static int l_stop_gore_fx(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "stop_gore_fx", NULL);
+    return bool1(L, ent && CE(stop_gore_fx) && g_ce.stop_gore_fx(ent));
+}
+
 static int l_stop_fx(lua_State *L)
 {
     void *ent = sh_script_api_entity(L, 1, "stop_fx", NULL);
@@ -3016,6 +3022,31 @@ static int c_stop_fx(void *ent, int condition)
     return ok;
 }
 
+/* A wound's spray runs on idGoreComponent.fxManager, independent of
+ * idEntity.fxManager. In particular a cut must not stop the body's fade. */
+typedef void (*fx_stop_all_fn)(void *manager, int time_ms, int immediate);
+static fx_stop_all_fn g_fx_stop_all;
+
+static int c_stop_gore_fx(void *ent)
+{
+    const sh_rf_host *host = sh_script_reflect_host();
+    const sh_script_engine *e = sh_script_api_engine();
+    const char *cls = ent ? sh_script_reflect_class_of(ent) : NULL;
+    sh_rf_loc slot = {0};
+    char err[128];
+    int now, ok = 0;
+    if (!host || !cls || !g_fx_stop_all || !e || !e->game_time_ms || !e->game_time_ms(&now)) return 0;
+    if (!sh_rf_resolve(host, ent, cls, "goreComponent.fxManager", &slot, err, sizeof err)) return 0;
+    if (slot.addr && !strcmp(slot.type, "idFXManager")) {
+        __try {
+            g_fx_stop_all((void *)slot.addr, now, 1);
+            ok = 1;
+        } __except (av_only(GetExceptionCode())) { ok = 0; }
+    }
+    sh_rf_loc_free(&slot);
+    return ok;
+}
+
 static void c_beam_reset(void)
 {
     typedef void (*shutdown_fn)(void *);
@@ -3642,7 +3673,7 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
         c_start_fx, c_stop_fx, c_actor_damage, c_fx_hard_stops, c_is_projectile, NULL, c_twitch_weight,
         NULL, sh_ribbon_view_position, c_actor_damage_ex, c_emp_stun, c_draw_beam, c_beam_reset,
         c_project_decal, c_remove_decal, c_decal_reset, c_set_burn, c_set_effect_owner, c_trace_mask,
-        c_is_hitscan_proj, c_fire_hitscan
+        c_is_hitscan_proj, c_fire_hitscan, c_stop_gore_fx
     };
     const IMAGE_NT_HEADERS64 *nt;
     const IMAGE_SECTION_HEADER *sec;
@@ -3679,6 +3710,8 @@ int sh_script_combat_install(const sig_result *results, size_t count, const uint
     if (!g_ent_start_fx || !g_ent_stop_fx)
         combat_off("the game's entity effect calls were not found in this executable, so play_effect(e, condition) and "
                    "stop_effect(e, condition) do nothing on an effect entity");
+    g_fx_stop_all = sh_sig_resolve_id(module_base, SH_SIG_CombatFxStopAll, &r) == SIG_OK
+                    ? (fx_stop_all_fn)r.addr : NULL;
     if (sh_sig_resolve_id(module_base, SH_SIG_CombatFxActionStop, &r) == SIG_OK)
         g_fx_stop_target = (fx_action_stop_fn)r.addr;   /* without it and the request end_effects_at_once answers false */
     if (sh_sig_resolve_id(module_base, SH_SIG_CombatFxActionRequest, &r) == SIG_OK)

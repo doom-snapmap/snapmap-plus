@@ -57,6 +57,8 @@ typedef struct sh_modsound_bank {
     uint64_t size;
     char     bundle[80];
     char     build[65];
+    char     file_hash[65];
+    uintptr_t submitted_view; /* token paired with submitted_gen under the table lock */
     char    *author_path;
     int      wanted;
     volatile long submitted_gen;   /* the LoadBanks generation of its submit; 0 when not submitted */

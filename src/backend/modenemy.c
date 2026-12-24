@@ -12,6 +12,7 @@
 #include "modlook.h"
 #include "sdkvalues.h"
 #include "sdkparse.h"
+#include "enemy_placement.h"
 
 typedef struct standin_spec {
     const char *key;
@@ -119,12 +120,14 @@ static int compile_enemy(const char *path, const char *text, size_t len, char **
     char dmg[192] = "", behavior[192] = "", targeting[192] = "";
     double health = -1.0, fov = -1.0, height = -1.0;
     int fuel = -1, drops = 1, burnaway = 1, teleport_in = 1, stagger = 1, scripted = 1;
+    enemy_placement place;
     int r;
     size_t i;
 
     r = sdk_parse(path, text, len, &d, why, why_len);
     if (r < 0) return SH_LOOK_OOM;
     if (r == 0) return SH_LOOK_MISTAKE;
+    if (!enemy_placement_read(&d, &place, why, why_len)) goto mistake;
 
     for (i = 1; i < d.root->count; i++) {
         const sdk_item *it = &d.root->items[i];
@@ -132,6 +135,7 @@ static int compile_enemy(const char *path, const char *text, size_t len, char **
         size_t k;
         int known = 0;
         if (!it->count) continue;
+        if (enemy_placement_field(it->atoms) >= 0) continue;
         sdk_text(&it->atoms[0], w, sizeof w);
         for (k = 0; k < sizeof FIELDS / sizeof FIELDS[0]; k++)
             if (sdk_is(&it->atoms[0], sdk_word(FIELDS[k]))) known = 1;
@@ -213,6 +217,22 @@ static int compile_enemy(const char *path, const char *text, size_t len, char **
 
     if (fov < 0) fov = st->default_fov;
     if (height < 0) height = st->default_height;
+    if (place.joint[0] && (!dmg[0] || !targeting[0])) {
+        const char *logical = strstr(path, "entitydef/");
+        char derived[192];
+        logical = logical ? logical + strlen("entitydef/") : path;
+        const char *id = !strncmp(logical, "mods/", 5) ? strchr(logical + 5, '/') : NULL;
+        size_t n = strlen(logical);
+        if (!model[0] || !id || strlen(id) <= 6 || _stricmp(logical + n - 5, ".decl") ||
+            snprintf(derived, sizeof derived, "%.*s/_enemy/%.*s", (int)(id - logical), logical,
+                     (int)(n - (size_t)(id - logical) - 6), id + 1) >= (int)sizeof derived - 4) {
+            sdk_say(why, why_len, &d, d.root->line, "Give this enemy a model and a short entities/ path to use head_joint.");
+            goto mistake;
+        }
+        if (!dmg[0]) strcpy_s(dmg, sizeof dmg, derived);
+        if (!targeting[0]) strcpy_s(targeting, sizeof targeting, derived);
+        snprintf(model, sizeof model, "%s.md6", derived);
+    }
 
     /* Monster type is on idDeclAIBehavior. Preserve the stand-in's behavior
      * unless the author selects another one. */

@@ -21,6 +21,8 @@ int sh_modserve_index_build(const char *mods_root);
 /* The same for the store's root (sh_ms_root, modlibrary.h). Called once by the
  * bootstrap before the provider hook is installed. */
 int sh_modserve_index_boot(void);
+/* Release unused read-ahead as soon as native palette registration ends. */
+void sh_modserve_boot_reads_done(void);
 
 /* Rebuild from the folder of the last build (after an install or a fetch).
  * Decls already registered stay registered; editor rows of new bundles need
@@ -473,6 +475,8 @@ typedef struct sh_modserve_attrib {
  * 0 left at the engine's level). Main thread. */
 int  sh_modserve_keepable(const void *resource);
 int  sh_modserve_keep(void *resource);
+/* Private Blueprint wrapper retirement. Caller has excluded placed instances. */
+int sh_modserve_refresh_module(const char *name, void *decl, void *world, void *floor);
 /* Validate a resolved, loaded editor reference; admission also keeps a preloaded target. */
 int  sh_modserve_palette_reference(void *resource, int retain);
 void sh_modserve_kept_add(const void *resource);
@@ -815,7 +819,7 @@ int  sh_modserve_scope_source(int when);
  * first cause, malloc'd, in *cause when cause is not NULL). */
 int sh_modserve_bundle_state(const char *bundle_hash, char **cause);
 
-/* A local folder is absent (0), present (1), or its files no longer match its build (SH_MODMANIFEST_LOCAL_STALE). */
+/* A local mod is absent (0), present (1), stale (SH_MODMANIFEST_LOCAL_STALE) or disabled (SH_MODMANIFEST_LOCAL_DISABLED). */
 int sh_modserve_salt_installed(const char *salt);
 /* 1 when the root folder of `salt` is here and does not carry `name` (a placed name a local row lists): the row then
  * stands in beside the folder (the content cache's stand-in composition of the salt serves only what the folder
@@ -1024,7 +1028,7 @@ typedef struct sh_modserve_diff {
     int changed_decls, changed_models, changed_images;
     int changed_anims;                    /* anims, reloaded in place at the next map load */
     int changed_map;                      /* other files the next map load reads again (generated/swf/) */
-    int changed_restart;                  /* other files nothing reloads in this process (sound banks, skeletons, ...) */
+    int changed_restart;                  /* no reload route. Skeletons are checked against live engine state. */
     int changed_scripts;                  /* mod scripts (added or changed): read again at the next Play */
     int added, added_decls, added_rows;   /* new requests; of them new decl names; of those editor rows */
     int added_active;                     /* new gameplay decl names of mods registered this session */
@@ -1231,6 +1235,9 @@ int modserve_activate_bundles(const char *const *bundle_hashes, int n);
 int sh_modserve_scope_hashes(char (*out)[SH_MODSERVE_HASH_HEX + 1], int cap);
 #ifndef SH_MODSERVE_PURE
 #include "signatures.h"
+
+/* Arm the main-thread string pass before the boot index can serve its first decl. */
+void sh_modserve_boot_strings(const uint8_t *module_base);
 
 /* Bind the decl registry, process-heap scope, main-thread identity and resource observers at startup.
  * Resource observers pass through until a serving pass needs them, including direct actor rows.

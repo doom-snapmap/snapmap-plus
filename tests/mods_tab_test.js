@@ -935,31 +935,30 @@ test('In this map: out of the map, a mod with objects to place only says to plac
   assert.equal(modsTab.placeable({editorRows: 0, modules: 0, facts: null}), false);
   assert.equal(modsTab.placeable(null), false);
 });
-test('In this map: Use in this map only for a mod with nothing to place; it sends mapAddMod and the mod is then used as a whole', () => {
+test('In this map: Apply to map adds a whole-map rule',  () => {
   const d = withMapMods(v4.map.mods.filter(r => r.salt !== 'barehand'));
   const h = live(d);
   h.ui.select('bare-hands');
   const im = inMap(h);
   assert.equal(im.state, 'out');
   assert.deepEqual(im.box.all('mods-line').map(n => n.textContent), ['It has nothing to place, so a map uses it as a whole.']);
-  assert.equal(im.toggle.getAttribute('role'), 'switch');
-  assert.equal(im.toggle.getAttribute('aria-label'), 'Use in this map');
-  assert.equal(im.toggle.checked, false);
-  im.toggle.dispatch('change');
+  assert.equal(im.toggle, undefined);
+  assert.equal(im.buttons[0].textContent, 'Apply to map');
+  im.buttons[0].click();
   assert.deepEqual(h.sent.filter(m => m.cmd === 'modsAction').slice(-1)[0], {cmd: 'modsAction', action: 'mapAddMod', arg: 'bare-hands'});
   assert.equal(h.toasts.pop().text, 'Bare Hands is now used by the whole of Hell Guard Arena; save the map to keep it.');
   const after = inMap(h);
   assert.equal(after.state, 'map', 'the document drives it');
   assert.equal(after.head, 'The whole map uses it');
-  assert.equal(after.toggle.checked, true);
+  assert.equal(after.buttons[0].textContent, 'Remove from map');
   assert.equal(iconOf(rowOf(h, 'bare-hands')), 'map');
   const busy = harness();
   shown(busy, d);
   busy.ui.select('bare-hands');
-  assert.equal(inMap(busy).toggle.disabled, false);
+  assert.equal(inMap(busy).buttons[0].disabled, false);
   busy.nodes.modsRefreshBtn.click();
   assert.equal(busy.ui.state().busy, 'rescan');
-  assert.equal(inMap(busy).toggle.disabled, true, 'held while another action runs');
+  assert.equal(inMap(busy).buttons[0].disabled, true, 'held while another action runs');
 });
 test('In this map: a mod used as a whole, or whose objects the map places, can be removed from the map; the dry run drives it', () => {
   const h = live();
@@ -967,8 +966,8 @@ test('In this map: a mod used as a whole, or whose objects the map places, can b
   let im = inMap(h);
   assert.equal(im.state, 'map');
   assert.equal(im.head, 'The whole map uses it');
-  assert.equal(im.toggle.checked, true);
-  im.toggle.dispatch('change');
+  assert.equal(im.buttons[0].textContent, 'Remove from map');
+  im.buttons[0].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'mapRemoveModPreview', arg: 'bare-hands'});
   assert.equal(h.ui.state().modal.page, 'confirm');
   assert.equal(h.nodes.modsMapHost.all('modal-title')[0].textContent, 'Remove Bare Hands from Hell Guard Arena?');
@@ -976,14 +975,14 @@ test('In this map: a mod used as a whole, or whose objects the map places, can b
   modalButtons(h)[0].click();
   assert.equal(h.ui.state().modal.open, false, 'started from the details pane: Cancel closes the dialog');
   h.ui.select('bare-hands');
-  inMap(h).toggle.dispatch('change');
+  inMap(h).buttons[0].click();
   modalButtons(h)[1].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'mapRemoveMod', arg: 'bare-hands'});
   assert.equal(h.ui.state().modal.open, false, 'started from the details pane: the dialog closes');
   assert.match(h.toasts.pop().text, /^Removed Bare Hands from Hell Guard Arena: 0 objects deleted\./);
   im = inMap(h);
   assert.equal(im.state, 'out');
-  assert.equal(im.toggle.checked, false);
+  assert.equal(im.buttons[0].textContent, 'Apply to map');
   /* the objects the map places */
   h.ui.select('alex.r2-imp');
   im = inMap(h);
@@ -1130,6 +1129,48 @@ test('In this map: a copy of the mod the map holds as published says so; another
   u.ui.select('Arena Gates');
   assert.deepEqual(inMap(u).buttons, []);
   assert.ok(!inMap(u).box.textContent.includes('published copy'));
+});
+test('library controls use stable ids across local and Workshop mods, independently of map choices', () => {
+  for (const workshop of [false, true]) {
+    const h = harness();
+    const data = withMapMods([]);
+    const mod = {key: workshop ? 'workshop/skin1234' : 'My Skins', salt:'skin1234', name:'Skins',
+                 state:'ready', hasFolder:true, placeable:true, editorRows:0, modules:0};
+    data[workshop ? 'workshopMods' : 'mods'] = [mod];
+    shown(h, data);
+    h.ui.select(mod.key);
+    assert.equal(inMap(h).buttons.length, 0);
+    const toggle = h.nodes.modsDetail.all('ti-toggle-input')[0];
+    assert.equal(toggle.getAttribute('role'), 'switch');
+    assert.equal(toggle.checked, true);
+    toggle.dispatch('change');
+    assert.deepEqual(h.sent.at(-1), {cmd:'modsAction', action:'disableMod', arg:'skin1234'});
+    assert.ok(toggle.disabled);
+    assert.ok(toggle.checked, 'only the reply changes availability');
+    h.ui.onMessage({kind:'modsActionResult', action:'disableMod', ok:true, message:'Mod disabled.', data:{}});
+    mod.disabled = true;
+    answer(h, data);
+    assert.equal(h.nodes.modsDetail.all('ti-toggle-input')[0].checked, false);
+    assert.equal(rowOf(h, mod.key).all('mods-row-sub')[0].textContent, 'Disabled');
+    assert.equal(inMap(h).state, 'disabled');
+    h.nodes.modsDetail.all('ti-toggle-input')[0].dispatch('change');
+    assert.deepEqual(h.sent.at(-1), {cmd:'modsAction', action:'enableMod', arg:'skin1234'});
+  }
+});
+test('only known whole-map mods offer Apply to map and disabled maps offer Enable', () => {
+  const data = withMapMods([mapRow({name:'Logic', salt:'game1234', state:'disabled'})]);
+  data.workshopMods = [{name:'Logic', salt:'game1234', state:'ready', disabled:true}];
+  const h = harness();
+  shown(h, data);
+  const banner = h.nodes.modsMissingBanner;
+  assert.match(banner.textContent, /Logic, currently disabled/);
+  banner.tags('button')[0].click();
+  assert.deepEqual(h.sent.at(-1), {cmd:'modsAction', action:'enableMod', arg:'game1234'});
+  const empty = {open:true, mods:[]};
+  for (const mod of [{}, {workshop:true, hasFolder:false}, {scripts:{node:true}}, {placeable:true},
+                     {workshop:true, hasFolder:true, mapWide:true, placeable:true}])
+    assert.equal(modsTab.mapState(empty, mod).action, '');
+  assert.equal(modsTab.mapState(empty, {workshop:true, hasFolder:true, mapWide:true}).action, 'use');
 });
 test('placed mods expose no second switch or manual opt-in', () => {
   const d = clone(v4);
@@ -1396,18 +1437,18 @@ test('a choice between mods can be cleared; Remove from map is the one wording',
   assert.equal(sel().value, '', 'cleared');
   assert.ok(!/Delete from map/.test(source), 'every control says Remove from map');
 });
-test('Use in this map and back, from the block; the backend answers a mod that is used or not installed', () => {
+test('Apply to map and back, from the block; the backend answers a mod that is used or not installed', () => {
   const h = live(withMapMods(v4.map.mods.filter(r => r.salt !== 'barehand')));
   h.ui.select('bare-hands');
-  inMap(h).toggle.dispatch('change');
+  inMap(h).buttons[0].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'mapAddMod', arg: 'bare-hands'});
   assert.match(h.toasts.pop().text, /^Bare Hands is now used by the whole of Hell Guard Arena; save the map to keep it\.$/);
-  assert.equal(inMap(h).toggle.checked, true);
-  inMap(h).toggle.dispatch('change');
+  assert.equal(inMap(h).buttons[0].textContent, 'Remove from map');
+  inMap(h).buttons[0].click();
   assert.equal(h.ui.state().modal.page, 'confirm');
   modalButtons(h)[1].click();
   assert.equal(h.ui.state().modal.open, false, 'started from the details pane: the dialog closes');
-  assert.equal(inMap(h).toggle.checked, false);
+  assert.equal(inMap(h).buttons[0].textContent, 'Apply to map');
   h.ui.act('mapAddMod', 'no such mod');
   assert.deepEqual(h.toasts.pop(), {text: 'no such mod is not installed.', kind: 'err'});
   h.ui.act('mapAddMod', 'bare-hands');

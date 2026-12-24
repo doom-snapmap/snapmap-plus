@@ -214,12 +214,12 @@ void ui_mods_set_watched(bool active)
 }
 
 /* Start a job unless one is running. Read-only queries queue in FIFO order so concurrent Settings/Workshop
- * refreshes never turn each other away. Clear cache can wait for a read. Other writes refuse when busy. */
+ * refreshes never turn each other away. Clear cache and library switches can wait for a read. */
 struct UiModsPendingRead { int action; std::string arg; };
 static bool g_mods_list_pending = false;
 static std::deque<UiModsPendingRead> g_mods_read_queue;
 
-static sh_mods_message::PendingClear g_mods_clear;
+static sh_mods_message::PendingWrite g_mods_write;
 
 bool ui_mods_begin(int action, bool pick, const std::string &arg)
 {
@@ -231,7 +231,7 @@ bool ui_mods_begin(int action, bool pick, const std::string &arg)
             g_mods_list_pending = true;
             return false;
         }
-        if (!pick && g_mods_clear.defer(action, arg)) return true;
+        if (!pick && g_mods_write.defer(action, arg)) return true;
         if (!pick && sh_mods_message::queueable_read(action, arg)) {
             for (const auto &q : g_mods_read_queue) {
                 if (q.action == action && q.arg == arg) return true;
@@ -245,7 +245,7 @@ bool ui_mods_begin(int action, bool pick, const std::string &arg)
         ui_mods_post_result(name, false, L"Another mods action is still running.", nullptr);
         return false;
     }
-    g_mods_clear.started(action, arg);
+    g_mods_write.started(action, arg);
     g_mods_job.action = action;
     g_mods_job.pick = pick;
     g_mods_job.arg = arg;
@@ -311,7 +311,9 @@ static void ui_mods_finish()
     InterlockedExchange(&g_mods_done, 0);
     InterlockedExchange(&g_mods_busy, 0);
     if (had_list) g_mods_list_pending = false;
-    if (g_mods_clear.take() && ui_mods_begin(SH_MODS_ACT_CONTENT, false, "removePlayed")) return;
+    std::string arg;
+    int next_write = g_mods_write.take(arg);
+    if (next_write && ui_mods_begin(next_write, false, arg)) return;
     if (g_mods_list_pending) {
         g_mods_list_pending = false;
         if (ui_mods_begin(0, false, std::string())) return;

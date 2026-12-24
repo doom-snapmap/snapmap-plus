@@ -1138,7 +1138,7 @@ static void ws_scan_rows(ws_scan *sc, const sh_modmanifest_list *rows, const cha
             }
         }
         if (row->uses_map && !sc->oom) {
-            char *root = sh_text("Use in this map");
+            char *root = sh_text("Apply to map");
             if (!root) { sc->oom = 1; break; }
             {
                 char **grown = (char **)realloc(im.objects, (im.nobjects + 1) * sizeof *grown);
@@ -2765,10 +2765,21 @@ int sh_ws_publish(const char *folder, const char *label, const char *notes, cons
         code = b.oom ? MODNET_E_NOMEM : modnet_json("POST", route, b.p, b.n, &s, 30000, &resp, NULL, io, &r);
         free(b.p);
         if (code == MODNET_E_CONFLICT && attempt == 0 && r.message && strstr(r.message, "belongs to another author")) {
-            /* The salt is another author's on the Workshop: resalt atomically in staging (never corrupting mod.json
-             * on disk beforehand, and keeping binary namespace mapping with from_name=0), rebuild, and publish again. */
-            char fresh[SH_SALT_LEN + 1], *cause = NULL;
             sh_unit_free(&u);
+            /* A different linked account can conflict with our own listing.
+             * Never turn an update into a new mod and strand existing maps. */
+            sh_ws_list history;
+            int readable = sh_ws_read(&history) >= 0;
+            const sh_ws_sub *prior = readable ? sh_ws_find(&history, salt) : NULL;
+            int preserve = !readable || (prior && prior->owned);
+            sh_ws_list_free(&history);
+            if (preserve) {
+                if (why) *why = sh_text("Check that this PC is linked to the account that published this mod, then try the update again.");
+                goto done;
+            }
+            /* A new mod collided on its first publication. Resalt atomically
+             * in staging, keeping its binary namespace mapping. */
+            char fresh[SH_SALT_LEN + 1], *cause = NULL;
             ws_pub_prog_stage("packaging", NULL);
             if (sh_ms_resalt_folder(folder, salt, fresh, &cause) != 1) {
                 if (why) *why = sh_textf("This mod's name on the Workshop belongs to another author, and it could not take a new one: %s",

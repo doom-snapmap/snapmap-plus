@@ -1232,5 +1232,45 @@ assert.equal(sandbox.assetModalOpen(), false);
   assert(/data-ab-new="1"[^>]*disabled/.test(details), 'worldspawn disables Place in map');
 }
 
+/* One catalog invalidation for a new provider, including a late reply
+ * belonging to the previous index. Map edits alone keep the cache. */
+{
+  drain();
+  sandbox.modsUi = {onMessage:d => d.kind === 'mods'};
+  const publish = (gen, catalogRevision) => sandbox.onMessage({kind:'mods',data:{gen,catalogRevision}});
+  sandbox.abPendingKinds = {};
+  sandbox.abCatalogLru = [];
+  publish(1,'11');
+  publish(2,'11');
+  assert.equal(drain().length,0);
+  publish(3,'12');
+  assert.deepEqual(drain().map(m => m.cmd),['settingsLoad'], 'an unopened catalog stays lazy');
+  sandbox.abFetch('module');
+  assert.deepEqual(listKinds(),[9]);
+  const custom = 'maps/modules/palettes/mega_blessed/mods/test/room.bmodel';
+  receive(9,custom + '\n');
+  assert(sandbox.abNames.module.includes(custom));
+  sandbox.abPins = [{type:'module',name:custom}];
+  sandbox.abPinsRebuild();
+  assert(sandbox.abNames.pinned.includes(custom));
+  tab.type = 'module';
+  tab.sel = custom;
+  publish(4,'13');
+  assert.equal(tab.sel,null);
+  assert(!sandbox.abNames.module);
+  assert.deepEqual(listKinds(),[9]);
+  publish(5,'14');
+  assert.deepEqual(listKinds(),[]);
+  receive(9,custom + '\n');
+  assert(!sandbox.abNames.module, 'the old reply cannot resurrect the disabled module');
+  assert.deepEqual(listKinds(),[9]);
+  receive(9,'maps/modules/palettes/mega_blessed/stock/room.bmodel\n');
+  assert(!sandbox.abNames.module.includes(custom));
+  assert(!sandbox.abNames.pinned.includes(custom) && sandbox.abIsPinned(custom));
+  publish(6,'15');
+  receive(9,custom + '\n');
+  assert(sandbox.abNames.pinned.includes(custom));
+}
+
 if (failures) process.exit(1);
 console.log('asset browser tests passed');

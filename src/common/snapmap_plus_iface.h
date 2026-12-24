@@ -449,9 +449,12 @@ typedef int (*sh_budget_fn)(struct sh_iface *self, sh_budget_call *call);
 /* Action 32 retired. */
 #define SH_MODS_ACT_TILE               33    /* arg: "<folder>\t<previewImage>": one Toybox thumbnail (read only) */
 #define SH_MODS_ACT_MESH               34    /* arg: "<check|archive|restore>\t<folder>\t<mesh path>" */
+#define SH_MODS_ACT_ENABLE             35    /* arg: stable mod id, local or subscribed */
+#define SH_MODS_ACT_DISABLE            36    /* arg: stable mod id, local or subscribed */
 static inline int sh_mods_worker_action(int action)
 {
-    return action == SH_MODS_ACT_INSTALL || action == SH_MODS_ACT_NEW_MOD || action == SH_MODS_ACT_RESCAN ||
+    return action == SH_MODS_ACT_ENABLE || action == SH_MODS_ACT_DISABLE ||
+           action == SH_MODS_ACT_INSTALL || action == SH_MODS_ACT_NEW_MOD || action == SH_MODS_ACT_RESCAN ||
            action == SH_MODS_ACT_KEY || action == SH_MODS_ACT_TILE || action == SH_MODS_ACT_FILES || action == SH_MODS_ACT_FILE_TEXT ||
            action == SH_MODS_ACT_MESH || action == SH_MODS_ACT_CONTENT ||
            action == SH_MODS_ACT_WORKSHOP || action == SH_MODS_ACT_WORKSHOP_READ;

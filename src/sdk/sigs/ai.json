@@ -695,6 +695,16 @@
       "rva_gl": "0x392F60"
     },
     {
+      "name": "AiPainGroupIndex",
+      "doc": "Index of the model joint group containing a joint, or -1 when absent",
+      "pattern": [
+        "48 83 EC 08 4C 8B D9 83 FA 0C 0F 87 99 00 00 00 48 89 5C 24 10 33 DB 48",
+        "63 C2 48 FF C0 48 89 3C 24 48 8D 04 40 48 63 4C C1 08"
+      ],
+      "rva_vk": "0x15BAD90",
+      "rva_gl": "0x15BBE00"
+    },
+    {
       "name": "AiFactionRelation",
       "doc": "idFaction::GetRelationship(self_faction, other_faction)",
       "pattern": "48 89 5C 24 08 57 48 83 EC 20 48 8B DA 48 8B F9 48 85 D2 74 71",

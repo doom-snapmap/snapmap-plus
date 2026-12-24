@@ -1,0 +1,1297 @@
+{
+  "combat": {
+    "module": "CombatKit",
+    "types": {
+      "DamageOptions": {
+        "attacker?": "Entity",
+        "inflictor?": "Entity",
+        "amount?": "number",
+        "archetype?": "string|GameName",
+        "damage?": "string|GameName",
+        "damage_decl?": "string|GameName",
+        "gore?": "string|GameName|boolean",
+        "dir?": "Vec3",
+        "point?": "Vec3",
+        "impulse?": "number",
+        "falter?": "boolean",
+        "scale?": "number",
+        "force_gib?": "boolean"
+      },
+      "CombatHit": {
+        "entity": "Entity",
+        "point?": "Vec3",
+        "landed?": "boolean",
+        "distance?": "number",
+        "fraction?": "number",
+        "dot?": "number"
+      },
+      "CombatSwing: DamageOptions": {
+        "start_pos?": "Vec3",
+        "end_pos?": "Vec3",
+        "range?": "number",
+        "radius?": "number",
+        "height?": "number",
+        "half_angle?": "number",
+        "ignore?": "Entity|Entity[]",
+        "content_mask?": "integer",
+        "max_results?": "integer",
+        "hit_set?": "table<Entity,boolean>",
+        "predicate?": "fun(entity:Entity, hit:CombatHit):boolean",
+        "on_hit?": "fun(hit:CombatHit, landed:boolean)"
+      },
+      "CombatKit": {
+        "archetypes": "table<string,string>",
+        "gore_presets": "table<string,string>",
+        "is_bfg_tendril": "fun(hit:string|table):boolean",
+        "resolve_archetype": "fun(name?:string|GameName):string|GameName",
+        "resolve_gore": "fun(name?:string|GameName|boolean):string|GameName|boolean|nil",
+        "damage_hit": "fun(target:Entity, opts:DamageOptions):boolean",
+        "cone_hits": "fun(origin:Vec3|Entity, forward:Vec3, range:number, half_angle_deg:number, opts?:CombatSwing):CombatHit[]",
+        "swing": "fun(attacker:Entity, opts?:CombatSwing):CombatHit[]"
+      }
+    }
+  },
+  "enemy": {
+    "module": "Enemy",
+    "types": {
+      "EnemyState": {
+        "target?": "Entity",
+        "released?": "boolean",
+        "claiming?": "boolean",
+        "fighter?": "table"
+      },
+      "EnemyAttack": {
+        "kind?": "string",
+        "anim?": "string",
+        "damage?": "number",
+        "range?": "number",
+        "min_range?": "number",
+        "reach?": "number",
+        "frame?": "integer One-based hit frame.",
+        "frames?": "integer[] Ordered one-based contact frames.",
+        "fps?": "number",
+        "cue?": "string",
+        "windup?": "number",
+        "count?": "integer",
+        "interval?": "number",
+        "duration?": "number",
+        "cooldown?": "number",
+        "projectile?": "string",
+        "speed?": "number",
+        "priority?": "number",
+        "condition?": "function",
+        "hits?": "table[]"
+      },
+      "EnemySpec": {
+        "adapter?": "table",
+        "phases?": "EnemyPhaseStep[]",
+        "archetype?": "EnemyArchetypeSpec",
+        "locomotion?": "table",
+        "weapon?": "boolean|table",
+        "frame_events?": "string[]",
+        "native_search?": "boolean|fun(actor:AI, state:EnemyState):boolean",
+        "manual_orders?": "boolean|\"raw\"",
+        "helper?": "boolean",
+        "client?": "table",
+        "bind?": "fun(def:string)",
+        "init?": "fun(actor:AI, state:EnemyState)",
+        "spawn?": "fun(actor:AI, state:EnemyState)",
+        "on_phase?": "fun(actor:AI, index:integer, state:EnemyState)",
+        "think?": "fun(actor:AI, dt:number, state:EnemyState)",
+        "combat_think?": "fun(actor:AI, dt:number, target:Entity, state:EnemyState)",
+        "idle_think?": "fun(actor:AI, dt:number, state:EnemyState)",
+        "leave_combat?": "fun(actor:AI, state:EnemyState)",
+        "suspend?": "fun(actor:AI, reason:string, state:EnemyState)",
+        "resume?": "fun(actor:AI, previous:string, state:EnemyState)",
+        "damage?": "fun(actor:AI, hit:table, state:EnemyState)",
+        "hit?": "fun(actor:AI, victim:Entity, hit:table, state:EnemyState)",
+        "pain?": "fun(actor:AI, reaction:string, damage:number, attacker:Entity?, state:EnemyState)",
+        "projectile?": "fun(actor:AI, shot:Entity, decl:string, origin:table, dir:table, state:EnemyState)",
+        "frame?": "fun(actor:AI, channel:string, args:table, state:EnemyState)",
+        "death?": "fun(actor:AI, hit:table?, state:EnemyState)",
+        "remove?": "fun(actor:AI, state:EnemyState?)",
+        "attacks?": "EnemyAttack[]",
+        "health?": "number",
+        "idle_anim?": "string",
+        "move_anim?": "string",
+        "traversals?": "boolean",
+        "perch?": "boolean",
+        "shield?": "table"
+      },
+      "EnemyClass": {
+        "extend": "fun(self:EnemyClass, spec:EnemySpec):EnemyClass",
+        "bind": "fun(self:EnemyClass, def:string):EnemyClass",
+        "state": "fun(self:EnemyClass, actor:AI):EnemyState?",
+        "spec": "EnemySpec"
+      },
+      "Enemy": {
+        "class": "fun(spec?:EnemySpec):EnemyClass",
+        "bind": "fun(def:string, spec?:EnemySpec):EnemySpec",
+        "on_spawn": "fun(def:string, fn:fun(actor:AI, state:EnemyState))",
+        "state": "fun(actor:AI):EnemyState?",
+        "scale_damage": "fun(actor:AI, amount:number):number",
+        "suspended": "fun(actor:AI):boolean|string|nil",
+        "own": "fun(owner:Entity, helper:Entity, target?:Entity):boolean",
+        "disown": "fun(owner:Entity, helper:Entity):boolean",
+        "helper_ids": "fun(actor:Entity):integer[]",
+        "phase": "EnemyPhase",
+        "FRAME_EVENTS": "string[]",
+        "ground_class": "fun(spec?:EnemySpec):EnemyClass",
+        "flight_class": "fun(spec?:EnemySpec):EnemyClass",
+        "stationary_class": "fun(spec?:EnemySpec):EnemyClass",
+        "turret_class": "fun(spec?:EnemySpec):EnemyClass",
+        "boss_class": "fun(spec?:EnemySpec):EnemyClass"
+      }
+    }
+  },
+  "enemy_archetype": {
+    "module": "EnemyArchetype",
+    "types": {
+      "EnemyArchetypeSpec": {
+        "kind": "string",
+        "spec": "EnemySpec",
+        "perch?": "boolean",
+        "traversals?": "boolean",
+        "controller": "fun(self:EnemyArchetypeSpec, adapter:table, spec:EnemySpec, sdk:Enemy):EnemyDriver"
+      },
+      "EnemyDriver": {
+        "spawn": "fun(self:EnemyDriver, actor:AI, state:EnemyState)",
+        "guard": "fun(self:EnemyDriver, actor:AI, hit:table, state:EnemyState):boolean?",
+        "interrupt": "fun(self:EnemyDriver, actor:AI, state:EnemyState, reason:string)",
+        "finish": "fun(self:EnemyDriver, actor:AI, removed:boolean, state:EnemyState)",
+        "in_arc": "fun(self:EnemyDriver, actor:AI, target:Entity, state:table):boolean",
+        "move": "fun(self:EnemyDriver, actor:AI, target:Entity, state:table, time:number, rush?:boolean)",
+        "impact": "fun(self:EnemyDriver, actor:AI, action:table, state:EnemyState)",
+        "advance": "fun(self:EnemyDriver, actor:AI, state:EnemyState, time:number)",
+        "frame": "fun(self:EnemyDriver, actor:AI, channel:string, state:EnemyState)",
+        "hold": "fun(self:EnemyDriver, actor:AI, state:EnemyState)",
+        "flight_return": "fun(self:EnemyDriver, actor:AI):Vec3?",
+        "recover_flight": "fun(self:EnemyDriver, actor:AI, home:Vec3)",
+        "tick": "fun(self:EnemyDriver, actor:AI, dt:number, state:EnemyState)"
+      },
+      "EnemyAmbush": {
+        "state": "fun(self:EnemyAmbush, actor:AI):table",
+        "spawn": "fun(self:EnemyAmbush, actor:AI):string",
+        "remove": "fun(self:EnemyAmbush, actor:AI)",
+        "provoke": "fun(self:EnemyAmbush, actor:AI)",
+        "is_active": "fun(self:EnemyAmbush, actor:AI):boolean",
+        "is_hidden": "fun(self:EnemyAmbush, actor:AI):boolean",
+        "tick": "fun(self:EnemyAmbush, actor:AI, enemy?:Entity):string?"
+      },
+      "EnemyArchetype": {
+        "ambush_stationary": "fun(adapter:table, spec?:table):EnemyAmbush",
+        "solve_ballistic_arc": "fun(from:Vec3, to:Vec3, speed:number, gravity:number, high_arc?:boolean):Vec3?,number?",
+        "ground": "fun(spec?:EnemySpec):EnemyArchetypeSpec",
+        "flight": "fun(spec?:EnemySpec):EnemyArchetypeSpec",
+        "stationary": "fun(spec?:EnemySpec):EnemyArchetypeSpec",
+        "turret": "fun(spec?:EnemySpec):EnemyArchetypeSpec",
+        "boss": "fun(spec?:EnemySpec):EnemyArchetypeSpec"
+      }
+    }
+  },
+  "enemy_locomotion": {
+    "module": "EnemyLocomotion",
+    "types": {
+      "EnemySpot": {
+        "id": "string|integer",
+        "mode": "string",
+        "pos": "Vec3",
+        "node?": "Vec3",
+        "normal?": "Vec3",
+        "kind?": "string"
+      },
+      "EnemyLocomotion": {
+        "providers": "table<string,table>",
+        "vec": "table<string,function>",
+        "DETOUR": "number",
+        "register": "fun(mode:string, provider:table)",
+        "kind_of": "fun(normal:Vec3):string",
+        "surface_angles": "fun(normal:Vec3, toward:Vec3):Angles",
+        "new": "fun(adapter:table, spec?:table):EnemyLocomotion",
+        "st": "fun(self:EnemyLocomotion, actor:AI):table",
+        "has": "fun(self:EnemyLocomotion, mode:string):boolean",
+        "mode": "fun(self:EnemyLocomotion, actor:AI):string?",
+        "support": "fun(self:EnemyLocomotion, actor:AI):table?",
+        "find_all": "fun(self:EnemyLocomotion, mode:string, actor:AI, target?:Entity, parms?:table):EnemySpot[]",
+        "find": "fun(self:EnemyLocomotion, mode:string, actor:AI, target?:Entity, parms?:table):EnemySpot?",
+        "go": "fun(self:EnemyLocomotion, actor:AI, dest:EnemySpot):boolean?",
+        "target_changed": "fun(self:EnemyLocomotion, actor:AI)",
+        "suspend": "fun(self:EnemyLocomotion, actor:AI, reason:string)",
+        "tick": "fun(self:EnemyLocomotion, actor:AI, dt:number)",
+        "arrived": "fun(self:EnemyLocomotion, actor:AI):boolean",
+        "leave": "fun(self:EnemyLocomotion, actor:AI, on_grounded?:fun(actor:AI))",
+        "traversing": "fun(self:EnemyLocomotion, actor:AI):boolean",
+        "grounded": "fun(self:EnemyLocomotion, actor:AI):boolean",
+        "flight_goal": "fun(adapter:table, actor:AI, desired:Vec3, clearance:number):Vec3?",
+        "holder": "fun(self:EnemyLocomotion, spot:EnemySpot):AI?",
+        "reservation": "fun(self:EnemyLocomotion, actor:AI):EnemySpot?",
+        "perch_spots": "fun(self:EnemyLocomotion, actor:AI, target:Entity, parms?:table):EnemySpot[]",
+        "reserve": "fun(self:EnemyLocomotion, actor:AI, spot:EnemySpot):boolean",
+        "release": "fun(self:EnemyLocomotion, actor:AI)",
+        "forget": "fun(self:EnemyLocomotion, actor:AI)",
+        "cooldown_left": "fun(self:EnemyLocomotion, actor:AI):number",
+        "at_node": "fun(self:EnemyLocomotion, actor:AI, radius?:number):boolean,number?",
+        "spot_valid": "fun(self:EnemyLocomotion, actor:AI, spot:EnemySpot, target:Entity, parms?:table):boolean",
+        "facing_index_of": "fun(spot:EnemySpot, point:Vec3, count:integer):integer",
+        "facing_direction": "fun(spot:EnemySpot, index:integer, count:integer):Vec3",
+        "facing_count": "fun(self:EnemyLocomotion):integer",
+        "facing_index": "fun(self:EnemyLocomotion, actor:AI, point:Vec3, count?:integer):integer",
+        "facing": "fun(self:EnemyLocomotion, actor:AI):integer?",
+        "set_facing_index": "fun(self:EnemyLocomotion, actor:AI, index:integer):boolean",
+        "face": "fun(self:EnemyLocomotion, actor:AI, point:Vec3)",
+        "mount": "fun(self:EnemyLocomotion, actor:AI, spot:EnemySpot, facing?:integer|Vec3):boolean",
+        "seconds_at_spot": "fun(self:EnemyLocomotion, actor:AI):number?"
+      }
+    }
+  },
+  "enemy_phase": {
+    "module": "EnemyPhase",
+    "types": {
+      "EnemyPhaseStep": {
+        "below?": "number",
+        "wounds?": "string[]",
+        "sync?": "string|boolean",
+        "nonlethal?": "boolean",
+        "condition?": "fun(actor:AI, state:EnemyPhaseState):boolean"
+      },
+      "EnemyPhaseState": {
+        "index": "integer",
+        "steps": "EnemyPhaseStep[]",
+        "generation?": "integer",
+        "wounds": "table<string,boolean>",
+        "cast?": "table"
+      },
+      "EnemyPhase": {
+        "clear": "fun(actor:AI)",
+        "peek": "fun(actor:AI):EnemyPhaseState?",
+        "begin": "fun(actor:AI, steps?:EnemyPhaseStep[]):EnemyPhaseState",
+        "of": "fun(actor:AI):EnemyPhaseState",
+        "mark": "fun(actor:AI, name:string)",
+        "below": "fun(actor:AI, fraction:number):boolean",
+        "sync_start": "fun(actor:AI, player:Player|nil, sync:Handle|nil, name?:string)",
+        "sync_end": "fun(actor:AI, player:Player|nil, sync:Handle|nil, cancelled?:boolean)",
+        "cancel": "fun(actor:AI)",
+        "busy": "fun(actor:AI):boolean",
+        "update": "fun(actor:AI):boolean",
+        "nonlethal": "fun(actor:AI):boolean"
+      }
+    }
+  },
+  "enemy_placement": {
+    "alias": "enemy_snapmap"
+  },
+  "enemy_probe": {
+    "module": "EnemyProbe",
+    "types": {
+      "EnemyProbe": {
+        "snapshot": "fun(actor:AI):table",
+        "emit": "fun(out:fun(line:string), kind:string, fields:table, actor?:AI):table",
+        "json_encode": "fun(value:any, key?:string):string",
+        "wrap": "fun(brain:EnemySpec, opts?:table):EnemySpec",
+        "wrap_json": "fun(brain:EnemySpec, opts?:table):EnemySpec"
+      }
+    }
+  },
+  "enemy_snapmap": {
+    "module": "EnemySnapmap",
+    "types": {
+      "EnemySnapmap": {
+        "DEFEND_RADIUS": "number",
+        "ORDER_ARRIVE": "number",
+        "JUMP": "number",
+        "inherit_target": "fun(actor:AI, foe:Entity)",
+        "face_body": "fun(actor:AI, target:Entity|Vec3, fraction?:number, min_angle?:number):boolean",
+        "reclaim": "fun(actor:AI):boolean",
+        "pursue": "fun(actor:AI, target:Entity, radius?:number, flags?:table, stop?:boolean):boolean",
+        "finish_native_path": "fun(actor:AI)",
+        "teleporting": "fun(actor:AI):boolean",
+        "forget": "fun(actor:Entity)",
+        "spawned": "fun(actor:AI)",
+        "placeable": "fun(actor:AI):Entity?",
+        "of": "fun(actor:AI):table",
+        "default_adapter": "fun():table",
+        "acquire": "fun(adapter:table, actor:AI):Entity?",
+        "clamp": "fun(pos:Vec3, home:Vec3, radius:number):Vec3",
+        "return_home": "fun(actor:AI):Vec3?",
+        "order_goal": "fun(adapter:table, actor:AI):Vec3?",
+        "observe_position": "fun(actor:AI, pos:Vec3):table,boolean",
+        "think": "fun(adapter:table, actor:AI, raw_orders?:boolean):Entity?",
+        "control": "fun(adapter:table, actor:AI, state:EnemyState, search?:boolean|function, leave?:function, raw_orders?:boolean):Entity?,Vec3?",
+        "install": "fun(adapter?:table):table"
+      }
+    }
+  },
+  "enemy_status": {
+    "module": "EnemyStatus",
+    "types": {
+      "EnemyStatus": {
+        "is_bfg_tendril": "fun(hit:string|table):boolean",
+        "RESERVED_NATIVE": "table<string,boolean>",
+        "INTERRUPT_REACTIONS": "table<string,boolean>",
+        "of": "fun(actor:AI):table",
+        "clear": "fun(actor:AI)",
+        "native_reason": "fun(adapter:table|nil, actor:AI):string?",
+        "native_control": "fun(adapter:table|nil, actor:AI):boolean",
+        "policy": "fun(actor:AI, attacker?:Entity):table",
+        "is_reserved_native": "fun(reaction:string):boolean",
+        "on_pain": "fun(actor:AI, reaction:string, duration?:number, time?:number):boolean",
+        "apply": "fun(actor:AI, kind:string, duration:number, time?:number, source?:any):number",
+        "cancel": "fun(actor:AI, kind:string)",
+        "has": "fun(actor:AI, kind:string, time?:number):boolean",
+        "tendril": "fun(adapter:table|nil, actor:AI, hit:table)",
+        "update": "fun(adapter:table|nil, actor:AI)",
+        "active_list": "fun(actor:AI, time?:number):string[]",
+        "set_cooldown": "fun(actor:AI, kind:string, seconds:number, time?:number)",
+        "on_cooldown": "fun(actor:AI, kind:string, time?:number):boolean",
+        "interrupt_reason": "fun(adapter:table|nil, actor:AI, time?:number):string|false|nil",
+        "is_interrupted": "fun(adapter:table|nil, actor:AI, time?:number):boolean",
+        "can_attack": "fun(adapter:table|nil, actor:AI, time?:number):boolean"
+      }
+    }
+  },
+  "enemy_target": {
+    "module": "EnemyTarget",
+    "types": {
+      "EnemyTarget": {
+        "RANGE": "number",
+        "RESPECT": "table<string,integer>",
+        "EMOTION": "table<string,integer>",
+        "AWARE": "table<string,integer>",
+        "COMBAT": "table",
+        "FIND": "table",
+        "band": "fun(params?:table):table",
+        "rows_of": "fun(adapter:table, actor:AI):table[]",
+        "is_ally": "fun(actor:AI, other:Entity):boolean",
+        "hostile": "fun(actor:AI, other:Entity):boolean",
+        "lost": "fun(actor:AI, other:Entity)",
+        "relations": "fun(adapter:table, actor:AI, params?:table):table[]",
+        "measurable": "fun(distance:number):boolean",
+        "pick": "fun(list:table[], observer?:Entity):Entity?",
+        "available": "fun(adapter:table, actor:AI, params?:table):table[],Entity?",
+        "holds": "fun(adapter:table, actor:AI, target:Entity, params?:table):boolean",
+        "aimed_at": "fun(adapter:table, actor:AI, target:Entity, cone_deg?:number):boolean,number?",
+        "aimed_duration": "fun(adapter:table, actor:AI, target:Entity, time:number, cone_deg?:number):number",
+        "weapon_tags": "fun(target:Entity):string?",
+        "has_offensive_capabilities": "fun(target:Entity, require_str?:string, exclude_str?:string):boolean"
+      }
+    }
+  },
+  "enemy_weapon": {
+    "module": "EnemyWeapon",
+    "types": {
+      "EnemyWeapon": {
+        "MODES": "string[]",
+        "equip": "fun(actor:AI, item:string|integer):string?",
+        "fire_mode": "fun(actor:AI, mode?:integer|string):boolean|string|nil,string?,string?",
+        "pull": "fun(actor:AI, check?:boolean):boolean?",
+        "release": "fun(actor:AI)",
+        "trigger": "fun(actor:AI, on:boolean, check?:boolean):boolean?",
+        "pulled": "fun(actor:AI):boolean?",
+        "ready": "fun(actor:AI):boolean?",
+        "on_target": "fun(actor:AI, test?:table):boolean?,table",
+        "focus": "fun(actor:AI, target?:Entity|Vec3, aim_point?:Vec3):boolean?",
+        "hold": "fun(actor:AI, turn?:string):boolean,string?",
+        "state": "fun(actor:AI):table",
+        "suspend": "fun(actor:AI)",
+        "clear": "fun(actor:AI)",
+        "tick": "fun(actor:AI, dt:number)"
+      }
+    }
+  },
+  "hud": {
+    "module": "HudKit",
+    "aliases": {
+      "HudAnchor": "\"top_left\"|\"top_center\"|\"top_right\"|\"center_left\"|\"center\"|\"center_right\"|\"bottom_left\"|\"bottom_center\"|\"bottom_right\"",
+      "HudDraw": "fun(ctx:HudDrawContext, canvas:HudCanvas, hud:Hud)",
+      "HudValue": "number|(fun():number)",
+      "MarkerTarget": "WorldPoint|Entity|(fun():WorldPoint|Entity|nil)"
+    },
+    "types": {
+      "HudWidgetMasks": {
+        "NONE": "integer",
+        "HEALTH": "integer",
+        "WEAPONINFO": "integer",
+        "QUICKINFO": "integer",
+        "RETICLE": "integer",
+        "PERKS": "integer",
+        "TICKER": "integer",
+        "OOA": "integer",
+        "KILL": "integer",
+        "CALLOUTS": "integer",
+        "CHALLENGES": "integer",
+        "SCORE": "integer",
+        "COUNTDOWN": "integer",
+        "DAMAGE": "integer",
+        "ENVIRO_DMG": "integer",
+        "DEMON_INFO": "integer",
+        "WEAPON_SEL": "integer",
+        "THREATS": "integer",
+        "POI": "integer",
+        "TURRET": "integer",
+        "OBJECTIVES": "integer",
+        "SP_CHALLENGE": "integer",
+        "PAR_INFO": "integer",
+        "PROGRESS": "integer",
+        "SECURITY": "integer",
+        "MP_PROGRESS": "integer",
+        "SCOREBOARD": "integer",
+        "PROGRESS_BAR": "integer",
+        "MAP_NOTIFICATION": "integer",
+        "MODIFIERS": "integer",
+        "MATCH_RANK": "integer",
+        "EQUIPMENT": "integer",
+        "ALL": "integer"
+      },
+      "CanvasOptions": {
+        "virtual_size?": "number[]",
+        "height?": "number",
+        "safe_frame_16_9?": "boolean",
+        "max_aspect?": "number",
+        "padding?": "number",
+        "safe_insets?": "table<string,number>"
+      },
+      "HudCanvas": {
+        "h": "Hud",
+        "width": "number",
+        "height": "number",
+        "scale": "number",
+        "full_width": "number",
+        "full_height": "number",
+        "ox": "number",
+        "oy": "number",
+        "left": "number",
+        "right": "number",
+        "top": "number",
+        "bottom": "number",
+        "anchor": "fun(canvas:HudCanvas, point:HudAnchor, dx?:number, dy?:number):number,number",
+        "rect": "fun(self:HudCanvas, x:number, y:number, w:number, h:number, color:Color):boolean",
+        "quad": "fun(self:HudCanvas, points:number[], color:Color, opts?:table):boolean",
+        "world_to_screen": "fun(self:HudCanvas, pos:Vec3):number?,number?,boolean?",
+        "bar": "fun(self:HudCanvas, x:number, y:number, w:number, h:number, fraction:number, fill:Color, bg?:Color):boolean",
+        "image": "fun(self:HudCanvas, x:number, y:number, w:number, h:number, material:string, color?:Color, uv?:number[]):boolean",
+        "image_rot": "fun(self:HudCanvas, x:number, y:number, w:number, h:number, angle_deg:number, material:string, color?:Color, uv?:number[]):boolean",
+        "outline": "fun(self:HudCanvas, x:number, y:number, w:number, h:number, thickness:number|nil, color:Color):boolean",
+        "line": "fun(self:HudCanvas, x:number, y:number, x2:number, y2:number, thickness:number|nil, color:Color):boolean",
+        "text": "fun(self:HudCanvas, x:number, y:number, text:string, opts?:table):boolean",
+        "measure": "fun(self:HudCanvas, text:string, opts?:table):number,number",
+        "circle": "fun(self:HudCanvas, x:number, y:number, radius:number, opts?:table):boolean",
+        "arc": "fun(self:HudCanvas, x:number, y:number, radius:number, start_deg:number, end_deg:number, opts?:table):boolean"
+      },
+      "HudRegistration": {
+        "remove": "fun(self:HudRegistration)",
+        "unregister": "fun(self:HudRegistration)"
+      },
+      "HudController: HudRegistration": {
+        "enable": "fun(self:HudController)",
+        "disable": "fun(self:HudController)",
+        "set_enabled": "fun(self:HudController, enabled:boolean)",
+        "is_enabled": "fun(self:HudController):boolean"
+      },
+      "HudDrawContext": {
+        "player": "Player",
+        "alive": "boolean",
+        "recipe?": "any",
+        "health?": "number",
+        "armor?": "number",
+        "max_health?": "number",
+        "max_armor?": "number",
+        "weapon?": "string",
+        "loaded?": "integer",
+        "reserve?": "integer",
+        "capacity?": "integer",
+        "reloading?": "boolean",
+        "extra?": "table"
+      },
+      "HudControllerSpec": {
+        "key?": "string",
+        "enabled?": "boolean",
+        "sync?": "boolean",
+        "weapons?": "string|table",
+        "weapon?": "string",
+        "theme?": "table",
+        "canvas?": "CanvasOptions",
+        "resolve?": "fun(player:Player, active:string):any",
+        "hide_stock?": "string|string[]|boolean",
+        "extra?": "fun(player:Player, recipe:any, active:string):table",
+        "bindings?": "table<string,fun(player:Player, ctx:HudDrawContext):any>",
+        "draw?": "HudDraw",
+        "display?": "HudDraw",
+        "draw_reticle?": "HudDraw",
+        "reticle?": "table|HudDraw",
+        "crosshair?": "table|HudDraw"
+      },
+      "HudWidgetOptions": {
+        "key?": "string",
+        "visible?": "boolean"
+      },
+      "HudRectOptions: HudWidgetOptions": {
+        "x?": "number",
+        "y?": "number",
+        "w?": "number",
+        "h?": "number",
+        "border_thickness?": "number",
+        "border?": "Color",
+        "proportional?": "boolean"
+      },
+      "PanelOptions: HudRectOptions": {
+        "bg?": "Color",
+        "title?": "string",
+        "title_color?": "Color",
+        "title_scale?": "number",
+        "padding?": "number",
+        "draw?": "fun(hud:Hud, panel:HudPanel)"
+      },
+      "HudPanel": {
+        "show": "fun(self:HudPanel)",
+        "hide": "fun(self:HudPanel)",
+        "set_visible": "fun(self:HudPanel, visible:boolean)",
+        "is_visible": "fun(self:HudPanel):boolean",
+        "set_title": "fun(self:HudPanel, title:string)",
+        "set_rect": "fun(self:HudPanel, x:number, y:number, w:number, h:number)",
+        "rect": "fun(self:HudPanel):number,number,number,number",
+        "contains": "fun(self:HudPanel, x:number, y:number):boolean",
+        "hovered": "fun(self:HudPanel):boolean",
+        "remove": "fun(self:HudPanel)"
+      },
+      "BarOptions: HudRectOptions": {
+        "fraction?": "HudValue",
+        "value?": "number",
+        "max?": "number",
+        "fill?": "Color",
+        "background?": "Color",
+        "label?": "string|function",
+        "label_color?": "Color",
+        "label_scale?": "number"
+      },
+      "HudBar": {
+        "set_fraction": "fun(self:HudBar, fraction:HudValue)",
+        "set_value": "fun(self:HudBar, value:number, max?:number)",
+        "set_label": "fun(self:HudBar, label:string)",
+        "set_visible": "fun(self:HudBar, visible:boolean)",
+        "set_rect": "fun(self:HudBar, x:number, y:number, w:number, h:number)",
+        "remove": "fun(self:HudBar)"
+      },
+      "ReticleOptions: HudWidgetOptions": {
+        "length?": "number",
+        "thickness?": "number",
+        "dot_radius?": "number",
+        "ring_radius?": "number",
+        "ring_thickness?": "number",
+        "ring_segments?": "number",
+        "arc_radius?": "number",
+        "arc_thickness?": "number",
+        "arc_start_deg?": "number",
+        "arc_segments?": "number",
+        "size?": "number",
+        "gap?": "HudValue",
+        "angle_deg?": "HudValue",
+        "arc_fraction?": "HudValue",
+        "color?": "Color",
+        "ring_color?": "Color",
+        "arc_color?": "Color",
+        "material?": "string",
+        "hide_stock?": "boolean",
+        "predicate?": "fun():boolean"
+      },
+      "HudReticle": {
+        "set_visible": "fun(self:HudReticle, visible:boolean)",
+        "set_gap": "fun(self:HudReticle, gap:HudValue)",
+        "set_charge": "fun(self:HudReticle, fraction:HudValue)",
+        "set_color": "fun(self:HudReticle, color:Color)",
+        "set_angle": "fun(self:HudReticle, degrees:HudValue)",
+        "remove": "fun(self:HudReticle)"
+      },
+      "MarkerOptions: HudWidgetOptions": {
+        "target?": "MarkerTarget",
+        "offset?": "WorldPoint",
+        "label?": "string|function",
+        "color?": "Color",
+        "proportional?": "boolean",
+        "bar_fraction?": "HudValue",
+        "bar_fill?": "Color",
+        "bar_bg?": "Color",
+        "clamp_edge?": "boolean",
+        "scale?": "number",
+        "radius?": "number",
+        "bar_w?": "number",
+        "bar_h?": "number",
+        "edge_pad?": "number"
+      },
+      "HudMarker": {
+        "set_target": "fun(self:HudMarker, target:MarkerTarget)",
+        "set_label": "fun(self:HudMarker, label:string)",
+        "set_visible": "fun(self:HudMarker, visible:boolean)",
+        "remove": "fun(self:HudMarker)"
+      },
+      "StockElementOptions": {
+        "x?": "number",
+        "y?": "number",
+        "w?": "number",
+        "h?": "number",
+        "text_scale?": "number",
+        "visible?": "boolean",
+        "material?": "string",
+        "color?": "Color",
+        "text?": "string",
+        "uv?": "number[]"
+      },
+      "StockElement": {
+        "name": "string",
+        "set_position": "fun(self:StockElement, x:number, y:number, w:number, h:number):boolean?",
+        "set_uv": "fun(self:StockElement, u1:number, v1:number, u2:number, v2:number):boolean?",
+        "set_color": "fun(self:StockElement, color:Color):boolean?",
+        "set_material": "fun(self:StockElement, material:string):boolean?",
+        "set_text": "fun(self:StockElement, text:string):boolean?",
+        "set_text_scale": "fun(self:StockElement, scale:number):boolean?",
+        "show": "fun(self:StockElement, visible?:boolean):boolean?",
+        "destroy": "fun(self:StockElement):boolean?"
+      },
+      "HudThemeSpec": {
+        "tokens?": "table",
+        "virtual_size?": "number[]",
+        "safe_insets?": "table<string,number>",
+        "safe_frame_16_9?": "boolean",
+        "slots?": "table<string,fun(canvas:HudCanvas, hud:HudState, state:table)>",
+        "init?": "fun(state:table)",
+        "update?": "fun(dt:number, hud:HudState, state:table)",
+        "on_event?": "fun(event:HudEvent, hud:HudState, state:table)"
+      },
+      "HudOverlaySpec": {
+        "layer": "\"world\"|\"reticle\"",
+        "draw": "fun(canvas:HudCanvas, hud:HudState, tokens:table)"
+      },
+      "HudPublisherSpec": {
+        "state": "fun(player:Player, active:string, entry:any):table?",
+        "channel?": "string",
+        "sync?": "boolean",
+        "resolve?": "fun(player:Player, active:string):any",
+        "cursor?": "fun(ctx:table, canvas:HudCanvas, tokens:table)",
+        "exclusive_cursor?": "boolean|fun(ctx:table):boolean",
+        "viewmodel?": "fun(ctx:table)"
+      },
+      "HudPublisher: HudRegistration": {
+        "is_enabled": "fun(self:HudPublisher):boolean",
+        "set_enabled": "fun(self:HudPublisher, enabled:boolean)"
+      },
+      "HudKit": {
+        "WIDGETS": "HudWidgetMasks",
+        "suppress": "fun(owner:any, widgets:string|string[]):boolean",
+        "unsuppress": "fun(owner:any, widgets?:string|string[])",
+        "is_suppressed": "fun(widget:string|string[]):boolean",
+        "canvas": "fun(hud:Hud, opts?:CanvasOptions):HudCanvas",
+        "anchor": "fun(canvas:HudCanvas, point:HudAnchor, dx?:number, dy?:number):number,number",
+        "legacy_sight": "fun(hud:Hud):boolean",
+        "weapon_hud": "fun(spec:HudControllerSpec):HudController",
+        "player_hud": "fun(spec:HudControllerSpec):HudController",
+        "cursor_hit_test": "fun(x:number, y:number, w:number, h:number, cx?:number, cy?:number):boolean,number,number,boolean",
+        "cursor_in_circle": "fun(x:number, y:number, radius:number, cx?:number, cy?:number):boolean,number,number,boolean",
+        "panel": "fun(spec?:PanelOptions):HudPanel",
+        "bar": "fun(spec?:BarOptions):HudBar",
+        "reticle": "fun(spec?:ReticleOptions):HudReticle",
+        "crosshair": "fun(spec?:ReticleOptions):HudReticle",
+        "world_marker": "fun(spec?:MarkerOptions):HudMarker",
+        "stock_element": "fun(player:Player, name:string, spec?:StockElementOptions):StockElement?,string?",
+        "register_theme": "fun(id:string, spec:HudThemeSpec):HudRegistration",
+        "register_ability": "fun(id:string, provider:fun(player:Player, hud:HudState):table?):HudRegistration",
+        "register_overlay": "fun(id:string, spec:HudOverlaySpec):HudRegistration",
+        "publish_weapon": "fun(weapons:string|table, spec:HudPublisherSpec):HudPublisher"
+      }
+    }
+  },
+  "player": {
+    "module": "PlayerKit",
+    "types": {
+      "CameraOptions": {
+        "key?": "string",
+        "enabled?": "boolean",
+        "distance?": "number",
+        "right?": "number",
+        "up?": "number",
+        "fov?": "number",
+        "wall_pad?": "number"
+      },
+      "CameraController": {
+        "enable": "fun()",
+        "disable": "fun()",
+        "is_enabled": "fun():boolean",
+        "set": "fun(patch:CameraOptions)",
+        "remove": "fun()"
+      },
+      "WaterVolumeOptions": {
+        "mins": "Vec3|number[]",
+        "maxs": "Vec3|number[]",
+        "key?": "string",
+        "surface_band?": "number",
+        "on_enter?": "function",
+        "on_exit?": "function"
+      },
+      "WaterVolume": {
+        "is_inside": "fun(player?:Player):boolean",
+        "remove": "fun()"
+      },
+      "DodgeOptions": {
+        "key?": "string",
+        "impulse?": "number",
+        "lift?": "number",
+        "iframes?": "number",
+        "cooldown?": "number"
+      },
+      "DodgeController": {
+        "trigger": "fun(player:Player, dir_xy?:Vec3|number[]):boolean",
+        "in_iframes": "fun(player?:Player):boolean",
+        "remove": "fun()"
+      },
+      "RollOptions": {
+        "key?": "string",
+        "duration?": "number",
+        "anim?": "string",
+        "recovery_lock?": "number",
+        "iframe_start?": "number",
+        "iframe_end?": "number",
+        "lock_input?": "boolean",
+        "restore_yaw?": "boolean",
+        "speed?": "number",
+        "lift?": "number",
+        "blend_in?": "number",
+        "blend_out?": "number",
+        "rate?": "number",
+        "stamina?": "table",
+        "stamina_cost?": "number",
+        "can_spend_stamina?": "fun(cost:number):boolean",
+        "spend_stamina?": "fun(cost:number):boolean?"
+      },
+      "RollController": {
+        "active": "fun():boolean",
+        "in_iframes": "fun():boolean",
+        "elapsed": "fun():number",
+        "yaw": "fun():number",
+        "used_root_motion": "fun():boolean",
+        "cancel": "fun()",
+        "remove": "fun()"
+      },
+      "LockOnOptions: CameraOptions": {
+        "max_range?": "number",
+        "break_range?": "number",
+        "max_angle?": "number",
+        "los?": "boolean",
+        "target_z?": "number",
+        "face_target?": "boolean",
+        "marker?": "boolean",
+        "marker_color?": "Color",
+        "marker_radius?": "number",
+        "filter?": "function"
+      },
+      "LockOnController": {
+        "acquire": "fun():Entity?",
+        "clear": "fun()",
+        "toggle": "fun():Entity?",
+        "switch": "fun(direction?:number):Entity?",
+        "target": "fun():Entity?",
+        "is_locked": "fun():boolean",
+        "remove": "fun()"
+      },
+      "ParryOptions": {
+        "key?": "string",
+        "startup?": "number",
+        "duration?": "number",
+        "riposte_window?": "number",
+        "max_range?": "number",
+        "half_angle?": "number",
+        "stun_damage?": "number",
+        "stun_archetype?": "string",
+        "on_parry?": "function"
+      },
+      "ParryController": {
+        "is_active": "fun():boolean",
+        "is_parried": "fun():boolean",
+        "can_riposte": "fun(target?:Entity):boolean",
+        "riposte_target": "fun():Entity?",
+        "elapsed": "fun():number",
+        "cancel": "fun()",
+        "remove": "fun()"
+      },
+      "PlayerActionOptions": {
+        "buffer_window?": "number",
+        "actions?": "table<string,table>",
+        "stamina?": "table",
+        "on_state?": "function"
+      },
+      "ActionController": {
+        "request": "fun(self:ActionController, name:string, payload?:any):boolean,string?",
+        "force_stagger": "fun(self:ActionController, duration?:number, payload?:any)",
+        "update": "fun(self:ActionController, dt:number)",
+        "state": "fun():string,number,number",
+        "is_busy": "fun():boolean",
+        "buffered": "fun():string?",
+        "clear_buffer": "fun()",
+        "stamina": "fun():number,number",
+        "spend_stamina": "fun(self:ActionController, cost:number):boolean",
+        "remove": "fun()"
+      },
+      "PlayerKit": {
+        "input_dir_yaw": "fun(cam_yaw_deg:number, forward:number, right:number):number",
+        "third_person_camera": "fun(opts?:CameraOptions):CameraController",
+        "water_volume": "fun(spec:WaterVolumeOptions):WaterVolume",
+        "dodge": "fun(spec?:DodgeOptions):DodgeController",
+        "omni_roll": "fun(player:Player, dir_yaw?:number|Vec3|number[], opts?:RollOptions):RollController?,string?",
+        "lock_on": "fun(player:Player, opts?:LockOnOptions):LockOnController",
+        "parry_window": "fun(player:Player, opts?:ParryOptions):ParryController",
+        "action_controller": "fun(player:Player, spec?:PlayerActionOptions):ActionController"
+      }
+    }
+  },
+  "weapon": {
+    "module": "WeaponKit",
+    "types": {
+      "WeaponHudOptions": {
+        "title?": "string",
+        "channel?": "string",
+        "state?": "fun(player:Player, active:string, entry:any):table?",
+        "viewmodel?": "fun(ctx:table)",
+        "cursor?": "fun(ctx:table, canvas:HudCanvas, tokens:table)",
+        "exclusive_cursor?": "boolean|fun(ctx:table):boolean"
+      },
+      "WeaponClassSpec": {
+        "cooldown?": "number Seconds.",
+        "alt_cooldown?": "number Seconds.",
+        "on_deploy?": "fun(player:Player, name:string, weapon:WeaponRegistration)",
+        "on_holster?": "fun(player:Player, name:string, next_name:string|nil, weapon:WeaponRegistration):boolean?",
+        "alt_fire?": "fun(player:Player, name:string, cmd:UserCmd, weapon:WeaponRegistration)",
+        "draw_hud?": "fun(hud:Hud, player:Player, name:string, weapon:WeaponRegistration)",
+        "hud?": "boolean|WeaponHudOptions",
+        "reticle?": "boolean|ReticleOptions",
+        "reload?": "boolean Request the native reload on a fresh input edge.",
+        "on_fire?": "fun(player:Player, name:string, info:table, weapon:WeaponRegistration):boolean? Return false to replace the stock shot.",
+        "on_reload?": "fun(player:Player, phase:\"start\"|\"finish\", mode:integer, weapon:WeaponRegistration)"
+      },
+      "WeaponClass": {
+        "bind": "fun(self:WeaponClass, id:string):WeaponRegistration"
+      },
+      "WeaponVariant": {
+        "name?": "string",
+        "decl?": "string",
+        "label?": "string",
+        "submeshes?": "table<string,boolean>",
+        "hands_action?": "string|boolean",
+        "swap_opts?": "table",
+        "primary_fire?": "fun(player:Player, name:string, info:table, weapon:WeaponRegistration):boolean?",
+        "alt_fire?": "fun(player:Player, name:string, cmd:UserCmd, weapon:WeaponRegistration)",
+        "secondary_fire?": "fun(player:Player, name:string, cmd:UserCmd, weapon:WeaponRegistration)",
+        "cooldown?": "number",
+        "alt_cooldown?": "number",
+        "heat_per_shot?": "number",
+        "heat_decay?": "number",
+        "charge_rate?": "number",
+        "charge_decay?": "number",
+        "archetype?": "string",
+        "gore?": "string|boolean",
+        "reticle?": "boolean|ReticleOptions|function",
+        "on_enter?": "function",
+        "on_exit?": "function"
+      },
+      "WeaponRegistrationSpec: WeaponVariant": {
+        "on_deploy?": "fun(player:Player, name:string, weapon:WeaponRegistration)",
+        "on_holster?": "fun(player:Player, name:string, next_name:string|nil, weapon:WeaponRegistration):boolean?",
+        "draw_hud?": "fun(hud:Hud, player:Player, name:string, weapon:WeaponRegistration)",
+        "hud?": "boolean|WeaponHudOptions",
+        "mods?": "WeaponVariant[]",
+        "initial_mod?": "integer|string",
+        "initial_heat?": "number",
+        "initial_charge?": "number",
+        "alt_button?": "integer|string",
+        "mod_swap_button?": "integer|string",
+        "mod_swap_cooldown?": "number",
+        "mod_swap_action?": "string|boolean",
+        "suppress_mod_swap?": "boolean",
+        "suppress_alt?": "boolean",
+        "hide_stock_reticle?": "boolean",
+        "overheat_threshold?": "number",
+        "overheat_recover?": "number",
+        "overheat_cooldown?": "number",
+        "on_overheat?": "fun(player:Player, weapon:WeaponRegistration)",
+        "on_variant_deploy?": "function",
+        "on_mod_change?": "fun(player:Player, variant:WeaponVariant, previous:WeaponVariant|nil, weapon:WeaponRegistration)"
+      },
+      "HitscanOptions: DamageOptions": {
+        "range?": "number",
+        "radius?": "number",
+        "slot?": "integer",
+        "ignore?": "Entity|Entity[]"
+      },
+      "WeaponRegistration": {
+        "name": "string",
+        "mod": "fun(self:WeaponRegistration, player?:Player):WeaponVariant?",
+        "mod_index": "fun(self:WeaponRegistration, player?:Player):integer?",
+        "mod_name": "fun(self:WeaponRegistration, player?:Player):string?",
+        "heat": "fun(self:WeaponRegistration, player?:Player):number",
+        "set_heat": "fun(self:WeaponRegistration, value:number, player?:Player):number",
+        "add_heat": "fun(self:WeaponRegistration, delta:number, player?:Player):number",
+        "is_overheated": "fun(self:WeaponRegistration, player?:Player):boolean",
+        "charge": "fun(self:WeaponRegistration, player?:Player):number",
+        "set_charge": "fun(self:WeaponRegistration, value:number, player?:Player):number",
+        "add_charge": "fun(self:WeaponRegistration, delta:number, player?:Player):number",
+        "update_meters": "fun(self:WeaponRegistration, dt:number, charging:boolean, player?:Player)",
+        "cooldown_fraction": "fun(self:WeaponRegistration, player?:Player):number",
+        "set_mod": "fun(self:WeaponRegistration, player:Player, target:integer|string):boolean",
+        "next_mod": "fun(self:WeaponRegistration, player:Player):boolean",
+        "damage_hit": "fun(self:WeaponRegistration, player:Player, target:Entity, opts?:DamageOptions):boolean",
+        "hitscan": "fun(self:WeaponRegistration, player:Player, opts?:HitscanOptions):table?",
+        "unregister": "fun(self:WeaponRegistration)"
+      },
+      "TractorOptions": {
+        "range?": "number",
+        "distance?": "number",
+        "speed?": "number",
+        "angle?": "number",
+        "padding?": "number",
+        "projectile_angle?": "number",
+        "projectile_padding?": "number",
+        "radius?": "number",
+        "max_speed?": "number",
+        "response?": "number",
+        "actor?": "fun(entity:Entity):boolean",
+        "round?": "fun(entity:Entity):string?",
+        "prop?": "fun(entity:Entity):boolean",
+        "filter?": "fun(entity:Entity, owner:Player):boolean"
+      },
+      "TractorGrip": {
+        "entity": "Entity",
+        "kind": "string",
+        "offset": "Vec3",
+        "half": "Vec3",
+        "point": "Vec3",
+        "round?": "string",
+        "owner?": "Player",
+        "time?": "number"
+      },
+      "TractorBeam": {
+        "find": "fun(self:TractorBeam, owner:Player, eye:Vec3, forward:Vec3):TractorGrip?",
+        "catch": "fun(self:TractorBeam, owner:Player, target:TractorGrip, time:number):TractorGrip?",
+        "hold": "fun(self:TractorBeam, grip:TractorGrip, eye:Vec3, forward:Vec3, time:number):Vec3?",
+        "release": "fun(self:TractorBeam, grip:TractorGrip, direction?:Vec3):Entity?"
+      },
+      "WeaponKit": {
+        "class": "fun(spec:WeaponClassSpec):WeaponClass",
+        "register": "fun(def_name:string, spec:WeaponRegistrationSpec):WeaponRegistration",
+        "damage_hit": "fun(target:Entity, opts:DamageOptions):boolean",
+        "tractor_beam": "fun(options?:TractorOptions):TractorBeam"
+      }
+    }
+  },
+  "world": {
+    "module": "World",
+    "aliases": {
+      "WorldPoint": "Vec3|number[]",
+      "WorldEntityRef": "Entity|string|integer",
+      "WorldStop": "WorldPoint|WorldPose",
+      "WorldDestination": "WorldPoint|WorldEndpoint|(fun(room:WorldRoom|nil, actor:Entity, volume:WorldZone):WorldPoint|WorldEndpoint|nil)"
+    },
+    "types": {
+      "WorldQuery": {
+        "content_mask?": "integer",
+        "ignore?": "Entity",
+        "max_results?": "integer",
+        "filter?": "fun(entity:Entity):boolean"
+      },
+      "WorldVolumeSpec: WorldQuery": {
+        "active?": "boolean",
+        "exit_on_remove?": "boolean",
+        "on_enter?": "fun(entity:Entity, volume:WorldVolume)",
+        "on_exit?": "fun(entity:Entity, volume:WorldVolume)",
+        "on_stay?": "fun(entity:Entity, dt:number, volume:WorldVolume)",
+        "interval?": "number Seconds between stay callbacks."
+      },
+      "WorldVolume": {
+        "is_active": "fun(self:WorldVolume):boolean",
+        "contains": "fun(self:WorldVolume, entity:Entity):boolean",
+        "inside": "fun(self:WorldVolume):Entity[]",
+        "step": "fun(self:WorldVolume)",
+        "set_bounds": "fun(self:WorldVolume, center:WorldPoint|Entity, half_extents:WorldPoint)",
+        "set_active": "fun(self:WorldVolume, active:boolean)",
+        "pause": "fun(self:WorldVolume)",
+        "resume": "fun(self:WorldVolume)",
+        "remove": "fun(self:WorldVolume)"
+      },
+      "SlowMotionOptions": {
+        "duration?": "number Seconds.",
+        "ease_in?": "number Seconds.",
+        "ease_out?": "number Seconds."
+      },
+      "WorldSlowMotion": {
+        "started": "boolean",
+        "stop": "fun(self:WorldSlowMotion, immediate?:boolean):boolean"
+      },
+      "WorldPlacement": {
+        "index": "integer Zero-based placement slot.",
+        "instance_id": "string",
+        "generation": "integer",
+        "name": "string Full module decl.",
+        "origin": "Vec3",
+        "rotation": "integer",
+        "yaw": "number",
+        "mirrored": "boolean",
+        "basis": "Vec3[]",
+        "local_min": "Vec3",
+        "local_max": "Vec3",
+        "bounds_min": "Vec3",
+        "bounds_max": "Vec3"
+      },
+      "WorldRoom: WorldPlacement": {
+        "state": "table",
+        "client": "boolean",
+        "locked": "boolean",
+        "point": "fun(self:WorldRoom, p:WorldPoint):Vec3?,string?",
+        "local_point": "fun(self:WorldRoom, p:WorldPoint):Vec3?,string?",
+        "dir": "fun(self:WorldRoom, v:WorldPoint):Vec3?,string?",
+        "angles": "fun(self:WorldRoom, a:Angles|number[]):Angles?,boolean|string",
+        "box": "fun(self:WorldRoom, lo:WorldPoint, hi:WorldPoint):Vec3?,Vec3|string,Vec3?,Vec3?",
+        "contains": "fun(self:WorldRoom, pos:WorldPoint, subbox?:WorldBounds|WorldPoint[]|string):boolean?,string?",
+        "entities": "fun(self:WorldRoom, filter?:table|string):Entity[]|nil,string?",
+        "entity": "fun(self:WorldRoom, key:integer|string):Entity|nil,string?",
+        "lockdown": "fun(self:WorldRoom, locked:boolean, reason?:string):boolean?,string?"
+      },
+      "WorldRoomSpec": {
+        "cells?": "(WorldBounds|WorldPoint[])[]",
+        "zones?": "table<string,WorldBounds|WorldPoint[]>",
+        "interval?": "number",
+        "on_ready?": "fun(room:WorldRoom)",
+        "on_enter?": "fun(room:WorldRoom, actor:Entity)",
+        "on_exit?": "fun(room:WorldRoom, actor:Entity, reason:string)",
+        "on_first_enter?": "fun(room:WorldRoom, player:Player)",
+        "on_empty?": "fun(room:WorldRoom)",
+        "on_tick?": "fun(room:WorldRoom, dt:number)",
+        "on_lockdown?": "fun(room:WorldRoom, locked:boolean, reason?:string)",
+        "on_present?": "fun(room:WorldRoom, state:table)",
+        "on_remove?": "fun(room:WorldRoom, reason:string)"
+      },
+      "WorldRegistration": {
+        "rooms": "table<integer,WorldRoom> Keyed by placement index.",
+        "remove": "fun(self:WorldRegistration)",
+        "unregister": "fun(self:WorldRegistration)"
+      },
+      "WorldFeature": {
+        "state": "fun(self:WorldFeature):table",
+        "is_enabled": "fun(self:WorldFeature):boolean",
+        "set_enabled": "fun(self:WorldFeature, enabled:boolean):boolean",
+        "remove": "fun(self:WorldFeature)"
+      },
+      "WorldMover: WorldFeature": {
+        "go": "fun(self:WorldMover, stop:integer):boolean,string?",
+        "next": "fun(self:WorldMover):boolean,string?",
+        "current_stop": "fun(self:WorldMover):integer",
+        "start": "fun(self:WorldMover):boolean,string?",
+        "stop": "fun(self:WorldMover):boolean",
+        "reverse": "fun(self:WorldMover):boolean,string?"
+      },
+      "WorldDoor: WorldMover": {
+        "open": "fun(self:WorldDoor):boolean,string?",
+        "close": "fun(self:WorldDoor):boolean,string?",
+        "toggle": "fun(self:WorldDoor):boolean,string?",
+        "set_locked": "fun(self:WorldDoor, locked:boolean):boolean"
+      },
+      "WorldInteractable: WorldFeature": {
+        "set_locked": "fun(self:WorldInteractable, locked:boolean):boolean"
+      },
+      "WorldBounds": {
+        "mins?": "WorldPoint",
+        "maxs?": "WorldPoint",
+        "center?": "WorldPoint",
+        "half_extents?": "WorldPoint"
+      },
+      "WorldFeatureSpec": {
+        "id?": "string",
+        "enabled?": "boolean"
+      },
+      "WorldPose": {
+        "position?": "WorldPoint",
+        "pos?": "WorldPoint",
+        "angles?": "Angles|number[]",
+        "duration?": "number Seconds.",
+        "speed?": "number",
+        "accel?": "number Seconds.",
+        "decel?": "number Seconds."
+      },
+      "WorldMechanismSpec: WorldFeatureSpec": {
+        "duration?": "number Seconds.",
+        "speed?": "number",
+        "accel?": "number Seconds.",
+        "decel?": "number Seconds.",
+        "seconds?": "number",
+        "start?": "integer",
+        "auto_start?": "boolean",
+        "loop?": "boolean",
+        "ping_pong?": "boolean",
+        "locked?": "boolean",
+        "blocked?": "\"stop\"|\"reverse\"",
+        "portal_sound_door?": "Entity|integer",
+        "sound_start?": "string",
+        "sound_loop?": "string",
+        "sound_stop?": "string",
+        "fx_start?": "string",
+        "fx_stop?": "string",
+        "on_arrive?": "fun(room:WorldRoom|nil, stop:integer, mover:WorldMover)",
+        "on_blocked?": "fun(room:WorldRoom|nil, target:integer, mover:WorldMover)"
+      },
+      "WorldMoverSpec: WorldMechanismSpec": {
+        "entity": "WorldEntityRef",
+        "path?": "WorldStop[]",
+        "stops?": "WorldStop[]",
+        "queue_limit?": "integer"
+      },
+      "WorldDoorLeaf": {
+        "closed?": "WorldStop",
+        "open?": "WorldStop",
+        "open_offset?": "WorldPoint",
+        "open_angles?": "Angles|number[]",
+        "entity": "WorldEntityRef"
+      },
+      "WorldDoorSpec: WorldMechanismSpec": {
+        "entity?": "WorldEntityRef",
+        "closed?": "WorldStop",
+        "open?": "WorldStop",
+        "open_offset?": "WorldPoint",
+        "open_angles?": "Angles|number[]",
+        "leaves?": "WorldDoorLeaf[]",
+        "entities?": "WorldEntityRef[]",
+        "at?": "WorldPoint",
+        "auto_open_radius?": "number",
+        "hold_time?": "number Seconds.",
+        "open_solid?": "boolean"
+      },
+      "WorldRotatorSpec: WorldMechanismSpec": {
+        "entity": "WorldEntityRef",
+        "axis?": "WorldPoint",
+        "angles?": "number|Angles|number[]",
+        "deg_per_sec?": "number"
+      },
+      "WorldZone: WorldFeature": {
+        "contains": "fun(self:WorldZone, point:WorldPoint):boolean"
+      },
+      "WorldZoneSpec: WorldFeatureSpec": {
+        "mins?": "WorldPoint",
+        "maxs?": "WorldPoint",
+        "center?": "WorldPoint",
+        "half_extents?": "WorldPoint",
+        "actors?": "\"players\"|\"ai\"|\"all\"",
+        "cooldown?": "number Seconds.",
+        "fx?": "string"
+      },
+      "WorldHazardSpec: WorldZoneSpec": {
+        "grace?": "number Seconds.",
+        "interval?": "number Seconds.",
+        "damage?": "number",
+        "archetype?": "string|GameName",
+        "damage_decl?": "string|GameName",
+        "attacker?": "WorldEntityRef",
+        "inflictor?": "WorldEntityRef",
+        "knockback?": "number|WorldPoint",
+        "sound?": "string"
+      },
+      "WorldJumpSpec: WorldZoneSpec": {
+        "velocity?": "WorldPoint",
+        "target?": "WorldPoint",
+        "gravity?": "WorldPoint",
+        "flight_time?": "number Seconds.",
+        "launch_sound?": "string",
+        "launch_fx?": "string",
+        "on_launch?": "fun(room:WorldRoom|nil, actor:Entity, velocity:Vec3)"
+      },
+      "WorldEndpoint": {
+        "module?": "string",
+        "instance?": "integer|string",
+        "anchor?": "WorldPoint",
+        "position?": "WorldPoint",
+        "angles?": "Angles|number[]",
+        "yaw?": "number"
+      },
+      "WorldTeleporterSpec: WorldZoneSpec": {
+        "target?": "WorldDestination",
+        "destination?": "WorldDestination",
+        "momentum?": "\"clear\"|\"preserve\"|\"rotate\"",
+        "preserve_velocity?": "boolean",
+        "rotate_velocity?": "boolean",
+        "arrival_sound?": "string",
+        "departure_sound?": "string",
+        "arrival_fx?": "string",
+        "departure_fx?": "string",
+        "on_travel?": "fun(room:WorldRoom|nil, actor:Entity, position:Vec3)",
+        "on_blocked?": "fun(room:WorldRoom|nil, actor:Entity, reason:string)"
+      },
+      "WorldInteractableSpec: WorldFeatureSpec": {
+        "entity?": "WorldEntityRef",
+        "at?": "WorldPoint",
+        "input?": "string",
+        "signal?": "string",
+        "locked?": "boolean",
+        "team?": "gameTeam_t",
+        "los?": "boolean",
+        "fx?": "string",
+        "sound?": "string",
+        "hold_time?": "number Seconds.",
+        "cooldown?": "number Seconds.",
+        "prompt?": "string",
+        "reach?": "number",
+        "on_use?": "fun(room:WorldRoom|nil, player:Player, item:WorldInteractable)"
+      },
+      "WorldAmbienceSpec: WorldFeatureSpec": {
+        "mins?": "WorldPoint",
+        "maxs?": "WorldPoint",
+        "center?": "WorldPoint",
+        "half_extents?": "WorldPoint",
+        "at?": "WorldPoint",
+        "color?": "Color",
+        "environment?": "string",
+        "environment_area?": "string",
+        "reverb?": "string|table",
+        "fade_time?": "number Seconds.",
+        "fade?": "number Seconds.",
+        "lights?": "WorldEntityRef[]",
+        "flicker?": "number|boolean",
+        "frequency?": "number",
+        "intensity?": "number"
+      },
+      "World": {
+        "modules": "fun(decl_name?:string):WorldPlacement[]",
+        "register_module": "fun(name:string, spec:WorldRoomSpec):WorldRegistration",
+        "mover": "fun(room:WorldRoom|nil, spec:WorldMoverSpec):WorldMover|nil,string?",
+        "door": "fun(room:WorldRoom|nil, spec:WorldDoorSpec):WorldDoor|nil,string?",
+        "elevator": "fun(room:WorldRoom|nil, spec:WorldMoverSpec):WorldMover|nil,string?",
+        "rotator": "fun(room:WorldRoom|nil, spec:WorldRotatorSpec):WorldMover|nil,string?",
+        "hazard_volume": "fun(room:WorldRoom|nil, spec:WorldHazardSpec):WorldZone",
+        "jump_pad": "fun(room:WorldRoom|nil, spec:WorldJumpSpec):WorldZone",
+        "teleporter": "fun(room:WorldRoom|nil, spec:WorldTeleporterSpec):WorldZone",
+        "interactable": "fun(room:WorldRoom|nil, spec:WorldInteractableSpec):WorldInteractable",
+        "ambience": "fun(room:WorldRoom|nil, spec:WorldAmbienceSpec):WorldFeature",
+        "set_light_color": "fun(entity:Entity, red:number|Color, green?:number, blue?:number):boolean",
+        "set_light_intensity": "fun(entity:Entity, intensity:number):boolean",
+        "set_light_radius": "fun(entity:Entity, rx:number, ry?:number, rz?:number):boolean",
+        "light_on": "fun(entity:Entity, fade_time?:number):boolean",
+        "light_off": "fun(entity:Entity, fade_time?:number):boolean",
+        "light_toggle": "fun(entity:Entity, fade_time?:number):boolean",
+        "impulse": "fun(entity:Entity, impulse:WorldPoint, point?:WorldPoint):boolean",
+        "set_velocity": "fun(entity:Entity, velocity:WorldPoint):boolean",
+        "set_angular_velocity": "fun(entity:Entity, velocity:WorldPoint):boolean",
+        "ragdoll": "fun(entity:Entity):any",
+        "activate": "fun(entity:Entity, activator?:Entity):any",
+        "trigger": "fun(entity:Entity, activator?:Entity):any",
+        "open": "fun(entity:Entity, user?:Entity):any",
+        "close": "fun(entity:Entity, user?:Entity):any",
+        "move_to": "fun(entity:Entity, position:WorldPoint, duration_s?:number, accel_s?:number, decel_s?:number):any",
+        "set_visible": "fun(entity:Entity, visible:boolean):any",
+        "on_activate": "fun(target:Entity|string|nil, fn:fun(entity:Entity, activator:Entity, name:string):boolean?):Entity|string|nil",
+        "on_touch": "fun(target:Entity|string|nil, fn:fun(entity:Entity, other:Entity, value:number, name:string):boolean?):Entity|string|nil",
+        "entities_in_box": "fun(center:WorldPoint, half_extents:WorldPoint, opts?:WorldQuery):Entity[]",
+        "entities_in_sphere": "fun(center:WorldPoint, radius:number, opts?:WorldQuery):Entity[]",
+        "volume_watcher": "fun(center:WorldPoint|Entity, half_extents:WorldPoint, callbacks?:WorldVolumeSpec):WorldVolume",
+        "time_scale": "fun(scale?:number):number|boolean",
+        "slow_mo": "fun(scale:number, duration_s?:number|SlowMotionOptions, opts?:SlowMotionOptions):WorldSlowMotion",
+        "reset_time": "fun():boolean",
+        "play_fx": "fun(target:string|Entity, where:Vec3|string, ...:any):boolean|Entity|nil",
+        "stop_fx": "fun(target:Entity, condition?:string):boolean",
+        "set_environment": "fun(name:string, opts?:table):boolean?",
+        "clear_environment": "fun():boolean",
+        "environment_area": "fun(name:string, corner_a:Vec3, corner_b:Vec3):EnvironmentArea?"
+      }
+    }
+  }
+}

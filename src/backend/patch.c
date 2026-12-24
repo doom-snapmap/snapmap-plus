@@ -4,6 +4,7 @@
 #include "../common/text.h"
 #include "safe_read.h"
 #include <windows.h>
+#include <processsnapshot.h>
 #include <tlhelp32.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -152,9 +153,8 @@ static int thread_in_window(HANDLE thread, uintptr_t start, size_t len)
     return 0;
 }
 
-/* Collect the other threads' ids before suspending anything: the snapshot
- * allocates, and nothing may allocate once a thread is suspended. */
-static int list_threads(int *count)
+/* Compatibility path if the process snapshot is unavailable. */
+static int list_threads_toolhelp(int *count)
 {
     DWORD self = GetCurrentThreadId(), pid = GetCurrentProcessId();
     THREADENTRY32 entry;
@@ -170,6 +170,37 @@ static int list_threads(int *count)
     CloseHandle(snapshot);
     *count = n;
     return ok;
+}
+
+/* First Play sets up many independent features. Avoid walking the entire
+ * machine for each one. Take a fresh snapshot of this process on every
+ * attempt and finish all allocation and cleanup before the guarded window.
+ * An incomplete walk must never be treated as a shorter thread list. */
+static int list_threads(int *count)
+{
+    HPSS snapshot = NULL;
+    HPSSWALK marker = NULL;
+    const DWORD self = GetCurrentThreadId(), pid = GetCurrentProcessId();
+    int n = 0, saw_self = 0;
+    DWORD status = PssCaptureSnapshot(GetCurrentProcess(), PSS_CAPTURE_THREADS, 0, &snapshot);
+    if (status == ERROR_SUCCESS) {
+        status = PssWalkMarkerCreate(NULL, &marker);
+        if (status == ERROR_SUCCESS) {
+            PSS_THREAD_ENTRY entry;
+            while ((status = PssWalkSnapshot(snapshot, PSS_WALK_THREADS, marker,
+                                             &entry, sizeof entry)) == ERROR_SUCCESS) {
+                if (entry.ProcessId != pid || !entry.ThreadId) { status = ERROR_INVALID_DATA; break; }
+                if (entry.ThreadId == self) { saw_self = 1; continue; }
+                if (n == QUIESCE_MAX_THREADS) { status = ERROR_INSUFFICIENT_BUFFER; break; }
+                g_thread_ids[n++] = entry.ThreadId;
+            }
+            PssWalkMarkerFree(marker);
+        }
+        PssFreeSnapshot(GetCurrentProcess(), snapshot);
+    }
+    if (status != ERROR_NO_MORE_ITEMS || !saw_self) return list_threads_toolhelp(count);
+    *count = n;
+    return 1;
 }
 
 /* Return 1 with every other thread suspended and outside the window, 0 if the

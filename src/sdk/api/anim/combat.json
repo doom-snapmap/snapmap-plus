@@ -1,7 +1,17 @@
 {
   "source": "api/render/script_api_render_combat.c",
-  "doc": "World transforms of model tags and joints.",
+  "doc": "World transforms of model tags and joints and control of wound effects.",
   "api": [
+    {
+      "name": "stop_gore_fx", "form": "method", "on": "entity", "c": "l_stop_gore_fx",
+      "args": [],
+      "returns": [{ "type": "boolean", "name": "ok" }],
+      "realm": "server", "teardown": "none",
+      "covers": ["anim.idGoreComponent.wounds"],
+      "needs": ["CombatFxStopAll"],
+      "probe": { "fixture": "arena_ai", "lua": "d=assert(first('ai')); r=d:stop_gore_fx()", "expect": "r==true", "frames": 3 },
+      "doc": "Immediately stops the effects on this body's gore graph while preserving wounds and the body's death fade."
+    },
     {
       "name": "tag", "form": "method", "on": "entity", "c": "l_tag",
       "args": [

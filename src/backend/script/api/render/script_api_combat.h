@@ -194,6 +194,7 @@ typedef struct sh_script_combat_engine {
     /* Execute native hitscan bullet trace, impact effects, damage, fireSound and 3D tracers for an AI shooter. */
     int (*fire_hitscan)(void *self, const void *decl, const float origin[3], const float axis[9],
                         int has_spread, float spread_deg);
+    int (*stop_gore_fx)(void *ent);
 } sh_script_combat_engine;
 
 void sh_script_combat_set_engine(const sh_script_combat_engine *engine);

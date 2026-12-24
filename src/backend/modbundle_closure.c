@@ -1010,6 +1010,8 @@ static void mb_registry_hands_subwebs(sh_mb_bundle *b, const wchar_t *root, cons
     free(json);
 }
 
+#include "modbundle_weapon_links.inc"
+
 void mb_registries(sh_mb_bundle *b, const wchar_t *root)
 {
     mb_buf o = {0};
@@ -1018,6 +1020,9 @@ void mb_registries(sh_mb_bundle *b, const wchar_t *root)
     mpj *extra = NULL;
     const mpj *strings = NULL;
     if (b->extra) extra = mb_json_parse(b->extra, strlen(b->extra), NULL);
+    else extra = mpj_new(MPJ_OBJ);
+    if (!extra) { mb_error(b, "out of memory"); return; }
+    mb_weapon_links(b, root, extra);
     mb_put(&o, "{", 1);
     mb_registry_attach_tags(b, root, extra, &o, &first);   /* "attachmentTags" sorts first */
     mb_registry_banks(b, &o, &first);   /* then "banks" */
@@ -1119,13 +1124,24 @@ static int compiled_room(const char *rel)
     return mb_starts(rel, "map-modules/") || mb_starts(rel, "decls/snapmoduleinfo/");
 }
 
+/* A generated declaration travels under its normal author path in a unit.
+ * The loose file always wins, including when a release is materialized. */
+static int mb_compiled_decl(const char *rel)
+{
+    return mb_ends(rel, ".decl") &&
+           (mb_starts(rel, "decls/snapeditorentitydef/") || mb_starts(rel, "decls/snapaiencounter/") ||
+            mb_starts(rel, "entities/_encounter/") || mb_starts(rel, "decls/entitydamage/_enemy/") ||
+            mb_starts(rel, "decls/targeting/_enemy/") || mb_starts(rel, "meshes/_enemy/") ||
+            mb_starts(rel, "meshes/_rig/") || mb_starts(rel, "decls/hands_subweb/_rig/"));
+}
+
 /* Compiled rows use a stable file per author ID across rebuilds. */
 wchar_t *mb_compiled_path(const wchar_t *root, const char *rel, int create)
 {
     wchar_t *manifest, *leaf, *path;
     char digest[65];
     DWORD attrs;
-    if (!compiled_room(rel) && !compiled_font(rel) && (strncmp(rel, "decls/snapeditorentitydef/", 26) || !mb_ends(rel, ".decl"))) return NULL;
+    if (!compiled_room(rel) && !compiled_font(rel) && !mb_compiled_decl(rel)) return NULL;
     manifest = mb_manifest_path(root, create);
     if (!manifest) return NULL;
     leaf = wcsrchr(manifest, L'\\');
@@ -1133,7 +1149,8 @@ wchar_t *mb_compiled_path(const wchar_t *root, const char *rel, int create)
     sh_mb_sha256_hex(rel, strlen(rel), digest);
     path = compiled_room(rel) ? sh_wtextf(L"%s\\module-%hs%hs", manifest, digest, strrchr(rel, '.')) :
            compiled_font(rel) ? sh_wtextf(L"%s\\font-%hs%hs", manifest, digest, strrchr(rel, '.')) :
-                                sh_wtextf(L"%s\\tile-%hs.decl", manifest, digest);
+           mb_starts(rel, "decls/snapeditorentitydef/") ? sh_wtextf(L"%s\\tile-%hs.decl", manifest, digest) :
+                                sh_wtextf(L"%s\\decl-%hs.decl", manifest, digest);
     free(manifest);
     attrs = path ? GetFileAttributesW(path) : INVALID_FILE_ATTRIBUTES;
     if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
@@ -1165,7 +1182,7 @@ wchar_t *sh_mb_payload_wpath(const wchar_t *root, const char *rel)
 {
     wchar_t *plain = mb_file_wpath(root, rel), *compiled;
     int alias = mb_starts(rel, "native/") && sh_mb_editor_time(rel + 7);
-    int tile = mb_starts(rel, "decls/snapeditorentitydef/");
+    int decl = mb_compiled_decl(rel);
     int spoken = mb_starts(rel, "audio/") && mb_ends(rel, ".wav");
     int room = compiled_room(rel);
     int lowered = 0;
@@ -1176,7 +1193,7 @@ wchar_t *sh_mb_payload_wpath(const wchar_t *root, const char *rel)
         lowered = text && sdk_first_type(text,n,kind,sizeof kind) && !strcmp(kind,"module");
         free(text);
     }
-    if (plain && (tile || alias || spoken || compiled_font(rel) || room) &&
+    if (plain && (decl || alias || spoken || compiled_font(rel) || room) &&
         (lowered || GetFileAttributesW(plain) == INVALID_FILE_ATTRIBUTES)) {
         if (alias) {
             char *aliased = sh_textf("editor/%s", rel);
@@ -1580,7 +1597,7 @@ static int mb_closure_vt_served(mb_closure *c, const sh_mb_file *f, const char *
 #define MB_MESH_PREFIX 4096u
 
 /* The first bytes of a carried file of the bundle (malloc'd). */
-static unsigned char *mb_read_prefix(const wchar_t *root, const char *path, size_t max, size_t *len)
+unsigned char *mb_read_prefix(const wchar_t *root, const char *path, size_t max, size_t *len)
 {
     char *rel = mb_strdup(path), *p;
     wchar_t *wrel = NULL, *full = NULL;
@@ -1609,7 +1626,7 @@ static unsigned char *mb_read_prefix(const wchar_t *root, const char *path, size
 }
 
 /* The skeleton name a cooked mesh carries, or 0. */
-static char *mb_mesh_skeleton(const unsigned char *d, size_t len)
+char *mb_mesh_skeleton(const unsigned char *d, size_t len)
 {
     uint32_t n, i;
     char *out;
@@ -3322,6 +3339,12 @@ void mb_scripts_finish(sh_mb_bundle *b, const mb_req_index *own, mb_scripts *s)
                 mb_warn(b, "%s line %d: owns() does nothing here, because its object is not written out: Snapmap+ reads "
                         "it without running the script. Write the object's name in quotes, as owns(\"entities/tyrant\")",
                         file, u->line);
+            else if (!b->from_unit) {
+                long index = sh_mb_script_owner(b, u->name, 0);
+                if (index < 0)
+                    mb_warn(b, "%s line %d: owns(\"%s\") names %s, so use the exact path of an object in this mod",
+                            file, u->line, u->name, index == -2 ? "more than one object" : "a missing object");
+            }
             continue;
         }
         if (u->what == SH_MB_SCRIPT_REQUIRE) {

@@ -2006,7 +2006,7 @@ static int eng_listed(const sh_modmanifest_row *row)
     return listed;
 }
 
-/* The Mods tab's Use in this map, for the build that serves the prefab's row; the tab names a mod by its
+/* The Mods tab's Apply to map, for the build that serves the prefab's row; the tab names a mod by its
  * folder (below the store root) or its salt. */
 static int eng_use_map(const sh_modmanifest_row *row, char **note)
 {
@@ -2017,7 +2017,7 @@ static int eng_use_map(const sh_modmanifest_row *row, char **note)
     if (row->uses_map) (void)sh_modscope_run_action(SH_MODS_ACT_MAP_ADD, key);
     sh_modserve_bundle_ref_free(&ref);
     if (eng_listed(row)) return 1;
-    pm_msg(note, "select it in the Mods tab and choose Use in this map");
+    pm_msg(note, "select it in the Mods tab and choose Apply to map");
     return -1;
 }
 

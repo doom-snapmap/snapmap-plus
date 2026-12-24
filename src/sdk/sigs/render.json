@@ -83,6 +83,16 @@
       "rva_gl": "0xDC30A0"
     },
     {
+      "name": "CombatFxStopAll",
+      "doc": "idFXManager::StopAllFX(manager, time, immediate)",
+      "pattern": [
+        "48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 30 83 3D ?? ?? ?? ?? 00 41 0F",
+        "B6 F0 8B EA 48 8B F9 0F 85 ?? ?? ?? ?? 80 39 00"
+      ],
+      "rva_vk": "0x16EFCD0",
+      "rva_gl": "0x16F0650"
+    },
+    {
       "name": "CombatFxActionStop",
       "doc": "idFXManager's stop of one action (manager, index, time, immediate, recycle): detoured",
       "pattern": [

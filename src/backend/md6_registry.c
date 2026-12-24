@@ -44,6 +44,13 @@ static void row_free(sh_md6_row *w)
 int sh_md6_registry_add(sh_md6_registry *r, sh_md6_registry_kind kind, const char *salt, const char *label, const char *registries,
                        sh_ce_line_fn line, void *line_ctx)
 {
+    return sh_md6_registry_add_selected(r, kind, salt, label, registries, line, line_ctx, NULL, NULL);
+}
+
+int sh_md6_registry_add_selected(sh_md6_registry *r, sh_md6_registry_kind kind, const char *salt, const char *label,
+                                 const char *registries, sh_ce_line_fn line, void *line_ctx,
+                                 sh_md6_selected_fn selected, void *selection)
+{
     int clip_events = kind == SH_MD6_CLIP_EVENTS;
     const char *key = clip_events ? SH_CE_REGISTRY_KEY : SH_AT_REGISTRY_KEY;
     const char *needle = clip_events ? "\"" SH_CE_REGISTRY_KEY "\"" : "\"" SH_AT_REGISTRY_KEY "\"";
@@ -74,6 +81,8 @@ int sh_md6_registry_add(sh_md6_registry *r, sh_md6_registry_kind kind, const cha
                     "its own md6Defs, so it is not used. Press Refresh in the Mods tab to build the mod again.", who);
             continue;
         }
+        /* Omitted siblings must not claim a shared clip or prop first. */
+        if (selected && !selected(selection, carrier)) continue;
         for (k = 0; k < entries->n; k++) {
             const char *name = plain(entries->items[k]);
             sh_md6_row *w;

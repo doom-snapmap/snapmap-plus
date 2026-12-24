@@ -1911,6 +1911,247 @@ done:
     sh_mb_free(&b);
 }
 
+/* Both source forms must deliver identical per-selection units. Exercise
+ * the Workshop materializer too, where only normalized rows are available. */
+#include "../src/backend/sdk.h"
+
+static void test_kit_ownership(const char *top)
+{
+    char folder[MAX_PATH * 2], *why = NULL;
+    sh_mb_bundle b = {0}, load = {0};
+    snprintf(folder, sizeof folder, "%s\\kit-ownership", top);
+    write_modjson(folder);
+    mt_write(folder, "entities\\rifle.decl", "{ type weapon, name Rifle, family rifle }");
+    mt_write(folder, "entities\\pistol.decl", "{ type weapon, name Pistol, family pistol }");
+    mt_write(folder, "entities\\guard.decl", "{ type prop, name Guard, model native(\"models/snapmaps/props/new/crate01.lwo\") }");
+    mt_write(folder, "scripts\\gun.lua", "api=1\nlocal kit=require('weapon')\nkit.class({reload=true}):bind('rifle')\n");
+    mt_write(folder, "scripts\\handgun.lua", "api=1\nlocal w=require('weapon')\nw.register('pistol', {})\n");
+    mt_write(folder, "scripts\\pickup.lua", "api=1\nowns('entities/rifle_pickup')\non.tick('t',function() end)\n");
+    mt_write(folder, "scripts\\manual.lua", "api=1\nowns('decls/weapon/rifle')\non.tick('t',function() end)\n");
+    mt_write(folder, "scripts\\guard.lua", "api=1\nrequire('enemy').ground_class({}):bind('guard')\n");
+    sh_mb_set_sdk_compiler(sh_sdk_build_compile);
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass) {
+            mt_write(folder, "player\\skins\\s.decl", "{type player_skin, name Armor, first_person \"meshes/arms.md6\"}");
+            mt_write(folder, "meshes\\arms.md6.decl", "{ init { inherit \"player/fp_hands.md6\" } }");
+            mt_write(folder, "player\\huds\\visor.decl", "{type hud, name Visor, script \"scripts/huds/visor.lua\"}");
+            mt_write(folder, "player\\crosshairs\\dot.decl", "{type crosshair, name Dot, script \"scripts/crosshairs/dot.lua\"}");
+            mt_write(folder, "scripts\\huds\\visor.lua", "api=1\non.spawn('rifle',function() end)\n");
+            mt_write(folder, "scripts\\huds\\helper.lua", "api=1\nowns('player_huds/visor')\n");
+            mt_write(folder, "scripts\\crosshairs\\helper.lua", "api=1\nowns('crosshairs/dot')\n");
+            mt_write(folder, "scripts\\crosshairs\\dot.lua", "api=1\non.tick('t',function() end)\n");
+        }
+        if (!build(folder, &b)) goto done;
+        CHECK(sh_mb_placeable(&b));
+        CHECK(sh_mb_write(&b, folder, &why));
+        CHECK(sh_mb_load_folder(folder, &load) && sh_mb_placeable(&load));
+        CHECK(sh_mb_script_owner(&load, "rifle", 'w') >= 0 &&
+              sh_mb_script_owner(&load, "entities/rifle_pickup", 0) == sh_mb_script_owner(&load, "rifle", 'w'));
+        CHECK(sh_mb_script_owner(&load, "decls/weapon/rifle.decl", 0) == sh_mb_script_owner(&load, "rifle", 'w'));
+        if (pass) {
+            CHECK(sh_mb_script_owner(&load, "player_huds/visor", 0) >= 0);
+            CHECK(sh_mb_script_owner(&load, "crosshairs/dot", 0) >= 0);
+            CHECK(sh_mb_script_owner(&load, "player_huds/missing", 0) < 0);
+        }
+        sh_unit pickup = {0};
+        CHECK(unit(&load, folder, "entities/rifle_pickup", &pickup));
+        CHECK(pickup.manifest && kept(&load, &pickup, "scripts/gun.lua") && !kept(&load, &pickup, "scripts/handgun.lua"));
+        sh_unit_free(&pickup);
+        const char *roots[] = { "entities/rifle", "entities/pistol", "entities/guard", SH_UNIT_ROOT_SUPPORT,
+                                "asset/player_huds/visor", "asset/crosshairs/dot" };
+        const char *scripts[] = { "scripts/gun.lua", "scripts/handgun.lua", "scripts/guard.lua",
+                                  "scripts/huds/visor.lua", "scripts/crosshairs/dot.lua" };
+        for (int i = 0; i < (pass ? 6 : 4); ++i) {
+            sh_unit u = {0};
+            CHECK(unit(&load, folder, roots[i], &u));
+            if (u.manifest) {
+                for (int j = 0; j < (pass ? 5 : 3); ++j) {
+                    int want = (i == (j < 3 ? j : j + 1));
+                    if (!!kept(&load, &u, scripts[j]) != want)
+                        fprintf(stderr, "pass %d root %s expected %s = %d\n", pass, roots[i], scripts[j], want);
+                    CHECK(!!kept(&load, &u, scripts[j]) == want);
+                }
+                CHECK(!!kept(&load, &u, "scripts/pickup.lua") == (i == 0));
+                CHECK(!!kept(&load, &u, "scripts/manual.lua") == (i == 0));
+                if (pass) {
+                    CHECK(!!kept(&load, &u, "scripts/huds/helper.lua") == (i == 4));
+                    CHECK(!!kept(&load, &u, "scripts/crosshairs/helper.lua") == (i == 5));
+                }
+            }
+            sh_unit_free(&u);
+        }
+        sh_mb_free(&b);
+        sh_mb_free(&load);
+    }
+    mt_write(folder, "scripts\\typo.lua", "api=1\nowns('entities/typo')\n");
+    mt_write(folder, "scripts\\lib\\weapon.lua", "return {}\n");
+    if (!build(folder, &b)) goto done;
+    int found = 0;
+    for (size_t i = 0; i < b.warning_list_count; ++i)
+        if (strstr(b.warning_list[i], "typo.lua") && strstr(b.warning_list[i], "entities/typo")) found = 1;
+    CHECK(found);
+    sh_unit support = {0};
+    CHECK(unit(&b, folder, SH_UNIT_ROOT_SUPPORT, &support));
+    CHECK(support.manifest && kept(&b, &support, "scripts/gun.lua") && kept(&b, &support, "scripts/handgun.lua"));
+    sh_unit_free(&support);
+done:
+    sh_mb_set_sdk_compiler(NULL);
+    free(why);
+    sh_mb_free(&load);
+    sh_mb_free(&b);
+}
+
+static void test_sidecar_sources(const char *top)
+{
+    const char *source = "{\"name\":\"Rooms\",\"snapmap-plus\":{\"salt\":\"" SALT "\"}}";
+    const char *recipe = "{\"source\":\"doom2016-stock\",\"recipe\":{\"map\":\"maps/game/test\"},"
+        "\"resources\":[],\"files\":{\"map-modules/hall.decl\":{\"mode\":\"derived\",\"sha256\":\"fixture\"}}}";
+    const char *settings = "{\"cvars\":{\"testSize\":4},\"commands\":{\"activate\":[\"echo start\"]}}";
+    char folder[MAX_PATH * 2], cache[MAX_PATH * 2], old[1024], prior[65], hash[65], tree[65], *why = NULL;
+    snprintf(folder, sizeof folder, "%s\\sidecars", top);
+    snprintf(cache, sizeof cache, "%s\\.build", folder);
+    snprintf(old, sizeof old, "{\"name\":\"Rooms\",\"snapmap-plus\":{\"format\":2,\"salt\":\"" SALT "\"},"
+        "\"requirements\":%s,\"module_sources\":{\"format\":1,\"modules\":{\"hall\":%s}}}", settings, recipe);
+    mt_write(folder, "mod.json", old);
+    mt_write(folder, "map-modules\\hall.decl",
+             "{\n type module\n title \"Hall\"\n source room\n size { 2048, 2048, 512 }\n portals four_way\n ambient true\n}\n");
+    sh_mb_bundle b = {0}, loaded = {0};
+    sh_unit_env env = make_env();
+    sh_unit before = {0}, after = {0};
+    if (!build(folder, &b)) goto done;
+    strcpy_s(hash, sizeof hash, b.hash);
+    CHECK(sh_unit_release(&b, folder, &env, &before, &why));
+    sh_mb_free(&b);
+    mt_write(folder, "mod.json", source);
+    mt_write(folder, "gameplay\\requirements.json", settings);
+    mt_write(folder, "map-modules\\hall.source.json", recipe);
+    if (!build(folder, &b)) goto done;
+    CHECK(!strcmp(hash, b.hash));
+    CHECK(b.extra && strstr(b.extra, "module_sources") && b.requirements && strstr(b.requirements, "echo start"));
+    for (size_t i = 0; i < b.file_count; ++i) CHECK(!strstr(b.files[i].path, ".json"));
+    CHECK(sh_mb_write(&b, folder, &why));
+    CHECK(sh_mb_load_folder(folder, &loaded) && !strcmp(loaded.hash, hash));
+    CHECK(sh_unit_release(&loaded, folder, &env, &after, &why));
+    CHECK(after.manifest && strstr(after.manifest, "module_sources") && !strcmp(before.hash, after.hash));
+    CHECK(sh_mb_tree_hash(folder, prior));
+    sh_mb_free(&b);
+    sh_mb_free(&loaded);
+    mt_remove_tree(cache);
+    if (!build(folder, &b)) goto done;
+    CHECK(!strcmp(b.hash, hash));
+    sh_mb_free(&b);
+    mt_write(folder, "gameplay\\requirements.json", "{\"cvars\":{\"testSize\":155}}");
+    CHECK(sh_mb_tree_hash(folder, tree) && strcmp(prior, tree));
+    mt_write(folder, "mod.json", old);
+    CHECK(!sh_mb_build(folder, SALT, &g_game, &b));
+    CHECK(strstr(sh_mb_first_cause(&b), "mod.json") && strstr(sh_mb_first_cause(&b), "map-modules/hall.source.json"));
+    sh_mb_free(&b);
+    mt_write(folder, "mod.json", "{\"name\":\"Rooms\",\"module_sources\":{\"format\":1.2,\"modules\":{}}}");
+    CHECK(!sh_mb_build(folder, SALT, &g_game, &b) && strstr(sh_mb_first_cause(&b), "format 1"));
+    sh_mb_free(&b);
+    mt_write(folder, "mod.json", "{\"name\":\"Rooms\",\"requirements\":{\"cvars\":{\"TESTSIZE\":1}}}");
+    CHECK(!sh_mb_build(folder, SALT, &g_game, &b));
+    CHECK(strstr(sh_mb_first_cause(&b), "mod.json") && strstr(sh_mb_first_cause(&b), "gameplay/requirements.json"));
+    sh_mb_free(&b);
+    mt_write(folder, "mod.json", "{\"name\":\"Rooms\",\"requirements\":{\"commands\":{\"activate\":[\"echo ok\"]}}}");
+    CHECK(build(folder, &b) && b.requirements && strstr(b.requirements, "echo ok") && strstr(b.requirements, "155"));
+    sh_mb_free(&b);
+    mt_write(folder, "gameplay\\carriers.json", "{\"companions\":{},\"scenes\":{},\"fonts\":[]}");
+    CHECK(build(folder, &b) && b.extra && strstr(b.extra, "companions") && strstr(b.extra, "scenes"));
+    sh_mb_free(&b);
+    const char *invalid[] = { "[]", "{\"name\":\"Replace listing\"}", "{\"animation_events\":{}}",
+                              "{\"hands_subwebs\":[null]}", "{\"attachment_tags\":[\"\"]}", "{\"companions\":[]}" };
+    for (int i = 0; i < (int)_countof(invalid); ++i) {
+        mt_write(folder, "gameplay\\carriers.json", invalid[i]);
+        CHECK(!sh_mb_build(folder, SALT, &g_game, &b) && strstr(sh_mb_first_cause(&b), "gameplay/carriers.json"));
+        sh_mb_free(&b);
+    }
+    mt_write(folder, "gameplay\\carriers.json", "{\"animation_events\":[]}");
+    mt_write(folder, "mod.json", "{\"name\":\"Rooms\",\"animation_events\":[]}");
+    CHECK(!sh_mb_build(folder, SALT, &g_game, &b));
+    CHECK(strstr(sh_mb_first_cause(&b), "mod.json") && strstr(sh_mb_first_cause(&b), "gameplay/carriers.json"));
+    sh_mb_free(&b);
+    mt_write(folder, "mod.json", source);
+    mt_write(folder, "map-modules\\hall.source.json", "{}");
+    CHECK(sh_mb_tree_hash(folder, prior) && strcmp(prior, tree));
+    CHECK(!sh_mb_build(folder, SALT, &g_game, &b) && strstr(sh_mb_first_cause(&b), "hall.source.json"));
+done:
+    free(why);
+    sh_mb_free(&b);
+    sh_mb_free(&loaded);
+    sh_unit_free(&before);
+    sh_unit_free(&after);
+}
+
+static void test_player_sources(const char *top)
+{
+    const char *roots[] = { "asset/player_skins/marine", "asset/player_huds/visor", "asset/crosshairs/ring" };
+    const char *skin = "{type player_skin, name \"Marine\", first_person \"meshes/arms.md6\", fallback praetor}";
+    const char *source = "{\"name\":\"Test\",\"snapmap-plus\":{\"format\":2,\"salt\":\"" SALT "\"}}";
+    char folder[MAX_PATH * 2], dest[MAX_PATH * 2], *why = NULL;
+    sh_unit_env env = make_env();
+    sh_mb_bundle b = {0}, cached = {0};
+    sh_unit legacy[3] = {0}, units[3] = {0}, release = {0};
+    snprintf(folder, sizeof folder, "%s\\player-sources", top);
+    snprintf(dest, sizeof dest, "%s\\player-release", top);
+    src_ctx ctx = {0};
+    ctx.folder = folder;
+    mt_write(folder, "mod.json", "{\"name\":\"Test\",\"snapmap-plus\":{\"format\":2,\"salt\":\"" SALT "\"},"
+        "\"player_skins\":[{\"id\":\"marine\",\"name\":\"Marine\",\"first_person\":\"meshes/arms.md6\",\"fallback\":\"praetor\"}],"
+        "\"player_huds\":[{\"id\":\"visor\",\"name\":\"Visor\",\"script\":\"scripts/huds/visor.lua\"}],"
+        "\"crosshairs\":[{\"id\":\"ring\",\"name\":\"Ring\",\"material\":\"materials/ring\",\"size\":48}]}");
+    mt_write(folder, "meshes\\arms.md6.decl", "{ init { inherit \"player/fp_hands.md6\" } }");
+    mt_write(folder, "scripts\\huds\\visor.lua", "api=1\n");
+    mt_write(folder, "materials\\ring.decl", "{\nstageprogram guiblend\ntransmap images/ring.tga\n}");
+    mt_write(folder, "images\\ring.bimage", "picture");
+    if (!build(folder, &b)) goto done;
+    CHECK(sh_unit_of_many(&b, folder, roots, 3, &env, legacy, &why));
+    char hash[65];
+    memcpy(hash, b.hash, sizeof hash);
+    sh_mb_free(&b);
+    mt_write(folder, "player\\skins\\marine.decl", skin);
+    CHECK(!sh_mb_build(folder, SALT, &g_game, &b) && strstr(sh_mb_first_cause(&b), "already defines"));
+    sh_mb_free(&b);
+    mt_write(folder, "mod.json", source);
+    const char *bad[] = {"{ type hud }", "{ type player_skin, name A, name B }", "{ type player_skin, typo ABC }"};
+    for (int i = 0; i < (int)_countof(bad); ++i) {
+        mt_write(folder, "player\\skins\\marine.decl", bad[i]);
+        CHECK(!sh_mb_build(folder, SALT, &g_game, &b) && strstr(sh_mb_first_cause(&b), "marine.decl"));
+        sh_mb_free(&b);
+    }
+    mt_write(folder, "player\\skins\\marine.decl", skin);
+    mt_write(folder, "player\\huds\\visor.decl", "{type hud, name Visor, script \"scripts/huds/visor.lua\"}");
+    mt_write(folder, "player\\crosshairs\\ring.decl", "{type crosshair, name Ring, material \"materials/ring\", size 48}");
+    if (!build(folder, &b)) goto done;
+    CHECK(!strcmp(hash, b.hash) && sh_mb_placeable(&b));
+    CHECK(sh_mb_write(&b, folder, &why));
+    CHECK(sh_mb_load_folder(folder, &cached) && !strcmp(hash, cached.hash));
+    CHECK(sh_unit_of_many(&cached, folder, roots, 3, &env, units, &why));
+    for (int i = 0; i < 3; ++i) {
+        CHECK(units[i].manifest && legacy[i].manifest && !strcmp(units[i].hash, legacy[i].hash));
+        sh_unit_free(&units[i]);
+    }
+    size_t n;
+    char *effective = sh_mb_read_editor_source(folder, &n);
+    CHECK(effective && strstr(effective, "player_skins") && strstr(effective, "player_huds"));
+    free(effective);
+    CHECK(sh_unit_release(&cached, folder, &env, &release, &why));
+    sh_mb_free(&cached);
+    if (!release.manifest) goto done;
+    CHECK(sh_unit_materialize_release(release.manifest, release.manifest_len, source_of, &ctx, &g_game, dest, &cached, &why));
+    CHECK(sh_unit_of_many(&cached, dest, roots, 3, &env, units, &why));
+    for (int i = 0; i < 3; ++i) CHECK(units[i].manifest && !strcmp(units[i].hash, legacy[i].hash));
+    mt_write(folder, "player\\skins\\marine.decl", "{ type player_skin, name New, first_person \"meshes/arms.md6\" }");
+    sh_mb_free(&cached);
+    CHECK(!sh_mb_load_folder(folder, &cached));
+done:
+    if (why) { fprintf(stderr, "player catalogs: %s\n", why); free(why); }
+    sh_mb_free(&cached);
+    sh_mb_free(&b);
+    sh_unit_free(&release);
+    for (int i = 0; i < 3; ++i) { sh_unit_free(&legacy[i]); sh_unit_free(&units[i]); }
+}
+
 static void test_player_skins(const char *top)
 {
     char folder[MAX_PATH * 2], dest[MAX_PATH * 2], ws[MAX_PATH * 2], desc[4096], list[1024] = "";
@@ -1996,6 +2237,38 @@ static void test_player_skins(const char *top)
             CHECK(!strcmp(copy[i].hash, units[i].hash));
             sh_unit_free(&copy[i]);
         }
+        sh_mb_free(&built);
+
+        /* Move the registrations intact for a precompiled mixed pack. The
+         * author files affect the tree, never the release or selected units. */
+        mt_write(folder, "mod.json", "{\"name\":\"pack\",\"snapmap-plus\":{\"salt\":\"" SALT "\"}}");
+        mt_write(folder, "player\\skins\\doom3_marine.decl",
+                 "{ type player_skin, name \"DOOM 3 Marine\", first_person \"meshes/skin/arms.md6\", third_person \"entities/skin/body\" }");
+        mt_write(folder, "player\\skins\\second.decl",
+                 "{ type player_skin, name \"Other\", third_person \"meshes/skin/suit.md6\", fallback praetor }");
+        snprintf(desc, sizeof desc, "{\"hands_subwebs\":[%s],\"attachment_tags\":[%s],\"animation_events\":[%s]}", list, tags, tags);
+        mt_write(folder, "gameplay\\carriers.json", desc);
+        CHECK(build(folder, &built));
+        CHECK(!strcmp(b.hash, built.hash) && strcmp(b.tree, built.tree));
+        CHECK(b.registries && built.registries && !strcmp(b.registries, built.registries));
+        CHECK(sh_mb_write(&built, folder, &why));
+        sh_mb_free(&built);
+        CHECK(sh_mb_load_folder(folder, &built) && !strcmp(b.hash, built.hash));
+        /* The cache reload canonicalizes JSON member order. */
+        mpj *registry = b.registries ? mpj_parse_decoded(b.registries, strlen(b.registries), 128) : NULL;
+        char *canonical = registry ? mpj_dump_canonical(registry, NULL, NULL, 0) : NULL;
+        CHECK(canonical && built.registries && !strcmp(canonical, built.registries));
+        free(canonical);
+        mpj_free(registry);
+        CHECK(sh_unit_of_many(&built, folder, roots, 2, &env, copy, &why));
+        for (int i = 0; i < 2; ++i) {
+            CHECK(!strcmp(copy[i].hash, units[i].hash));
+            sh_unit_free(&copy[i]);
+        }
+        sh_unit migrated = {0};
+        CHECK(sh_unit_release(&built, folder, &env, &migrated, &why));
+        CHECK(migrated.manifest && !strstr(migrated.manifest, "carriers.json") && !strcmp(release.hash, migrated.hash));
+        sh_unit_free(&migrated);
         sh_mb_free(&built);
         sh_unit_free(&release);
     }
@@ -2227,7 +2500,8 @@ static void test_modules(const char *top)
         snprintf(path,sizeof path,"images\\wall%d_d.bimage",i);
         put_binary(folder,path,NULL,220+i,3);
         snprintf(path,sizeof path,"scripts\\room%d.lua",i);
-        snprintf(text,sizeof text,"api = 1\nowns(\"map-modules/%s\")\non.tick(function() end)\n",keys[i]);
+        if (i == 0) snprintf(text,sizeof text,"api = 1\nlocal w=require('world')\nw.register_module('%s',{})\n",keys[i]);
+        else snprintf(text,sizeof text,"api = 1\nowns(\"map-modules/%s\")\non.tick(function() end)\n",keys[i]);
         mt_write(folder,path,text);
         snprintf(path,sizeof path,"map-modules/%s/mover_%d.bcm",keys[i],i);
         for(char *p=path;*p;p++)if(*p=='/')*p='\\';
@@ -2274,11 +2548,15 @@ static void test_modules(const char *top)
     }
     sh_mb_free(&b);
 }
+#include "modunit_weapon.inc"
+#include "enemy_placement_test.inc"
+
 int main(void)
 {
     char top[MAX_PATH];
     if (!mt_temp_dir("modunit", top, sizeof top)) { fprintf(stderr, "no temp folder\n"); return 1; }
     sh_mb_set_script_check(script_ok);
+    test_enemy_placement(top);
     test_modules(top);
     test_keys();
     test_published_labels(top);
@@ -2303,9 +2581,16 @@ int main(void)
     test_release(top);
     test_store(top);
     test_refs_and_view(top);
+    test_kit_ownership(top);
+    test_sidecar_sources(top);
+    test_player_sources(top);
     test_player_skins(top);
     test_hud_units(top);
     test_hands_subwebs_and_recovery(top);
+    sh_mb_set_sdk_compiler(sh_sdk_build_compile);
+    test_weapon_rigs(top);
+    sh_mb_set_sdk_compiler(NULL);
+    test_weapon_references(top);
     test_unit_of_many_and_respelled(top);
     mt_remove_tree(top);
     if (failures) {

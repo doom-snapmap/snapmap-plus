@@ -9,13 +9,13 @@
 /* The builder's rules number, written into the block as "rules"; a folder whose block carries another number is
  * built again once, so a product update reclassifies every own folder. Raise it when a build's classification,
  * edits or manifest change. */
-#define SH_MB_RULES           44
+#define SH_MB_RULES           46
 
 #define SH_MB_EARLIER "Run the Snapmap+ installer to update this mod from an earlier version."
 
 /* Build notes about shared content and whole-map overrides. */
 #define SH_MB_SCOPE_SUPPORT_TEXT "Travels with placed objects and assets. Includes %u edit%s to DOOM's files."
-#define SH_MB_SCOPE_RULE_TEXT "Use in this map applies %u edit%s (%s)."
+#define SH_MB_SCOPE_RULE_TEXT "Apply to map includes %u edit%s (%s)."
 #define SH_MB_SCOPE_REPLACE_TEXT "%s replaces DOOM's %s when the map uses this mod."
 /* 1 when DOOM 13954591's SnapMap resource or image blacklist excludes `name` (or `<type>/<name>` when `type`
  * is given) while g_useResourceBlackList / g_useImageBlackList is 1. */
@@ -87,6 +87,10 @@ typedef struct sh_mb_file {
     uint32_t *bank_ids, *bank_sums;
     size_t bank_event_count;
     int speech;            /* builder: a speech decl: a source the build bakes to audio/<name>.wav, never a served file */
+    /* Compiler outputs served from this source, kept in the local manifest. */
+    char **generated;
+    size_t generated_count;
+    int weapon_source;     /* builder: a typed weapon owns the same carriers as a raw weapon declaration */
 } sh_mb_file;
 
 /* Per-file classification, decided from the file's path and bytes. */
@@ -113,8 +117,9 @@ typedef struct sh_mb_bundle {
     char *name, *author, *homepage;
     char *requirements;    /* canonical JSON object text, or NULL */
     char *campaign_cvars;  /* source ownership: prior author value, or null for a generated setting */
-    char *updated_source;  /* complete mod.json awaiting a successful write */
-    char cvar_source_hash[SH_MB_HASH_HEX + 1]; /* guard against overwriting edits made during the build */
+    char *updated_source;  /* effective descriptor for serialization and units only */
+    char cvar_source_hash[SH_MB_HASH_HEX + 1]; /* source before campaign projection */
+    char cvar_identity_hash[SH_MB_HASH_HEX + 1]; /* same source after first salt assignment */
     char *unit_source;     /* author-spelled descriptor assembled from editor files for slicing */
     char *extra;           /* canonical JSON object of preserved author keys, or NULL */
     char **shadows;        /* sorted, unique, lower-cased request paths */
@@ -320,6 +325,10 @@ int  sh_mb_write_failed(const sh_mb_bundle *bundle, const char *folder, char **w
 /* Persist the verification result in the build manifest. */
 int  sh_mb_set_state(const char *folder, int validated, const char *cause, char **why);
 
+/* Project campaign gates onto a descriptor for the serving index. Returns
+ * the effective requirements (malloc'd, NULL when none), leaving source alone. */
+int sh_mb_campaign_requirements(const char *salt, const char *text, size_t len, int needed, char **result);
+
 /* The complete mod.json text for `bundle` (malloc'd), splicing the builder
  * block into `author_text` (a mod.json text, its own block ignored) or, when
  * author_text is NULL, into a synthesized author part. */
@@ -368,7 +377,7 @@ int sh_mb_placeable(const sh_mb_bundle *bundle);
  * Returns 1 and the hex. */
 int  sh_mb_tree_hash(const char *folder, char out[SH_MB_HASH_HEX + 1]);
 
-/* <mods_root>\snapmap-plus.json, the product's one file under mods\: {"format": 1, "links", "map-claims",
+/* <mods_root>\snapmap-plus.json, the product's one file under mods\: {"format": 1, "disabledMods", "links", "map-claims",
  * "map-pending", "publishing-key", "salts", "subscriptions", "workshop"}, each section owned by one module and read
  * and written whole. A write is a read, a replace of that section and a write-through rename under the mods folder's
  * named lock (sh_mb_record_lock; store_lock.h), which a caller may also hold around its own read-modify-write. A file
@@ -408,7 +417,7 @@ void sh_mb_free(sh_mb_bundle *bundle);
 
 /* The state of a folder's descriptor (sh_mb_descriptor_state). */
 #define SH_MB_DESC_FRESH       1   /* mod.json with the author's part only */
-#define SH_MB_DESC_BUILT       2   /* a format-2 block with a valid salt (built, failed, or salted only) */
+#define SH_MB_DESC_BUILT       2   /* a salt-only identity or a format-2 block with a valid salt */
 #define SH_MB_DESC_EARLIER     3   /* package.json, or a block of an earlier format */
 #define SH_MB_DESC_RETIRED_KEY 4   /* an author key this version does not read */
 #define SH_MB_DESC_UNREADABLE  5   /* no mod.json, not a JSON object, or a format-2 block without a salt */
@@ -542,6 +551,11 @@ void sh_mb_set_extra_check(sh_mb_extra_check_fn fn);
 #define SH_MB_SCRIPT_MAP      8
 /* owns("<name>"): the script belongs to the object of that name (modunit.h); `event` is "owns". */
 #define SH_MB_SCRIPT_OWNS     9
+/* Index of a physical source owning a literal object or generated request.
+ * kit is e (enemy), w (weapon), m (module) or zero for an explicit owns(). */
+long sh_mb_script_owner(const sh_mb_bundle *bundle, const char *name, char kit);
+int sh_mb_generated_tile(const sh_mb_file *file);
+int sh_mb_file_provides(const sh_mb_file *file, const char *request);
 #define SH_MB_SCRIPT_DYNAMIC  0x100
 #define SH_MB_SCRIPT_NATIVE   0x200
 typedef void (*sh_mb_script_call_fn)(void *context, int what, const char *event, const char *name, size_t name_len,

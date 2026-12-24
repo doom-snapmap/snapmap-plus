@@ -17,11 +17,11 @@ Script nodes placed in the map and the map's own variables, so a script and the 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `snapmap.node(name)` | `node` | shared | none | Returns a handle for the Script nodes of the map that have this name, so the script can fire them. |
-| `vars.get(name [, who])` | `integer\|number\|boolean\|string\|table\|entity\|nil` | server | none | Reads a map variable. |
+| `vars.get(name [, who])` | `integer\|number\|boolean\|string\|table\|entity\|nil` | server (`client_callable`) | none | Reads a map variable. |
 | `vars.set(name, value [, who])` | `boolean, integer\|number\|boolean\|string\|table\|entity\|nil` | server | entity | Applies the variable bounds, notifies map logic on change and restores Persistent Integer writes at map end. |
 | `node:fire([activator])` | `boolean, integer` | server | entity | Fires every Script node of this mod in the map that has this name, running whatever the map connects to it. |
 | `e:fire_output(output_pin [, activator])` | `boolean` | server | entity | Fires matching stock or custom outputs wired from this entity with each listener's configured delay. |
-| `e:node_props()` | `table` | server | none | Reads the typed sh_props table stored on a placed custom logic node entity. |
+| `e:node_props()` | `table` | server (`client_callable`) | none | Reads the typed sh_props table stored on a placed custom logic node entity. |
 | `vars.fire(name [, activator])` | `boolean` | server | entity | Fires a placed Custom Event by name, once, with the optional activator. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
@@ -41,7 +41,7 @@ SnapMap's own logic: intercepting action nodes, controlling Timelines and linkin
 | `tl:timeline_pause()` | `boolean` | server | entity | Pauses a running Timeline where it is. |
 | `tl:timeline_resume()` | `boolean` | server | entity | Continues a Timeline that timeline_pause paused. |
 | `tl:timeline_seek(ms)` | `boolean` | server | entity | Moves a Timeline to a point in time so playback continues from there. |
-| `tl:timeline_elapsed()` | `integer` | server | none | Returns how many milliseconds a Timeline has been playing. |
+| `tl:timeline_elapsed()` | `integer` | server (`client_callable`) | none | Returns how many milliseconds a Timeline has been playing. |
 | `e:signal(event [, activator])` | `boolean` | server | entity | Fires a SnapMap event from the entity, so the nodes wired to it run. |
 | `e:input(pin [, activator [, props]])` | `boolean` | server | entity | Sends an input through the stock action slot, preserving the settings and delay of an existing single-target wire when no properties are supplied. |
 

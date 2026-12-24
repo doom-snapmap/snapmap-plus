@@ -491,8 +491,8 @@ static void test_anim_kind(const char *top)
     CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
     sh_modserve_scope_enable(0);
 
-    /* A rescan that changes the root build's anim and skeleton: the anim is
-     * a pending reload, the skeleton a restart. */
+    /* Both files changed. Only the animation queues a map reload. A
+     * skeleton restart depends on residency, checked by the engine. */
     {
         char dir[MAX_PATH];
         _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\anim-b", root);
@@ -503,7 +503,8 @@ static void test_anim_kind(const char *top)
     sh_modserve_each_refresh(on_refresh, &s);
     CHECK(sh_modserve_index_build(root) == 2);
     sh_modserve_last_diff(&d);
-    CHECK(d.changed_anims == 1 && d.changed_restart == 1 && strstr(d.restart_first, AN_SKEL) != NULL);
+    CHECK(d.changed == 2 && d.changed_anims == 1);
+    CHECK(d.changed_restart == 0 && !d.restart_first[0]);
     CHECK(d.changed_images == 0 && d.changed_models == 0);
     memset(&s, 0, sizeof s);
     sh_modserve_each_refresh(on_refresh, &s);

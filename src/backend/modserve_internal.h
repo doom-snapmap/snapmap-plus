@@ -67,7 +67,7 @@ typedef struct ms_file {
     const char *ptype, *pname, *reg;
     char *volatile disk_parent;           /* NULL until read, an empty string for no parent */
     int is_decl, is_shadow, is_sedef, rank;
-    volatile LONG module_check;
+    int module_check;                     /* private candidate validation of a model or collision payload */
     int is_restore;                       /* a stock pointer restoring installed content under its own name */
     int is_closure;                       /* a stock pointer borrowed by campaign closure rather than a loose copy */
     int product;                          /* a pointer to an SDK-generated asset */
@@ -250,12 +250,28 @@ typedef struct ms_gone {
     volatile LONG pending;
 } ms_gone;
 
+/* Only the request and content identity survive withdrawal. No payload,
+ * engine pointer or retired index needs to stay alive for a later remount. */
+typedef struct ms_unmounted {
+    const char *request, *blob;
+} ms_unmounted;
+
 typedef struct ms_caption {
     const char *entity, *title, *folder;
     int file;
 } ms_caption;
 
+/* One-shot local reads owned by the boot publication. An open takes the
+ * buffer or falls through immediately. No native resource lives here. */
+typedef struct ms_boot_file {
+    const char *disk;
+    void *volatile bytes;
+} ms_boot_file;
+
 typedef struct ms_index {
+    ms_boot_file *boot;
+    int boot_count;
+    volatile LONG boot_next, boot_done, boot_hits, boot_bytes;
     unsigned publication;                /* distinguishes arena reuse across generations */
     char *root;                           /* the mods folder read (malloc'd) */
     char *cache;                          /* the profile cache beside the mods folder */
@@ -265,6 +281,8 @@ typedef struct ms_index {
     ms_bundle *bundles; int nbundles, cbundles;
     ms_file *files; int nfiles, cfiles;
     ms_need *needs; int nneeds, cneeds;
+    struct ms_module *modules;
+    int nmodules;
     struct ms_hold *hold_roots;
     size_t nhold_roots;
     struct ms_hold_memo *hold_memo;
@@ -284,6 +302,7 @@ typedef struct ms_index {
     uint64_t refused_entities;
     double build_ms;
     struct ms_index *prev;                /* the previous table (sh_modserve_index_retire frees it) */
+    ms_unmounted *unmounted; int nunmounted;
     const char **reg_ids; int nreg_ids;   /* salts a registration pass registered a decl of, this session */
     ms_gone *gone; int ngone;             /* refresh: requests no longer served (pending gone shadows carried) */
     sh_modserve_diff diff;                /* refresh: this table against prev */
@@ -373,6 +392,7 @@ void *ms_alloc(ms_index *x, size_t n);
 char *ms_strndup(ms_index *x, const char *s, size_t n);
 char *ms_strdup(ms_index *x, const char *s);
 void ms_index_free(ms_index *x);
+void ms_boot_drop(ms_index *x);
 int ms_surface(const ms_file *f);
 __inline char ms_fold(char c);
 void ms_lower(char *s);
@@ -407,6 +427,9 @@ int ms_build_tables(ms_index *x);
 int ms_provider(const ms_index *x, const char *type, const char *name);
 void ms_resolve_needs(ms_index *x);
 void ms_mark_editor_closure(ms_index *x);
+
+/* Private immutable Blueprint descriptions. No engine calls. */
+int ms_prepare_modules(ms_index *x, const ms_index *old);
 
 /* Internal functions from modserve_scope.c */
 int ms_scoped(const ms_index *x, int f);

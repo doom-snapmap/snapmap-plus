@@ -119,12 +119,24 @@ char *ms_strdup(ms_index *x, const char *s) { return ms_strndup(x, s, strlen(s))
 
 char ms_no_parent[] = "";
 
+void ms_boot_drop(ms_index *x)
+{
+    if (!x || !x->boot || InterlockedExchange(&x->boot_done, 1)) return;
+    for (int i = 0; i < x->boot_count; ++i) {
+        void *bytes = InterlockedExchangePointer(&x->boot[i].bytes, NULL);
+        if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+    }
+    ms_log("startup reads: %ld hits, %ld bytes staged", x->boot_hits, x->boot_bytes);
+}
+
 void ms_index_free(ms_index *x)
 {
     ms_chunk *c, *n;
     if (!x) return;
     int i;
     for (c = x->arena; c; c = n) { n = c->next; free(c); }
+    ms_boot_drop(x);
+    free(x->boot);
     for (i = 0; x->files && i < x->nfiles; i++) {
         free(x->files[i].look);
         if (x->files[i].disk_parent != ms_no_parent) free(x->files[i].disk_parent);
@@ -323,6 +335,41 @@ static long long ms_file_size(const char *path, uint64_t *write_time)
     if (a.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return -1;
     if (write_time) *write_time = ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
     return ((long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+}
+
+/* Keep validation in manifest order. Only the independent attribute queries
+ * run in the pool, before any consumer can see this private table. */
+typedef struct ms_sizes {
+    ms_file *files;
+    long long *size;
+    int count;
+    volatile LONG next;
+} ms_sizes;
+
+static VOID CALLBACK ms_stat_files(PTP_CALLBACK_INSTANCE instance, void *context, PTP_WORK work)
+{
+    ms_sizes *s = context;
+    (void)instance; (void)work;
+    for (;;) {
+        int i = InterlockedIncrement(&s->next) - 1;
+        if (i >= s->count) break;
+        ms_file *f = s->files + i;
+        if (!f->stock) s->size[i] = ms_file_size(f->disk, &f->source_time);
+    }
+}
+
+static long long *ms_folder_sizes(ms_file *files, int count)
+{
+    if (count < 64) return NULL;
+    ms_sizes s = { files, calloc(count, sizeof(long long)), count, 0 };
+    if (!s.size) return NULL;
+    PTP_WORK work = CreateThreadpoolWork(ms_stat_files, &s, NULL);
+    if (!work) { free(s.size); return NULL; }
+    for (int i = 1; i < 12; ++i) SubmitThreadpoolWork(work);
+    ms_stat_files(NULL, &s, NULL);
+    WaitForThreadpoolWorkCallbacks(work, FALSE);
+    CloseThreadpoolWork(work);
+    return s.size;
 }
 
 /* ------------------------------------------------------------------ bundle parse */
@@ -728,6 +775,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     const char *editor_member = NULL, *editor_end = NULL;
     char **shadows = NULL, *salt = NULL, *name = NULL, *state_cause = NULL;
     int nshadows = 0, cshadows = 0, i, k, members = 0, block_object = 0, script_node = 0;
+    int campaign_plan = -1;
     double format = -1, manifest_format = -1, built = 0;
     ms_text extra = { NULL, 0, 0, 0 };
     if (!(path = sh_textf("%s\\mod.json", b->dir))) { ms_fail(b, "out of memory"); return; }
@@ -806,12 +854,17 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     if (block_v) {
         mpj_cursor o = { block_v, block_e };
         if (mpj_enter(&o, '{')) {
+            int fields = 0;
             block_object = 1;
             while (mpj_next(&o, '}')) {
                 if (!mpj_member(&o, key, sizeof key, &v, &ve)) break;
+                ++fields;
                 if (!strcmp(key, "format")) { if (!mpj_parse_num(v, ve, &format)) format = -1; }
                 else if (!strcmp(key, "salt")) salt = ms_jstr(x, v, ve, 32);
             }
+            /* A salt-only source uses the same versioned manifest as a
+             * legacy format-2 descriptor (mb_source_format). */
+            if (fields == 1 && salt) format = SH_MB_FORMAT;
         }
     }
     if (format == SH_MB_FORMAT && salt && sh_salt_valid(salt, strlen(salt))) {
@@ -829,6 +882,11 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
             while (mpj_next(&o, '}')) {
                 if (!mpj_member(&o, key, sizeof key, &v, &ve)) break;
                 if (!strcmp(key, "format")) { if (!mpj_parse_num(v, ve, &manifest_format)) manifest_format = -1; }
+                else if (!strcmp(key, "campaign_plan")) {
+                    if (ve - v == 4 && !memcmp(v, "true", 4)) campaign_plan = 1;
+                    else if (ve - v == 5 && !memcmp(v, "false", 5)) campaign_plan = 0;
+                    else ms_fail(b, "Check the campaign settings and press Refresh.");
+                }
                 else if (!strcmp(key, "salt")) manifest_salt = ms_jstr(x, v, ve, 32);
                 else if (!strcmp(key, "build")) b->hash = ms_jstr(x, v, ve, 64);
                 else if (!strcmp(key, "fonts")) { fonts = v; fonts_end = ve; }
@@ -933,7 +991,13 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
             shadows[nshadows++] = s;
         }
     }
-    if (req_v && !b->cause) ms_parse_requirements(x, b, req_v, req_e);
+    if (campaign_plan >= 0 && !b->cause) {
+        char *settings = NULL;
+        if (!sh_mb_campaign_requirements(salt, (const char *)text, len, campaign_plan, &settings))
+            ms_fail(b, "Check the campaign settings and press Refresh.");
+        else if (settings) ms_parse_requirements(x, b, settings, settings + strlen(settings));
+        free(settings);
+    } else if (req_v && !b->cause) ms_parse_requirements(x, b, req_v, req_e);
     if (nshadows > 1) qsort(shadows, (size_t)nshadows, sizeof(char *), ms_str_cmp);
     if (!b->cause) {
         int pass;
@@ -950,7 +1014,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
             }
         }
         b->file_count = x->nfiles - b->first_file;
-        if (sh_skin_placeable(b->extra) || hud_placeable(b->extra)) b->placeable = 1;
+        if (script_node || sh_skin_placeable(b->extra) || hud_placeable(b->extra)) b->placeable = 1;
         b->editor_only = (b->file_count > 0 || editor_member) && !b->req_text;
         for (i = b->first_file; i < b->first_file + b->file_count; ++i) {
             const ms_file *f = &x->files[i];
@@ -970,11 +1034,13 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     free(manifest);
     free(text);
     /* Sizes only; hashes were verified at the build and install. */
+    long long *sizes = !b->cause && b->file_count && !b->place ?
+        ms_folder_sizes(x->files + b->first_file, b->file_count) : NULL;
     for (i = b->first_file; !b->cause && i < b->first_file + b->file_count; ++i) {
         ms_file *f = &x->files[i];
         long long got;
         if (f->stock) continue;   /* resolved against the installed game at install, read when served */
-        got = ms_file_size(f->disk, &f->source_time);
+        got = sizes ? sizes[i - b->first_file] : ms_file_size(f->disk, &f->source_time);
         if (got == (long long)f->size) continue;
         b->stale_files = 1;
         if (got < 0 && b->place)
@@ -986,6 +1052,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         else ms_fail(b, "size mismatch: '%s' is %lld bytes, its build records %llu", f->request, got,
                      (unsigned long long)f->size);
     }
+    free(sizes);
     if (script_node && !b->cause) ms_script_node_row(x, b);
     if (!b->cause) ms_sdk_entity_rows(x, b);
 }
@@ -1182,7 +1249,7 @@ static int ms_add_generated_needs(ms_index *x, ms_bundle *b, const char *request
         f->need_count++;
     }
     x->nfiles++;
-    if (f->is_sedef && !f->is_shadow) b->has_rows = 1;
+    if (f->is_sedef && !f->is_shadow) b->has_rows = b->placeable = 1;
     return 1;
 }
 
@@ -1461,6 +1528,9 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
         return;
     }
 bundle:
+    /* Local and subscribed releases obey one preference. Cached compositions
+     * are map snapshots, including the stand-ins for missing local content. */
+    if (!at->place && sh_ms_disabled_folder(x->root, at->dir)) return;
     if (!ms_grow((void **)&x->bundles, &x->cbundles, x->nbundles + 1, sizeof(ms_bundle))) {
         mpj_free(side);
         sh_composition_view_free(&view);

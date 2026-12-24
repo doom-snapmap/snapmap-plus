@@ -54,6 +54,25 @@ try {
   assert.match(servedEffect, /^[0-9a-f]{64}$/);
   assert.notEqual(servedEffect, hash(source));
 
+  // A font's source files belong to the author folder. A unit composition rejects them
+  // before the compiler can register the environment's SDK effect.
+  const scene = path.join(work, 'scene');
+  fs.mkdirSync(path.join(scene, 'environments'), { recursive: true });
+  fs.mkdirSync(path.join(scene, 'fonts'));
+  fs.writeFileSync(path.join(scene, 'fonts', 'sheet.tga'),
+    Buffer.from([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 40, 255, 255, 255, 255]));
+  fs.writeFileSync(path.join(scene, 'environments', 'dusk.decl'), '{\n type environment\n saturation 0.45\n blend 0.3\n}\n');
+  const args = ['mod=scene', 'names=environments/dusk'];
+  // An atlas on its own must also leave an absent font catalog absent in the saved build.
+  for (const [label, extra] of [['empty', { fonts: [] }], ['absent', {}]]) {
+    fs.writeFileSync(path.join(scene, 'mod.json'), JSON.stringify({ name: 'Scene', ...extra, 'snapmap-plus': { salt: 'sdktest1' } }));
+    helper('unit_cli', [...args, 'out=' + label], 0);
+    const dusk = output(label);
+    assert(JSON.parse(dusk).game.some(row => row.path.startsWith('generated/decls/fx/snapmapplus/sdk/')));
+    helper('unit_cli', [...args, 'out=' + label + '-loaded', 'load=1'], 0);
+    assert.deepEqual(output(label + '-loaded'), dusk);
+  }
+
   function refuse(label) {
     const prior = fs.readFileSync(manifest);
     unit(label, ['load=1'], 1);

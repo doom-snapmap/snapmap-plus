@@ -416,7 +416,7 @@ test('owned listings load sorted remote slots before allowing gallery changes', 
   failed.host.button('Publish update').click();
   assert.ok(!failed.posts.at(-1).arg.includes('@media'));
 });
-test('update backfills only missing untouched fields and ignores replies for a closed draft', () => {
+test('update starts from the published listing, preserves typing and ignores replies for a closed draft', () => {
   const mod = {key: 'Demons', name: 'Local', salt: 'demons07'};
   const detail = {id: mod.salt, name: 'Server', summary: 'Published', tags: ['FX', 'editor']};
   const t = listing(mod);
@@ -425,30 +425,56 @@ test('update backfills only missing untouched fields and ignores replies for a c
   assert.equal(t.host.button('Publish update').disabled, true, 'the quiet read must not race an empty update');
   answer(t, true, '', {detail});
   assert.equal(t.host.button('Publish update').disabled, false);
-  assert.equal(field(t, 'Name').value, 'Local');
+  assert.equal(field(t, 'Name').value, 'Server');
   assert.equal(field(t, 'Description').value, 'Published');
   assert.deepEqual(selectedTags(t), ['fx', 'editor']);
   const offline = listing(mod);
   answer(offline, false, 'Unavailable.');
   assert.equal(offline.host.button('Publish update').disabled, false, 'a failed read leaves the local draft available');
   const edited = listing(mod);
+  field(edited, 'Name', 'Typed while waiting');
   field(edited, 'Description', 'temp');
   field(edited, 'Description', '');
   edited.host.button('props').click();
   edited.host.button('props').click();
   answer(edited, true, '', {detail});
+  assert.equal(field(edited, 'Name').value, 'Typed while waiting');
   assert.equal(field(edited, 'Description').value, '');
   assert.deepEqual(selectedTags(edited), []);
   const local = listing({...mod, tags: ['props'], description: 'Local text'});
   answer(local, true, '', {detail});
-  assert.equal(field(local, 'Description').value, 'Local text');
-  assert.deepEqual(selectedTags(local), ['props']);
+  assert.equal(field(local, 'Description').value, 'Published');
+  assert.deepEqual(selectedTags(local), ['fx', 'editor']);
+  const cleared = listing({...mod, tags: ['props'], description: 'Local text'});
+  answer(cleared, true, '', {detail: {...detail, tags: [], summary: ''}});
+  assert.equal(field(cleared, 'Description').value, '');
+  assert.deepEqual(selectedTags(cleared), []);
   const late = listing(mod);
   late.ui.close();
   late.ui.publish(mod);
   answer(late, true, '', {detail});
   assert.equal(field(late, 'Description').value, '');
   assert.deepEqual(selectedTags(late), []);
+});
+
+test('files-only update keeps the current Workshop text and leaves all remote images untouched', () => {
+  const mod = {key: 'Bosses', name: 'Bosses', rawName: 'Bosses', salt: 'demons07', description: 'Old.', tags: ['props']};
+  const media = Array.from({length: 8}, (_, position) => ({
+    key: 'workshop/demons07/' + position + '.png', position, url: '/media/' + position
+  }));
+  const detail = {id: mod.salt, name: 'Campaign Bosses', summary: 'New.\nDescription.', tags: ['campaign', 'demons'],
+                  media: media.slice().reverse()};
+  const t = listing(mod);
+  answer(t, true, '', {detail, filesChanged: true});
+  const state = t.ui.state();
+  assert.ok(state.draft.checked && state.draft.listingLoaded && state.draft.mediaLoaded);
+  assert.deepEqual(state.pubImages.map(img => img.key), media.map(img => img.key));
+  assert.ok(state.pubImages.every(img => img.kind === 'remote'));
+  t.host.button('Publish update').click();
+  assert.equal(t.posts.at(-1).arg, 'publish\tBosses\t\t\t@listing\tCampaign Bosses\tNew.\\nDescription.\tcampaign,demons');
+  const same = listing(mod);
+  answer(same, true, '', {detail, filesChanged: false});
+  assert.equal(same.host.button('Publish update').disabled, true);
 });
 
 test('Publish to the Workshop and Publish update from the Mods tab', () => {

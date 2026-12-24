@@ -19,11 +19,13 @@ inline bool queueable_read(int action, const std::string &arg)
     return false;
 }
 
-/* A Settings refresh also starts independent status reads. Remember an explicit Clear
- * behind such a read, without waiting behind or repeating any other write. UI thread
- * only: classify at dispatch, before the worker can change its private arguments. */
-struct PendingClear {
-    bool reading = false, pending = false;
+/* Settings and Mods can be reading status or thumbnails when a player
+ * clicks a switch. Accept one explicit request behind a read only. The
+ * worker still checks the current map and dependencies when it executes. */
+struct PendingWrite {
+    bool reading = false;
+    int pending = 0;
+    std::string value;
 
     void started(int action, const std::string &arg)
     {
@@ -32,15 +34,20 @@ struct PendingClear {
 
     bool defer(int action, const std::string &arg)
     {
-        if (!reading || action != SH_MODS_ACT_CONTENT || arg != "removePlayed") return false;
-        pending = true;
+        if (!reading || pending) return false;
+        if (!(action == SH_MODS_ACT_CONTENT && arg == "removePlayed") &&
+            action != SH_MODS_ACT_ENABLE && action != SH_MODS_ACT_DISABLE) return false;
+        pending = action;
+        value = arg;
         return true;
     }
 
-    bool take()
+    int take(std::string &arg)
     {
-        bool requested = pending;
-        pending = false;
+        int requested = pending;
+        if (pending) arg.swap(value);
+        pending = 0;
+        value.clear();
         return requested;
     }
 };
@@ -48,6 +55,8 @@ struct PendingClear {
 inline const wchar_t *action_name(int action)
 {
     switch (action) {
+    case SH_MODS_ACT_ENABLE:             return L"enableMod";
+    case SH_MODS_ACT_DISABLE:            return L"disableMod";
     case SH_MODS_ACT_INSTALL:            return L"install";
     case SH_MODS_ACT_RESCAN:             return L"rescan";
     case SH_MODS_ACT_PALETTE:            return L"palette";
@@ -80,7 +89,7 @@ inline int action_code(const std::wstring &name)
                                  SH_MODS_ACT_MAP_ADD, SH_MODS_ACT_CHOOSE, SH_MODS_ACT_TILE, SH_MODS_ACT_FILES, SH_MODS_ACT_FILE_TEXT,
                                  SH_MODS_ACT_NEW_MOD, SH_MODS_ACT_CONTENT, SH_MODS_ACT_MAP_UPDATE, SH_MODS_ACT_KEY,
                                  SH_MODS_ACT_EDITOR_IDS, SH_MODS_ACT_WORKSHOP, SH_MODS_ACT_MESH,
-                                 SH_MODS_ACT_WORKSHOP_READ };
+                                 SH_MODS_ACT_ENABLE, SH_MODS_ACT_DISABLE, SH_MODS_ACT_WORKSHOP_READ };
     for (int code : codes)
         if (!name.empty() && name == action_name(code)) return code;
     return 0;

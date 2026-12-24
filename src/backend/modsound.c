@@ -18,6 +18,7 @@
 #include "commands.h"
 #include "engine_globals.h"
 #include "modserve.h"
+#include "modpin.h"
 #include "process_heap_scope.h"
 #endif
 
@@ -466,25 +467,29 @@ static int32_t __fastcall ms_open_name(void *self, const wchar_t *name, int32_t 
 static SRWLOCK g_table_lock = SRWLOCK_INIT;
 static SRWLOCK g_needs_lock = SRWLOCK_INIT;
 
-static void ms_set_submitted_gen(sh_modsound_table *t, const char *leaf, LONG gen, LONG expect_gen)
+/* A name identifies a bank in Wwise, not the immutable input to this
+ * submission. A late callback must not clear a replacement's generation. */
+static int ms_same_bank(const sh_modsound_bank *a, const sh_modsound_bank *b)
 {
-    sh_modsound_table *cur;
-    int i;
+    return a->size == b->size && !strcmp(a->leaf, b->leaf) && !strcmp(a->disk_path, b->disk_path) &&
+           !strcmp(a->file_hash, b->file_hash);
+}
+
+static void ms_set_submitted_gen(sh_modsound_table *t, const sh_modsound_bank *source, LONG gen,
+                                 LONG expect_gen, uintptr_t view)
+{
     AcquireSRWLockExclusive(&g_table_lock);
-    cur = g_table;
-    if (t) {
-        for (i = 0; i < t->count; i++)
-            if (!strcmp(t->banks[i].leaf, leaf)) {
-                if (expect_gen < 0) InterlockedExchange(&t->banks[i].submitted_gen, gen);
-                else InterlockedCompareExchange(&t->banks[i].submitted_gen, gen, expect_gen);
-            }
-    }
-    if (cur && cur != t) {
-        for (i = 0; i < cur->count; i++)
-            if (!strcmp(cur->banks[i].leaf, leaf)) {
-                if (expect_gen < 0) InterlockedExchange(&cur->banks[i].submitted_gen, gen);
-                else InterlockedCompareExchange(&cur->banks[i].submitted_gen, gen, expect_gen);
-            }
+    sh_modsound_table *tables[] = {t, t == g_table ? NULL : g_table};
+    for (int k = 0; k < 2; k++) {
+        sh_modsound_table *table = tables[k];
+        for (int i = 0; table && i < table->count; i++) {
+            sh_modsound_bank *b = table->banks + i;
+            if (!ms_same_bank(b, source)) continue;
+            if (expect_gen >= 0 && (b->submitted_gen != expect_gen ||
+                                    b->submitted_view != (uintptr_t)source)) continue;
+            b->submitted_view = view;
+            InterlockedExchange(&b->submitted_gen, gen);
+        }
     }
     ReleaseSRWLockExclusive(&g_table_lock);
 }
@@ -512,11 +517,11 @@ static int ms_submit_one(void *hw, sh_modsound_table *t, sh_modsound_bank *b, LO
     }
     if (!ok) {
         ms_log("%s: submit of %s FAULTED; not retried", phase, b->leaf);
-        ms_set_submitted_gen(t, b->leaf, gen, -1);
+        ms_set_submitted_gen(t, b, gen, -1, 0);
         return 0;
     }
     if (view_r < 0) return -1;
-    if (view_r == 0) ms_set_submitted_gen(t, b->leaf, gen, -1);
+    if (view_r == 0) ms_set_submitted_gen(t, b, gen, -1, 0);
     InterlockedIncrement(&g_submits);
     /* The wrapper answers AK_Success (1) when the async load was queued (its callback prints the outcome), and also
      * for a name its listed-bank filter excludes, which loads nothing; the builder refuses such stems for a mod's
@@ -545,7 +550,7 @@ static void **g_bank_manager;
  * across map changes and s_loadBanks, where the sound system can still hold the original address. */
 typedef struct ms_view {
     struct ms_view *next;
-    char leaf[SH_MODSOUND_LEAF_MAX];
+    sh_modsound_bank source;   /* owned path, source size before media alignment */
     sh_sound_view view;
     HANDLE ready;
     volatile LONG generation;
@@ -563,6 +568,7 @@ static void ms_view_drop(ms_view *v)
 {
     if (InterlockedDecrement(&v->refs)) return;
     CloseHandle(v->ready);
+    free(v->source.disk_path);
     sh_sound_view_close(&v->view);
     free(v);
 }
@@ -573,13 +579,13 @@ static void ms_view_callback(uint32_t id, const void *bytes, int32_t result, int
     if (result == 1) {
         InterlockedExchange(&c->bank->loaded, 1);
     } else {
-        ms_log("sound bank %s (id %u) finished loading with Wwise result %d", c->bank->leaf, (unsigned)id, (int)result);
+        ms_log("sound bank %s (id %u) finished loading with Wwise result %d", c->bank->source.leaf, (unsigned)id, (int)result);
         /* Clear the generation when the load did not succeed (keep only a 69 already-loaded confirmation on a
          * view whose prior load already succeeded, e.g. s_loadBanks rerun). */
         if (result != 69 || !InterlockedCompareExchange(&c->bank->loaded, 0, 0)) {
             if (result != 69) InterlockedExchange(&c->bank->loaded, 0);
             InterlockedCompareExchange(&c->bank->generation, 0, c->gen);
-            ms_set_submitted_gen(NULL, c->bank->leaf, 0, c->gen);
+            ms_set_submitted_gen(NULL, &c->bank->source, 0, c->gen, 0);
         }
     }
     g_engine_cb(id, bytes, result, pool, c->native);
@@ -593,11 +599,11 @@ static void ms_unload_callback(uint32_t id, const void *bytes, int32_t result, i
     ms_view *v = cookie;
     (void)id; (void)bytes; (void)pool;
     if (result == 1 || result == 54) { /* unloaded, or this (id,address) is absent after an audio reset */
-        ms_log("released %s (bank id %u, native unload result %d)", v->leaf, (unsigned)v->view.id, (int)result);
+        ms_log("released %s (bank id %u, native unload result %d)", v->source.leaf, (unsigned)v->view.id, (int)result);
         ms_view_drop(v);
         return;
     }
-    ms_log("unload of %s returned %d; keeping its media until Wwise releases it", v->leaf, (int)result);
+    ms_log("unload of %s returned %d; keeping its media until Wwise releases it", v->source.leaf, (int)result);
     AcquireSRWLockExclusive(&g_retry_lock);
     v->next = g_unload_retry;
     g_unload_retry = v;
@@ -618,21 +624,21 @@ static void ms_unload_unused(sh_modsound_table *t)
     while ((v = pending) != NULL) {
         pending = v->next;
         for (i = 0; t && i < t->count; i++)
-            if (!strcmp(v->leaf, t->banks[i].leaf) && v->view.size == t->banks[i].size) break;
+            if (ms_same_bank(&v->source, &t->banks[i])) break;
         if (t && i < t->count && (t->banks[i].wanted || v->preview)) {
             v->next = g_views;
             g_views = v;
             if (InterlockedCompareExchange(&v->generation, 0, 0) == gen)
-                ms_set_submitted_gen(t, v->leaf, gen, -1);
+                ms_set_submitted_gen(t, &v->source, gen, -1, (uintptr_t)&v->source);
             continue;
         }
         v->next = retire;
         retire = v;
     }
     while ((v = *link) != NULL) {
-        for (i = 0; t && i < t->count; i++) if (!strcmp(v->leaf, t->banks[i].leaf)) break;
+        for (i = 0; t && i < t->count; i++) if (ms_same_bank(&v->source, &t->banks[i])) break;
         if (t && i < t->count && (t->banks[i].wanted || v->preview)) { link = &v->next; continue; }
-        if (t && i < t->count) ms_set_submitted_gen(t, v->leaf, 0, -1);
+        if (t && i < t->count) ms_set_submitted_gen(t, &v->source, 0, -1, 0);
         *link = v->next;
         v->next = retire;
         retire = v;
@@ -663,7 +669,8 @@ static int ms_submit_view(sh_modsound_table *t, sh_modsound_bank *b, LONG gen, i
     if (!g_bank_manager || !*g_bank_manager || !g_cookie_ctor || !g_engine_cb ||
         !sh_mbi_snapmap_loads(b->leaf)) return 0;
     bid = sh_mb_fnv1_lower(b->leaf, strlen(b->leaf) - 4);
-    for (v = g_views; v && _stricmp(v->leaf, b->leaf); v = v->next) {}
+    for (v = g_views; v && _stricmp(v->source.leaf, b->leaf); v = v->next) {}
+    if (v && !ms_same_bank(&v->source, b)) return -1;
     if (!v) {
         /* Never submit a duplicate view while a matching bank ID is still loaded on g_unload_retry:
          * reclaim it if it is the exact same bank, else defer until the unload retry succeeds. */
@@ -672,7 +679,7 @@ static int ms_submit_view(sh_modsound_table *t, sh_modsound_bank *b, LONG gen, i
         AcquireSRWLockExclusive(&g_retry_lock);
         for (p = &g_unload_retry; *p; p = &(*p)->next) {
             if ((*p)->view.id != bid) continue;
-            if (!_stricmp((*p)->leaf, b->leaf) && (*p)->view.size == b->size) {
+            if (ms_same_bank(&(*p)->source, b)) {
                 v = *p;
                 *p = v->next;
                 v->next = NULL;
@@ -697,13 +704,17 @@ static int ms_submit_view(sh_modsound_table *t, sh_modsound_bank *b, LONG gen, i
         }
         v->ready = CreateEventW(NULL, TRUE, FALSE, NULL);
         if (!v->ready) { sh_sound_view_close(&v->view); free(v); return 0; }
-        strcpy_s(v->leaf, sizeof v->leaf, b->leaf);
+        v->source.disk_path = _strdup(b->disk_path);
+        if (!v->source.disk_path) { CloseHandle(v->ready); sh_sound_view_close(&v->view); free(v); return -1; }
+        strcpy_s(v->source.leaf, sizeof v->source.leaf, b->leaf);
+        strcpy_s(v->source.file_hash, sizeof v->source.file_hash, b->file_hash);
+        v->source.size = b->size;
         v->refs = 1;
         created = 1;
     }
     if (InterlockedCompareExchange(&v->generation, 0, 0) == gen) {
         if (created) { v->next = g_views; g_views = v; }
-        ms_set_submitted_gen(t, b->leaf, gen, -1);
+        ms_set_submitted_gen(t, b, gen, -1, (uintptr_t)&v->source);
         *result = 1;
         return 1;
     }
@@ -720,7 +731,7 @@ static int ms_submit_view(sh_modsound_table *t, sh_modsound_bank *b, LONG gen, i
     c->gen = gen;
     ResetEvent(v->ready);
     InterlockedExchange(&v->generation, gen);
-    ms_set_submitted_gen(t, b->leaf, gen, -1);
+    ms_set_submitted_gen(t, b, gen, -1, (uintptr_t)&v->source);
     InterlockedIncrement(&v->refs);
     *result = sh_sound_view_queue(*g_bank_manager, &v->view, 0, ms_view_callback, c);
     /* The queue delivers no callback on immediate refusal. The native result callback owns the cookie. */
@@ -767,7 +778,7 @@ static void ms_prepare_preview(sh_modsound_table *t, const char *sound)
         ms_view *v;
         LONG gen = InterlockedCompareExchange(&g_gen, 0, 0);
         if (InterlockedCompareExchange(&b->submitted_gen, 0, 0) != gen) (void)ms_submit_one(hw, t, b, gen, "preview");
-        for (v = g_views; v; v = v->next) if (!strcmp(v->leaf, b->leaf)) {
+        for (v = g_views; v; v = v->next) if (ms_same_bank(&v->source, b)) {
             v->preview = 1;
             (void)WaitForSingleObject(v->ready, SH_MODSOUND_STOCK_WAIT_MS);
             break;
@@ -1075,8 +1086,14 @@ static void ms_carry(sh_modsound_table *nt, const sh_modsound_table *old)
     for (i = 0; i < nt->count; i++)
         for (j = 0; j < old->count; j++)
             if (!strcmp(nt->banks[i].leaf, old->banks[j].leaf) && old->banks[j].submitted_gen) {
+                /* A different memory view is released by ms_unload_unused
+                 * before the next submit. The filename-only fallback has
+                 * no address to give UnloadBank. */
+                int same = ms_same_bank(nt->banks + i, old->banks + j);
+                if (!same && old->banks[j].submitted_view) continue;
                 nt->banks[i].submitted_gen = old->banks[j].submitted_gen;
-                if (strcmp(nt->banks[i].disk_path, old->banks[j].disk_path) || nt->banks[i].size != old->banks[j].size) {
+                nt->banks[i].submitted_view = old->banks[j].submitted_view;
+                if (!same) {
                     ms_restart_note(nt->banks[i].leaf, nt->banks[i].bundle);
                     ms_log("Restart DOOM to hear the new %s: Wwise keeps the bank it loaded first", nt->banks[i].leaf);
                 }
@@ -1084,7 +1101,7 @@ static void ms_carry(sh_modsound_table *nt, const sh_modsound_table *old)
     for (j = 0; j < old->count; j++) {
         int kept = 0;
         for (i = 0; i < nt->count; i++) if (!strcmp(nt->banks[i].leaf, old->banks[j].leaf)) kept = 1;
-        if (!kept && old->banks[j].submitted_gen)
+        if (!kept && old->banks[j].submitted_gen && !old->banks[j].submitted_view)
             ms_log("%s is no longer served; it stays loaded until DOOM restarts", old->banks[j].leaf);
     }
 }
@@ -1094,8 +1111,7 @@ static int ms_same_table(const sh_modsound_table *a, const sh_modsound_table *b)
     int i;
     if (!a || !b || a->count != b->count) return 0;
     for (i = 0; i < a->count; i++)
-        if (strcmp(a->banks[i].leaf, b->banks[i].leaf) || strcmp(a->banks[i].disk_path, b->banks[i].disk_path) ||
-            a->banks[i].size != b->banks[i].size || strcmp(a->banks[i].build,b->banks[i].build))
+        if (!ms_same_bank(a->banks + i, b->banks + i) || strcmp(a->banks[i].build,b->banks[i].build))
             return 0;
     return 1;
 }
@@ -1151,8 +1167,11 @@ void sh_modsound_test_bind(sh_modsound_open_fn original_open, sh_modsound_loadba
         for (i = 0; i < table->count; i++) {
             char req[SH_MODSOUND_LEAF_MAX + 32];
             _snprintf_s(req, sizeof req, _TRUNCATE, "sound/soundbanks/pc/%s", table->banks[i].leaf);
-            if (sh_modsound_table_add(t, req, table->banks[i].disk_path, table->banks[i].size, table->banks[i].bundle, 0) == 1)
-                t->banks[t->count - 1].wanted = 1;
+            if (sh_modsound_table_add(t, req, table->banks[i].disk_path, table->banks[i].size, table->banks[i].bundle, 0) == 1) {
+                sh_modsound_bank *added = t->banks + t->count - 1;
+                strcpy_s(added->file_hash, sizeof added->file_hash, table->banks[i].file_hash);
+                added->wanted = 1;
+            }
         }
     }
     if (t) ms_publish(t);
@@ -1213,6 +1232,7 @@ static void ms_collect_file(void *context, const char *request, uint64_t size, c
     switch (sh_modsound_table_add(c->t, request, hit.disk_path, hit.size, hit.bundle_id, hit.is_stock)) {
     case 1: {
         sh_modsound_bank *b = &c->t->banks[c->t->count - 1];
+        if (hit.file_hash) strncpy_s(b->file_hash, sizeof b->file_hash, hit.file_hash, _TRUNCATE);
         b->author_path = _strdup(hit.author_path ? hit.author_path : "");
         if (hit.bundle_hash) strncpy_s(b->build, sizeof b->build, hit.bundle_hash, _TRUNCATE);
         c->banks++;
@@ -1286,10 +1306,50 @@ static void ms_rebuild_banks(void)
     if (published && count) ms_log("%d bank(s) indexed", count);
 }
 
+/* At install or after an index change, prepare exact local bank selections
+ * before a placement asks for them. Pin the table, never the publication
+ * lock, across disk reads. A newer publication supersedes queued work.
+ * A miss or scheduling failure takes the identical on-demand trace. */
+static volatile LONG g_bank_revision, g_bank_worker;
+
+static DWORD WINAPI ms_prepare_banks(void *unused)
+{
+    int priority = GetThreadPriority(GetCurrentThread());
+    (void)unused;
+    if (priority != THREAD_PRIORITY_ERROR_RETURN) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    for (;;) {
+        LONG revision = InterlockedCompareExchange(&g_bank_revision, 0, 0);
+        sh_modsound_table *t = ms_table_acquire();
+        ULONGLONG start = GetTickCount64();
+        int builds = 0, ready = 0;
+        for (int i = 0; t && i < t->count; ++i) {
+            const sh_modsound_bank *bank = &t->banks[i];
+            int j;
+            if (revision != InterlockedCompareExchange(&g_bank_revision, 0, 0)) break;
+            for (j = 0; j < i; ++j) if (!strcmp(bank->build, t->banks[j].build)) break;
+            if (j < i || !bank->build[0]) continue;
+            ++builds;
+            ready += sh_modpin_prepare_banks(bank->bundle, bank->build);
+        }
+        ms_table_release(t);
+        if (builds) ms_log("prepared bank selections for %d of %d build(s) in %llu ms on a worker",
+                           ready, builds, GetTickCount64() - start);
+        InterlockedExchange(&g_bank_worker, 0);
+        if (revision == InterlockedCompareExchange(&g_bank_revision, 0, 0) ||
+            InterlockedCompareExchange(&g_bank_worker, 1, 0)) break;
+    }
+    if (priority != THREAD_PRIORITY_ERROR_RETURN) SetThreadPriority(GetCurrentThread(), priority);
+    return 0;
+}
+
 static void ms_rebuild(void)
 {
     ms_rebuild_banks();
     ms_rebuild_needs();
+    InterlockedIncrement(&g_bank_revision);
+    if (!InterlockedCompareExchange(&g_bank_worker, 1, 0) &&
+        !QueueUserWorkItem(ms_prepare_banks, NULL, WT_EXECUTELONGFUNCTION))
+        InterlockedExchange(&g_bank_worker, 0);
 }
 
 int sh_modsound_stock_before_map(const char *const *bundle_hashes, int n)

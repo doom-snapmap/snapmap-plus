@@ -1236,7 +1236,9 @@ char *sh_dt_scripted_enemy_route(int route_kind, const char *text, size_t len, s
         "} transCode = \"TRANSCODE_NONE\"; transGroup = \"TRANSGROUP_STATE\"; "
         "orderIndex = 0; } } startNode = \"behaviors_default\"; endNode = \"smp_scripted_behaviors\"; } }";
     static const char wake[] =
-        "{ link = { object = { className = \"idAIFSMGraphTransition\"; object = { name = \"smp_reclaim_scripted_body\"; "
+        "{ object = { requiredConditions = { num = 1; item[0] = { className = \"idAICondition_Shared_HasTempMemoryKey\"; "
+        "object = { invertLogic = true; keyName = \"" SH_SCRIPTED_COMBAT_KEY "\"; keyValue = 1; acceptGreaterThan = false; } } } } "
+        "link = { object = { className = \"idAIFSMGraphTransition\"; object = { name = \"smp_reclaim_scripted_body\"; "
         "transitionType = { className = \"Shared_ExecutingScript\"; " DT_SCRIPTED_ENEMY_CONDITION
         "} transCode = \"TRANSCODE_NONE\"; transGroup = \"TRANSGROUP_STATE\"; orderIndex = 0; } } "
         "startNode = \"behaviors\"; endNode = \"ac_default\"; } }";
@@ -1290,6 +1292,17 @@ char *sh_dt_scripted_enemy_route(int route_kind, const char *text, size_t len, s
     if (!sh_dt_set_value(patch, sh_dt_child(sh_dt_at(link, "object/object"), "orderIndex"), order, strlen(order))) goto done;
     if ((node && end && !dt_same(end, node, 1)) || (existing_edge && !dt_same(existing_edge, link, 1))) goto done;
     if (end && existing_edge) goto done;
+    if (route_kind == 1) {
+        /* Script pursuit borrows actionEntity for MoveToEntity. A second, native forced move
+         * could retry after the script released that handle. Only gate the stock edge. */
+        static const char has_action[] = "\"Shared_HasActionEntity\"";
+        sh_dt_node *force, *type, *cls, *defaults = sh_dt_at(links, "ac_default");
+        if (defaults && dt_named_member(defaults, "link", "ac_default_To_force_move_to_entity", &force) &&
+            force && (type = sh_dt_at(force, "object/object/transitionType")) && type->nkids == 1 &&
+            (cls = sh_dt_child(type, "className")) && cls->val &&
+            dt_val_eq(cls->val, cls->val_n, has_action, sizeof has_action - 1) &&
+            !sh_dt_copy_child(tree, type, sh_dt_child(patch->root, "object"))) goto done;
+    }
     if ((!end && !sh_dt_copy_child(tree, nodes, node)) || (!existing_edge && !sh_dt_copy_child(tree, from, link)) ||
         (node && !sh_dt_ensure_block(tree, links, dest))) goto done;
     out = sh_dt_text(tree, out_len);
@@ -1560,7 +1573,17 @@ static int dt_src_load(const sh_dt_source *s, const char *request, const char *g
             dt_op *op = &out->ops[out->n];
             int p;
             if (held && dj_int(o, "rule")) { if (report) report->held++; continue; }
-            if (s->absent_count && !sh_dt_entry_kept(dj_str(o, "entry"), s->absent, s->absent_count)) continue;
+            if (s->absent_count) {
+                if (!sh_dt_entry_kept(dj_str(o, "entry"), s->absent, s->absent_count)) continue;
+                /* A generated globalAIMods item holds only a number. Its
+                 * owner belongs in the edit metadata, outside the decl. */
+                const char *owner = dj_str(o, "owner");
+                if (owner) {
+                    size_t j = 0;
+                    while (j < s->absent_count && _stricmp(owner, s->absent[j])) ++j;
+                    if (j != s->absent_count) continue;
+                }
+            }
             op->kind = dt_op_kind(dj_str(o, "op"));
             if (op->kind == OP_BAD || !path || path->t != DJ_ARR || path->count > DT_PATH) continue;
             for (p = 0; p < path->count; ++p) {

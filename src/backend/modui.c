@@ -9,6 +9,8 @@
 #include "snapmap_plus_iface.h"
 #include "../common/text.h"
 #include "modui.h"
+#include "sdkparse.h"
+#include "md6_tokens.h"
 #include "sha256.h"
 #include "modpreview.h"
 #include "modclaim.h"
@@ -439,7 +441,8 @@ typedef struct mu_catalog {
 
 /* The serving index can change without any change to an installed folder. */
 typedef struct mu_status {
-    const char *state;           /* active, unindexed, skipped */
+    const char *state;           /* active, unindexed, disabled, skipped */
+    int disabled;
     char *cause;
     int admitted;
 } mu_status;
@@ -638,6 +641,55 @@ static char *mu_decl_value(sh_dt_node *parent, const char *field)
     return sh_textn(n->val, n->val_n);
 }
 
+/* Count an SDK tile at its author source. Pins and supporting entities
+ * are not separate tiles in the Mods tab. */
+static int mu_editor_row(const sh_mb_file *f)
+{
+    if (f->cls == SH_MB_CLASS_EDITOR) return 0;
+    if (f->ptype && !_stricmp(f->ptype, "snapEditorEntityDef")) return 1;
+    return !f->stock && !f->absent && !f->shadowed && sh_mb_generated_tile(f);
+}
+
+static char *mu_author_value(const sdk_group *root, const char *key)
+{
+    const sdk_item *it = sdk_find(root, key);
+    if (!it || it->count != 2 || !it->atoms[1].p || !it->atoms[1].n) return NULL;
+    return sh_textn(it->atoms[1].p, it->atoms[1].n);
+}
+
+/* Read only the display fields. Recompiling a node for a list view would
+ * also register runtime pins. The builder already verified the provider. */
+static char *mu_author_tile(mu_tile *tile, const sh_mb_file *f, char *text,
+                            const mu_entry *u, char **tag)
+{
+    sdk_doc doc;
+    char why[256], *name = NULL;
+    if (!text) return NULL;
+    /* The raw edit escape uses engine syntax. Mask nested bodies in this
+     * private copy before parsing the top-level author fields. */
+    size_t len = strlen(text), pos = 0, start = 0;
+    int depth = 0;
+    for (;;) {
+        md6_token tok = md6_next(text, len, &pos);
+        if (tok.k == MD6_END) break;
+        if (tok.k == MD6_LB && ++depth == 2) start = pos;
+        if (tok.k == MD6_RB && --depth == 1 && start && pos > start)
+            memset(text + start, ' ', pos - start - 1);
+    }
+    if (sdk_parse(f->path, text, len, &doc, why, sizeof why) != 1) return NULL;
+    name = mu_author_value(doc.root, "name");
+    if (!name) name = mu_author_value(doc.root, "label");
+    if (name && mu_starts(name, "#str_")) { *tag = name; name = NULL; }
+    tile->image = mu_author_value(doc.root, "icon");
+    tile->category = mu_author_value(doc.root, "category");
+    if (tile->category && mu_starts(tile->category, "#str_")) {
+        char *resolved = sh_mb_row_title(&u->english, u->e->salt, tile->category);
+        if (resolved) { free(tile->category); tile->category = resolved; }
+    }
+    sdk_doc_free(&doc);
+    return name;
+}
+
 static void mu_fill_entry_rows(mu_entry *u, const mu_catalog *m, size_t skip_i)
 {
     const sh_ms_entry *e = u->e;
@@ -651,7 +703,7 @@ static void mu_fill_entry_rows(mu_entry *u, const mu_catalog *m, size_t skip_i)
         const sh_mb_file *f = &e->bundle.files[k];
         char *path, *text = NULL, *tag = NULL, *def = NULL, *name = NULL, *c;
         mu_tile *tile;
-        if (!f->ptype || _stricmp(f->ptype, "snapEditorEntityDef") || f->cls == SH_MB_CLASS_EDITOR) continue;
+        if (!mu_editor_row(f)) continue;
         tile = &u->tiles[u->row_count];
         if (!f->stock && (path = sh_mb_payload_path(e->folder, f->path)) != NULL) {
             for (c = path; *c; c++) if (*c == '/') *c = '\\';
@@ -660,7 +712,10 @@ static void mu_fill_entry_rows(mu_entry *u, const mu_catalog *m, size_t skip_i)
             if (text && !strstr(path, "\\.build\\")) tile->file = f->path;
             free(path);
         }
-        if (text) {
+        if (sh_mb_generated_tile(f)) {
+            name = mu_author_tile(tile, f, text, u, &tag);
+            def = mu_strdup(f->pname);
+        } else if (text) {
             sh_dt_tile_fields(text, strlen(text), &def, &tag);
             sh_dt *tree = sh_dt_parse(text, strlen(text), NULL, 0);
             if (tree) {
@@ -859,7 +914,7 @@ static int mu_catalog_load(mu_catalog *m)
         for (k = 0; k < e->bundle.file_count; k++) {
             const sh_mb_file *f = &e->bundle.files[k];
             /* An editor tweak of a stock row is counted under edits. */
-            if (f->ptype && !_stricmp(f->ptype, "snapEditorEntityDef") && f->cls != SH_MB_CLASS_EDITOR) u->editor_rows++;
+            if (mu_editor_row(f)) u->editor_rows++;
             if (f->shadowed && !f->edited && f->cls != SH_MB_CLASS_EDITOR) u->shadows++;
         }
     }
@@ -955,9 +1010,14 @@ static int mu_model_attach(mu_model *m, mu_catalog *catalog)
         mu_status *u = &m->status[i];
         char *why = NULL;
         int st;
+        u->disabled = *e->salt && sh_ms_disabled(e->salt);
         if (!e->loaded || e->refused) {
             u->state = "skipped";
             u->cause = mu_plain_cause(e, e->cause[0] ? e->cause : "its mod.json cannot be read");
+            continue;
+        }
+        if (u->disabled && sh_ms_entry_usable(e)) {
+            u->state = "disabled";
             continue;
         }
         /* The serving index decides what is served; the store's own check
@@ -1240,6 +1300,41 @@ static void mu_put_borrows(mu_buf *b, const sh_mb_bundle *bd)
     mu_putn(b, "}", 1);
 }
 
+/* A stock dependency may have added campaign gates. Only author-owned
+ * settings or commands are reasons to apply a mod to the whole map. */
+static int mu_authored_requirements(const sh_mb_bundle *bd)
+{
+    if (!bd->requirements) return 0;
+    if (!bd->campaign_cvars) return 1;
+    mpj *requirements = mpj_parse(bd->requirements, strlen(bd->requirements));
+    mpj *history = mpj_parse(bd->campaign_cvars, strlen(bd->campaign_cvars));
+    const mpj *vars = mpj_get(requirements, "cvars");
+    int owned = !requirements || !history || mpj_get(requirements, "commands") != NULL;
+    for (int i = 0; !owned && vars && vars->type == MPJ_OBJ && i < vars->n; ++i) {
+        const mpj *prior = mpj_get(history, vars->keys[i]);
+        owned = !prior || prior->type != MPJ_NULL;
+    }
+    mpj_free(history);
+    mpj_free(requirements);
+    return owned;
+}
+
+/* Only shared runtime changes without a placement need an explicit
+ * map choice. An asset-only library and a pending download need none. */
+static int mu_map_wide(const sh_mb_bundle *bd)
+{
+    if (sh_mb_placeable(bd) || sh_mb_editor_only(bd)) return 0;
+    if (mu_authored_requirements(bd) || bd->scripts || bd->edit_files || bd->classes.replaces) return 1;
+    if (bd->classes.surfaces)
+        for (size_t i = 0; i < bd->file_count; ++i)
+            if (bd->files[i].cls == SH_MB_CLASS_SURFACE && !bd->files[i].closure) return 1;
+    mpj *extra = bd->extra ? mpj_parse(bd->extra, strlen(bd->extra)) : NULL;
+    int shared = mpj_get(extra, "animation_events") || mpj_get(extra, "attachment_tags") ||
+                 mpj_get(extra, "companions") || mpj_get(extra, "scenes") || mpj_get(extra, "hud");
+    mpj_free(extra);
+    return shared;
+}
+
 static void mu_put_details(mu_buf *b, const mu_entry *u)
 {
     const sh_ms_entry *e = u->e;
@@ -1316,6 +1411,8 @@ static void mu_put_details(mu_buf *b, const mu_entry *u)
             mu_puts(b,"]");
         }
     }
+    mu_kbool(b, "placeable", e->loaded && sh_mb_placeable(bd), 0);
+    mu_kbool(b, "mapWide", e->loaded && mu_map_wide(bd), 0);
     if (e->loaded) mu_put_borrows(b, bd);
     /* The builder's warnings, in plain words: what the page shows beside the row. */
     mu_key(b, "warnings", 0);
@@ -1344,9 +1441,10 @@ static void mu_put_row(mu_buf *b, const mu_model *m, const mu_record *rec, size_
     const sh_ms_entry *e = u->e;
     const sh_mb_bundle *bd = &e->bundle;
     const mu_status *status = &m->status[index];
-    int ok = status->admitted && !status->cause;
+    int ok = (status->admitted || (status->disabled && sh_ms_entry_usable(e))) && !status->cause;
     mu_putn(b, "{", 1);
     mu_kstr(b, "key", e->name, 1);
+    mu_kbool(b, "disabled", status->disabled, 0);
     mu_kstr(b, "salt", e->salt, 0);
     mu_kstr(b, "name", u->name, 0);
     mu_kstr(b, "author", e->loaded && bd->author ? bd->author : "", 0);
@@ -2211,7 +2309,7 @@ static void mu_put_clashes(mu_buf *b, const mu_model *m, const mu_map *mp)
         const sh_modmanifest_row *row = &active->rows[r];
         int at = mu_row_serving_entry(m, row);
         const sh_mb_bundle *bd;
-        if (at < 0) continue;
+        if (at < 0 || m->status[at].disabled) continue;
         bd = &m->list.items[at].bundle;
         c.key = bd->id;
         c.bd = bd;
@@ -2287,6 +2385,7 @@ static const char *mu_mapmod_state(const mu_model *m, const mu_map *mp, const mu
 {
     size_t i;
     int at = mu_mapmod_entry(m, x);
+    if (!x->pinned && sh_ms_disabled(x->id)) return "disabled";
     if (x->in_closure) return "installed";
     for (i = 0; i < mp->rows.count; i++)
         if (!_stricmp(mp->rows.rows[i].salt, x->id)) {
@@ -2590,7 +2689,7 @@ static void mu_put_workshop_rows(mu_buf *b)
             sh_mb_row_strings(se.bundle.extra, &u.english);
             for (k = 0; k < se.bundle.file_count; k++) {
                 const sh_mb_file *f = &se.bundle.files[k];
-                if (f->ptype && !_stricmp(f->ptype, "snapEditorEntityDef") && f->cls != SH_MB_CLASS_EDITOR) u.editor_rows++;
+                if (mu_editor_row(f)) u.editor_rows++;
                 if (f->shadowed && !f->edited && f->cls != SH_MB_CLASS_EDITOR) u.shadows++;
             }
             mu_fill_entry_rows(&u, NULL, 0);
@@ -2608,6 +2707,7 @@ static void mu_put_workshop_rows(mu_buf *b)
         mu_putn(b, "{", 1);
         mu_kstr(b, "key", ws_key, 1);
         mu_kbool(b, "workshop", 1, 0);
+        mu_kbool(b, "disabled", sh_ms_disabled(s->id), 0);
         mu_kbool(b, "hasFolder", has_folder, 0);
         mu_kstr(b, "workshopState", ws_state, 0);
         mu_kstr(b, "workshopSentence", sentence ? sentence : "", 0);
@@ -2659,6 +2759,11 @@ static int mu_list_document(sh_mods_call *call)
     mu_putn(&b, "{", 1);
     mu_knum(&b, "v", 4, 1);
     mu_knum(&b, "gen", gen, 0);
+    /* The document generation also advances on ordinary edits. The
+     * catalog follows the serving index and map provider choices only. */
+    char revision[24];
+    snprintf(revision, sizeof revision, "%llu", (unsigned long long)sh_module_publication());
+    mu_kstr(&b, "catalogRevision", revision, 0);
     mu_kstr(&b, "root", v.model.catalog->root, 0);
     mu_kbool(&b, "storeReadable", v.model.catalog->listed, 0);
     mu_puts(&b, ",\"mods\":[");
@@ -2704,6 +2809,8 @@ int sh_modui_list(void)
 static const char *mu_action_name(int action)
 {
     switch (action) {
+    case SH_MODS_ACT_ENABLE: return "enableMod";
+    case SH_MODS_ACT_DISABLE: return "disableMod";
     case SH_MODS_ACT_INSTALL: return "install";
     case SH_MODS_ACT_RESCAN: return "rescan";
     case SH_MODS_ACT_PALETTE: return "palette";
@@ -3255,8 +3362,7 @@ static int mu_install_one(sh_mods_call *call, const char *folder)
     sh_mb_record_why_clear();
     ok = sh_ms_install_from_folder(folder, &r, &key, &st, &bd, &cause);
     for (k = 0; k < bd.file_count; k++)
-        if (bd.files[k].ptype && !_stricmp(bd.files[k].ptype, "snapEditorEntityDef") && bd.files[k].cls != SH_MB_CLASS_EDITOR)
-            rows++;
+        if (mu_editor_row(&bd.files[k])) rows++;
     name = mu_name_of(&bd, ok && key ? key : folder);
     if (!ok) {
         mu_log("install %s: refused: %s", folder, cause ? cause : "");
@@ -3594,8 +3700,7 @@ static int mu_install(sh_mods_call *call, const char *arg)
             mu_log("install %s: building", items[i].folder);
             ok = sh_ms_install_from_folder(items[i].folder, &r, &key, &st, &bd, &cause);
             for (k = 0; k < bd.file_count; k++)
-                if (bd.files[k].ptype && !_stricmp(bd.files[k].ptype, "snapEditorEntityDef") &&
-                    bd.files[k].cls != SH_MB_CLASS_EDITOR) mod_rows++;
+                if (mu_editor_row(&bd.files[k])) mod_rows++;
         } else if (items[i].found < 0) {
             cause = _strdup(items[i].why ? items[i].why : "it cannot be read as a ZIP");
         } else {
@@ -4778,7 +4883,7 @@ done:
     return job.length;
 }
 
-/* ---- map add: Use in this map */
+/* ---- map add: Apply to map */
 
 /* Use `key` (a folder as sh_ms_entry_matches reads it, or a salt) in the whole open map: the current manifest's row
  * for the build of the mod's root folder gets the map root (a row is added when the map has none), applied at once
@@ -4850,6 +4955,10 @@ static int mu_map_add(const char *key, const mu_out *o, int from_slot)
                         target->bundle.classes.editor, target->bundle.classes.editor == 1 ? "" : "s");
         else if (sh_mb_placeable(&target->bundle))
             mu_msg(&msg, "Place an object or use an asset from %s to add it to this map.", title);
+        else if (sh_ms_disabled(target->salt))
+            mu_msg(&msg, "Enable %s in the Mods tab first.", title);
+        else if (!mu_map_wide(&target->bundle))
+            mu_msg(&msg, "Use an asset from %s to add it to this map.", title);
         else if (!admitted)
             mu_msg(&msg, "%s cannot be used yet. %s", title,
                         target_cause ? target_cause : "Snapmap+ has not read it yet; press Refresh.");
@@ -5946,6 +6055,114 @@ int sh_modui_doctor(int verify, sh_modui_line_fn line, void *context)
     return 1;
 }
 
+/* Keep the map and its undo history intact. Take only the engine-owned
+ * names here, then resolve dependencies on the worker. Recheck those names
+ * immediately before publication in case a placement raced the scan. */
+typedef struct mu_switch {
+    const char *salt;
+    int disable, open;
+    unsigned session;
+    mu_names names;
+    mu_game_result game;
+} mu_switch;
+
+static int mu_switch_capture(void *context)
+{
+    mu_switch *s = context;
+    const sh_modui_engine *e = mu_engine();
+    char *why = s->game.why;
+    size_t cap = sizeof s->game.why;
+    s->session = sh_modscope_map_session();
+    if (!mu_on_main()) return 0;
+    if (mu_busy(why, cap) || !s->disable) return 1;
+    int n = e->placed_names ? e->placed_names(mu_names_add, &s->names) : -1;
+    s->open = n >= 0;
+    int history = s->open && e->history_names ? e->history_names(mu_names_add, &s->names) : 0;
+    if (history < 0 || s->names.oom || (!s->open && sh_modscope_editor_shows_map() != 0))
+        strcpy_s(why, cap, "The current map could not be checked. Try again when the editor is ready.");
+    else if (s->open && sh_modserve_listed_mod(s->salt, NULL, 0, NULL))
+        strcpy_s(why, cap, "This map uses the mod. Close the map before disabling it.");
+    return 1;
+}
+
+static int mu_switch_apply(void *context)
+{
+    mu_switch *s = context;
+    mu_switch now = {0};
+    now.salt = s->salt;
+    now.disable = s->disable;
+    if (!mu_switch_capture(&now)) return 0;
+    int same = now.open == s->open && now.session == s->session && now.names.count == s->names.count;
+    for (size_t i = 0; same && i < now.names.count; i++)
+        same = !_stricmp(now.names.items[i], s->names.items[i]);
+    mu_names_free(&now.names);
+    if (!same || now.game.why[0]) {
+        strcpy_s(s->game.why, sizeof s->game.why,
+                 now.game.why[0] ? now.game.why : "The map changed. Try again.");
+        s->game.admitted = -1;
+        return 1;
+    }
+    return mu_game_step(&s->game);
+}
+
+static int mu_switch_mod(sh_mods_call *call, int action, const char *salt)
+{
+    mu_capture_fn capture = mu_on_main() ? mu_capture_here : call ? call->capture : NULL;
+    mu_switch s = {0};
+    mu_scan scan = {0};
+    int changed = 0, ok = 0;
+    const char *message = "";
+    s.salt = salt;
+    s.disable = action == SH_MODS_ACT_DISABLE;
+    s.game.refresh.state = -1;
+    if (!capture || !salt || !sh_salt_valid(salt, strlen(salt)))
+        return mu_simple_result(action, 0, "Select an installed mod first.");
+    int disabled = sh_ms_disabled(salt);
+    if (!disabled && !sh_modserve_salt_area(salt))
+        return mu_simple_result(action, 0, "This mod is unavailable. Check its status in Mods.");
+    if (disabled == s.disable)
+        return mu_simple_result(action, 1, disabled ? "Already disabled." : "Already enabled.");
+    if (!capture(mu_switch_capture, &s)) { message = "The editor is busy. Try again."; goto done; }
+    if (s.game.why[0]) goto done;
+    if (s.open) {
+        sh_modmanifest_list rows = {0};
+        int count = sh_modmanifest_preview_rows((const char *const *)s.names.items, s.names.count, &rows);
+        int used = mu_uses(&rows, salt);
+        sh_modmanifest_list_free(&rows);
+        if (count < 0) { message = "The current map could not be checked. Try again."; goto done; }
+        if (used) { message = "This map or its undo history uses the mod. Close the map before disabling it."; goto done; }
+    }
+    if (!sh_ms_set_disabled(salt, s.disable)) { message = "Could not save the mod setting. Check the mods folder."; goto done; }
+    changed = 1;
+    /* Mount the installed build. A preference change never rebuilds or
+     * rewrites the author's files. Refresh handles edits separately. */
+    s.game.scan = &scan;
+    for (int attempt = 0; attempt < MU_APPLY_ATTEMPTS; ++attempt) {
+        mu_prepare(&scan);
+        int ran = capture(mu_switch_apply, &s);
+        if (scan.index) sh_modserve_index_discard(scan.index);
+        if (!ran) { message = "The editor is busy. Try again."; goto done; }
+        if (s.game.admitted != -2) break;
+    }
+    if (s.game.admitted < 0) goto done;
+    if (!!sh_modserve_salt_area(salt) == s.disable) {
+        message = s.disable ? "Could not disable this mod. Press Refresh and try again."
+                            : "Could not load this mod. Check its files in Mods.";
+        goto done;
+    }
+    ok = 1;
+    message = s.disable ? "Mod disabled." : "Mod enabled.";
+done:
+    mu_names_free(&s.names);
+    if (changed) {
+        if (!ok && !sh_ms_set_disabled(salt, disabled))
+            message = "Could not restore the mod setting. Check the mods folder and press Refresh.";
+        mu_catalog_invalidate();
+        sh_modscope_note_changed();
+    }
+    return mu_finish(action, ok, message, NULL, &s.game);
+}
+
 static int mu_run(sh_mods_call *call, int action, const char *arg)
 {
     const sh_modui_engine *e = mu_engine();
@@ -5959,6 +6176,9 @@ static int mu_run(sh_mods_call *call, int action, const char *arg)
         sh_feature_refusal(SH_FEATURE_MODS, note, sizeof note))
         return mu_simple_result(action, 0, note);
     switch (action) {
+    case SH_MODS_ACT_ENABLE:
+    case SH_MODS_ACT_DISABLE:
+        return mu_switch_mod(call, action, arg);
     case SH_MODS_ACT_INSTALL:
         return mu_install(call, arg);
     case SH_MODS_ACT_RESCAN: {

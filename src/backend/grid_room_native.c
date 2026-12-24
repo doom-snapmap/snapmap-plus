@@ -54,7 +54,7 @@ typedef void (*tree_free_fn)(void *,size_t);
 typedef union native_string {void *align;unsigned char bytes[48];} native_string;
 typedef struct grid_native_entry {
     sh_grid_size size; /* kind 0 for a bundle module; xyz[2] its height */
-    int state; /* 1 constructing, 2 ready, -1 failed native allocation, kept */
+    int state; /* 1 constructing, 2 ready, 3 retired, -1 failed native allocation, kept */
     void *record;
     union {void *align;unsigned char bytes[128];} palette;
     char revision[65];
@@ -67,6 +67,8 @@ void sh_grid_native_set_validator(int (*validate)(const void *,const void *)){g_
 static int (*g_keep_resource)(void *);
 void sh_grid_native_set_keeper(int (*keep)(void *)){g_keep_resource=keep;}
 static int (*g_revision)(const char *,char *);
+static int (*g_refresh_module)(const char *,void *,void *,void *);
+void sh_grid_native_set_refresh(int (*refresh)(const char *,void *,void *,void *)){g_refresh_module=refresh;}
 static unsigned char *g_stock_records;
 static void *g_stock_palette;
 static int g_stock_count;
@@ -444,15 +446,18 @@ int sh_grid_module_logical(const char *name,char *out,size_t cap)
 static void *create_bundle(void *palette,const char *name)
 {
     unsigned i;unsigned char *records,*stock_wrapper=NULL;int n,k;
+    grid_native_entry *previous=NULL;
     const char *render=NULL,*slash;char info[640],logical[512],palette_name[128],request[1100],revision[65]={0};
     sh_grid_size none;size_t len;
     if(g_revision&&!g_revision(name,revision))REFUSE("the module is unavailable");
-    for(i=0;i<g_count;++i)if(!g_entries[i]->size.kind&&!_stricmp(g_entries[i]->module,name)){
-        if(g_entries[i]->state!=2)continue;
-        if(strcmp(revision,g_entries[i]->revision))REFUSE("restart to use the changed module");
-        if(g_validate_module&&!g_validate_module(g_entries[i]->record,g_editor+0x20660))
+    for(i=g_count;i>0;--i){
+        grid_native_entry *e=g_entries[i-1];
+        if(e->size.kind||_stricmp(e->module,name)||(e->state!=2&&e->state!=3))continue;
+        if(e->state==3||strcmp(revision,e->revision)){previous=e;break;}
+        if(g_validate_module&&!g_validate_module(e->record,g_editor+0x20660))
             REFUSE("check the module caps and floor range");
-        return g_entries[i]->record;}
+        return e->record;
+    }
     if(palette!=g_editor+0x206c0)REFUSE("lookup is not on the editor module palette");
     if(strlen(name)>=sizeof g_entries[0]->module||!sh_grid_module_logical(name,logical,sizeof logical))REFUSE("module name");
     records=*(unsigned char**)((unsigned char*)palette+0x10);n=*(int*)((unsigned char*)palette+0x18);
@@ -476,6 +481,28 @@ static void *create_bundle(void *palette,const char *name)
     if(g_module_served(request,0)!=1)REFUSE("render model is not served");
     snprintf(request,sizeof request,"maps/modules/%s/%s_floor_collision.bcm",logical,strrchr(logical,'/')+1);
     if(g_module_served(request,0)!=1)REFUSE("floor collision is not served");
+    if(previous){
+        /* An instance borrows its declaration's portal array and collision
+         * resources. Do not mutate those while a placement still owns them. */
+        unsigned char *wrapper=*(unsigned char**)previous->record;
+        unsigned char *map=sh_grid_native_editor_map();
+        if(map){
+            int count=*(int*)(map+0x758);
+            unsigned char *instances=*(unsigned char**)(map+0x750);
+            if(count<0||count>100000||(count&&!instances))REFUSE("cannot check placed modules");
+            for(k=0;k<count;++k){
+                unsigned char *w=*(unsigned char**)(instances+(size_t)k*0x98);
+                if(w&&*(void**)w==*(void**)wrapper)
+                    REFUSE("reopen the map to update a module already placed in it");
+            }
+        }
+        /* Never serve templates built from a previous version again, even
+         * on rollback: the native resource manager reuses objects by name. */
+        previous->state=3;
+        if(!g_refresh_module||!g_refresh_module(name,*(void**)wrapper,
+            *(void**)(wrapper+0x68),*(void**)(wrapper+0x70)))
+            REFUSE("the changed module is not ready for placement");
+    }
     void *result=load_private(palette,&none,name,stock_wrapper,palette_name,name,0);
     if(result){
         char current[65];

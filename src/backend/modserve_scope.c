@@ -321,8 +321,10 @@ static int ms_diff(ms_index *x, const ms_index *old, const sh_modserve_prepared 
                 d->added_decls++;
                 if (f->is_sedef) d->added_rows++;
                 else if (!ms_surface(f) && ms_id_registered(x, x->bundles[f->bundle].id)) { f->refresh_new = 1; d->added_active++; }
-            } else if (f->is_shadow && cf) {
-                /* A shadow the previous table did not serve replaces a stock file the engine may already hold
+            } else if ((f->is_shadow || f->refresh) && cf) {
+                /* A remounted native resource may still have its old bytes
+                 * in the engine's cache. Only exact changed paths are marked.
+                 * A shadow the previous table did not serve replaces a stock file the engine may already hold
                  * parsed: pending like a changed file, so the refresh re-parses or reloads it. A shadow the
                  * map scope withdraws changes nothing yet. */
                 kind = ms_kind(cf);
@@ -359,9 +361,15 @@ static int ms_diff(ms_index *x, const ms_index *old, const sh_modserve_prepared 
         else if (kind == SH_MODSERVE_RF_MODEL) d->changed_models++;
         else if (kind == SH_MODSERVE_RF_IMAGE) d->changed_images++;
         else if (kind == SH_MODSERVE_RF_ANIM) d->changed_anims++;
-        else if (!strncmp(f->request, "generated/swf/", 14)) d->changed_map++;
+        else if (!strncmp(f->request, "generated/swf/", 14) || ms_is_type(f->ptype, "snapModule") ||
+                 f->module_check >= 3) d->changed_map++;
         else if (f->ptype && !strcmp(f->ptype, "script")) d->changed_scripts++;
-        else { d->changed_restart++; ms_diff_note(d->restart_first, sizeof d->restart_first, f->request); }
+        /* The bank listener owns replacement. Only the live engine ledger
+         * can distinguish a held skeleton from a change before first use. */
+        else if (!ms_is_type(f->ptype, "soundBank") && !ms_is_type(f->ptype, "skeleton")) {
+            d->changed_restart++;
+            ms_diff_note(d->restart_first, sizeof d->restart_first, f->request);
+        }
     }
     for (int j = 0; j < p->nremoved; ++j) {
         i = p->removed[j];
@@ -380,6 +388,14 @@ static int ms_diff(ms_index *x, const ms_index *old, const sh_modserve_prepared 
             if (!ms_add_gone(x, &cap, of->ptype, of->pname, of->request, old->bundles[of->bundle].id, of->is_shadow, 1))
                 return 0;
         } else if (of->is_decl) d->gone_names++;
+        else if (!of->is_shadow && ms_kind(of) && (of->opens || of->settled || of->refresh)) {
+            /* The engine may have opened the file after preparation. Check
+             * at publication, when the retiring table's marks are current. */
+            ms_unmounted *u = &x->unmounted[x->nunmounted++];
+            u->request = ms_strdup(x, of->request);
+            u->blob = of->blob && !of->body && !of->refresh ? ms_strdup(x, of->blob) : NULL;
+            if (!u->request) return 0;
+        }
     }
     /* Registries: a rescan that changes the text a registry generates for the listing marks the path that
      * serves it, as a changed decl is marked. */
@@ -1452,6 +1468,12 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, const ms_registry_inputs *
             char **hreqs = NULL;
             int nhreqs = 0, hi;
             if (b->rank < 0 || !ms_bundle_has_hands_subwebs(b)) continue;
+            /* Pickups use their world models in the editor. Parsing the
+             * player's four hands webs here would load the first-person
+             * clips for every sibling weapon. A local weapon pack uses
+             * the Play view's selected fragments before map conversion.
+             * grow is in the memo key and always false in Play. */
+            if (grow && b->root_build && !b->place && b->has_rows && b->has_weapon_decls) continue;
             if (!sh_hs_registry_requests(b->registries, &hreqs, &nhreqs)) continue;
             for (hi = 0; hi < nhreqs; ++hi) {
                 int fi;
@@ -3439,13 +3461,20 @@ static void ms_bank_stems(ms_index *x)
     ms_finish_transforms(x);
 }
 
-static int ms_scan_inventory(ms_index *x)
+static int ms_scan_inventory(ms_index *x, int boot)
 {
     double start = ms_now_ms();
     x->cache = sh_mod_cache_dir(x->root);
     if (!x->cache) return 0;
     ms_scan_folder(x, x->root);
     ms_one_per_area(x);
+    if (boot && x->nfiles) {
+        x->boot = calloc(x->nfiles, sizeof *x->boot);
+        if (x->boot) {
+            x->boot_count = x->nfiles;
+            for (int i = 0; i < x->boot_count; ++i) x->boot[i].disk = x->files[i].disk;
+        }
+    }
     double scanned = ms_now_ms();
     ms_batch batch = {0};
     int names_ready = ms_engine_names(x, &batch);
@@ -3670,6 +3699,27 @@ static int ms_match_files(sh_modserve_prepared *p, const ms_index *old, int forc
         int n = ms_find(x->slots, x->mask, of->request);
         if (n < 0 || (!x->files[n].served && !x->files[n].layout_anchor)) p->removed[p->nremoved++] = i;
     }
+    /* A model, image or animation can survive removal from the serving
+     * table for any number of intervening scans. Resolve its exact request
+     * on the worker, never every file belonging to its mod. */
+    size_t slots = (size_t)old->nunmounted + p->nremoved;
+    if (slots && !(x->unmounted = ms_alloc(x, slots * sizeof *x->unmounted))) return 0;
+    for (int i = 0; i < old->nunmounted; ++i) {
+        const ms_unmounted *u = &old->unmounted[i];
+        int n = ms_find(x->slots, x->mask, u->request);
+        if (n >= 0 && x->files[n].served) {
+            ms_file *f = &x->files[n];
+            if (!f->is_decl && !f->is_shadow && ms_kind(f)) {
+                if (!f->body && u->blob && ms_equal_text(u->blob, f->blob)) f->settled = 1;
+                else f->refresh = 1;
+            }
+        } else {
+            ms_unmounted *next = &x->unmounted[x->nunmounted++];
+            next->request = ms_strdup(x, u->request);
+            next->blob = u->blob ? ms_strdup(x, u->blob) : NULL;
+            if (!next->request) return 0;
+        }
+    }
     return 1;
 }
 
@@ -3708,7 +3758,7 @@ void sh_modserve_index_discard(sh_modserve_prepared *p)
 
 /* The read pin keeps immutable data alive without serializing readers or
  * publishers. The generation check also catches a recycled table address. */
-static sh_modserve_prepared *ms_prepare_index(const char *root, int force)
+static sh_modserve_prepared *ms_prepare_index(const char *root, int force, int boot)
 {
     sh_modserve_prepared *p = calloc(1, sizeof *p);
     int ready = 0;
@@ -3725,7 +3775,7 @@ static sh_modserve_prepared *ms_prepare_index(const char *root, int force)
         if (!x || !x->root) __leave;
         if (g_blob_rescan) g_blob_rescan();
         double t0 = ms_now_ms();
-        if (!ms_scan_inventory(x)) __leave;
+        if (!ms_scan_inventory(x, boot)) __leave;
         if (!force) {
             sh_modserve_read_begin();
             __try { ready = ms_same_index(x, g_index, 1); }
@@ -3754,7 +3804,8 @@ static sh_modserve_prepared *ms_prepare_index(const char *root, int force)
         ReleaseSRWLockShared(&g_build_lock);
         __try {
             if (same) same = ms_same_index(x, old, 0);
-            ready = stale || same || !old || ms_match_files(p, old, force);
+            ready = stale || same || ((!old || ms_match_files(p, old, force)) &&
+                                      ms_prepare_modules(x, force ? NULL : old));
         } __finally { sh_modserve_read_end(); }
         if (stale || same) {
             /* Releasing an entire table belongs on the worker, too. */
@@ -3769,7 +3820,7 @@ static sh_modserve_prepared *ms_prepare_index(const char *root, int force)
 
 sh_modserve_prepared *sh_modserve_index_prepare(void)
 {
-    return ms_prepare_index(NULL, 0);
+    return ms_prepare_index(NULL, 0, 0);
 }
 
 /* Only the caller that wins publication reconciles with live game state.
@@ -3839,11 +3890,11 @@ int sh_modserve_index_commit(sh_modserve_prepared *p, int *changed)
 
 /* Legacy callers request a fresh table and notification even if equivalent.
  * They have no retry protocol, so recapture the root after a racing commit. */
-static int ms_rebuild(const char *root)
+static int ms_rebuild(const char *root, int boot)
 {
     int admitted;
     do {
-        admitted = sh_modserve_index_commit(ms_prepare_index(root, 1), NULL);
+        admitted = sh_modserve_index_commit(ms_prepare_index(root, 1, boot), NULL);
     } while (admitted == -2);
     if (admitted < 0) ms_log("index refused: out of memory; the previous table stays");
     return admitted;
@@ -3851,7 +3902,7 @@ static int ms_rebuild(const char *root)
 
 int sh_modserve_index_build(const char *mods_root)
 {
-    return mods_root ? ms_rebuild(mods_root) : -1;
+    return mods_root ? ms_rebuild(mods_root, 0) : -1;
 }
 
 void sh_modserve_index_link_add(sh_modserve_index_link *link, sh_modserve_index_fn fn)
@@ -3890,7 +3941,8 @@ int sh_modserve_index_boot(void)
     /* The product's index is map-scoped from its first table: no map is open
      * at boot, so no map-scoped shadow serves before a map lists it. */
     InterlockedExchange(&g_scope_on, 1);
-    admitted = sh_modserve_index_build(root);
+    admitted = ms_rebuild(root, 1);
+    if (admitted > 0) ms_boot_schedule();
     if (admitted >= 0) (void)sh_modserve_served_prune();
     return admitted;
 }
@@ -3901,7 +3953,7 @@ int sh_modserve_index_rescan(void)
     AcquireSRWLockShared(&g_build_lock);
     have_root = g_index && g_index->root[0];
     ReleaseSRWLockShared(&g_build_lock);
-    return have_root ? ms_rebuild(NULL) : sh_modserve_index_boot();
+    return have_root ? ms_rebuild(NULL, 0) : sh_modserve_index_boot();
 }
 
 int sh_modserve_active(void)

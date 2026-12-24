@@ -187,6 +187,11 @@ static void test_editor_time(void)
     b.file_count = 3;
     CHECK(!sh_mb_editor_only(&b));            /* one gameplay decl */
     CHECK(!sh_mb_editor_only(NULL));
+    b.scripts = "{\"node\":true}";
+    CHECK(sh_mb_placeable(&b));
+    b.scripts = "{\"node\":false}";
+    CHECK(!sh_mb_placeable(&b));
+    b.scripts = NULL;
     CHECK(!sh_mb_placeable(&b));
     files[0].ptype = "snapEditorEntityDef";
     files[0].cls = SH_MB_CLASS_EDITOR;
@@ -863,6 +868,12 @@ static void test_identity(const char *fixture, const char *tmp)
     }
     mt_write(folder, "mod.json", "{\"name\":\"x\"}");
     CHECK(sh_mb_descriptor_state(folder) == SH_MB_DESC_FRESH);
+    mt_write(folder, "mod.json", "{\"name\":\"x\",\"snapmap-plus\":{\"salt\":\"aaaaaaaa\"}}");
+    CHECK(sh_mb_descriptor_state(folder) == SH_MB_DESC_BUILT);
+    mt_write(folder, "mod.json", "{\"name\":\"x\",\"snapmap-plus\":{\"salt\":\"bad\"}}");
+    CHECK(sh_mb_descriptor_state(folder) == SH_MB_DESC_UNREADABLE);
+    mt_write(folder, "mod.json", "{\"name\":\"x\",\"snapmap-plus\":{\"salt\":\"aaaaaaaa\",\"build\":3}}");
+    CHECK(sh_mb_descriptor_state(folder) == SH_MB_DESC_EARLIER);
     mt_write(folder, "mod.json", "{\"name\":\"x\",\"snapmap-plus\":{\"format\":1,\"key\":\"alex.r2-imp\",\"build\":3}}");
     CHECK(HO(cause, sh_mb_descriptor_state_why(folder, HO_P(0))) == SH_MB_DESC_EARLIER);
     CHECK(!strcmp(cause, SH_MB_EARLIER));
@@ -1917,7 +1928,7 @@ static void test_shader_files_ignored(const char *tmp)
           !sh_ma_shader_file("native/generated/image/spirv/x.bimage"));
     mt_write(folder, "rules\\old\\rule.json", "{}");
     CHECK(!sh_mb_build(folder, NULL, &RESOLVER, &b) && b.errors);
-    CHECK(sh_mb_first_cause(&b) && strstr(sh_mb_first_cause(&b), "Use in this map"));
+    CHECK(sh_mb_first_cause(&b) && strstr(sh_mb_first_cause(&b), "Apply to map"));
     sh_mb_free(&b);
     CHECK(sh_ma_shader_request("generated/renderprogs/newwater_pc_vulkan.bin") && sh_ma_shader_request("decls/renderprogs/a.inc") &&
           sh_ma_shader_request("GENERATED/DECLS/RENDERPROG/x.decl") && !sh_ma_shader_request("generated/decls/renderparm/x.decl") &&
@@ -2734,7 +2745,7 @@ static void test_respelled_models_and_hs_recovery(const char *tmp)
     sh_mb_free(&cached);
     sh_mb_free(&b);
 
-    /* Direct sh_mb_build_composition recovery when mod.json omits "hands_subwebs", vs strict local sh_mb_build. */
+    /* A referenced subweb belongs to both the local build and the composed unit. */
     _snprintf_s(comp, sizeof comp, _TRUNCATE, "%s\\waw_hs_comp", tmp);
     mt_write(comp, "mod.json", "{\"name\": \"Legacy Composed\",\"snapmap-plus\":{\"format\":2,\"salt\":\"waw2016p\"}}");
     mt_write(comp, "meshes\\ppsh\\view.md6.decl", "{\r\n}\r\n");
@@ -2744,9 +2755,11 @@ static void test_respelled_models_and_hs_recovery(const char *tmp)
     mt_write(comp, "decls\\weapon\\weapon\\player\\ppsh41.decl",
              "{\r\n\tedit = {\r\n\t\tsubweb_normal = \"waw_ppsh41\";\r\n\t}\r\n}\r\n");
 
-    /* Authoring build (from_unit == 0) without hands_subwebs in mod.json keeps registries.handsSubwebs absent. */
+    /* With no registration list the weapon declaration identifies its own fragment. */
     CHECK(sh_mb_build(comp, "waw2016p", &hs_resolver, &b) && b.errors == 0);
-    CHECK(!b.registries || !strstr(b.registries, "\"handsSubwebs\""));
+    CHECK(b.registries && strstr(b.registries, "\"handsSubwebs\":[{\"request\":\"mods/waw2016p/hands_subweb/waw_ppsh41.decl\""));
+    weap = find_file(&b, "generated/decls/weapon/mods/waw2016p/weapon/player/ppsh41.decl");
+    CHECK(weap && has_need(weap, "handsSubweb", "mods/waw2016p/hands_subweb/waw_ppsh41.decl"));
     sh_mb_free(&b);
 
     /* Unit composition build (from_unit == 1) auto-recovers carried handsSubweb fragments and weapon needs. */

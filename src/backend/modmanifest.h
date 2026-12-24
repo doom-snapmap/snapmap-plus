@@ -65,6 +65,7 @@ int sh_modmanifest_row_needs_map_unit(const sh_modmanifest_row *row);
 #define SH_MODMANIFEST_LOCAL_LACKS 2
 #define SH_MODMANIFEST_LOCAL_REFUSED 3
 #define SH_MODMANIFEST_LOCAL_STALE 4
+#define SH_MODMANIFEST_LOCAL_DISABLED 5
 
 /* The name the author sees for the object the map places as `placed` (the row's "labels"; malloc'd), or NULL. */
 char *sh_modmanifest_row_label(const sh_modmanifest_row *row, const char *placed);

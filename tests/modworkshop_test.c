@@ -1254,6 +1254,16 @@ static void test_publish(void)
     CHECK(sh_ws_id_valid(res.id) && strcmp(res.id, salt2) && !strcmp(g_release_salt, res.id));
     CHECK(sh_ws_read(&l) >= 0 && (s = sh_ws_find(&l, res.id)) && s->owned && !s->subscribed && s->head_seq == 1);
     sh_ws_list_free(&l);
+    /* An account mismatch on update must keep the published identity. */
+    sh_ws_publish_result refused;
+    g_collide = 1;
+    g_release_posts = 0;
+    CHECK(!sh_ws_publish(folder, NULL, NULL, NULL, &refused, &why));
+    CHECK(why && strstr(why, "account") && g_release_posts == 1 && !refused.resalted);
+    CHECK(sh_mb_load_folder(folder, &b) && !strcmp(b.id, res.id));
+    sh_mb_free(&b);
+    free(why);
+    why = NULL;
     /* Publish update: the same salt, no collision */
     g_release_posts = 0;
     CHECK(sh_ws_publish(folder, NULL, NULL, NULL, &res, &why) == 1 && g_release_posts == 1 && !res.resalted);
@@ -1587,7 +1597,7 @@ static void test_regressions_and_progress(void)
             int found = 0;
             for (size_t i = 0; i < oim.count; ++i)
                 if (!strcmp(oim.maps[i].map, "Current open map") && oim.maps[i].nobjects == 1 &&
-                    !strcmp(oim.maps[i].objects[0], "Use in this map")) found++;
+                    !strcmp(oim.maps[i].objects[0], "Apply to map")) found++;
             CHECK(found == 1);
             sh_ws_impacts_free(&oim);
             sh_modmanifest_reset();

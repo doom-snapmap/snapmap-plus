@@ -86,7 +86,7 @@ function Player:add_impulse(impulse, opts) end
 function Player:set_gravity(gravity) end
 
 ---Returns how deep the player is in water.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return number # 0 dry to 1 submerged; 0 when it cannot be read.
 function Player:water_level() end
 
@@ -97,7 +97,7 @@ function Player:water_level() end
 function Player:set_water_level(level) end
 
 ---Returns the player's movement mode.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil # The movement mode name, such as "normal" or "noclip"; nil when it cannot be read.
 function Player:move_type() end
 
@@ -108,17 +108,17 @@ function Player:move_type() end
 function Player:set_move_type(mode) end
 
 ---Returns true while the player is crouching.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean
 function Player:is_crouching() end
 
 ---Returns true while the player is standing on the ground.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean
 function Player:is_on_ground() end
 
 ---Returns the direction the player is looking, in degrees.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Angles|nil # The view angles in degrees; nil when they cannot be read.
 function Player:view_angles() end
 
@@ -131,18 +131,18 @@ function Player:view_angles() end
 function Player:set_view_angles(pitch, yaw, roll) end
 
 ---Returns the player's active native weapon kick offsets.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return table|nil # { pitch, yaw, roll, fov } weapon kick offsets in degrees; nil when unavailable.
 function Player:view_kick() end
 
 ---Applies per-frame weapon kick to the view and aim, or clears it when the options are omitted.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param opts? { pitch?: number, yaw?: number, roll?: number, fov?: number }
 ---@return boolean # True when the weapon kick offset was accepted.
 function Player:set_view_kick(opts) end
 
 ---Returns the gravity vector and scale for this player.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Vec3|nil vector # Gravity vector or nil when the player is gone.
 ---@return number scale # The gravity scale; returned only when the vector is.
 function Player:gravity() end
@@ -161,7 +161,7 @@ function Player:play_third_person_anim(anim, opts) end
 function Player:stop_third_person_anim(blend_out) end
 
 ---Returns the current third-person clip playback, root-motion and decoupled body-yaw state for the player.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return table|nil # A table with playing, elapsed, duration, root_motion, yaw, has_yaw and anim; nil when the player is gone.
 function Player:third_person_anim_state() end
 
@@ -177,12 +177,12 @@ function Player:set_body_yaw(yaw) end
 function Player:clear_body_yaw() end
 
 ---Returns the independent body yaw in degrees or nil when the body follows the view.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return number|nil
 function Player:body_yaw() end
 
 ---Returns whether the timer protects this player, false for a gone player or nil if the state cannot be read.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean|nil
 function Player:is_invulnerable() end
 
@@ -258,45 +258,45 @@ function SnapMapCamera:deactivate(viewer) end
 local UserCmd = {}
 
 ---Returns true when the button is held in this frame's input.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param button string|integer A button name (ATTACK1/PRIMARY, ATTACK2/MELEE, ALTFIRE/SECONDARY, USE, ZOOM, SPRINT/OBJECTIVES, CHANGEWEAPON, RELOAD, WEAP_NEXT, WEAP_PREV, WEAP_0 to WEAP_9, SUPERMETER, WALK, QUICK_USE/EQUIPMENT, QUICK_0 to QUICK_3 (the engine also names them TAUNT_0 to TAUNT_3, and QUICK_3 WEAP_SIDEARM), NEXT_QUICK_ITEM, PREV_QUICK_ITEM, INVENTORY, ACTIVATE_ABILITY, MOVEUP; case does not matter, BUTTON_ prefix allowed) or a bitmask.
 ---@return boolean # True when any of the button's bits is held.
 function UserCmd:held(button) end
 
 ---Returns true on the rising edge when the button is newly pressed this frame.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param button string|integer A button name or bitmask, as for cmd:held.
 ---@return boolean # True when any of the button's bits transitioned from up to down on this frame.
 function UserCmd:pressed(button) end
 
 ---Returns true on the falling edge when the button is released this frame.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param button string|integer A button name or bitmask, as for cmd:held.
 ---@return boolean # True when any of the button's bits transitioned from down to up on this frame.
 function UserCmd:released(button) end
 
 ---Presses the button in this frame's input.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param button string|integer A button name or bitmask, as for cmd:held.
 function UserCmd:set_button(button) end
 
 ---Releases the button in this frame's input.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param button string|integer A button name or bitmask, as for cmd:held.
 function UserCmd:clear_button(button) end
 
 ---Zeroes the forward, right and up movement in this frame's input.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 function UserCmd:clear_move() end
 
 ---Returns true while the named physical key is held by the player owning this input frame, allowing scripts to bind actions to keys outside stock SnapMap bindsets.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param key string A key name (SHIFT, LSHIFT, RSHIFT, CTRL, LCTRL, RCTRL, ALT, LALT, RALT, CAPS, SPACE, TAB, A..Z, 0..9; case does not matter).
 ---@return boolean # True when the named keyboard key is held by that player (local keyboard for the local player; synced SHIFT, CTRL and ALT modifiers for remote co-op players).
 function UserCmd:key_held(key) end
 
 ---Returns the selected button bits still set in this frame after preceding edits.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param button string|integer A button name or bitmask, as for cmd:held.
 ---@return integer
 function UserCmd:button(button) end
@@ -311,7 +311,7 @@ player = {}
 function player.skins() end
 
 ---Returns a list of the players currently in the map.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param opts? { alive?: boolean, local_only?: boolean }
 ---@return Player[] # every player in the map
 function player.all(opts) end

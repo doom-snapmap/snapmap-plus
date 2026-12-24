@@ -1461,6 +1461,7 @@ static int mc_cause_rank(int cause)
     case SH_CACHE_ABSENT_REMOVED: return 6;
     case SH_CACHE_ABSENT_BROKEN: return 7;
     case SH_CACHE_ABSENT_STALE: return 7;
+    case SH_CACHE_ABSENT_DISABLED: return 8;
     case SH_CACHE_ABSENT_LOCAL: return 8;
     case SH_CACHE_ABSENT_LACKED: return 9;
     case SH_CACHE_ABSENT_REFUSED: return 10;
@@ -1545,6 +1546,9 @@ static char *mc_notice_sentence(const char *subject, int cause, int plural)
         break;
     case SH_CACHE_ABSENT_DISK:
         out = sh_textf("This map is playing without %s, because there is not enough free disk space.", subject);
+        break;
+    case SH_CACHE_ABSENT_DISABLED:
+        out = sh_textf("This map uses %s from a disabled mod. Enable it in the Mods tab to restore the content.", subject);
         break;
     case SH_CACHE_ABSENT_LOCAL:
         out = sh_textf("This map is playing without %s, which %s not on this computer.", subject, plural ? "are" : "is");
@@ -2986,7 +2990,8 @@ record:
                 /* A local row whose folder is not here: each object the map places of it, an entity's inherit
                  * (a name only a value spells, a skin, is no object); every name when the map text was not read. */
                 int read = snapshot.map_read;
-                int local_cause = snapshot.broken == SH_MODMANIFEST_LOCAL_REFUSED ? SH_CACHE_ABSENT_REFUSED :
+                int local_cause = snapshot.broken == SH_MODMANIFEST_LOCAL_DISABLED ? SH_CACHE_ABSENT_DISABLED :
+                                  snapshot.broken == SH_MODMANIFEST_LOCAL_REFUSED ? SH_CACHE_ABSENT_REFUSED :
                                   snapshot.broken == SH_MODMANIFEST_LOCAL_STALE ? SH_CACHE_ABSENT_STALE :
                                   snapshot.broken == SH_MODMANIFEST_LOCAL_LACKS ? SH_CACHE_ABSENT_LACKED
                                   : snapshot.broken ? SH_CACHE_ABSENT_BROKEN : SH_CACHE_ABSENT_LOCAL;

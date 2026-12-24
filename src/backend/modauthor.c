@@ -65,7 +65,7 @@ static const char MA_FOLDERS_SENTENCE[] =
 
 const char sh_ma_retired_rules[] =
     "The rules/ folder is no longer supported. Move whole-map files into the mod's top-level folders, "
-    "such as scripts/ or native/, then choose Use in this map. Put optional changes in a separate mod.";
+    "such as scripts/ or native/, then choose Apply to map. Put optional changes in a separate mod.";
 
 static int ma_starts(const char *s, const char *p) { return _strnicmp(s, p, strlen(p)) == 0; }
 
@@ -147,7 +147,7 @@ int sh_ma_folder(const char *name, size_t n)
 {
     static const char *const top[] = { "materials", "images", "meshes", "collision", "animations", "effects", "environments", "particles",
                                        "entities", "sounds", "audio", "movies", "scripts", "fonts", "map-modules", "virtual-textures",
-                                       "atlases", "programs", "decls", "native", NULL };
+                                       "atlases", "programs", "decls", "native", "player", "gameplay", NULL };
     size_t i;
     for (i = 0; top[i]; ++i)
         if (strlen(top[i]) == n && _strnicmp(top[i], name, n) == 0) return 1;

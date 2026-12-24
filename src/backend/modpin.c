@@ -11,6 +11,8 @@
 #include "modbundle.h"
 #include "modcache.h"
 #include "mp_json.h"
+#include "player_hud_def.h"
+#include "player_skin_def.h"
 #include "modprog.h"
 #include "modstock.h"
 #include "backend_log.h"
@@ -35,6 +37,7 @@ typedef struct mpn_memo {
     char build[SH_MB_HASH_HEX + 1], unit[SH_MB_HASH_HEX + 1];
     char *name, *root, *banks; /* consecutive NUL-terminated author paths followed by an empty string */
     int empty;                 /* sh_unit.empty */
+    int prepared;              /* support root: all editor bank hints for this build are cached */
 } mpn_memo;
 static mpn_memo *g_memo;
 static size_t g_nmemo, g_cmemo;
@@ -54,7 +57,7 @@ static int mpn_memo_find(const char *build, const char *name, char unit[SH_MB_HA
     int hit = 0;
     AcquireSRWLockShared(&g_memo_lock);
     m = mpn_find(build, name);
-    if (m) {
+    if (m && m->unit[0]) {
         strcpy_s(unit, SH_MB_HASH_HEX + 1, m->unit);
         *root = sh_text(m->root);
         if (empty) *empty = m->empty;
@@ -94,7 +97,13 @@ static void mpn_memo_put(const sh_mb_bundle *b, const char *name, const sh_unit 
     strcpy_s(m.build, sizeof m.build, b->hash);
     strcpy_s(m.unit, sizeof m.unit, u->hash);
     AcquireSRWLockExclusive(&g_memo_lock);
-    if (!mpn_find(b->hash, name)) {
+    mpn_memo *old = mpn_find(b->hash, name);
+    /* A bank-only trace never authorizes a pin. A later proof can upgrade it. */
+    if (old && !old->unit[0] && m.unit[0]) {
+        strcpy_s(old->unit, sizeof old->unit, m.unit);
+        old->empty = m.empty;
+    }
+    if (!old) {
         if (g_nmemo == g_cmemo) {
             size_t c = g_cmemo ? g_cmemo * 2 : 64;
             mpn_memo *g = (mpn_memo *)realloc(g_memo, c * sizeof *g);
@@ -235,7 +244,7 @@ static int mpn_visit_banks(const char *build, const char *name, sh_modpin_bank_f
     __try {
         m = mpn_find(build, name);
         found = m != NULL;
-        if (m) for (const char *p = m->banks; *p; p += strlen(p) + 1) visit(context, p);
+        if (m && visit) for (const char *p = m->banks; *p; p += strlen(p) + 1) visit(context, p);
     } __finally { ReleaseSRWLockShared(&g_memo_lock); }
     return found;
 }
@@ -256,9 +265,87 @@ static const char **mpn_row_roots(const sh_modmanifest_row *row, size_t *n)
     return r;
 }
 
+static int mpn_prepare_root(sh_unit_bank_reader *reader, const sh_mb_bundle *b, const char *name)
+{
+    sh_unit unit = {0};
+    if (mpn_visit_banks(b->hash, name, NULL, NULL)) return 1;
+    if (!sh_unit_bank_trace(reader, name, &unit, NULL)) return 0;
+    mpn_memo_put(b, name, &unit);
+    sh_unit_free(&unit);
+    return mpn_visit_banks(b->hash, name, NULL, NULL);
+}
+
+/* A bank table can change many times without its build changing. Prepare
+ * its placeable names once and leave unusual direct asset references to
+ * the same on-demand trace. Never publish an incomplete trace as a hit. */
+int sh_modpin_prepare_banks(const char *salt, const char *build)
+{
+    sh_modmanifest_row row = {0};
+    sh_mb_bundle b = {0};
+    sh_unit_bank_reader *reader = NULL;
+    mpn_memo *support;
+    char *folder;
+    int ok;
+    if (!salt || !build || strlen(salt) >= sizeof row.salt || strlen(build) != SH_MB_HASH_HEX) return 0;
+    AcquireSRWLockShared(&g_memo_lock);
+    support = mpn_find(build, SH_UNIT_ROOT_SUPPORT);
+    ok = support && support->prepared;
+    ReleaseSRWLockShared(&g_memo_lock);
+    if (ok) return 1;
+    strcpy_s(row.salt, sizeof row.salt, salt);
+    strcpy_s(row.build, sizeof row.build, build);
+    folder = mpn_folder(&row);
+    if (!folder || !sh_mb_load_folder(folder, &b) || !b.validated || strcmp(b.hash, build) || _stricmp(b.id, salt) ||
+        !(reader = sh_unit_bank_open(&b, folder))) goto done;
+    ok = mpn_prepare_root(reader, &b, SH_UNIT_ROOT_SUPPORT);
+    if (!sh_mb_placeable(&b)) ok &= mpn_prepare_root(reader, &b, SH_UNIT_ROOT_MAP);
+    if (b.extra && (hud_has_catalog(b.extra) || strstr(b.extra, "\"player_skins\""))) {
+        mpj *root = mpj_parse_decoded(b.extra, strlen(b.extra), 128);
+        if (!root) ok = 0;
+        for (int kind = 0; root && kind <= HUD_KINDS; ++kind) {
+            const char *catalog = kind == HUD_KINDS ? "player_skins" : hud_catalogs[kind];
+            const mpj *list = mpj_get(root, catalog);
+            for (int k = 0; list && list->type == MPJ_ARR && k < list->n; ++k) {
+                const char *id = sh_skin_string(list->items[k], "id");
+                if (!id) continue;
+                char *name = sh_textf("mods/%s/%s/%s", b.id, catalog, id);
+                ok &= name && mpn_prepare_root(reader, &b, name);
+                free(name);
+            }
+        }
+        mpj_free(root);
+    }
+    for (size_t i = 0; i < b.file_count; ++i) {
+        const sh_mb_file *f = &b.files[i];
+        if (f->stock || f->absent || !f->ptype || !f->pname || !f->pname[0]) continue;
+        int tile = !_stricmp(f->ptype, "snapEditorEntityDef");
+        if (!tile && _stricmp(f->ptype, "snapModule") && _stricmp(f->ptype, "weapon") &&
+            _stricmp(f->ptype, "snapAIEncounter")) continue;
+        ok &= mpn_prepare_root(reader, &b, f->pname);
+        /* An instance can name the entity instead of the Toybox row. */
+        for (size_t k = 0; tile && k < f->need_count; ++k) {
+            const sh_mb_need *need = &f->needs[k];
+            if (!_stricmp(need->type, "entityDef") && !_strnicmp(need->name, "mods/", 5))
+                ok &= mpn_prepare_root(reader, &b, need->name);
+        }
+    }
+    if (ok) {
+        AcquireSRWLockExclusive(&g_memo_lock);
+        support = mpn_find(build, SH_UNIT_ROOT_SUPPORT);
+        if (support) support->prepared = 1;
+        ReleaseSRWLockExclusive(&g_memo_lock);
+    }
+done:
+    sh_unit_bank_close(reader);
+    free(folder);
+    sh_mb_free(&b);
+    return ok;
+}
+
 int sh_modpin_row_banks(const sh_modmanifest_row *row, const char *build, sh_modpin_bank_fn visit, void *context)
 {
     sh_mb_bundle b = {0};
+    sh_unit_bank_reader *reader = NULL;
     char *folder = NULL;
     const char **all;
     size_t nall = 0;
@@ -267,8 +354,6 @@ int sh_modpin_row_banks(const sh_modmanifest_row *row, const char *build, sh_mod
     if (!(all = mpn_row_roots(row, &nall))) return 0;
     for (size_t i = 0; i < nall && ok; ++i) {
         const char *name = all[i];
-        sh_unit u = {0};
-        char *why = NULL;
         if (!name || !name[0]) { ok = 0; break; }
         if (mpn_visit_banks(build, name, visit, context)) continue;
         if (!folder) {
@@ -278,10 +363,10 @@ int sh_modpin_row_banks(const sh_modmanifest_row *row, const char *build, sh_mod
                 break;
             }
         }
-        ok = mpn_compute(&b, folder, name, &u, &why) && mpn_visit_banks(build, name, visit, context);
-        sh_unit_free(&u);
-        free(why);
+        if (!reader) reader = sh_unit_bank_open(&b, folder);
+        ok = reader && mpn_prepare_root(reader, &b, name) && mpn_visit_banks(build, name, visit, context);
     }
+    sh_unit_bank_close(reader);
     free((void *)all);
     free(folder);
     sh_mb_free(&b);

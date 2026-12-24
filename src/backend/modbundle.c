@@ -93,6 +93,8 @@ static void mb_file_free(sh_mb_file *f)
     free(f->ptype);
     free(f->pname);
     free(f->stock_source);
+    for (i = 0; i < f->generated_count; ++i) free(f->generated[i]);
+    free(f->generated);
     free(f->edit);
     for (i = 0; i < f->need_count; i++) { free(f->needs[i].type); free(f->needs[i].name); }
     free(f->needs);
@@ -359,7 +361,7 @@ int sh_mb_descriptor_state_why(const char *folder, char **cause)
     fmt = block && block->type == MPJ_OBJ ? mpj_get(block, "format") : NULL;
     salt = block && block->type == MPJ_OBJ ? mpj_get(block, "salt") : NULL;
     retired = mb_retired_key(j);
-    if (block && (block->type != MPJ_OBJ || !fmt || fmt->type != MPJ_NUM || strcmp(fmt->text, "2") != 0)) {
+    if (block && !mb_source_format(block)) {
         const char *refusal = sh_mb_format_refusal(fmt ? fmt->text : NULL, fmt && fmt->type == MPJ_NUM);
         mb_cause(cause, refusal);
         state = strcmp(refusal, SH_MB_EARLIER) == 0 ? SH_MB_DESC_EARLIER : SH_MB_DESC_NEWER;
@@ -1027,6 +1029,10 @@ void mb_walk_file(mb_walk *w, const char *child, unsigned long long size)
     if (w->authored && sh_ma_shader_file(child)) { free(path_lower); return; }
     if (!path_lower) { mb_error(w->b, "out of memory"); return; }
     mb_lower(path_lower);
+    if (w->authored && mb_starts(path_lower, "map-modules/") && mb_ends(path_lower, ".source.json")) {
+        free(path_lower);
+        return;
+    }
     if (w->outside) {
         /* the file is named, and the sentence says whether it is DOOM's own */
         int dooms = w->r && w->r->stock && w->r->stock(w->r->stock_context, path_lower) == 1;
@@ -1200,12 +1206,23 @@ static void mb_skin_check(sh_mb_bundle *b)
     mpj_free(extra);
 }
 
+#include "modbundle_owners.inc"
+
 int sh_mb_placeable(const sh_mb_bundle *b)
 {
     if (b && (sh_skin_placeable(b->extra) || hud_placeable(b->extra))) return 1;
+    /* on.input creates a Script node in the serving index, outside the
+     * authored file list. Its shared scripts follow placements too. */
+    if (b && b->scripts) {
+        mpj *scripts = mpj_parse(b->scripts, strlen(b->scripts));
+        const mpj *node = mpj_get(scripts, "node");
+        int generated = node && node->type == MPJ_BOOL && node->b;
+        mpj_free(scripts);
+        if (generated) return 1;
+    }
     for (size_t i = 0; b && i < b->file_count; i++) {
         const sh_mb_file *f = &b->files[i];
-        if ((f->is_module && !f->stock && !f->shadowed) ||
+        if (((f->is_module || sh_mb_generated_tile(f)) && !f->stock && !f->shadowed) ||
             (f->ptype && ((!_stricmp(f->ptype, "snapEditorEntityDef") && f->cls != SH_MB_CLASS_EDITOR) ||
                           (!_stricmp(f->ptype, "snapAIEncounter") && f->pname)))) return 1;
     }
@@ -1233,7 +1250,7 @@ static void mb_walk_top(mb_walk *w)
             mb_error(w->b, "%s is a link to another folder; make it a real folder and press Refresh", name);
         } else if (!_stricmp(name, "rules")) {
             mb_error(w->b, "%s", sh_ma_retired_rules);
-        } else if (_stricmp(name, "editor")) {
+        } else if (_stricmp(name, "editor") && _stricmp(name, "player") && _stricmp(name, "gameplay")) {
             wchar_t *sub = mb_wjoin(w->root, fd.cFileName);
             char *rel = sh_text(name);
             if (rel) mb_lower(rel);
@@ -1637,6 +1654,35 @@ static void mb_speech_pass(sh_mb_bundle *b, const wchar_t *root, mb_cache *cache
     free(lines);
 }
 
+#include "modbundle_weapon.inc"
+#include "modbundle_enemy.inc"
+
+/* Compile companions before indexing the payload. A compiler may append
+ * files and reallocate the array, so walk the original indices only. */
+static void mb_entity_sources(mb_walk *w, mb_enemies *plan)
+{
+    sh_mb_bundle *b = w->b;
+    size_t count = b->file_count;
+    if (!count) return;
+    qsort(b->files, count, sizeof *b->files, mb_file_cmp);
+    for (size_t i = 0; i < count && !b->errors; ++i) {
+        const sh_mb_file *f = b->files + i;
+        int entity = mb_starts(f->path, "entities/") && strlen(f->path) > 14;
+        if (f->stock || f->absent || f->deferred || !mb_ends(f->path, ".decl") ||
+            (!entity && !mb_starts(f->path, "decls/weapon/"))) continue;
+        size_t len = 0;
+        wchar_t *path = mb_file_wpath(w->root, f->path);
+        char *text = path ? (char *)mb_read_wfile(path, MB_ANY_SIZE, &len) : NULL;
+        free(path);
+        char kind[48];
+        if (text && sdk_first_type(text, len, kind, sizeof kind)) {
+            if (!strcmp(kind, "weapon")) mb_wr_source(b, w->root, i, text, len);
+            else if (entity && !strcmp(kind, "enemy")) mb_enemy_source(w, plan, i, text, len);
+        }
+        free(text);
+    }
+}
+
 void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *r, int from_unit)
 {
     char ns_decl[SH_MB_ID_MAX + 8], ns_raw[SH_MB_ID_MAX + 8];
@@ -1872,7 +1918,10 @@ void mb_check_files(sh_mb_bundle *b, const wchar_t *root, const sh_mb_resolver *
                                     int nc2, ci;
                                     *sp2 = 0;
                                     nc2 = sh_mb_need_requests(sp + 1, sp2 + 1, cand, SH_MB_NEED_REQUESTS);
-                                    for (ci = 0; ci < nc2; ci++) mb_names_add(&synth, cand[ci]);
+                                    for (ci = 0; ci < nc2; ci++) {
+                                        mb_names_add(&synth, cand[ci]);
+                                        if (!mb_record_generated(f, cand[ci])) nc.oom = 1;
+                                    }
                                     sh_mb_requests_free(cand, nc2);
                                 }
                             } else {
@@ -2242,7 +2291,7 @@ char *sh_mb_read_unit_source(const sh_mb_bundle *b, const char *folder, size_t *
 static int mb_write_manifest(const sh_mb_bundle *b, const char *folder, const char *block, char **cause)
 {
     wchar_t *root = folder ? sh_mb_wpath(folder) : NULL, *path = NULL, *manifest = NULL;
-    char *existing = NULL, *synth = NULL, *source = NULL, *completed = NULL;
+    char *existing = NULL, *synth = NULL, *source = NULL;
     const char *input;
     size_t size = 0, length = 0;
     mpj *doc = NULL;
@@ -2261,11 +2310,10 @@ static int mb_write_manifest(const sh_mb_bundle *b, const char *folder, const ch
     salt = mb_identity(identity);
     if (identity && (!salt || strcmp(salt, b->id))) { mb_cause(cause, "The mod's identity changed; press Refresh."); goto done; }
     input = existing ? existing : synth;
-    if (existing) {
-        if (!mb_source_update(b, existing, size, &completed, &size, cause)) goto done;
-        if (completed) input = completed;
-    }
-    if (!completed && (!identity || identity->n > (mpj_get(identity, "campaign_cvars") ? 3 : 2))) {
+    /* Only the identity belongs in the local descriptor. Never commit the
+     * campaign projection, even when adding the first salt. */
+    if (!mb_source_current(b, existing, size, cause)) goto done;
+    if (!identity || identity->n > (mpj_get(identity, "campaign_cvars") ? 3 : 2)) {
         source = existing ? sh_mb_salt_modjson(input, size, NULL, b->id, &length)
                           : mb_salt_source(input, size, NULL, b->id, b->campaign_cvars, &length);
         if (!source) { mb_cause(cause, "cannot prepare mod.json"); goto done; }
@@ -2282,7 +2330,6 @@ static int mb_write_manifest(const sh_mb_bundle *b, const char *folder, const ch
 done:
     mpj_free(doc);
     free(existing);
-    free(completed);
     free(synth);
     free(source);
     free(manifest);
@@ -2394,7 +2441,7 @@ int sh_mb_salt_paths_check(const sh_mb_bundle *b, char **cause)
 
 /* -------------------------------------------------------------- build ---- */
 
-static int mb_tree_hash(const char *folder, const char *descriptor, size_t len, char out[SH_MB_HASH_HEX + 1],
+static int mb_tree_hash(const char *folder, char out[SH_MB_HASH_HEX + 1],
                         mb_cache *times);
 
 static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolver *resolver, sh_mb_bundle *out,
@@ -2444,7 +2491,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     out->from_unit = from_unit != 0;
     if (!from_unit) out->file_cache = calloc(1, sizeof(mb_cache));
     /* The rebuild rule's key, recorded in the block (failed or not). */
-    if (!mb_tree_hash(folder, NULL, 0, out->tree, (mb_cache *)out->file_cache)) out->tree[0] = 0;
+    if (!mb_tree_hash(folder, out->tree, (mb_cache *)out->file_cache)) out->tree[0] = 0;
     desc_mod = mb_wjoin(root, L"mod.json");
     desc_pkg = mb_wjoin(root, L"package.json");
     has_mod = desc_mod && GetFileAttributesW(desc_mod) != INVALID_FILE_ATTRIBUTES;
@@ -2469,7 +2516,7 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
                 fmt = mpj_get(block, "format");
                 bs = mpj_get(block, "salt");
             }
-            if (block && (block->type != MPJ_OBJ || !fmt || fmt->type != MPJ_NUM || strcmp(fmt->text, "2") != 0)) {
+            if (block && !mb_source_format(block)) {
                 mb_error(out, sh_mb_format_refusal(fmt ? fmt->text : NULL, fmt && fmt->type == MPJ_NUM));
             } else if (bs && (bs->type != MPJ_STR || !sh_salt_valid(bs->text, bs->len))) {
                 mb_error(out, "The part of mod.json that Snapmap+ writes (\"" SH_MB_BLOCK_KEY "\") is damaged, so this mod cannot be told apart; put back mod.json from a backup, or make the mod again with New mod");
@@ -2564,6 +2611,8 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     /* A release can have normalized strings and editor metadata, but its
      * tiles are already compiled. Templates belong to the author folder. */
     if (!from_unit && !out->errors && effective) mb_editor_build(&w, effective, effective_len);
+    mb_enemies enemies = { 0 };
+    if (!out->errors) mb_entity_sources(&w, &enemies);
     free((void *)w.folder);
     if (!out->errors) {
         /* Identity: the folder's files live under mods/<its salt>/. */
@@ -2588,40 +2637,31 @@ static int mb_build_in(const char *folder, const char *salt, const sh_mb_resolve
     if (!out->errors && aliases && !sh_module_restore(out,aliases))
         mb_error(out,"Check the installed version of the source map and its module files.");
     if (!out->errors) mb_check_files(out, root, resolver, from_unit);
+    if (!out->errors) mb_enemy_links(out, &enemies);
+    if (!out->errors) mb_enemy_edits(out, &enemies);
+    mb_enemies_free(&enemies);
     if (!out->errors) mb_skin_check(out);
     if (!out->errors) mb_hud_check(out);
 
     if (!out->errors) {
         int needed = mb_uses_campaign(out);
-        if ((needed || out->campaign_cvars) && !mb_plan_campaign_cvars(out, (const char *)text, len, needed))
-            mb_error(out, "cannot update campaign console settings in mod.json");
+        if ((needed || out->campaign_cvars) && !mb_plan_campaign_cvars(out, (const char *)text, len, needed, effective))
+            mb_error(out, "cannot prepare campaign console settings");
     }
     if (!out->errors && out->updated_source) {
         const char *completed = out->updated_source;
         size_t size = strlen(completed), en = 0;
         char *engine = sh_ma_json(out->id, completed, size, sh_strkey_author, &en);
         if (!engine && en == (size_t)-1) mb_error(out, "out of memory");
-        else if (mb_read_completed_requirements(out, engine ? engine : completed, engine ? en : size)) {
-            char projected[SH_MB_HASH_HEX + 1], current[SH_MB_HASH_HEX + 1];
-            if (!mb_tree_hash(folder, completed, size, projected, NULL) || !sh_mb_tree_hash(folder, current)
-                    || strcmp(current, out->tree))
-                mb_error(out, "cannot verify the mod's files after building; press Refresh to try again");
-            else {
-                memcpy(out->tree, projected, sizeof projected);
-                mb_note(out, "Updated the campaign console settings in mod.json.");
-            }
-        }
+        else if (mb_read_completed_requirements(out, engine ? engine : completed, engine ? en : size))
+            mb_note(out, "Applied campaign console settings to this build.");
         free(engine);
     }
     mb_finish(out);
     out->validated = out->errors == 0;
-    if (out->validated && effective) {
-        if (out->updated_source) {
-            char *cause = NULL;
-            out->unit_source = mb_editor_source(from_unit ? NULL : root, out->updated_source, strlen(out->updated_source), &effective_len, &cause);
-            if (!out->unit_source) { mb_error(out, "%s", cause ? cause : "could not read editor files after building"); out->validated = 0; }
-            free(cause);
-        } else { out->unit_source = effective; effective = NULL; }
+    if (out->validated && effective && !out->updated_source) {
+        out->unit_source = effective;
+        effective = NULL;
     }
     if (out->validated && out->built <= 0) out->built = mb_now();
 finish:
@@ -2762,7 +2802,7 @@ static int mb_tent_cmp(const void *a, const void *b)
 
 /* `times` (optional) takes the listing: each file's path in lower case with its size and write time, sorted, for
  * the file cache's lookups. */
-static int mb_tree_hash(const char *folder, const char *descriptor, size_t len, char out[SH_MB_HASH_HEX + 1],
+static int mb_tree_hash(const char *folder, char out[SH_MB_HASH_HEX + 1],
                         mb_cache *times)
 {
     wchar_t *root = folder ? sh_mb_wpath(folder) : NULL, *p, *assets;
@@ -2775,13 +2815,11 @@ static int mb_tree_hash(const char *folder, const char *descriptor, size_t len, 
     out[0] = 0;
     if (!root) return 0;
     memset(&l, 0, sizeof l);
-    if (!descriptor) {
-        p = mb_wjoin(root, L"mod.json");
-        if (p) text = mb_read_wfile(p, MB_ANY_SIZE, &len);
-        free(p);
-        descriptor = (const char *)text;
-    }
-    if (descriptor) own = sh_mb_author_bytes(descriptor, len, &own_len, NULL);
+    size_t len = 0;
+    p = mb_wjoin(root, L"mod.json");
+    if (p) text = mb_read_wfile(p, MB_ANY_SIZE, &len);
+    free(p);
+    if (text) own = sh_mb_author_bytes((const char *)text, len, &own_len, NULL);
     if (!own) goto done;
     sh_sha256_init(&s);
     sh_sha256_update(&s, "snapmap-plus tree 1\n", 20);
@@ -2840,7 +2878,7 @@ done:
 
 int sh_mb_tree_hash(const char *folder, char out[SH_MB_HASH_HEX + 1])
 {
-    return mb_tree_hash(folder, NULL, 0, out, NULL);
+    return mb_tree_hash(folder, out, NULL);
 }
 
 /* ---------------------------------------------------- product record ---- */

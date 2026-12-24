@@ -629,6 +629,69 @@ static void answer_view(unsigned n, int result)
     q->callback(q->id, q->bytes, result, q->pool, q->cookie);
 }
 
+/* Same bank id, same length and path, different bytes. A new table must
+ * retire the original address before submitting the replacement. */
+static void test_live_view_replacement(void)
+{
+    unsigned char data[49] = {0}, hw[16] = {0};
+    char path[MAX_PATH];
+    void *vt[] = {NULL,NULL,NULL,queue_view_later}, **manager = vt, *object = &manager;
+    sh_modsound_table t = {0};
+    FILE *f;
+    int restarts = sh_modsound_restart_banks(NULL, NULL);
+    uint32_t id = sh_mb_fnv1_lower("live_view", 9);
+    memcpy(data, "BKHD", 4); data[4] = 24; data[8] = 113; memcpy(data + 12, &id, 4);
+    memcpy(data + 32, "DATA", 4); data[36] = 9; memcpy(data + 40, "old media", 9);
+    CHECK(temp_path("replacement", path));
+    CHECK(sh_modsound_table_add(&t, "sound/soundbanks/pc/live_view.bnk", path, sizeof data, "live", 0) == 1);
+    hw[8] = 2;
+    n_view_jobs = 0;
+    sh_modsound_test_bind_stock(fake_new, fake_ctor, fake_lb, fake_ecb, NULL, 0);
+    sh_modsound_test_manager(&object);
+    for (int i = 0; i < 2; ++i) {
+        if (i) memcpy(data + 40, "new media", 9);
+        CHECK(!fopen_s(&f, path, "wb"));
+        if (!f) return;
+        fwrite(data, 1, sizeof data, f); fclose(f);
+        sh_mb_sha256_hex(data, sizeof data, t.banks[0].file_hash);
+        sh_modsound_test_bind(fake_open, fake_loadbanks, fake_submit, hw, &t);
+        CHECK(sh_modsound_test_pass() == 1 && n_view_jobs == 1 + i * 2);
+        CHECK(!sh_modsound_test_pass());
+    }
+    CHECK(n_view_jobs == 3);
+    if (n_view_jobs == 3) {
+        CHECK(view_jobs[1].op == 1 && view_jobs[0].bytes == view_jobs[1].bytes);
+        CHECK(!view_jobs[2].op && view_jobs[2].bytes != view_jobs[0].bytes);
+        CHECK(!memcmp((char *)view_jobs[0].bytes + 48, "old media", 9));
+        CHECK(!memcmp((char *)view_jobs[2].bytes + 48, "new media", 9));
+        answer_view(1, 1);
+        answer_view(0, 2); /* A late failure cannot clear the replacement. */
+        CHECK(!sh_modsound_test_pass() && n_view_jobs == 3);
+        sh_modsound_test_select(NULL);
+        CHECK(!sh_modsound_test_pass() && n_view_jobs == 4);
+        if (n_view_jobs == 4) answer_view(3, 2);
+        sh_modsound_test_select("live");
+        CHECK(!sh_modsound_test_pass() && n_view_jobs == 4); /* original size, despite alignment padding */
+        sh_modsound_test_select(NULL);
+        CHECK(!sh_modsound_test_pass() && n_view_jobs == 5);
+        if (n_view_jobs == 5) answer_view(4, 1);
+        sh_modsound_test_select("live");
+        CHECK(sh_modsound_test_pass() == 1 && n_view_jobs == 6);
+        if (n_view_jobs == 6) {
+            answer_view(5, 1);
+            answer_view(2, 2); /* Even an identical source is a new view after an unload. */
+            CHECK(!sh_modsound_test_pass() && n_view_jobs == 6);
+            sh_modsound_test_select(NULL);
+            CHECK(!sh_modsound_test_pass() && n_view_jobs == 7);
+            if (n_view_jobs == 7) answer_view(6, 1);
+        }
+    }
+    CHECK(sh_modsound_restart_banks(NULL, NULL) == restarts);
+    sh_modsound_test_manager(NULL);
+    sh_modsound_table_free(&t);
+    DeleteFileA(path);
+}
+
 static void test_scoped_view_lifetime(void)
 {
     static const char stem[] = "hx_view";
@@ -1163,6 +1226,7 @@ int main(int argc, char **argv)
     test_scoped_view_lifetime();
     test_reselection_and_audition();
     test_audit_107_sound();
+    test_live_view_replacement();
     test_builder();
     for (int i = 1; i < argc; i++) test_image(argv[i]);
     if (getenv("SH_MODSOUND_FIXTURE")) test_fixture(getenv("SH_MODSOUND_FIXTURE"));

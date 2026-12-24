@@ -418,6 +418,23 @@ static void test_enemy_wake_from_game(void)
         CHECK(strstr(out, "\"Shared_ExecutingScript\";") && strstr(out, "keyName = \"smp_scripted_combat\";"));
         CHECK(strstr(out, "keyValue = 1;") && strstr(out, "acceptGreaterThan = false;"));
         CHECK(strstr(out, "orderIndex = 16;"));
+        {
+            sh_dt_node *move, *type, *guard;
+            if (dt_named_member(sh_dt_at(graph, "links/ac_default"), "link", "ac_default_To_force_move_to_entity", &move) &&
+                move && (type = sh_dt_at(move, "object/object/transitionType")) && type->nkids == 2) {
+                guard = sh_dt_at(type, "object/requiredConditions");
+                CHECK(guard && guard->list && guard->nkids == 2 && !guard->num_delta);
+                if (guard && guard->nkids == 2) {
+                    sh_dt_node *condition = sh_dt_at(guard->kids[1], "object");
+                    sh_dt_node *invert = condition ? sh_dt_child(condition, "invertLogic") : NULL;
+                    sh_dt_node *key = condition ? sh_dt_child(condition, "keyName") : NULL;
+                    CHECK(invert && invert->val && dt_val_eq(invert->val, invert->val_n, "true", 4));
+                    static const char marker[] = "\"smp_scripted_combat\"";
+                    CHECK(key && key->val && dt_val_eq(key->val, key->val_n, marker, sizeof marker - 1));
+                }
+                sh_dt_remove_child(type, 1);
+            } else CHECK(0);
+        }
         sh_dt_remove_child(from, from->nkids - 1);
         original = sh_dt_text(tree, &n);
         CHECK(original && same_tokens(stock, len, original, n));

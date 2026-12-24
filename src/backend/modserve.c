@@ -721,6 +721,42 @@ void sh_modserve_placement_end(void)
     sh_modserve_read_end();
 }
 
+/* The conductor lists every actor type in its pack. Listing a sibling
+ * there does not place it. Retain the actor through the Toybox row or
+ * encounter that actually uses it, and keep all non-catalog dependencies. */
+static int ms_placement_catalog_edge(const ms_index *x, const ms_file *f, int provider)
+{
+    if (!f->edit || strcmp(f->request, SH_MB_REGISTRY_CONDUCTOR)) return 0;
+    const ms_file *actor = &x->files[provider];
+    if (actor->bundle != f->bundle || actor->is_shadow || !ms_is_type(actor->ptype, "entityDef")) return 0;
+    for (int e = actor->consumers; e; e = x->needs[e - 1].next_consumer) {
+        const ms_file *row = &x->files[x->needs[e - 1].consumer];
+        if (row->is_sedef && row->bundle == f->bundle && !row->is_shadow) return 1;
+    }
+    return 0;
+}
+
+static int ms_hud_file(const ms_index *x, int b, const char *name);
+static int ms_skin_anchors(const ms_index *x, int b, const char *name, int *other);
+
+/* Virtual choices in a mixed pickup pack have a catalog identity instead
+ * of their own Toybox decl. A skin can have two independent models. */
+static int ms_placement_choice(const ms_index *x, const char *name, int *other)
+{
+    char salt[SH_MODSERVE_HASH_HEX + 1];
+    if (!ms_request_salt(name, salt)) return -1;
+    int b = ms_salt_in(x, salt, NULL, "");
+    if (b < 0) return -1;
+    int at = ms_skin_anchors(x, b, name, other);
+    if (at < 0) at = ms_hud_file(x, b, name);
+    if (at < 0 || !x->files[at].served || ms_scoped(x, at) != at ||
+        (*other >= 0 && (!x->files[*other].served || ms_scoped(x, *other) != *other))) {
+        *other = -1;
+        return -1;
+    }
+    return at;
+}
+
 static int ms_placement_begin(const char *const *names, size_t count,
                               const char *const *incoming, size_t incoming_count)
 {
@@ -747,42 +783,58 @@ static int ms_placement_begin(const char *const *names, size_t count,
     p.bundles = p.dirty + x->nfiles;
     for (size_t i = 0; i < count + incoming_count; ++i) {
         const char *name = i < count ? names[i] : incoming[i - count];
-        if (!name || _strnicmp(name, "mods/", 5)) {
+        int module = name && !_strnicmp(name, "maps/modules/mods/", 18);
+        if (!name || (!module && _strnicmp(name, "mods/", 5))) {
             if (i >= count) goto fallback;
             continue;
         }
         char *lower = _strdup(name);
         if (!lower) goto fallback;
         ms_lower(lower);
-        int row = ms_provider(x, "snapeditorentitydef", lower);
-        int ent = ms_provider(x, "entitydef", lower);
+        int row = module ? ms_provider(x, "snapmodule", lower) : ms_provider(x, "snapeditorentitydef", lower);
+        int ent = -1;
+        if (module) {
+            size_t len = strlen(lower);
+            if (row < 0 || len <= 23 || strcmp(lower + len - 5, ".decl")) { free(lower); goto fallback; }
+            lower[len - 5] = 0;
+            ent = ms_provider(x, "snapmoduleinfo", lower + 13);
+        } else {
+            ent = ms_provider(x, "entitydef", lower);
+            /* A placed pickup may name its entity and its weapon separately.
+             * A paste, unlike the live listing, must identify a complete tile. */
+            if (row < 0 && i < count) {
+                if (ent < 0) ent = ms_provider(x, "weapon", lower);
+                if (ent < 0) ent = ms_provider(x, "snapaiencounter", lower);
+                if (ent < 0) row = ms_placement_choice(x, lower, &ent);
+            }
+        }
         free(lower);
         if (row < 0 && ent < 0) goto fallback;
         int root = ms_scoped(x, row >= 0 ? row : ent);
         if (root < 0) goto fallback;
         int b = x->files[root].bundle;
         const ms_bundle *bundle = &x->bundles[b];
-        if (!bundle->root_build || bundle->place || bundle->rank < 0 || !bundle->has_rows ||
-            bundle->edits || bundle->has_weapon_decls ||
-            !ms_preview_gates(bundle)) {
+        if (!bundle->root_build || bundle->place || bundle->rank < 0 ||
+            (!module && !bundle->has_rows) || !ms_preview_gates(bundle)) {
             if (i >= count) goto fallback;
             continue;
         }
-        if (row < 0) goto fallback;
+        if (row < 0 && i >= count) goto fallback;
         p.bundles[b] = 1;
         ms_enqueue(p.files, queue, &n, root);
         if (ent >= 0) ms_enqueue(p.files, queue, &n, ms_scoped(x, ent));
     }
     if (!n) goto fallback;
-    /* Registry membership, command processing and string aliases have
-     * their own bundle-wide passes. A layout alone does not make a
-     * row global. Changed layouts use the existing refresh marks. */
+    /* Registry composition and picker discovery still see the whole
+     * bundle. Follow shared edits, changed providers and overrides even
+     * when the placed row does not name them. Private sibling weapons
+     * and encounters are loaded by their own placement or by Play. */
     for (int b = 0; b < x->nbundles; ++b) {
         const ms_bundle *bundle = &x->bundles[b];
         if (!p.bundles[b]) continue;
         for (int i = bundle->first_file; i < bundle->first_file + bundle->file_count; ++i) {
             const ms_file *f = &x->files[i];
-            if ((f->is_shadow && !ms_surface(f)) || f->registry || f->layout_anchor || f->edit ||
+            if ((f->is_shadow && !ms_surface(f)) || f->registry || f->layout_anchor || f->edit || f->refresh ||
                 (f->is_decl && !f->is_sedef && !f->editor_dependency && !f->stock &&
                  !f->is_closure && f->pname && _strnicmp(f->pname, "mods/", 5)))
                 ms_enqueue(p.files, queue, &n, i);
@@ -790,9 +842,12 @@ static int ms_placement_begin(const char *const *names, size_t count,
     }
     for (int q = 0; q < n; ++q) {
         const ms_file *f = &x->files[queue[q]];
+        /* Registry-assigned encounter and single-demon edges are not
+         * necessarily expressed in the author's dependency table. */
+        if (f->encounter_need) ms_enqueue(p.files, queue, &n, ms_scoped(x, f->encounter_need - 1));
         for (int k = 0; k < f->need_count; ++k) {
             int w = x->needs[f->need_first + k].file;
-            if (w < 0) continue;
+            if (w < 0 || ms_placement_catalog_edge(x, f, w)) continue;
             ms_enqueue(p.files, queue, &n, ms_scoped(x, w));
         }
     }
@@ -1043,6 +1098,28 @@ static unsigned char *ms_vt_open(const ms_index *x, const ms_file *f, size_t *le
     return buf;
 }
 
+void sh_modserve_boot_reads_done(void)
+{
+    sh_modserve_read_begin();
+    ms_boot_drop(g_index);
+    sh_modserve_read_end();
+}
+
+static unsigned char *ms_boot_take(const ms_index *x, const ms_file *f, size_t *len)
+{
+    if (!x->boot || x->boot_done) return NULL;
+    size_t i = (size_t)(f - x->files);
+    if (i >= (size_t)x->boot_count) return NULL;
+    ms_boot_file *slot = &x->boot[i];
+    if (slot->disk != f->disk) return NULL;
+    unsigned char *buf = InterlockedExchangePointer(&slot->bytes, NULL);
+    if (buf) {
+        InterlockedIncrement((volatile LONG *)&x->boot_hits);
+        *len = (size_t)f->size;
+    }
+    return buf;
+}
+
 static int ms_open(const char *request, unsigned char **bytes, size_t *length, sh_modserve_vt_file **snapshot)
 {
     sh_modserve_serve_fn listen;
@@ -1080,6 +1157,7 @@ static int ms_open(const char *request, unsigned char **bytes, size_t *length, s
         if (snapshot && x->publication && !f->view_file && !f->external && !f->stock && !f->is_shadow &&
             !f->product && f->disk && f->size >= SH_MODSERVE_CACHE_FILE && sh_mb_vt_member(f->request, NULL, NULL))
             buf = ms_vt_open(x, f, &len, snapshot);
+        if (!buf && InterlockedCompareExchange(&g_cache_enabled, 0, 0)) buf = ms_boot_take(x, f, &len);
         if (!buf) buf = ms_file_raw(f, &len);
         if (!buf && f->product && ms_derive(x, f, 0)) buf = ms_file_raw(f, &len);
         if (!buf) {
@@ -1965,7 +2043,7 @@ int sh_modserve_salt_installed(const char *salt)
             break;
         }
     sh_modserve_read_end();
-    return res;
+    return !res && sh_ms_disabled(salt) ? SH_MODMANIFEST_LOCAL_DISABLED : res;
 }
 
 int sh_modserve_salt_area(const char *salt)
@@ -2048,7 +2126,7 @@ static int ms_hud_file(const ms_index *x, int b, const char *name)
 
 /* A skin is a virtual asset. Anchor the placement to a real file of this
  * build but report the original key so the slicer walks both sides. */
-static int ms_skin_file(const ms_index *x, int b, const char *name)
+static int ms_skin_anchors(const ms_index *x, int b, const char *name, int *other)
 {
     const ms_bundle *bundle = &x->bundles[b];
     const char *id = sh_skin_id(bundle->id, name);
@@ -2057,17 +2135,23 @@ static int ms_skin_file(const ms_index *x, int b, const char *name)
     const mpj *row = sh_skin_row(extra, id);
     const char *model = sh_skin_string(row, "first_person");
     int result = -1;
-    if (!model) model = sh_skin_string(row, "third_person");
+    const char *third = sh_skin_string(row, "third_person");
+    if (!model) { model = third; third = NULL; }
     for (int i = bundle->first_file; model && i < bundle->first_file + bundle->file_count; i++) {
         const ms_file *f = &x->files[i];
-        if (f->pname && !_stricmp(f->pname, model) &&
-            (ms_is_type(f->ptype, "md6Def") || ms_is_type(f->ptype, "entityDef"))) {
-            result = i;
-            break;
-        }
+        if (!f->pname || (!ms_is_type(f->ptype, "md6Def") && !ms_is_type(f->ptype, "entityDef"))) continue;
+        if (!_stricmp(f->pname, model)) result = i;
+        if (other && third && !_stricmp(f->pname, third)) *other = i;
+        if (result >= 0 && (!other || !third || *other >= 0)) break;
     }
+    if (other && third && *other < 0) result = -1;
     mpj_free(extra);
     return result;
+}
+
+static int ms_skin_file(const ms_index *x, int b, const char *name)
+{
+    return ms_skin_anchors(x, b, name, NULL);
 }
 
 /* Placed clipModelName strings use the source spelling of a generated

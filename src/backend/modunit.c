@@ -126,6 +126,8 @@ typedef struct ur_file {
     ur_str *requires, *literals, *binds;   /* a script: require names, string literals, on.<event> names */
     ur_str *assets;                    /* a script: the requests its asset calls name among the mod's own (ur_asset) */
     ur_str *uses;                      /* a script: the prefixes of its uses("<prefix>") calls */
+    ur_str *kits;                      /* literal owner candidates prefixed with the kit kind */
+    size_t nkits;
     ur_str *owns;                      /* a script: the objects its owns("<name>") calls name */
     uint32_t *posts;                   /* a script: the events audio.post_event names, as a bank holds them */
     ur_str *types;                     /* an enumerated decl: its aiType and memberType values */
@@ -197,18 +199,27 @@ typedef struct uw {
 /* The graph of one build: its index, the refs of its files and, per file, the edges a visit follows. A walk is a
  * traversal of it; the tracer `t` is the walker the edges are found with. Kept in memory by folder and build hash
  * (g_graphs), so the units of one build, and every Play of a map that uses it, share one. */
+typedef struct ug_carrier {
+    size_t target, model;
+} ug_carrier;
+
 typedef struct ug {
+    ug_carrier *carriers;          /* reverse edges from local weapon props and clips */
+    size_t ncarriers;
+    unsigned char *weapon_models;  /* local owners, separate from global MD6 edits */
     char *folder;
     char hash[SH_MB_HASH_HEX + 1];
     unsigned long long print;      /* the build's files in order: two bundles of one print index alike */
     size_t files;
     int has_closure;               /* the build holds derived campaign pointers */
+    int banks_only;                /* private graph, no publication or stock-pointer recovery */
     CRITICAL_SECTION lock;         /* the tracer, the refs and the edges being made */
     long users;
     int listed, dirty, unsaved;
     unsigned long long used;
     uw t;
-    char **requests;               /* per file: its request (the index's keys outlive a bundle) */
+    char **requests;               /* physical requests, then generated aliases (keys outlive a bundle) */
+    size_t request_count;
     char **paths;                  /* per file: its lower-cased '/' path */
     char **pnames;                 /* per file: its lower-cased pname, or NULL */
     ur_file **refs;                /* per file, NULL until read; a file of pixels has none or its times alone */
@@ -538,7 +549,7 @@ static void uw_needs(uw *w, const sh_mb_file *f)
         if (!w->registry || _stricmp(f->needs[k].type, "entityDef"))
             uw_reach_name(w, f->needs[k].name, strlen(f->needs[k].name));
         if (!inside) {
-            if (w->g->has_closure && n == 1 && uw_is(f, "md6Def") && !_stricmp(f->needs[k].type, "md6Def"))
+            if (!w->g->banks_only && w->g->has_closure && n == 1 && uw_is(f, "md6Def") && !_stricmp(f->needs[k].type, "md6Def"))
                 uw_inherited_model(w, req[0]);
             if (w->noutside == w->coutside) {
                 size_t cap = w->coutside ? w->coutside * 2 : 64;
@@ -752,7 +763,7 @@ static void ub_puts(ub *o, const char *s) { ub_put(o, s, strlen(s)); }
  * The size and write time are the file's when its bytes hashed to the build's: a unit is made without reading a
  * file that still has them. A file of pixels (sh_mb_pixel_kind) has no facts and is never read for them. */
 #define UR_FILE "refs.cache"
-#define UR_HEAD "snapmap-plus refs 4"
+#define UR_HEAD "snapmap-plus refs 5"
 
 static void ur_esc(ub *o, const char *s, size_t n)
 {
@@ -805,6 +816,7 @@ static void ur_free(ur_file *r)
     free(r->binds);
     free(r->assets);
     free(r->uses);
+    free(r->kits);
     free(r->owns);
     free(r->posts);
     free(r->types);
@@ -819,7 +831,7 @@ static void ur_free(ur_file *r)
  * 0 when a line is none the cache writes, or memory ran out. */
 static int ur_parse(char *text, char *end, ur_file *r)
 {
-    size_t ns = 0, nk = 0, nq = 0, nl = 0, nn = 0, nt = 0, np = 0, npd = 0, ni = 0, na = 0, nu = 0, ne = 0, no = 0, used = 0;
+    size_t ns = 0, nk = 0, nq = 0, nl = 0, nn = 0, nt = 0, np = 0, npd = 0, ni = 0, na = 0, nu = 0, ne = 0, no = 0, ng = 0, used = 0;
     char *p, *line_end, *q;
     for (p = text; p < end; p = line_end + 1) {
         if (!(line_end = (char *)memchr(p, '\n', (size_t)(end - p))) || line_end - p < 2 || p[1] != '\t') return 0;
@@ -833,6 +845,7 @@ static int ur_parse(char *text, char *end, ur_file *r)
         case 'A': na++; break;
         case 'U': nu++; break;
         case 'O': no++; break;
+        case 'G': ng++; break;
         case 'E': ne++; break;
         case 'T': nt++; break;
         case 'P': np++; for (q = p + 2; q < line_end; q++) if (*q == '\t') npd++; break;
@@ -848,6 +861,7 @@ static int ur_parse(char *text, char *end, ur_file *r)
     r->binds = (ur_str *)calloc(nn + 1, sizeof(ur_str));
     r->assets = (ur_str *)calloc(na + 1, sizeof(ur_str));
     r->uses = (ur_str *)calloc(nu + 1, sizeof(ur_str));
+    r->kits = (ur_str *)calloc(ng + 1, sizeof(ur_str));
     r->owns = (ur_str *)calloc(no + 1, sizeof(ur_str));
     r->posts = (uint32_t *)calloc(ne + 1, sizeof(uint32_t));
     r->types = (ur_str *)calloc(nt + 1, sizeof(ur_str));
@@ -855,7 +869,7 @@ static int ur_parse(char *text, char *end, ur_file *r)
     r->pair_defs = (ur_str *)calloc(npd + 1, sizeof(ur_str));
     r->ids = (uint32_t *)calloc(ni + 1, sizeof(uint32_t));
     if (!r->strings || !r->keys || !r->key_reg || !r->requires || !r->literals || !r->binds || !r->types || !r->pairs ||
-        !r->pair_defs || !r->ids || !r->assets || !r->uses || !r->posts || !r->owns)
+        !r->pair_defs || !r->ids || !r->assets || !r->uses || !r->posts || !r->kits || !r->owns)
         return 0;
     for (p = text; p < end; p = line_end + 1) {
         ur_str field;
@@ -878,6 +892,7 @@ static int ur_parse(char *text, char *end, ur_file *r)
         case 'N': ur_field(&q, line_end, &r->binds[r->nbinds++]); break;
         case 'A': ur_field(&q, line_end, &r->assets[r->nassets++]); break;
         case 'U': ur_field(&q, line_end, &r->uses[r->nuses++]); break;
+        case 'G': ur_field(&q, line_end, &r->kits[r->nkits++]); break;
         case 'O': ur_field(&q, line_end, &r->owns[r->nowns++]); break;
         case 'E': r->posts[r->nposts++] = (uint32_t)strtoul(q, NULL, 16); break;
         case 'T': ur_field(&q, line_end, &r->types[r->ntypes++]); break;
@@ -932,6 +947,7 @@ static void ur_put(ub *o, const char *path, const char *sha, const ur_file *r)
     ur_put_list(o, 'N', r->binds, r->nbinds);
     ur_put_list(o, 'A', r->assets, r->nassets);
     ur_put_list(o, 'U', r->uses, r->nuses);
+    ur_put_list(o, 'G', r->kits, r->nkits);
     ur_put_list(o, 'O', r->owns, r->nowns);
     for (i = 0; i < r->nposts; i++) {
         _snprintf_s(num, sizeof num, _TRUNCATE, "E\t%x\n", r->posts[i]);
@@ -1106,7 +1122,7 @@ static void ur_pairs(ub *o, const char *reg)
     }
 }
 
-typedef struct ur_scan { ub *o; const char *salt; ur_set literals, assets, uses, posts, owns; int dynamic; } ur_scan;
+typedef struct ur_scan { ub *o; const char *salt; ur_set literals, assets, uses, posts, owns, kits; int dynamic; } ur_scan;
 
 /* A request one of the mod's own names may be at, as an asset ref. */
 static void ur_asset_request(ur_scan *c, char *request)
@@ -1151,7 +1167,6 @@ static void ur_asset(ur_scan *c, const char *call, const char *name, size_t len)
         ur_set_add(&c->posts, hex, strlen(hex), 0);
     } else if (!strcmp(call, "sound")) ur_asset_decl(c, "sound", low, 1);
     else if (!strcmp(call, "spawn") || !strcmp(call, "play_effect") || !strcmp(call, "enemy.bind")) ur_asset_decl(c, "entityDef", low, 0);
-    else if (!strcmp(call, "weapon.register")) ur_asset_decl(c, "weapon", low, 0);
     else if (!strcmp(call, "hud.image") || !strcmp(call, "hud.image_rot")) ur_asset_decl(c, "material", low, 0);
     else if (!strncmp(call, "decl ", 5)) {
         const char *type = sh_mb_decl_type(call + 5, strlen(call + 5));
@@ -1183,7 +1198,18 @@ static void ur_call_cb(void *context, int what, const char *event, const char *n
         if ((what & SH_MB_SCRIPT_DYNAMIC) || !name || !len) c->dynamic = 1;
         else ur_line(c->o, 'N', name, len);
     } else if ((what & 0xFF) == SH_MB_SCRIPT_ASSET) {
-        if (name && len && !(what & (SH_MB_SCRIPT_DYNAMIC | SH_MB_SCRIPT_NATIVE))) ur_asset(c, event, name, len);
+        if (name && len && !(what & (SH_MB_SCRIPT_DYNAMIC | SH_MB_SCRIPT_NATIVE))) {
+            char kit = !strcmp(event, "enemy.class") ? 'e' :
+                       (!strcmp(event, "weapon.class") || !strcmp(event, "weapon.register")) ? 'w' :
+                       !strcmp(event, "world.register_module") ? 'm' : 0;
+            if (kit && len <= 1024) {
+                char buf[1026];
+                buf[0] = kit;
+                memcpy(buf + 1, name, len);
+                buf[len + 1] = 0;
+                ur_set_add(&c->kits, buf, len + 1, 0);
+            } else ur_asset(c, event, name, len);
+        }
     } else if ((what & 0xFF) == SH_MB_SCRIPT_USES) {
         if (name && len && len <= 1024 && !(what & SH_MB_SCRIPT_DYNAMIC)) ur_set_add(&c->uses, name, len, 0);
     } else if ((what & 0xFF) == SH_MB_SCRIPT_OWNS) {
@@ -1269,6 +1295,7 @@ static ur_file *ur_make(const char *salt, const char *spell, const sh_mb_file *f
         ur_set_put(&o, &c.assets, 'A', 'A');
         ur_set_put(&o, &c.uses, 'U', 'U');
         ur_set_put(&o, &c.owns, 'O', 'O');
+        ur_set_put(&o, &c.kits, 'G', 'G');
         ur_set_put(&o, &c.posts, 'E', 'E');
         dynamic = c.dynamic;
     } else if (sh_mb_bank_stem(f->request, stem, sizeof stem)) {
@@ -1400,7 +1427,7 @@ static void uw_defs_named(uw *w, const char *name, size_t n, uw_script *s)
 }
 
 /* An entry script's on.<event> bind, or an owns() name, that names one of the mod's entityDefs attaches the script to
- * it. A string that only happens to spell a name attaches nothing (docs/authoring.md, "Use in this map"). */
+ * it. A string that only happens to spell a name attaches nothing (docs/authoring.md, "Apply to map"). */
 static void uw_script_names(uw *w, const char *s, size_t n, uw_script *sc)
 {
     char *cand[UW_LITERAL_NAMES];
@@ -1425,31 +1452,24 @@ static void uw_script_add_def(uw *w, uw_script *s, size_t j)
 static long uw_object_file(const uw *w, const char *name, int *kind);
 static long uw_asset_file(const uw *w, const char *name, char **key);
 
-/* owns("<name>"): the object of that name, an entityDef, a Toybox row or a module, as a map places it. */
-static void uw_script_owns(uw *w, const char *s, size_t n, uw_script *sc)
+/* A script's explicit owners take precedence over inferred kit bindings
+ * and hook arguments. A local library with a kit's name wins at runtime. */
+static void uw_script_owns(uw *w, const char *name, char kit, uw_script *sc)
 {
-    char *name = sh_textn(s, n);
-    long j;
-    int kind = 0;
-    if (!name) { w->oom = 1; return; }
-    for (char *p = name; *p; p++) if (*p == 0x5c) *p = '/';
-    if (!_strnicmp(name, "map-modules/", 12) || !_strnicmp(name, "maps/modules/mods/", 18)) {
-        sc->dynamic = 0;
-        if ((j = uw_object_file(w, name, &kind)) >= 0 && kind == SH_UNIT_MODULE)
-            uw_script_add_def(w, sc, (size_t)j);
-        else uw_fail(w, "owns names a missing module %s. Check its path and mod.", name);
-        free(name);
-        return;
+    if (kit) {
+        const char *lib = kit == 'w' ? "weapon" : kit == 'e' ? "enemy" : kit == 'm' ? "world" : NULL;
+        if (!lib) return;
+        char *path = sh_textf("mods/%s/scripts/lib/%s.lua", w->salt, lib);
+        if (!path) { w->oom = 1; return; }
+        size_t at = uw_lower_bound(w->reqs, w->nreqs, path);
+        int shadow = at < w->nreqs && !strcmp(w->reqs[at].key, path);
+        free(path);
+        if (shadow) return;
     }
-    uw_script_names(w, name, strlen(name), sc);
-    if ((j = uw_object_file(w, name, &kind)) >= 0) uw_script_add_def(w, sc, (size_t)j);
-    else if (w->b->extra && strstr(w->b->extra, "\"player_skins\"")) {
-        char *key = NULL;
-        j = uw_asset_file(w, name, &key);
-        if (j >= 0 && uw_is(&w->b->files[j], "weapon")) uw_script_add_def(w, sc, (size_t)j);
-        free(key);
-    }
-    free(name);
+    long j = sh_mb_script_owner(w->b, name, kit);
+    if (j >= 0) uw_script_add_def(w, sc, (size_t)j);
+    else if (!kit && (!_strnicmp(name, "map-modules/", 12) || !_strnicmp(name, "maps/modules/mods/", 18)))
+        uw_fail(w, "owns names a missing module %s. Check its path and mod.", name);
 }
 
 /* An asset call that takes an object's name (spawn, play_effect, enemy.bind, decl("entityDef", ...) an entityDef;
@@ -1634,14 +1654,21 @@ static void uw_trace_bytes(uw *w, size_t i)
             }
         }
     } else if (sh_mb_script_request(f->request, NULL, NULL) > 0) {
+        if (sh_mb_script_request(f->request, NULL, NULL) == SH_MB_SCRIPT_ENTRY) uw_def(w, i);
         for (k = 0; k < r->nrequires && !w->oom; k++) uw_require(w, r->requires[k].s, r->requires[k].n);
         for (k = 0; k < r->nliterals && !w->oom; k++) {
             /* owns declares reverse edges. A common weapon script must not
              * pull all its other owners into the selected weapon's unit. */
             size_t j = 0;
             for (; j < r->nowns && strcmp(r->owns[j].s, r->literals[k].s); j++) {}
-            if (j == r->nowns)
-                uw_literal(w, r->literals[k].s, r->literals[k].n);
+            if (j != r->nowns) continue;
+            /* Listening for a spawn is a reverse edge, just like owns.
+             * In particular a HUD watching one actor does not spawn it. */
+            for (j = 0; j < r->nbinds && strcmp(r->binds[j].s, r->literals[k].s); ++j) {}
+            if (j != r->nbinds) continue;
+            for (j = 0; j < r->nkits; ++j)
+                if (r->kits[j].n > 1 && !strcmp(r->kits[j].s + 1, r->literals[k].s)) break;
+            if (j == r->nkits) uw_literal(w, r->literals[k].s, r->literals[k].n);
         }
         for (k = 0; k < r->nliterals && !w->oom; k++) uw_literal_module(w, r->literals[k].s, r->literals[k].n);
         for (k = 0; k < r->nassets; k++) (void)uw_reach_request(w, r->assets[k].s);
@@ -1798,8 +1825,8 @@ static void uw_visit(uw *w, size_t i)
             }
         }
     }
+    if (uw_is(f, "weapon") || f->weapon_source) w->weapon = 1;
     if (w->skin_extra && (r = w->g->refs[i]) != NULL) {
-        if (uw_is(f, "weapon")) w->weapon = 1;
         for (k = 0; k < r->nkeys; k++) uw_skin(w, uw_skin_id(w, r->keys[k].s));
         for (k = 0; k < r->nliterals; k++) {
             const char *lit = r->literals[k].s, *id = uw_skin_id(w, lit);
@@ -1877,7 +1904,8 @@ static int uw_index(uw *w)
     const sh_mb_bundle *b = w->b;
     size_t i;
     w->keys = (uw_pair *)calloc(b->file_count + 1, sizeof *w->keys);
-    w->reqs = (uw_pair *)calloc(b->file_count + 1, sizeof *w->reqs);
+    size_t alias = b->file_count;
+    w->reqs = (uw_pair *)calloc(w->g->request_count + 1, sizeof *w->reqs);
     w->paths = (uw_pair *)calloc(b->file_count + 1, sizeof *w->paths);
     w->pnames = (uw_pair *)calloc(b->file_count + 1, sizeof *w->pnames);
     w->fams = (uw_pair *)calloc(b->file_count + 1, sizeof *w->fams);
@@ -1894,6 +1922,13 @@ static int uw_index(uw *w)
         char *family = NULL, *program = NULL, *k, stem[SH_MB_BANK_STEM_MAX + 1];
         w->reqs[w->nreqs].key = w->g->requests[i];
         w->reqs[w->nreqs++].file = i;
+        for (size_t j = 0; j < f->generated_count; ++j) {
+            char *request = sh_text(f->generated[j]);
+            if (!request) return 0;
+            w->g->requests[alias++] = request;
+            w->reqs[w->nreqs].key = request;
+            w->reqs[w->nreqs++].file = i;
+        }
         if (f->path && !f->absent) {
             w->paths[w->npaths].key = w->g->paths[i];
             w->paths[w->npaths++].file = i;
@@ -1927,6 +1962,7 @@ static int uw_index(uw *w)
     qsort(w->pnames, w->npnames, sizeof *w->pnames, uw_pair_cmp);
     qsort(w->fams, w->nfams, sizeof *w->fams, uw_pair_cmp);
     qsort(w->perms, w->nperms, sizeof *w->perms, uw_pair_cmp);
+    w->hud_extra = hud_extra(b->extra);
     for (i = 0; i < b->file_count && !w->fail && !w->oom; i++) {
         const sh_mb_file *f = &b->files[i];
         if (f->stock || f->absent) continue;
@@ -1937,14 +1973,16 @@ static int uw_index(uw *w)
             if (!r) break;
             s = &w->scripts[w->nscripts++];
             s->file = i;
-            s->dynamic = r->dynamic && !(r->nowns && b->extra && strstr(b->extra, "\"player_skins\""));
-            int by_module = 0;
-            for (k = 0; k < r->nowns; k++) {
-                uw_script_owns(w, r->owns[k].s, r->owns[k].n, s);
-                by_module |= !_strnicmp(r->owns[k].s, "map-modules/", 12) ||
-                             !_strnicmp(r->owns[k].s, "maps/modules/mods/", 18);
+            /* Catalog scripts are reached only via their selected row. */
+            if (uw_hud_entry(w, i)) continue;
+            s->dynamic = r->dynamic && !r->nowns;
+            for (k = 0; k < r->nowns; ++k) uw_script_owns(w, r->owns[k].s, 0, s);
+            if (r->nowns) continue;
+            for (k = 0; k < r->nkits; ++k) {
+                const ur_str *binding = &r->kits[k];
+                if (binding->n > 1) uw_script_owns(w, binding->s + 1, binding->s[0], s);
             }
-            if (by_module) continue;
+            if (s->ndefs) continue;
             for (k = 0; k < r->nbinds; k++) uw_script_names(w, r->binds[k].s, r->binds[k].n, s);
             for (k = 0; k < r->nassets; k++) uw_script_asset(w, r->assets[k].s, s);
         } else if (f->is_decl && sh_unit_enumerated_type(f->ptype) && f->cls != SH_MB_CLASS_EDITOR) {
@@ -1969,6 +2007,8 @@ static int uw_index(uw *w)
                     else j++;
         }
     }
+    mpj_free(w->hud_extra);
+    w->hud_extra = NULL;
     return !w->oom && !w->fail;
 }
 
@@ -2007,10 +2047,94 @@ static char *uw_own_ns(const uw *w, const char *s)
     return out;
 }
 
-/* Carriers point at weapon props and clips, not the other way around.
- * In a mixed pack follow that edge backwards from the weapon's closure. */
+/* Resolve the exact typed provider, retaining extensions. The graph already
+ * owns a sorted index of folded names. No source or stock reads here. */
+static size_t ug_provider(const uw *t, const char *name, const char *type)
+{
+    size_t lo = 0, hi = t->npnames;
+    if (!name) return SIZE_MAX;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (_stricmp(t->pnames[mid].key, name) < 0) lo = mid + 1;
+        else hi = mid;
+    }
+    for (; lo < t->npnames && !_stricmp(t->pnames[lo].key, name); ++lo) {
+        size_t i = t->pnames[lo].file;
+        const sh_mb_file *f = &t->b->files[i];
+        if (!f->stock && !f->absent && uw_is(f, type)) return i;
+    }
+    return SIZE_MAX;
+}
+
+/* Old manual packs list the carrier independently of its weapon. Use the
+ * builder's exact tag and clip records alongside generated weapon needs.
+ * A speculative ug_edges_of on every carrier would walk every inherited
+ * stock model, even when all the siblings are absent from this map. */
+static int ug_link_carriers(ug *g)
+{
+    const uw *t = &g->t;
+    const sh_mb_bundle *b = t->b;
+    static const char *const sets[] = { "attachmentTags", "clipEvents" };
+    size_t cap = 0;
+    if (!b->registries || (!strstr(b->registries, "\"attachmentTags\"") &&
+                           !strstr(b->registries, "\"clipEvents\""))) return 1;
+    mpj *root = mpj_parse_decoded(b->registries, strlen(b->registries), 128);
+    if (!root) return 0;
+    g->weapon_models = calloc(g->files + 1, 1);
+    if (!g->weapon_models) goto fail;
+    for (size_t i = 0; i < g->files; ++i) {
+        const sh_mb_file *f = b->files + i;
+        if (f->absent || f->stock || (!uw_is(f, "weapon") && !f->weapon_source)) continue;
+        for (size_t j = 0; j < f->need_count; ++j) {
+            const sh_mb_need *need = &f->needs[j];
+            if (_stricmp(need->type, "md6Def") && _stricmp(need->type, "anim")) continue;
+            size_t at = ug_provider(t, need->name, need->type);
+            if (at != SIZE_MAX) g->weapon_models[at] = 1;
+        }
+    }
+    for (int k = 0; k < 2; ++k) {
+        const mpj *list = mpj_get(root, sets[k]);
+        for (int j = 0; list && list->type == MPJ_ARR && j < list->n; ++j) {
+            const mpj *row = list->items[j], *model = mpj_get(row, "md6Def");
+            const mpj *names = mpj_get(row, k ? "clips" : "props");
+            size_t carrier = ug_provider(t, model && model->type == MPJ_STR ? model->text : NULL, "md6Def");
+            if (carrier == SIZE_MAX) continue;
+            for (int n = 0; names && names->type == MPJ_ARR && n < names->n; ++n) {
+                const mpj *name = names->items[n];
+                if (name->type != MPJ_STR) continue;
+                size_t target = ug_provider(t, name->text, k ? "anim" : "md6Def");
+                if (target == SIZE_MAX) continue;
+                if (g->ncarriers == cap) {
+                    size_t next = cap ? cap * 2 : 32;
+                    ug_carrier *items = realloc(g->carriers, next * sizeof *items);
+                    if (!items) goto fail;
+                    g->carriers = items;
+                    cap = next;
+                }
+                g->carriers[g->ncarriers].model = carrier;
+                g->carriers[g->ncarriers++].target = target;
+                if (g->weapon_models[target]) g->weapon_models[carrier] = 1;
+            }
+        }
+    }
+    mpj_free(root);
+    return 1;
+fail:
+    mpj_free(root);
+    return 0;
+}
+
 static void uw_weapon_carriers(uw *w)
 {
+    if (w->g->ncarriers) {
+        for (size_t i = 0; i < w->g->ncarriers; ++i) {
+            const ug_carrier *edge = &w->g->carriers[i];
+            if (w->keep[edge->target]) uw_reach(w, edge->model);
+        }
+        return;
+    }
+    /* Older builds without a registry still support mixed packs. */
+    if (!w->skin_extra) return;
     static const char *const lists[] = { "attachment_tags", "animation_events" };
     for (int l = 0; l < 2; l++) {
         const mpj *list = mpj_get(w->skin_extra, lists[l]);
@@ -2698,6 +2822,14 @@ static long uw_object_file(const uw *w, const char *name, int *kind)
                 *kind = order[t].kind;
             }
         }
+    if (hit < 0) {
+        /* A generated pickup or logic pin uses its author file's unit. */
+        long provider = sh_mb_script_owner(w->b, name, 0);
+        if (provider >= 0 && w->b->files[provider].generated_count && uw_is(&w->b->files[provider], "entityDef")) {
+            hit = provider;
+            *kind = SH_UNIT_ENTITY;
+        }
+    }
     free(engine);
     free(own);
     return hit;
@@ -2769,6 +2901,7 @@ static unsigned long long ug_print(const sh_mb_bundle *b)
     size_t i;
     h = ug_mix(h, b->id, strlen(b->id) + 1);
     h = ug_mix(h, b->spelled, strlen(b->spelled) + 1);
+    if (b->registries) h = ug_mix(h, b->registries, strlen(b->registries) + 1);
     for (i = 0; i < b->file_count; i++) {
         const sh_mb_file *f = &b->files[i];
         unsigned char flags[4];
@@ -2781,6 +2914,9 @@ static unsigned long long ug_print(const sh_mb_bundle *b)
         h = ug_mix(h, f->pname ? f->pname : "", f->pname ? strlen(f->pname) + 1 : 1);
         h = ug_mix(h, f->blob, strlen(f->blob) + 1);
         h = ug_mix(h, flags, sizeof flags);
+        h = ug_mix(h, &f->generated_count, sizeof f->generated_count);
+        for (size_t j = 0; j < f->generated_count; ++j)
+            h = ug_mix(h, f->generated[j], strlen(f->generated[j]) + 1);
     }
     return h;
 }
@@ -2867,10 +3003,11 @@ static void ug_free(ug *g)
     size_t i;
     uw *t;
     if (!g) return;
+    free(g->weapon_models);
+    free(g->carriers);
     t = &g->t;
     for (i = 0; i < g->files; i++) {
         if (t->owned) free(t->owned[i]);
-        if (g->requests) free(g->requests[i]);
         if (g->paths) free(g->paths[i]);
         if (g->pnames) free(g->pnames[i]);
         if (g->edges) { free(g->edges[i].to); free(g->edges[i].outside); }
@@ -2899,6 +3036,7 @@ static void ug_free(ug *g)
     free(t->from);
     free(t->outside);
     free(t->fail);
+    if (g->requests) for (i = 0; i < g->request_count; ++i) free(g->requests[i]);
     free(g->requests);
     free(g->paths);
     free(g->pnames);
@@ -2934,7 +3072,9 @@ static ug *ug_new(const sh_mb_bundle *b, const char *folder, unsigned long long 
     g->print = print;
     strcpy_s(g->hash, sizeof g->hash, b->hash);
     g->folder = sh_text(folder);
-    g->requests = (char **)calloc(b->file_count + 1, sizeof *g->requests);
+    g->request_count = b->file_count;
+    for (i = 0; i < b->file_count; ++i) g->request_count += b->files[i].generated_count;
+    g->requests = (char **)calloc(g->request_count + 1, sizeof *g->requests);
     g->paths = (char **)calloc(b->file_count + 1, sizeof *g->paths);
     g->pnames = (char **)calloc(b->file_count + 1, sizeof *g->pnames);
     g->refs = (ur_file **)calloc(b->file_count + 1, sizeof *g->refs);
@@ -2961,7 +3101,7 @@ static ug *ug_new(const sh_mb_bundle *b, const char *folder, unsigned long long 
     }
     if (ok) {
         ug_load(g);
-        ok = uw_index(t);
+        ok = uw_index(t) && ug_link_carriers(g);
     }
     if (!ok) {
         if (fail) { *fail = t->fail; t->fail = NULL; }
@@ -3008,7 +3148,7 @@ static ug *ug_acquire(const sh_mb_bundle *b, const char *folder, char **fail)
 static void ug_release(ug *g, const uw *w)
 {
     int drop;
-    if (g->dirty) {
+    if (g->dirty && !g->banks_only) {
         ug_lock(g, w);
         if (g->dirty) ug_save(g);
         ug_unlock(g);
@@ -3202,9 +3342,11 @@ static void uw_seed_shared(uw *w)
         for (l = 0; extra && extra->type == MPJ_OBJ && lists[l]; l++) {
             const mpj *list = mpj_get(extra, lists[l]);
             for (e = 0; list && list->type == MPJ_ARR && e < list->n; e++)
-                for (i = 0; list->items[e]->type == MPJ_STR && i < b->file_count; i++)
-                    if (uw_is(&b->files[i], "md6Def") && b->files[i].pname && !_stricmp(b->files[i].pname, list->items[e]->text))
-                        uw_reach(w, i);
+                if (list->items[e]->type == MPJ_STR) {
+                    size_t model = ug_provider(w, list->items[e]->text, "md6Def");
+                    if (model != SIZE_MAX && (!w->g->weapon_models || !w->g->weapon_models[model]))
+                        uw_reach(w, model);
+                }
         }
         mpj_free(extra);
     }
@@ -3272,27 +3414,31 @@ static int uw_seed(uw *w, const char *name, sh_unit *out, int *absent)
     return 1;
 }
 
-int sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, const sh_unit_env *env, sh_unit *out,
-               char **why)
+/* Bank selection needs the exact local graph, including events posted by scripts and
+ * the shared support root. Only a publication proves payloads and builds a manifest. */
+static int uw_unit(const sh_mb_bundle *b, const char *folder, const char *name, const sh_unit_env *env,
+                   const uw *base, sh_unit *out, char **why)
 {
     uw w;
     int ok = 0, absent = 0;
     if (why) *why = NULL;
     if (out) memset(out, 0, sizeof *out);
-    if (!b || !folder || !name || !env || !env->game || !out || !sh_salt_valid(b->id, strlen(b->id))) {
+    if (!b || !folder || !name || !out || !sh_salt_valid(b->id, strlen(b->id))) {
         if (why) *why = sh_text("no mod or no name was given");
         return 0;
     }
-    if (!uw_open(&w, b, folder, env, NULL)) goto done;
-    w.full = 1;
+    if (!uw_open(&w, b, folder, env, base)) goto done;
+    w.full = env != NULL;
     if (!uw_seed(&w, name, out, &absent)) goto done;
     if (!out->root) { w.oom = 1; goto done; }
     uw_drain(&w);
     if (w.fail || w.oom) goto done;
-    uw_prove(&w);
-    if (w.fail) goto done;
-    uw_manifest(&w, out);
-    if (w.fail || w.oom) goto done;
+    if (env) {
+        uw_prove(&w);
+        if (w.fail) goto done;
+        uw_manifest(&w, out);
+        if (w.fail || w.oom) goto done;
+    }
     out->keep = w.keep;
     out->from = w.from;
     w.keep = NULL;
@@ -3308,6 +3454,50 @@ done:
     }
     uw_close(&w);
     return ok;
+}
+
+int sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, const sh_unit_env *env, sh_unit *out,
+               char **why)
+{
+    if (!env || !env->game) {
+        if (out) memset(out, 0, sizeof *out);
+        if (why) *why = sh_text("no mod or no name was given");
+        return 0;
+    }
+    return uw_unit(b, folder, name, env, NULL, out, why);
+}
+
+/* A worker can index thousands of files here. Use its own graph, outside
+ * the shared graph lock, and discard it after all roots have been traced.
+ * Stock model inheritance can only add stock pointers, never a local bank.
+ * Neither those reduced edges nor the claims derived from them can escape
+ * into a Play view, pin, publication, or the on-disk references cache. */
+struct sh_unit_bank_reader { uw base; };
+
+sh_unit_bank_reader *sh_unit_bank_open(const sh_mb_bundle *b, const char *folder)
+{
+    if (!b || !folder || !sh_salt_valid(b->id, strlen(b->id))) return NULL;
+    sh_unit_bank_reader *r = calloc(1, sizeof *r);
+    if (!r) return NULL;
+    r->base.b = b;
+    r->base.folder = folder;
+    r->base.g = ug_new(b, folder, 0, NULL);
+    if (!r->base.g) { free(r); return NULL; }
+    r->base.g->users = 1;
+    r->base.g->banks_only = 1;
+    return r;
+}
+
+int sh_unit_bank_trace(sh_unit_bank_reader *r, const char *name, sh_unit *out, char **why)
+{
+    return uw_unit(r ? r->base.b : NULL, r ? r->base.folder : NULL, name, NULL, r ? &r->base : NULL, out, why);
+}
+
+void sh_unit_bank_close(sh_unit_bank_reader *r)
+{
+    if (!r) return;
+    ug_release(r->base.g, &r->base);
+    free(r);
 }
 
 int sh_unit_of_many(const sh_mb_bundle *b, const char *folder, const char *const *roots, size_t count,
@@ -4334,7 +4524,7 @@ int sh_unit_unowned_scripts(const sh_mb_bundle *b, const char *folder, void (*fn
     if (!uw_open(&w, b, folder, NULL, NULL)) { uw_close(&w); return -1; }
     for (i = 0; i < w.nscripts; i++) {
         const sh_mb_file *f = &b->files[w.scripts[i].file];
-        if (w.scripts[i].ndefs) continue;
+        if (w.scripts[i].ndefs || uw_hud_entry(&w, w.scripts[i].file)) continue;
         fn(context, f->path);
         n++;
     }
@@ -4346,7 +4536,7 @@ static void uw_log_unowned(void *context, const char *path)
 {
     const sh_mb_bundle *b = (const sh_mb_bundle *)context;
     char *says = sh_textf(sh_mb_placeable(b) ? "%s runs when the map uses an object or asset from this mod."
-                                            : "%s runs when you choose Use in this map.", path);
+                                            : "%s runs when you choose Apply to map.", path);
     char *line = says ? sh_textf("MODS: build: %s: %s", b->name && b->name[0] ? b->name : b->id, says) : NULL;
     backend_log(line ? line : "MODS: build: shared script");
     free(line);
@@ -4360,7 +4550,7 @@ void sh_unit_built(const sh_mb_bundle *b, const char *folder)
     if (!b || !folder) return;
     /* the build's report, said once: what travels with what a map places and what a mapper turns on */
     for (i = 0; i < b->note_count; i++) {
-        if (strncmp(b->notes[i], "Travels with", 12) && strncmp(b->notes[i], "Use in this map", 15)) continue;
+        if (strncmp(b->notes[i], "Travels with", 12) && strncmp(b->notes[i], "Apply to map", 12) && strncmp(b->notes[i], "Use in this map", 15)) continue;
         {
             char *line = sh_textf("MODS: build: %s: %s", b->name && b->name[0] ? b->name : b->id, b->notes[i]);
             if (line) backend_log(line);

@@ -1421,19 +1421,20 @@ var modsWorkshop = (function () {
       paint();
       return commitTag;
     }
+    function galleryChanged(draft) {
+      if (!draft.mediaLoaded) return st.pubImages.length > 0;
+      if (st.pubImages.length !== draft.baseMediaKeys.length) return true;
+      return st.pubImages.some(function (img, i) {
+        return img.kind !== 'remote' || img.key !== draft.baseMediaKeys[i];
+      });
+    }
     function draftHasChanges(draft, release) {
       if (!release || !draft || !draft.listingLoaded) return true;
       if (draft.filesChanged) return true;
       if (draft.name.trim() !== draft.baseName) return true;
       if (draft.description.replace(/\r\n?/g, '\n') !== draft.baseDescription) return true;
       if (draft.tagInput.trim() || tagsSignature(draft.tags) !== tagsSignature(draft.baseTags)) return true;
-      if (draft.mediaLoaded) {
-        if (st.pubImages.length !== draft.baseMediaKeys.length) return true;
-        for (var i = 0; i < st.pubImages.length; i++) {
-          if (st.pubImages[i].kind !== 'remote' || st.pubImages[i].key !== draft.baseMediaKeys[i]) return true;
-        }
-      } else if (st.pubImages.length > 0) return true;
-      return false;
+      return galleryChanged(draft);
     }
     function renderPublish(body, acts) {
       var m = st.publishMod, draft = st.draft;
@@ -1490,8 +1491,12 @@ var modsWorkshop = (function () {
       acts.appendChild(button('Cancel', 'st-btn', close));
       pubBtn = button(release ? 'Publish update' : 'Publish to the Workshop', 'st-btn primary', function () {
         if (!commitTag()) return;
-        var paths = st.pubImages.map(function (img) { return img.kind === 'remote' ? 'remote:' + img.key : img.path; });
-        if (draft.mediaLoaded) paths.unshift('@media');
+        // A files-only update must not replay a stale gallery over a later website edit.
+        var paths = [];
+        if (galleryChanged(draft)) {
+          paths = st.pubImages.map(function (img) { return img.kind === 'remote' ? 'remote:' + img.key : img.path; });
+          if (draft.mediaLoaded) paths.unshift('@media');
+        }
         st.publishTargetKey = m.key;
         st.pubProgress = {active: true, stage: 'packaging', doneBytes: 0, totalBytes: 0,
                           doneFiles: 0, totalFiles: 0, mediaDone: 0, mediaTotal: paths.length, label: ''};
@@ -1500,7 +1505,7 @@ var modsWorkshop = (function () {
           st.publishTargetKey = '';
         }
       });
-      name.addEventListener('input', function () { draft.name = name.value; validate(); });
+      name.addEventListener('input', function () { draft.name = name.value; draft.editedName = true; validate(); });
       desc.addEventListener('input', function () {
         draft.description = desc.value;
         draft.editedDescription = true;
@@ -1583,7 +1588,8 @@ var modsWorkshop = (function () {
             draft.checked = true;
             if (listing && listing.id === st.publishMod.salt) {
               draft.listingLoaded = true;
-              draft.filesChanged = data.filesChanged === true;
+              // The backend omits filesChanged if it could not compare the release units.
+              draft.filesChanged = data.filesChanged !== false;
               draft.baseName = str(listing.name).trim();
               draft.baseDescription = str(listing.summary).replace(/\r\n?/g, '\n');
               draft.baseTags = listing.tags.slice();
@@ -1596,8 +1602,11 @@ var modsWorkshop = (function () {
                   return {kind: 'remote', key: m.key, url: mediaUrl(m.url, st.storeOrigin), name: m.key.split('/').pop()};
                 }).concat(st.pubImages).slice(0, MAX_IMAGES);
               }
-              if (!draft.description.trim() && !draft.editedDescription) draft.description = listing.summary;
-              if (!draft.tags.length && !draft.editedTags) draft.tags = listing.tags.slice();
+              // Website edits, including cleared fields, supersede the local defaults.
+              // Keep anything the author already typed while the detail read was pending.
+              if (!draft.editedName && data.detail.name) draft.name = draft.baseName;
+              if (!draft.editedDescription && has(data.detail, 'summary')) draft.description = draft.baseDescription;
+              if (!draft.editedTags && Array.isArray(data.detail.tags)) draft.tags = draft.baseTags.slice();
             }
             render();
           }
@@ -1848,7 +1857,7 @@ var modsWorkshop = (function () {
       state: function () { return {open: st.open, page: st.page, list: st.list, known: st.known, busy: st.busy,
                                    browse: st.browse, detail: st.detail, detailIdx: st.detailIdx,
                                    link: st.link, confirm: st.confirm, pubImages: st.pubImages.slice(),
-                                   pubProgress: st.pubProgress, publishMod: st.publishMod,
+                                   pubProgress: st.pubProgress, publishMod: st.publishMod, draft: st.draft,
                                    listFailed: st.listFailed, browseFailed: st.browseFailed,
                                    openMenuId: st.openMenuId, status: st.status, tone: st.tone,
                                    pending: pending ? pending.verb : '', queued: queue.length}; }

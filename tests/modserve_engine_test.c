@@ -224,9 +224,10 @@ static unsigned audio_scope_checks;
 int sh_modsound_apply_rows(void) { audio_scope_checks++; return 0; }
 void sh_modsound_print_status(void) {}
 int sh_modsound_stock_before_map(const char *const *hashes, int n) { (void)hashes; (void)n; return 0; }
-void sh_strids_request_refresh(void) {}
+static int string_requests, string_drains;
+void sh_strids_request_refresh(void) { ++string_requests; }
 int sh_strids_scope_check(void) { return 0; }
-int sh_strids_refresh_pending(void) { return 0; }
+int sh_strids_refresh_pending(void) { ++string_drains; return 0; }
 void sh_strids_set_process_heap(const struct sh_process_heap_api *api) { (void)api; }
 void sh_strids_set_language_reader(char *(*read_language)(void)) { (void)read_language; }
 int sh_editor_delete_native_pending(void) { return 0; }
@@ -592,6 +593,31 @@ static void test_held_model_kept(void)
     g_res_head = NULL;
 }
 
+static void test_refresh_module(void)
+{
+    static unsigned char editor[ED_DEACT_REASON_OFF + 8];
+    unsigned char *saved = g_editor;
+    void *head = NULL;
+    fe_reset();
+    g_editor = editor;
+    g_res_head = &head;
+    fe_res *decl = fe_add("maps/modules/mods/abcdefgh/test.decl", 4, 0);
+    fe_res *world = fe_add("maps/modules/mods/abcdefgh/test/_combo/world.bcm", 1, 0);
+    fe_res *stock = fe_add("maps/modules/stock/_combo/world.bcm", 4, 0);
+    CHECK(!sh_modserve_refresh_module(decl->name, decl, world, NULL));
+    CHECK(!sh_modserve_refresh_module(decl->name, decl, stock, NULL));
+    world->lifetime = 4;
+    *(int *)(editor + ED_DEACT_REASON_OFF) = 3;
+    CHECK(!sh_modserve_refresh_module(decl->name, decl, world, NULL));
+    CHECK(!decl->loads && !fe_render_joins);
+    editor[ED_ACTIVE_OFF] = 1;
+    CHECK(sh_modserve_refresh_module(decl->name, decl, world, world));
+    CHECK(decl->loads == 1 && world->loads == 1 && !stock->loads);
+    CHECK(fe_render_joins == 1 && !g_mark_depth && !*(int *)(g_memlocal + 0xc4));
+    g_editor = saved;
+    g_res_head = NULL;
+}
+
 static void test_placement_lifetimes(void)
 {
     char root[MAX_PATH], mod[MAX_PATH], *why = NULL;
@@ -726,10 +752,10 @@ static void test_loaded_skeleton_generation(void)
     rig->state = 2;
     CHECK(!me_rig_conflict(&hash, 1, 0) && !me_rig_conflict(NULL, 0, 1));
     /* Once the live conflict clears, a listing retry does not replay the
-     * old skeleton change. The historical report still describes it. */
+     * old skeleton change. File history alone never demands a restart. */
     sh_modserve_diff history;
     sh_modserve_last_diff(&history);
-    CHECK(history.changed_restart == 1);
+    CHECK(history.changed && !history.changed_restart);
     InterlockedExchange(&g_palette_revision, sh_modserve_row_revision());
     InterlockedExchange(&g_palette_reparse_dirty, 0);
     InterlockedExchange(&g_refresh_listing, 1);
@@ -737,7 +763,7 @@ static void test_loaded_skeleton_generation(void)
     CHECK(sh_modserve_refresh_owed() && sh_modserve_refresh_deferred(&refresh) == 0);
     CHECK(!refresh.needs_restart && !refresh.needs_map_reload && !g_refresh_listing && fe_actor_checks == checks);
     sh_modserve_last_diff(&history);
-    CHECK(history.changed_restart == 1);
+    CHECK(history.changed && !history.changed_restart);
     sh_modledger_reset();
     g_res_head = NULL;
     sh_modserve_scope_set(NULL, 0, 0);
@@ -1262,6 +1288,17 @@ static void test_model_scope(void)
 
 int main(void)
 {
+    fe_reset();
+    string_requests = string_drains = 0;
+    const char *decl = "generated/decls/entitydef/mods/test/actor.decl";
+    g_main_id = 0;
+    me_boot_serve(decl, NULL, NULL, NULL, 0, 0, 0);
+    g_main_id = GetCurrentThreadId();
+    me_boot_serve("generated/images/foo", NULL, NULL, NULL, 0, 0, 0);
+    CHECK(!string_requests && !string_drains);
+    me_boot_serve(decl, NULL, NULL, NULL, 0, 0, 0);
+    me_boot_serve(decl, NULL, NULL, NULL, 0, 0, 0);
+    CHECK(string_requests == 1 && string_drains == 2);
     test_reloaded_weapon_family();
     test_model_scope();
     fe_reset();
@@ -1294,6 +1331,7 @@ int main(void)
     test_palette_repairs_early_default_without_mods();
     test_keep_ref_map_heap();
     test_held_model_kept();
+    test_refresh_module();
     test_placement_lifetimes();
     test_static_model_kind();
     test_prefab_adds_a_row_to_the_open_palette();

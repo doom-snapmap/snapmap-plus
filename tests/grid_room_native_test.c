@@ -1,5 +1,6 @@
 /* Exercise the private-palette lifecycle with native-call doubles. */
 #include "../src/backend/grid_room_native.c"
+#include "../src/backend/module_picker.c"
 #include <assert.h>
 #include "image_sites.h"
 
@@ -471,6 +472,71 @@ static int fake_served(const char *request,int module)
      for(k=0;served[k];++k)if(!strcmp(request,served[k]))return 1;}
     return 0;
 }
+static unsigned publication,reads,refreshes,rebuilds;
+static int enabled;
+static const char *resource_revision="";
+static int fake_revision(const char *name,char *hash)
+{
+    assert(!_stricmp(name,ARENA));strcpy(hash,resource_revision);return 1;
+}
+static int fake_refresh(const char *name,void *decl,void *world,void *floor)
+{
+    assert(!_stricmp(name,ARENA)&&decl);++refreshes;return 1;
+}
+int sh_module_slots_caps(const void *record,const void *palette){return 1;}
+int sh_module_height_valid(const void *record){return 1;}
+void sh_module_observe_picker(int view,int stock,int custom,int groups){}
+uint64_t sh_module_publication(void){return publication;}
+int sh_module_revision(const char *name,char *hash)
+{
+    assert(!_stricmp(name,ARENA));sprintf(hash,"%u",publication);return enabled;
+}
+size_t sh_module_catalog(sh_module_row **rows)
+{
+    ++reads;
+    if(!enabled){*rows=NULL;return 0;}
+    *rows=calloc(1,sizeof **rows);assert(*rows);
+    strcpy((*rows)->name,ARENA);sprintf((*rows)->group,"Group %u",publication);
+    assert(sh_module_revision(ARENA,(*rows)->revision));
+    return 1;
+}
+static void fake_rebuild(module_ptr m,module_ptr e,int view){assert(view==6);++rebuilds;}
+static void fake_update(module_ptr m,module_ptr b,module_ptr e)
+{
+    module_ptr p=e+0x206c0;
+    assert(MD(int,p,8)>=0&&MD(int,p,8)<MD(int,p,0x18));
+}
+static void picker_checks(void)
+{
+    unsigned char mode[0x80]={0},labels[48]={0},saved[0x60];
+    module_ptr p=editor+0x206c0,base=MD(module_ptr,p,0x10);
+    int n=MD(int,p,0x18),limit=0;
+    module_ptr bounds[]={base,base+n*0x98};
+    assert(n>=2);
+    memcpy(saved,p+8,sizeof saved);
+    restricted=&limit;original[1]=fake_rebuild;original[5]=fake_update;
+    MD(int,mode,0x14)=MD(int,mode,0x18)=-1;
+    MD(int,p,8)=0;MD(module_ptr,p,0x40)=base;MD(module_ptr,p,0x48)=bounds[1];
+    MD(module_ptr *,p,0x28)=bounds;MD(int,p,0x30)=2;
+    MD(module_ptr,p,0x50)=labels;MD(char *,labels,16)="Stock";MD(int,p,0x58)=1;
+    rebuild(mode,editor,6);
+    assert(!shown.palette&&reads==1);
+    enabled=1;++publication;update(mode,NULL,editor);
+    assert(shown.total==n+1&&reads==2);
+    MD(int,p,8)=n;update(mode,NULL,editor);assert(reads==2);
+    ++publication;update(mode,NULL,editor);
+    assert(MD(int,p,8)==n&&!strcmp(shown.choices[0].item.group,"Group 2"));
+    enabled=0;++publication;update(mode,NULL,editor);
+    assert(!shown.palette&&MD(module_ptr,p,0x10)==base&&MD(int,p,8)==0);
+    enabled=1;++publication;update(mode,NULL,editor);
+    assert(shown.total==n+1);
+    MD(int,p,8)=1;++publication;update(mode,NULL,editor);
+    assert(MD(int,p,8)==1&&rebuilds==1);
+    sh_module_picker_detach();
+    assert(MD(module_ptr,p,0x10)==base);
+    memcpy(p+8,saved,sizeof saved);
+    restricted=NULL;
+}
 static void bundle_module_checks(void)
 {
     unsigned before=loads,count,preflights_before=preflights;void *r,*end=end_record(editor+0x206c0);char logical[512];
@@ -504,6 +570,27 @@ static void bundle_module_checks(void)
     last_log[0]=0;assert(find_variant(editor+0x206c0,"maps/modules/mods/t.arena/noinfo.decl")==end&&!last_log[0]);
     assert(preflights==preflights_before);
     assert(*(int*)(heap_state+0xc4)==0&&constructors==destructors);
+    picker_checks();
+    {
+        unsigned char map[0x800]={0};
+        void *saved=*(void**)(editor+0x204c8),*changed;
+        *(void**)(editor+0x204c8)=map;
+        *(void**)(map+0x750)=r;*(int*)(map+0x758)=1;
+        sh_grid_native_set_revision(fake_revision);
+        sh_grid_native_set_refresh(fake_refresh);
+        resource_revision="changed";
+        assert(find_variant(editor+0x206c0,ARENA)==end&&!refreshes);
+        assert(g_entries[count-1]->state==2&&strstr(g_step,"already placed"));
+        *(int*)(map+0x758)=0;
+        changed=find_variant(editor+0x206c0,ARENA);
+        assert(changed!=end&&changed!=r&&refreshes==1&&g_entries[count-1]->state==3);
+        assert(find_variant(editor+0x206c0,ARENA)==changed&&refreshes==1);
+        resource_revision="";
+        assert(find_variant(editor+0x206c0,ARENA)!=r&&refreshes==2);
+        sh_grid_native_set_revision(NULL);
+        sh_grid_native_set_refresh(NULL);
+        *(void**)(editor+0x204c8)=saved;
+    }
     sh_grid_native_set_module_source(NULL);
 }
 /* A mod module whose unit is absent (the content cache stands in for it) takes the Grid Room route under its

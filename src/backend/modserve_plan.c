@@ -3210,7 +3210,7 @@ int sh_modserve_requirements_report(sh_modserve_line_fn fn, void *context)
             int roff = !off && !ms_req_cvar_active(b, k);
             if (b->req_lost_to) state = "refused", why = sh_textf(" (%s)", lost ? lost : "a cvar lost a conflict");
             else if (off || roff) {
-                const char *rwhy = roff ? "Use in this map is off" : scope_why;
+                const char *rwhy = roff ? "Not applied to this map" : scope_why;
                 state = "not active for this map";
                 if (h && h->needed && h->state == 1 && sh_map_cvar_same(h->want, b->req_cvars[k].value))
                     why = sh_textf(" (%s; the cvar has this value because %s asks it)", rwhy, h->owner ? h->owner : "");

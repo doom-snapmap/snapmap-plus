@@ -23,8 +23,11 @@ void sh_modpin_set_read(sh_modpin_read_fn fn, void *context);
  * (modstock.h) and the product's own container (modprog.h, source "snapmapplus"). */
 void sh_modpin_set_game(sh_unit_game_fn fn, void *context);
 
-/* Visit the bank paths the row's units carry (its roots' and its mod's map unit), without pinning or writing a
- * manifest. Zero means a unit could not be proved and the caller must use every bank of the build. */
+/* Worker only. Prime this exact local build's editor bank selections without calling the game. */
+int sh_modpin_prepare_banks(const char *salt, const char *build);
+
+/* Visit the bank paths of each placed root and its support, or the whole-map selection.
+ * The editor uses the local graph. An untraceable root falls back to every bank of the build. */
 typedef void (*sh_modpin_bank_fn)(void *context, const char *path);
 int sh_modpin_row_banks(const struct sh_modmanifest_row *row, const char *build, sh_modpin_bank_fn visit, void *context);
 /* Whole-map requests withdrawn in the editor for a local row without explicit map use

@@ -72,7 +72,7 @@ static const sh_sig_id k_ai[] = {
     SH_SIG_AiFkReference, SH_SIG_AiWebLeaf, SH_SIG_AiWebForceState, SH_SIG_AiWebUpdate, SH_SIG_AiBreakableGore,
     SH_SIG_AiBreakableBreak, SH_SIG_AiFxPhysPlace, SH_SIG_AiWeaponUse, SH_SIG_AiDamageWound, SH_SIG_AiWebScalarSet,
     SH_SIG_AiUpdateRelations, SH_SIG_AiBestRelation, SH_SIG_AiFsmMove, SH_SIG_AiGameTime,
-    SH_SIG_AiResetMotionCorrection, SH_SIG_AnimatedSphereContact
+    SH_SIG_AiResetMotionCorrection, SH_SIG_AnimatedSphereContact, SH_SIG_AiPainGroupIndex
 };
 typedef char k_ai_matches_enum[sizeof k_ai / sizeof k_ai[0] == SH_AI_SIG_COUNT ? 1 : -1];
 

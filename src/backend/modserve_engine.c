@@ -231,6 +231,25 @@ static int me_body_names(const unsigned char *body, size_t len, const char *name
     return 0;
 }
 
+/* Overrides already serve files while the installation thread is still binding
+ * the resource hooks. The first successful main-thread decl read proves the
+ * index is visible, even if index_boot has not yet returned to its caller. */
+static LONG volatile g_boot_strings;
+static void me_boot_serve(const char *request, const char *bundle_hash, const char *file_hash,
+                          const unsigned char *bytes, size_t length, uint64_t source, uintptr_t text)
+{
+    (void)bundle_hash; (void)file_hash; (void)bytes; (void)length; (void)source; (void)text;
+    if (g_peek || !request || strncmp(request, "generated/decls/", 16) || me_on_main() != 1) return;
+    if (!InterlockedExchange(&g_boot_strings, 1)) sh_strids_request_refresh();
+    (void)sh_strids_refresh_pending();
+}
+
+void sh_modserve_boot_strings(const uint8_t *module_base)
+{
+    g_main_thread_at = (const uint8_t *)glb_resolve(module_base, "main_thread_id", NULL);
+    sh_modserve_set_serve_listener(me_boot_serve);
+}
+
 /* Records the provider's serves in the ledger (modledger.h); a product read of served bytes sets g_peek and is
  * not recorded. */
 static void me_serve_listener(const char *request, const char *bundle_hash, const char *file_hash,
@@ -1801,7 +1820,7 @@ int sh_modserve_install(const sig_result *results, size_t count, const uint8_t *
 {
     size_t i;
     sh_modserve_set_console(me_console_line);
-    /* The string injector, installed after the boot index, reads that table in its first pass. */
+    /* Boot reads use me_boot_serve until the full ledger is ready. */
     sh_modserve_set_index_listener(me_index_changed);
     g_ctor = (str_ctor_fn)me_clean(results, count, "IdStrCtor");
     g_dtor = (str_dtor_fn)me_clean(results, count, "IdStrDtor");
@@ -1828,7 +1847,7 @@ int sh_modserve_install(const sig_result *results, size_t count, const uint8_t *
     g_cvar_slot = (const void *)glb_resolve(module_base, "cvar_system_slot", NULL);
     sh_strids_set_language_reader(me_language);
     g_last_error = (const char *)glb_resolve(module_base, "last_error_msg", NULL);
-    g_main_thread_at = (const uint8_t *)glb_resolve(module_base, "main_thread_id", NULL);
+    if (!g_main_thread_at) g_main_thread_at = (const uint8_t *)glb_resolve(module_base, "main_thread_id", NULL);
     g_render_system = (sh_render_system *const *)glb_resolve(module_base, "render_system_slot", NULL);
     g_res_head = (const void *)glb_resolve(module_base, "decl_resource_head", NULL);
     g_editor = (const unsigned char *)glb_resolve(module_base, "editor_singleton", NULL);
@@ -1922,6 +1941,47 @@ static void me_load_in_place(unsigned char *d, const char *what, const char *typ
     left = sh_modserve_load_keep_lifetime(d, g_generic_load, &was);
     if (left != was)
         me_log("%s: %s '%s' kept at lifetime %u (the load left %u)", what, type, name, was, left);
+}
+
+/* GridLoadModule constructs new templates, but Materialize can return the
+ * old declaration and collision objects by name. Refresh only held private
+ * objects, in process heap 0, before the replacement wrapper borrows them. */
+int sh_modserve_refresh_module(const char *name, void *decl, void *world, void *floor)
+{
+    unsigned char *objects[] = { decl, world, floor };
+    int ready = 0, ok = 0;
+    sh_process_heap_scope heap = {0};
+    me_closure keeper = {0};
+    if (!g_bound || !g_generic_load || !name || !decl || me_on_main() != 1 || me_in_play() != 0 ||
+        _strnicmp(name, "maps/modules/mods/", 18)) return 0;
+    for (int i = 0; i < 3; i++) {
+        unsigned char *r = objects[i];
+        if (!r) continue;
+        const char *key = *(const char **)(r + ME_RES_NAME);
+        if (!key || (!i ? _stricmp(key, name) : _strnicmp(key, "maps/modules/mods/", 18)) ||
+            *(const unsigned *)(r + RES_LIFETIME_OFF) != 4 || !sh_modserve_keepable(r)) return 0;
+    }
+    if (!me_render_reload_ready(&ready, "module refresh") || !sh_process_heap_enter(&g_heap, &heap)) return 0;
+    __try {
+        if (!g_mark_depth) {
+            me_closure_begin(&keeper);
+            if (!keeper.mark.ok) __leave;
+        }
+        char before[ERROR_TEXT_MAX];
+        for (int i = 0; i < 3; i++) {
+            unsigned char *r = objects[i];
+            if (!r || (i == 2 && r == world)) continue;
+            const char *type = i ? "collisionModel" : "snapModule";
+            me_error_text(before, sizeof before);
+            me_load_in_place(r, "module refresh", type, name);
+            if ((r[RES_STATE_OFF] & 3) || me_refused(before, type, name) || !sh_modserve_keep(r)) __leave;
+        }
+        ok = 1;
+    } __finally {
+        if (keeper.counted) me_closure_end(&keeper, "module refresh", "module resources");
+        if (!sh_process_heap_leave(&heap)) ok = 0;
+    }
+    return ok;
 }
 
 /* Reloading a held weapon can expand an omitted family to every named stock bit.
@@ -2995,7 +3055,7 @@ static int me_apply_rescan(sh_modserve_refresh *out, int deferred)
         me_rlog("refresh: %d new decl name(s) of mods no map has used this session register when a map that uses the "
                 "mod loads", later);
     if (r.needs_map_reload) {
-        me_rlog("refresh: needs a map reload: %d changed movie(s), %d changed anim(s) (reloaded in place at the next map "
+        me_rlog("refresh: needs a map reload: %d changed movie or module files, %d changed anim(s) (reloaded in place at the next map "
                 "load)%s", d.changed_map, d.changed_anims,
                 r.palette < 0 ? ", and the editor rows until the palette is rebuilt" : "");
         me_refresh_note(&r, "%d changes apply the next time you open the map%s", r.needs_map_reload,
@@ -3004,7 +3064,7 @@ static int me_apply_rescan(sh_modserve_refresh *out, int deferred)
     if (r.needs_restart) {
         me_rlog("refresh: needs a restart: %d changed file(s) nothing reloads in this process%s%s", d.changed_restart,
                 d.restart_first[0] ? ": " : "", d.restart_first);
-        me_refresh_note(&r, "%d changes (sound banks or skeletons) apply after you restart DOOM", r.needs_restart);
+        me_refresh_note(&r, "%d resource changes require a DOOM restart", r.needs_restart);
     }
     if (d.changed_scripts) {
         /* A Play reads its scripts when it starts (script_source.c): a change
@@ -3015,7 +3075,6 @@ static int me_apply_rescan(sh_modserve_refresh *out, int deferred)
     if (d.gone_names) {
         me_rlog("refresh: %d removed decl name(s) stay registered until the game restarts; nothing serves them",
                 d.gone_names);
-        me_refresh_note(&r, "%d removed files stay loaded until you restart DOOM", d.gone_names);
     }
     me_rlog("refresh: summary: %d changed, %d new, %d gone, %d inheriting decl(s) follow their parents; %d "
             "re-parsed, %d reloaded, %d registered, palette %s, %d need a map reload, %d need a restart, %d removed "
@@ -3425,6 +3484,7 @@ int sh_modserve_palette_before_build(void *extend)
             (void)sh_modserve_scope_apply("editor");
         int complete = 0;
         int ready = me_editor_rows("editor", first, &todo, &complete);
+        if (first) sh_modserve_boot_reads_done();
         if (ready < 0) g_building_revision = 0;
         if (ready == SH_MODSERVE_RESTART_REQUIRED) __leave;
         (void)me_refresh_direct_actors();
@@ -4141,8 +4201,11 @@ static int me_activate_bundles(const char *const *bundle_hashes, int n, const ch
         me_log("%s: loaded skeleton changed: %s. %s", phase, rig, SH_MODSERVE_RIG_RESTART);
         return SH_MODSERVE_RESTART_REQUIRED;
     }
+    double checked = me_now_ms();
     sh_modvt_before_pass(phase);
+    double vt = me_now_ms();
     sh_modsound_before_pass(phase);
+    double banks = me_now_ms();
     /* Stock banks the declared bundles' borrowed sound events need (modsound.h). */
     (void)sh_modsound_stock_before_map(bundle_hashes, n);
     double sound = me_now_ms();
@@ -4192,8 +4255,10 @@ static int me_activate_bundles(const char *const *bundle_hashes, int n, const ch
     sh_modserve_plan_free(&plan);
     if (ready >= 0) {
         me_sync_rows(bundle_hashes, n, phase);
-        me_log("%s: activation timings prelude=%.2f strings=%.2f plan=%.2f run=%.2f ledger=%.2f rows=%.2f resources=%.2f", phase,
-               sound-start, strings-sound, planned-t0, ran-planned, swept-ran, me_now_ms()-swept, t0-strings);
+        me_log("%s: activation timings prelude=%.2f strings=%.2f plan=%.2f run=%.2f ledger=%.2f rows=%.2f resources=%.2f "
+               "rig=%.2f vt=%.2f banks=%.2f stockbanks=%.2f", phase,
+               sound-start, strings-sound, planned-t0, ran-planned, swept-ran, me_now_ms()-swept, t0-strings,
+               checked-start, vt-checked, banks-vt, sound-banks);
         if (!t_in_palette_before_build && !g_play_entry && me_in_play() != 1 &&
             InterlockedCompareExchange(&g_palette_reparse_dirty, 0, 0) && sh_timeline_tile_palette()) {
             me_rebuild_palette_after_reparse(phase, NULL);

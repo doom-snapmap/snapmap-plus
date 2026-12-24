@@ -1815,6 +1815,11 @@ const optsNote = (r) => (r.opts ? ` Options: ${r.opts.map((o) => `\`${o.name}\` 
 function genDocs(t) {
   const esc = (s) => s.replace(/\|/g, '\\|');
   let md = `${DOC_BEGIN}\n\n`;
+  md += '### Lua Domain Kits in your editor\n\n' +
+        'Point LuaLS `workspace.library` at `src/sdk/lua/types/`. The `kits/` subfolder types the modules loaded with ' +
+        '`require`, including `require("weapon").class`. The files alongside that subfolder describe the engine globals. ' +
+        'If you keep the kit declarations in one file, use [snapmap-plus.d.lua](snapmap-plus.d.lua) in place of `kits/`. ' +
+        'Load only one copy of the kit declarations.\n\n';
   md += '### Handle kinds\n\nAn entity handle has the calls of its own kind and of every kind it descends from. ' +
         'A call written `handle:<name>` is a call of every kind, unless its entry names the kinds it is not on. ' +
         'A call on a handle of another kind stops the script with one sentence naming the kinds that have it.\n\n' +
@@ -1822,17 +1827,19 @@ function genDocs(t) {
   for (const k of t.kinds) md += `| \`${k.name}\` | \`${k.var}\` | \`${k.class}\` | ${esc(k.doc)} |\n`;
   md += '\n### Realms\n\n| Realm | Meaning |\n|---|---|\n';
   for (const x of t.schema.realms) md += `| \`${x.name}\` | ${esc(x.doc)} |\n`;
+  md += '\nA `server` call marked `client_callable` also runs on a remote co-op client. ' +
+        'Use `net.is_client()` to skip host-only actions there. Registering a server hook on a client has no effect.\n';
   md += '\n### What a call leaves behind\n\nThe end of a map must undo every class. A leak gate that tests each class a row declares is ' +
         'planned, once the runtime keeps one teardown journal; today the leak gate checks a fixed list of effects.\n\n| Class | Meaning |\n|---|---|\n';
   for (const x of t.schema.teardown) md += `| \`${x.name}\` | ${esc(x.doc)} |\n`;
   md += '\n### How hooks combine\n\n| Mode | Meaning |\n|---|---|\n';
   for (const x of t.schema.compose) md += `| \`${x.name}\` | ${esc(x.doc)} |\n`;
   md += '\n### Modules\n\nEach module\'s calls and hooks are on its own page. A part is one C file of the module.\n\n' +
-        '| Module | Parts | Calls | Hooks |\n|---|---|---|---|\n';
+        '| Module | Parts | Calls | Hooks | Server calls with `client_callable` |\n|---|---|---|---|---|\n';
   for (const mod of moduleNames(t)) {
     const parts = t.modules.filter((m) => m.module === mod), rows = t.rows.filter((r) => r.module === mod && isSource(r));
     md += `| [\`${mod}\`](api/${mod}.md) | ${parts.map((m) => `\`${m.part}\``).join(', ')} | ${rows.filter((r) => r.form !== 'hook').length} | ` +
-          `${rows.filter((r) => r.form === 'hook').length} |\n`;
+          `${rows.filter((r) => r.form === 'hook').length} | ${rows.filter((r) => r.client_callable).length} |\n`;
   }
   return `${md}\n${DOC_END}`;
 }
@@ -1859,7 +1866,7 @@ function genModuleDoc(t, mod) {
     const calls = rows.filter((r) => r.form !== 'hook');
     if (calls.length) {
       md += '| Call | Returns | Realm | Leaves | What it does |\n|---|---|---|---|---|\n';
-      for (const r of calls) md += `| \`${esc(signature(t, r))}\` | ${r.returns.length ? '`' + esc(ret(r.returns)) + '`' : ''} | ${r.realm} | ${r.teardowns.join(', ')} | ${esc(notOnNote(r) + r.doc + optsNote(r))} |\n`;
+      for (const r of calls) md += `| \`${esc(signature(t, r))}\` | ${r.returns.length ? '`' + esc(ret(r.returns)) + '`' : ''} | ${r.realm}${r.client_callable ? ' (`client_callable`)' : ''} | ${r.teardowns.join(', ')} | ${esc(notOnNote(r) + r.doc + optsNote(r))} |\n`;
       md += '\n';
     }
     const hooks = rows.filter((r) => r.form === 'hook');
@@ -1888,7 +1895,7 @@ function genStubs(t, mod) {
   });
 
   const fn = (r, head) => {
-    L.push(`---${r.doc}`, `---Realm: ${r.realm}. Leaves behind: ${r.teardowns.join(', ')}.`);
+    L.push(`---${r.doc}`, `---Realm: ${r.realm}.${r.client_callable ? ' Also callable on remote co-op clients (client_callable).' : ''} Leaves behind: ${r.teardowns.join(', ')}.`);
     params(r.args, r); returns(r.returns);
     L.push(`function ${head}(${r.args.map((a) => a.name).join(', ')}) end`, '');
   };
@@ -2063,6 +2070,8 @@ function stale(root, files) {
     if (!fs.existsSync(dir)) return;
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
       const p = path.join(dir, e.name), rel = path.relative(root, p);
+      // gen_script_sdk.js owns the separate require() library under types/kits.
+      if (rel === path.join('src', 'sdk', 'lua', 'types', 'kits') && e.isDirectory()) continue;
       if (e.isDirectory()) walk(p, generated);
       else if (generated.test(e.name) && !files.has(rel)) bad.push(rel + ' (no source row file)');
     }

@@ -151,19 +151,29 @@ static bool has(const std::string &s, const char *needle) { return s.find(needle
 int main(int argc, char **argv)
 {
     // Settings sends the publishing status and the cache request through the same worker.
-    sh_mods_message::PendingClear clear;
+    sh_mods_message::PendingWrite clear;
+    std::string pending_arg;
+    clear.started(SH_MODS_ACT_TILE, "tile");
+    CHECK(clear.defer(SH_MODS_ACT_DISABLE, "a1234567"));
+    CHECK(!clear.defer(SH_MODS_ACT_ENABLE, "b1234567"));
+    CHECK(clear.take(pending_arg) == SH_MODS_ACT_DISABLE && pending_arg == "a1234567");
+    clear.started(SH_MODS_ACT_DISABLE, "a1234567");
+    CHECK(!clear.defer(SH_MODS_ACT_ENABLE, "a1234567"));
+    clear.started(0, "");
+    CHECK(clear.defer(SH_MODS_ACT_ENABLE, "b1234567"));
+    CHECK(clear.take(pending_arg) == SH_MODS_ACT_ENABLE && pending_arg == "b1234567");
     clear.started(SH_MODS_ACT_KEY, "status");
     CHECK(clear.defer(SH_MODS_ACT_CONTENT, "removePlayed"));
     CHECK(!clear.defer(SH_MODS_ACT_INSTALL, "x"));
-    CHECK(clear.take() && !clear.take());
+    CHECK(clear.take(pending_arg) == SH_MODS_ACT_CONTENT && pending_arg == "removePlayed" && !clear.take(pending_arg));
     clear.started(SH_MODS_ACT_WORKSHOP_READ, "status");
-    CHECK(clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && clear.take());
+    CHECK(clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && clear.take(pending_arg));
     clear.started(0, "");
-    CHECK(clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && clear.take());
+    CHECK(clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && clear.take(pending_arg));
     clear.started(SH_MODS_ACT_KEY, "restore");
-    CHECK(!clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && !clear.take());
+    CHECK(!clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && !clear.take(pending_arg));
     clear.started(SH_MODS_ACT_CONTENT, "removePlayed");
-    CHECK(!clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && !clear.take());
+    CHECK(!clear.defer(SH_MODS_ACT_CONTENT, "removePlayed") && !clear.take(pending_arg));
     Page page;
     char offer[32];
     if (argc < 3 || !argv[1][0]) { std::printf("publishing_key_dispatch_test: no node or driver given; skipped\n"); return 0; }

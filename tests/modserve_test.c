@@ -163,6 +163,7 @@ static const char *hash64(char c, char *out)
 
 /* Raw author-block members (with a trailing comma) the next make_bundle writes. */
 static const char *g_bundle_extra;
+static int g_campaign_plan;
 static const char *g_block_edits;   /* the product block's "edits" of the next make_bundle, or NULL */
 /* The author's "name" the next make_bundle writes (NULL: the id). */
 static const char *g_bundle_name;
@@ -215,6 +216,7 @@ static void make_bundle(const char *parent, const char *folder, const char *id, 
         }
         if (t) at += _snprintf_s(json + at, sizeof json - at, _TRUNCATE, ", \"built\": %d", atoi(t + 15));
     }
+    if (g_campaign_plan) at += _snprintf_s(json + at, sizeof json - at, _TRUNCATE, ",\"campaign_plan\":true");
     if (g_block_edits) at += _snprintf_s(json + at, sizeof json - at, _TRUNCATE, ",\n    \"edits\": %s", g_block_edits);
     at += _snprintf_s(json + at, sizeof json - at, _TRUNCATE, ",\n    \"shadows\": [%s],\n    \"files\": [\n", shadows ? shadows : "");
     for (i = 0; i < n; ++i) {
@@ -1571,6 +1573,23 @@ static void test_requirements(void)
     _snprintf_s(plain_root, sizeof plain_root, _TRUNCATE, "%s\\plain\\mods", top);
     mkdirs(req_root);
     mkdirs(plain_root);
+    /* Identical gate pair when only the build carries the plan. */
+    g_campaign_plan = 1;
+    make_plain(plain_root);
+    g_campaign_plan = 0;
+    char settings[MAX_PATH];
+    snprintf(settings, sizeof settings, "%s\\plainmod\\mod.json", plain_root);
+    const char identity[] = "{\"name\":\"plainmod\",\"snapmap-plus\":{\"salt\":\"plainmod\"}}";
+    write_file(settings, identity, sizeof identity - 1);
+    snprintf(settings, sizeof settings, "%s\\plainmod\\gameplay\\requirements.json", plain_root);
+    const char requirements[] = "{\"cvars\":{\"g_useImageBlackList\":\"1\",\"g_testSidecar\":\"5\"}}";
+    write_file(settings, requirements, sizeof requirements - 1);
+    log_clear();
+    CHECK(sh_modserve_index_build(plain_root) == 1);
+    CHECK(log_count("MODS: requirements: g_useResourceBlackList=0 for plainmod") == 1);
+    CHECK(log_count("MODS: requirements: g_useImageBlackList=0 for plainmod") == 1);
+    CHECK(log_count("MODS: requirements: g_testSidecar=5 for plainmod") == 1);
+    CHECK(DeleteFileA(settings));
     build_requirements_fixture(req_root);
     make_plain(plain_root);
 
@@ -2551,6 +2570,30 @@ static void test_refresh(void)
     memset(&s, 0, sizeof s);
     CHECK(sh_modserve_each_refresh(rf_visit, &s) == 0);
     CHECK(sh_modserve_each_refresh(NULL, NULL) == 0);
+    /* The model was read, the image was not. Re-enable after an
+     * intervening scan and edits: refresh only changed, cached resources. */
+    {
+        const char *previous = sh_ms_root();
+        fx_file next[12];
+        memcpy(next, v2, sizeof next);
+        CHECK(open_text(RF_MODEL, text, sizeof text) == 1);
+        CHECK(open_text(RF_ANIM, text, sizeof text) == 1);
+        CHECK(sh_ms_set_root(root) && sh_ms_set_disabled("rfmod000", 1));
+        CHECK(sh_modserve_index_build(root) == 0);
+        CHECK(sh_modserve_index_build(root) == 0);
+        next[3].body = "MODEL3";
+        next[3].blob = 'a';
+        next[4].body = "EDIT2";
+        next[4].blob = 'b';
+        make_bundle(root, "rfmod000", "rfmod000", '3', "\"" RF_SH "\"", next, 12, NULL);
+        CHECK(sh_ms_set_disabled("rfmod000", 0) && sh_modserve_index_rescan() == 1);
+        sh_modserve_last_diff(&d);
+        CHECK(d.changed_models == 1 && d.changed_images == 0 && d.changed_anims == 0);
+        memset(&s, 0, sizeof s);
+        CHECK(sh_modserve_each_refresh(rf_visit, &s) > 0 && strstr(s.order, "baseModel") &&
+              !strstr(s.order, "4:anim:") && !strstr(s.order, "3:image:"));
+        CHECK(sh_ms_set_root(previous));
+    }
     /* Leave the table test_requirements left. */
     _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\plain\\mods", top);
     (void)sh_modserve_index_build(root);
@@ -6313,6 +6356,24 @@ static void test_workshop_area(void)
     CHECK(sh_modserve_salt_area("kown0000") == SH_MODSERVE_AREA_MODS);
     CHECK(sh_modserve_salt_area("WSONLY00") == SH_MODSERVE_AREA_WORKSHOP);
     CHECK(sh_modserve_salt_area("nobody00") == 0);
+    /* The profile choice applies to the stable identity. Neither a subscribed
+     * copy nor a local copy can silently reactivate the other source. */
+    {
+        const char *old_root = sh_ms_root();
+        CHECK(sh_ms_set_root(root));
+        CHECK(sh_ms_set_disabled("wsonly00", 1));
+        CHECK(sh_modserve_index_build(root) == 1);
+        CHECK(sh_modserve_salt_area("wsonly00") == 0 && sh_modserve_salt_area("kown0000") == SH_MODSERVE_AREA_MODS);
+        CHECK(sh_ms_set_disabled("kown0000", 1));
+        CHECK(sh_modserve_index_build(root) == 0);
+        CHECK(!sh_modserve_salt_area("wsonly00") && !sh_modserve_salt_area("kown0000"));
+        CHECK(sh_ms_set_disabled("wsonly00", 0));
+        CHECK(sh_modserve_index_build(root) == 1);
+        CHECK(!sh_modserve_salt_area("kown0000") && sh_modserve_salt_area("wsonly00") == SH_MODSERVE_AREA_WORKSHOP);
+        CHECK(sh_ms_set_disabled("kown0000", 0) && !sh_ms_disabled(NULL));
+        CHECK(sh_modserve_index_build(root) == 2);
+        CHECK(sh_ms_set_root(old_root));
+    }
     /* a local row of the Workshop's mod resolves to its release folder, by its absolute path */
     memset(&row, 0, sizeof row);
     strcpy_s(row.salt, sizeof row.salt, "wsonly00");
@@ -8083,6 +8144,15 @@ static void test_store_root_utf8(void)
     log_clear();
     CHECK(sh_modserve_index_boot() == 2);
     sh_modserve_scope_enable(0);
+    /* The boot publication hands off one local buffer to the provider.
+     * The normal cache supplies the repeat. Pinned bytes never enter it. */
+    CHECK(!strcmp(ad_served("generated/decls/entitydef/mods/uplain00/p.decl"), "entityDef p {}"));
+    CHECK(!strcmp(ad_served("generated/decls/entitydef/mods/uplain00/p.decl"), "entityDef p {}"));
+    sh_modserve_boot_reads_done();
+    CHECK(log_has("startup reads: 1 hits, 14 bytes staged"));
+    log_clear();
+    sh_modserve_boot_reads_done();
+    CHECK(!log_has("startup reads:"));
     CHECK(sh_modserve_index_rescan() == 2);   /* the rescan reuses the boot's root */
     {
         sh_modserve_bundle_ref ref;
@@ -8673,7 +8743,13 @@ static void test_hands_subweb_modserve(void)
     mkdirs(dir_a);
     mkdirs(dir_b);
 
-    /* Mod A */
+    /* Mod A has a weapon pickup. Mod B contributes only a hands web. */
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\decls\\weapon", dir_a); mkdirs(p);
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\decls\\weapon\\alpha.decl", dir_a);
+    hs_write_str(p, "{ edit = {} }\n");
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\decls\\snapeditorentitydef", dir_a); mkdirs(p);
+    _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\decls\\snapeditorentitydef\\alpha.decl", dir_a);
+    hs_write_str(p, "{ edit = {} }\n");
     _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\meshes", dir_a); mkdirs(p);
     _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\decls\\hands_subweb", dir_a); mkdirs(p);
     _snprintf_s(p, sizeof p, _TRUNCATE, "%s\\mod.json", dir_a);
@@ -8748,9 +8824,15 @@ static void test_hands_subweb_modserve(void)
     CHECK(!sh_modserve_lookup(SH_HS_TARGET_MP, &hit));
     CHECK(!sh_modserve_lookup(SH_HS_TARGET_MP_D1, &hit));
 
-    /* Single-mod scope (Mod A): both fp_hands_mp and fp_hands_mp_d1 composed with index 2 */
+    /* A placed pickup does not install the gameplay hands in the editor.
+     * Entering Play must replace that memo even with an identical listing. */
+    int mode = sh_modserve_scope_mode_get();
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
     one[0] = ba.hash;
     sh_modserve_scope_set(one, 1, 1);
+    CHECK(!sh_modserve_lookup(SH_HS_TARGET_MP, &hit));
+    CHECK(!sh_modserve_lookup(SH_HS_TARGET_SP, &hit));
+    CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) > 0);
     text[0] = 0;
     CHECK(open_text(SH_HS_TARGET_MP, text, sizeof text) == 1);
     CHECK(strstr(text, "\"mods/hsmodaaa/alpha_gun.md6\" \"\"\t// modelIndex 2") != NULL);
@@ -8802,6 +8884,14 @@ static void test_hands_subweb_modserve(void)
               strstr(text, "alpha_web") && strstr(text, "beta_web"));
     }
 
+    /* Returning to edit removes only A. Re-entering Play restores both. */
+    CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR) > 0);
+    CHECK(open_text(SH_HS_TARGET_MP, text, sizeof text) == 1 &&
+          !strstr(text, "alpha_web") && strstr(text, "beta_web"));
+    CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) > 0);
+    CHECK(open_text(SH_HS_TARGET_MP, text, sizeof text) == 1 &&
+          strstr(text, "alpha_web") && strstr(text, "beta_web"));
+    (void)sh_modserve_scope_mode(mode);
     /* Back to vanilla map: zero bleed */
     sh_modserve_scope_set(NULL, 0, 1);
     CHECK(!sh_modserve_lookup(SH_HS_TARGET_MP, &hit));
@@ -9669,6 +9759,146 @@ static void test_live_workshop_toybox_refresh(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
+static void test_placement_module(void)
+{
+    static const fx_file files[] = {
+        { "maps/modules/mods/khmod000/room.decl", "{}", -1, "snapModule", "maps/modules/mods/khmod000/room.decl",
+          "[{\"type\":\"env\",\"name\":\"mods/khmod000/room_env\"}]", '1' },
+        { "generated/decls/env/mods/khmod000/room_env.decl", "{}", -1, "env", "mods/khmod000/room_env", NULL, '2' },
+        { "generated/decls/env/mods/khmod000/other_env.decl", "{}", -1, "env", "mods/khmod000/other_env", NULL, '3' },
+        { "generated/decls/snapmoduleinfo/mods/khmod000/room.decl", "{}", -1, "snapModuleInfo", "mods/khmod000/room",
+          "[{\"type\":\"env\",\"name\":\"mods/khmod000/sky\"}]", '4' },
+        { "generated/decls/env/mods/khmod000/sky.decl", "{}", -1, "env", "mods/khmod000/sky", NULL, '5' },
+    };
+    char top[MAX_PATH], root[MAX_PATH], hash[65], *slash;
+    const char *list[] = { hash }, *names[] = { "maps/modules/mods/khmod000/room.decl" };
+    int mode = sh_modserve_scope_mode_get(), on = sh_modserve_scope_enabled();
+    sh_modserve_plan plan;
+    strcpy_s(top, sizeof top, g_root);
+    slash = strrchr(top, '\\');
+    if (slash) *slash = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\placingmods\\mods", top);
+    mkdirs(root);
+    g_bundle_extra = "\"requirements\":{\"cvars\":{\"g_useResourceBlackList\":\"0\"}},";
+    make_bundle(root, "khmod000", "khmod000", 'd', NULL, files, 5, NULL);
+    g_bundle_extra = NULL;
+    hash64('d', hash);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    (void)sh_modserve_scope_set(list, 1, 1);
+    CHECK(sh_modserve_placement_begin(names, 1));
+    CHECK(sh_modserve_placement_active());
+    CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
+    CHECK(sh_modserve_placement_prune(&plan) == 1);
+    int room = 0, sky = 0;
+    for (int i = 0; i < plan.count; ++i) {
+        room |= !strcmp(plan.steps[i].name, "mods/khmod000/room_env");
+        sky |= !strcmp(plan.steps[i].name, "mods/khmod000/sky");
+    }
+    CHECK(room && sky);
+    sh_modserve_plan_free(&plan);
+    sh_modserve_placement_end();
+    (void)sh_modserve_scope_mode(mode);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(on);
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
+static void test_placement_registries(void)
+{
+    static const fx_file files[] = {
+        { "generated/decls/entitydef/mods/placer00/a.decl", "entityDef a {}", -1,
+          "entityDef", "mods/placer00/a", "[{\"type\":\"weapon\",\"name\":\"mods/placer00/gun\"}]", '1' },
+        { "generated/decls/snapeditorentitydef/mods/placer00/tile.decl", "{ edit = { entityDef = \"mods/placer00/a\"; } }", -1,
+          "snapEditorEntityDef", "mods/placer00/tile", "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/a\"}]", '2' },
+        { "generated/decls/weapon/mods/placer00/gun.decl", "{}", -1, "weapon", "mods/placer00/gun", NULL, '3' },
+        { "generated/decls/weapon/mods/placer00/other.decl", "{}", -1, "weapon", "mods/placer00/other", NULL, '4' },
+        { CONDUCTOR, CONDUCTOR_CYBER, -1, "entityDef", "ai/conductor/coop/snapmap_default",
+          "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/shared\"},"
+          "{\"type\":\"entityDef\",\"name\":\"mods/placer00/actor\"}]", '5' },
+        { "generated/decls/entitydef/mods/placer00/shared.decl", "entityDef shared {}", -1,
+          "entityDef", "mods/placer00/shared", NULL, '6' },
+        { "generated/decls/entitydef/mods/placer00/actor.decl", "entityDef actor {}", -1,
+          "entityDef", "mods/placer00/actor", NULL, '7' },
+        { "generated/decls/snapeditorentitydef/mods/placer00/demon.decl", "{}", -1,
+          "snapEditorEntityDef", "mods/placer00/demon", "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/actor\"}]", '8' },
+        { "generated/decls/md6def/mods/placer00/hands.md6.decl", "{}", -1, "md6Def", "mods/placer00/hands.md6", NULL, '9' },
+        { "generated/decls/entitydef/mods/placer00/suit.decl", "{}", -1, "entityDef", "mods/placer00/suit", NULL, 'a' },
+        { "generated/decls/material/mods/placer00/reticle.decl", "{}", -1, "material", "mods/placer00/reticle", NULL, 'b' },
+    };
+    char top[MAX_PATH], root[MAX_PATH], hash[65], *slash, cause[200], edits[4096];
+    const char *list[] = { hash }, *names[] = { "mods/placer00/tile", "mods/placer00/a", "mods/placer00/other",
+                                                "mods/placer00/demon" };
+    int mode = sh_modserve_scope_mode_get(), on = sh_modserve_scope_enabled();
+    sh_modserve_plan plan;
+    strcpy_s(top, sizeof top, g_root);
+    slash = strrchr(top, '\\');
+    if (slash) *slash = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\placingregs\\mods", top);
+    mkdirs(root);
+    char *one = sh_dt_diff(CONDUCTOR, CONDUCTOR_BASE, strlen(CONDUCTOR_BASE), CONDUCTOR_CYBER,
+                           strlen(CONDUCTOR_CYBER), NULL, cause, sizeof cause);
+    CHECK(one != NULL);
+    _snprintf_s(edits, sizeof edits, _TRUNCATE, "[%s]", one ? one : "");
+    free(one);
+    g_block_edits = edits;
+    g_bundle_extra = "\"requirements\":{\"cvars\":{\"g_useResourceBlackList\":\"0\"}},"
+                     "\"crosshairs\":[{\"id\":\"ring\",\"name\":\"Ring\",\"material\":\"materials/reticle\"}],"
+                     "\"player_skins\":[{\"id\":\"blue\",\"name\":\"Blue\",\"first_person\":\"meshes/hands.md6\","
+                     "\"third_person\":\"entities/suit\"}],";
+    make_bundle(root, "placer00", "placer00", 'f', "\"" CONDUCTOR "\"", files, 11, NULL);
+    sh_mb_stock_ops ops = {0};
+    ops.identify = cs_identify;
+    ops.read = cs_read;
+    sh_mb_set_stock_ops(&ops);
+    g_bundle_extra = NULL;
+    g_block_edits = NULL;
+    hash64('f', hash);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_index_build(root) == 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    (void)sh_modserve_scope_set(list, 1, 1);
+    for (size_t n = 1; n <= 4; ++n) {
+        CHECK(sh_modserve_placement_begin(names, n));
+        CHECK(sh_modserve_placement_active());
+        CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
+        /* An unplaced actor listed by the conductor stays out until its own tile is selected. */
+        CHECK(sh_modserve_placement_prune(&plan) == 3 + (n < 3) + (n < 4));
+        int shared = 0, gun = 0, other = 0, actor = 0;
+        for (int i = 0; i < plan.count; ++i) {
+            shared |= !strcmp(plan.steps[i].name, "mods/placer00/shared");
+            gun |= !strcmp(plan.steps[i].name, "mods/placer00/gun");
+            other |= !strcmp(plan.steps[i].name, "mods/placer00/other");
+            actor |= !strcmp(plan.steps[i].name, "mods/placer00/actor");
+        }
+        CHECK(shared && gun && other == (n >= 3) && actor == (n == 4));
+        sh_modserve_plan_free(&plan);
+        sh_modserve_placement_end();
+    }
+    const char *choices[] = { "mods/placer00/player_skins/blue", "mods/placer00/crosshairs/ring" };
+    CHECK(sh_modserve_placement_begin(choices, 2) && sh_modserve_placement_active());
+    CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
+    CHECK(sh_modserve_placement_prune(&plan) == 4);
+    int hands = 0, suit = 0, reticle = 0;
+    for (int i = 0; i < plan.count; ++i) {
+        hands |= !strcmp(plan.steps[i].name, "mods/placer00/hands.md6");
+        suit |= !strcmp(plan.steps[i].name, "mods/placer00/suit");
+        reticle |= !strcmp(plan.steps[i].name, "mods/placer00/reticle");
+    }
+    CHECK(hands && suit && reticle);
+    sh_modserve_plan_free(&plan);
+    sh_modserve_placement_end();
+    CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
+    CHECK(sh_modserve_placement_prune(&plan) == 0 && plan.count >= 4);
+    sh_modserve_plan_free(&plan);
+    (void)sh_modserve_scope_mode(mode);
+    (void)sh_modserve_scope_set(NULL, 0, 0);
+    sh_modserve_scope_enable(on);
+    sh_mb_set_stock_ops(NULL);
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
 static void test_placement_scope(void)
 {
     static const fx_file files[] = {
@@ -9944,6 +10174,8 @@ int main(void)
     test_play_cache_toybox();
     test_live_workshop_toybox_refresh();
     test_placement_scope();
+    test_placement_registries();
+    test_placement_module();
     test_placement_mesh();
     test_prepared_cost();
     test_component_reuse();

@@ -5,6 +5,79 @@
 #define MS_BATCH_BYTES (8u * 1024u * 1024u)
 #define MS_BATCH_WORKERS 16
 
+/* The first palette needs thousands of these same files. Keep only local
+ * payloads, only for that publication. A later rewrite gets a different
+ * arena path and cannot take an earlier buffer, even at equal size. */
+#define MS_BOOT_DECL_BYTES (64u << 20)
+#define MS_BOOT_TOTAL_BYTES (192u << 20)
+
+static void ms_boot_capture(ms_index *x, ms_file *f, const unsigned char *bytes, size_t len)
+{
+    if (!x->boot || !bytes || !f->is_decl || f->view_file || f->external || f->stock ||
+        x->bundles[f->bundle].place || f->size != len || !len || len >= SH_MODSERVE_CACHE_FILE ||
+        x->boot_bytes + len > MS_BOOT_DECL_BYTES) return;
+    size_t index = (size_t)(f - x->files);
+    if (index >= (size_t)x->boot_count) return;
+    ms_boot_file *slot = x->boot + index;
+    if (slot->bytes) return;
+    unsigned char *copy = HeapAlloc(GetProcessHeap(), 0, len);
+    if (!copy) return;
+    memcpy(copy, bytes, len);
+    slot->disk = f->disk;
+    slot->bytes = copy;
+    x->boot_bytes += (LONG)len;
+}
+
+/* Overlap small binary reads with the remaining hook installation. Readers
+ * pin the table across the callbacks. A late read never blocks an open. */
+static VOID CALLBACK ms_boot_read(PTP_CALLBACK_INSTANCE instance, void *context)
+{
+    ms_index *x = context;
+    (void)instance;
+    while (!x->boot_done && x == g_index) {
+        int i = InterlockedIncrement(&x->boot_next) - 1;
+        /* File opens dominate. Spend the budget on small dependencies
+         * before larger images, prioritizing actual rows within each band. */
+        int pass = i / x->boot_count;
+        if (pass >= 4) break;
+        i %= x->boot_count;
+        const ms_file *f = x->files + i;
+        if ((f->size > (48u << 10)) != (pass >= 2) || !f->editor_dependency != (pass & 1) ||
+            !f->editor_closure || !f->disk ||
+            x->boot[i].disk != f->disk || !f->size || f->size > (128u << 10) || f->is_decl ||
+            f->view_file || f->external || f->stock || f->product || f->is_shadow ||
+            x->bundles[f->bundle].place || f->opens) continue;
+        if (InterlockedAdd(&x->boot_bytes, (LONG)f->size) > (LONG)MS_BOOT_TOTAL_BYTES) {
+            InterlockedAdd(&x->boot_bytes, -(LONG)f->size);
+            break;
+        }
+        size_t len = 0;
+        unsigned char *raw = ms_file_raw(f, &len);
+        if (!raw) {
+            InterlockedAdd(&x->boot_bytes, -(LONG)f->size);
+            continue;
+        }
+        ms_boot_file *slot = x->boot + i;
+        InterlockedExchangePointer(&slot->bytes, raw);
+        if (x->boot_done || f->opens) {
+            void *late = InterlockedExchangePointer(&slot->bytes, NULL);
+            if (late) HeapFree(GetProcessHeap(), 0, late);
+        }
+    }
+    sh_modserve_read_end();
+}
+
+static void ms_boot_schedule(void)
+{
+    sh_modserve_read_begin();
+    ms_index *x = g_index;
+    if (x && x->boot && x->boot_count > 0) for (int i = 0; i < 6; ++i) {
+        sh_modserve_read_begin();
+        if (!TrySubmitThreadpoolCallback(ms_boot_read, x, NULL)) sh_modserve_read_end();
+    }
+    sh_modserve_read_end();
+}
+
 typedef struct ms_batch_file {
     ms_file *file;
     unsigned char *raw;
@@ -155,14 +228,17 @@ static int ms_transform_files(ms_batch *batch, ms_index *x, ms_bundle *b, sh_ma_
             ms_batch_file *job = &batch->items[i];
             if (ok && job->path) {
                 const unsigned char *data = job->text ? (unsigned char *)job->text : job->raw;
-                if (job->written && ms_bind_rewritten(x, job->file, data, job->len, job->path, job->blob))
+                if (job->written && ms_bind_rewritten(x, job->file, data, job->len, job->path, job->blob)) {
                     ++*changed;
-                else {
+                    if (keys) ms_boot_capture(x, job->file, data, job->len);
+                } else {
                     b->prepared = NULL;
                     ms_log("bundle '%s': %s could not be written to the serving cache; it is served as written",
                            b->id, job->file->request);
                 }
             }
+            if (ok && keys && !job->path && !job->text)
+                ms_boot_capture(x, job->file, job->raw, job->len);
             free(job->path);
             free(job->text);
             if (job->raw) HeapFree(GetProcessHeap(), 0, job->raw);

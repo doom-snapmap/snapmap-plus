@@ -88,6 +88,18 @@ void *sh_md6_model(sh_md6_row *row, sh_md6_registry_kind kind)
 
 typedef struct registry_build { sh_md6_registry *r; sh_md6_registry_kind kind; int oom; } registry_build;
 
+/* Test the current Play winner without opening a resource. Opening a
+ * missing file would invoke the editor's deliberate closure-miss fallback. */
+static int selected_carrier(void *context, const char *carrier)
+{
+    const char *hash = (const char *)context;
+    sh_modserve_hit hit;
+    char *request = sh_textf("generated/decls/md6def/%s.decl", carrier);
+    int live = request && sh_modserve_lookup(request, &hit) && hit.bundle_hash && !strcmp(hash, hit.bundle_hash);
+    free(request);
+    return live;
+}
+
 static void add_bundle(void *context, const char *id, const char *hash, const char *registries)
 {
     registry_build *b = (registry_build *)context;
@@ -98,7 +110,8 @@ static void add_bundle(void *context, const char *id, const char *hash, const ch
     /* Only the builds the open map serves. */
     if (!sh_modserve_bundle_scope(hash, &info) || !info.names_live) return;
     label = sh_modserve_bundle_label(hash);
-    if (sh_md6_registry_add(b->r, b->kind, id, label ? label : id, registries, registry_line, NULL) < 0) b->oom = 1;
+    if (sh_md6_registry_add_selected(b->r, b->kind, id, label ? label : id, registries, registry_line, NULL,
+                                     selected_carrier, (void *)hash) < 0) b->oom = 1;
     free(label);
 }
 

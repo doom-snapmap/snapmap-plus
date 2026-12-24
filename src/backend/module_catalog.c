@@ -3,30 +3,39 @@
 #include "module_catalog.h"
 #include "sdk_module_compiler.h"
 #include "mp_json.h"
+#include "sha256.h"
 
 static void label(char *out, size_t cap, const mpj *item)
 {
     if (item && item->type == MPJ_STR && item->len && item->len < cap)
         strcpy_s(out, cap, item->text);
 }
-static void metadata(sh_module_row *row, const ms_bundle *bundle, const char *key)
+static void metadata(sh_module_row *row, const mpj *j, const char *key)
 {
-    mpj *j = bundle->extra ? mpj_parse(bundle->extra, strlen(bundle->extra)) : NULL;
     mpj *editor = mpj_get(j, "editor"), *item = mpj_get(mpj_get(editor, "modules"), key);
     label(row->title, sizeof row->title, mpj_get(item, "title"));
     label(row->group, sizeof row->group, mpj_get(item, "tab"));
     label(row->group, sizeof row->group, mpj_get(mpj_get(mpj_get(editor, "tabs"), row->group), "title"));
     row->order = (int)mpj_int(mpj_get(item, "order"));
-    mpj_free(j);
 }
 /* Validate each immutable payload at most once per serving index. Stock BCM files
  * use additional primitive layouts, but share the same aggregate contents field. */
-static int validate(const ms_file *file, int kind)
+static int validate(ms_file *file, int kind, const ms_index *old)
 {
-    volatile LONG *cached = &((ms_file *)file)->module_check;
-    LONG state = InterlockedCompareExchange(cached, 0, 0);
-    if (state)
-        return state == 1;
+    if (file->module_check)
+        return file->module_check == kind;
+    int i = old ? ms_find(old->slots, old->mask, file->request) : -1;
+    if (i >= 0 && file->blob && !file->external && !file->view_file) {
+        const ms_file *prev = old->files + i;
+        if (prev->module_check == kind && prev->blob && !strcmp(prev->blob, file->blob) &&
+            prev->size == file->size && prev->source_time == file->source_time &&
+            !prev->external && !prev->view_file &&
+            (file->stock ? prev->stock && !strcmp(file->stock, prev->stock) :
+             !prev->stock && file->disk && prev->disk && !strcmp(file->disk, prev->disk))) {
+            file->module_check = kind;
+            return 1;
+        }
+    }
     size_t len = 0;
     unsigned char *p = ms_file_raw(file, &len);
     int ok = 0;
@@ -47,43 +56,53 @@ static int validate(const ms_file *file, int kind)
             ok = sh_module_collision_valid(p, len, kind == 4 ? 0 : 0x9400);
         HeapFree(GetProcessHeap(), 0, p);
     }
-    if (ok)
-        InterlockedExchange(cached, 1);
+    file->module_check = ok ? kind : -1;
     return ok;
 }
-static int admit(const char *name, sh_module_row *row, int describe)
+
+/* Keep file indices, not live provider choices. A map can still select a
+ * different build or withdraw a provider after the worker finishes. */
+typedef struct ms_module {
+    sh_module_row row;
+    int file[5];
+    char native_revision[65];
+} ms_module;
+
+static const char *const components[] = {"", "module card", "render model", "world collision (check contents 0x9400)",
+                                         "floor collision"};
+
+static int prepare_one(ms_index *x, int at, ms_module *module, const ms_index *old, const mpj *meta)
 {
-    const ms_index *x = NULL, *owner = NULL;
-    const ms_file *root = ms_lookup_file(&owner, name);
+    const ms_file *root = &x->files[at];
+    const ms_bundle *bundle = x->bundles + root->bundle;
+    const char *name = root->request;
+    sh_module_row *row = &module->row;
     char logical[512], key[512], path[768];
-    const char *leaf;
-    memset(row, 0, sizeof *row);
-    if (!root || !root->ptype || strcmp(root->ptype, "snapModule") || !root->size || !root->request)
+    if (!root->size || !name || !bundle->hash || !bundle->id)
         return 0;
-    name = root->request;
     size_t n = strlen(name);
     if (n >= sizeof row->name || n <= 23 || _strnicmp(name, "maps/modules/mods/", 18) ||
         _stricmp(name + n - 5, ".decl"))
         return 0;
-    const ms_bundle *bundle = owner->bundles + root->bundle;
-    if (!bundle->hash || !bundle->id)
-        return 0;
-    strcpy_s(row->name, sizeof row->name, name);
-    strcpy_s(row->revision, sizeof row->revision, bundle->hash);
-    strncpy_s(row->provider, sizeof row->provider, bundle->id, _TRUNCATE);
     memcpy(logical, name + 13, n - 18);
     logical[n - 18] = 0;
-    leaf = strrchr(logical, '/') + 1;
-    strncpy_s(row->title, sizeof row->title, leaf, _TRUNCATE);
-    strcpy_s(row->group, sizeof row->group, "*Custom");
     const char *part = strchr(logical + 5, '/');
     if (!part || !part[1])
         return 0;
+    const char *leaf = strrchr(logical, '/') + 1;
+    memset(module, 0, sizeof *module);
+    module->file[0] = at;
+    strcpy_s(row->name, sizeof row->name, name);
+    strcpy_s(row->revision, sizeof row->revision, bundle->hash);
+    strncpy_s(row->provider, sizeof row->provider, bundle->id, _TRUNCATE);
+    strncpy_s(row->title, sizeof row->title, leaf, _TRUNCATE);
+    strcpy_s(row->group, sizeof row->group, "*Custom");
     snprintf(key, sizeof key, "map-modules/%s", part + 1);
-    if (describe)
-        metadata(row, bundle, key);
+    metadata(row, meta, key);
     snprintf(row->model, sizeof row->model, "maps/modules/palettes/mega_blessed/%s.bmodel", logical);
-    for (int i = 1; i <= 4; i++) {
+    sh_sha256 digest;
+    sh_sha256_init(&digest);
+    for (int i = 0; i <= 4; i++) {
         if (i == 1)
             snprintf(path, sizeof path, "generated/decls/snapmoduleinfo/%s.decl", logical);
         if (i == 2)
@@ -92,64 +111,129 @@ static int admit(const char *name, sh_module_row *row, int describe)
             snprintf(path, sizeof path, "maps/modules/%s/_combo/world.bcm", logical);
         if (i == 4)
             snprintf(path, sizeof path, "maps/modules/%s/%s_floor_collision.bcm", logical, leaf);
-        const ms_file *f = ms_lookup_file(&x, path);
-        if (!f || owner != x || root->bundle != f->bundle || (!f->stock && !f->size) || (i >= 2 && !validate(f, i))) {
-            static const char *what[] = {"", "module card", "render model", "world collision (check contents 0x9400)",
-                                         "floor collision"};
-            snprintf(row->reason, sizeof row->reason, "Check the %s in this version of the mod.", what[i]);
+        if (i) {
+            int winner = ms_find(x->slots, x->mask, path);
+            module->file[i] = winner < 0 ? -1 : ms_refusal_provider(x, root, winner);
+        }
+        ms_file *f = module->file[i] < 0 ? NULL : x->files + module->file[i];
+        if (!f || root->bundle != f->bundle || (!f->stock && !f->size) || (i >= 2 && !validate(f, i, old))) {
+            snprintf(row->reason, sizeof row->reason, "Check the %s in this version of the mod.", components[i]);
+            return 1;
+        }
+        const char *hash = f->blob ? f->blob : bundle->hash;
+        sh_sha256_update(&digest, hash, strlen(hash) + 1);
+    }
+    sh_sha256_hex(&digest, module->native_revision, 64);
+    return 1;
+}
+
+int ms_prepare_modules(ms_index *x, const ms_index *old)
+{
+    int count = 0, previous = -1;
+    for (int i = 0; i < x->nfiles; i++)
+        if (ms_is_type(x->files[i].ptype, "snapModule") && x->bundles[x->files[i].bundle].admitted)
+            count++;
+    if (!count)
+        return 1;
+    x->modules = ms_alloc(x, (size_t)count * sizeof *x->modules);
+    if (!x->modules)
+        return 0;
+    mpj *meta = NULL;
+    for (int i = 0; i < x->nfiles; i++) {
+        const ms_file *f = x->files + i;
+        if (!ms_is_type(f->ptype, "snapModule") || !x->bundles[f->bundle].admitted)
+            continue;
+        if (previous != f->bundle) {
+            const char *extra = x->bundles[f->bundle].extra;
+            mpj_free(meta);
+            meta = extra ? mpj_parse(extra, strlen(extra)) : NULL;
+            previous = f->bundle;
+        }
+        if (prepare_one(x, i, x->modules + x->nmodules, old, meta))
+            x->nmodules++;
+    }
+    mpj_free(meta);
+    return 1;
+}
+
+static int current(const ms_index *x, const ms_module *module, sh_module_row *out)
+{
+    if (out)
+        *out = module->row;
+    if (*module->row.reason)
+        return 0;
+    for (int i = 1; i <= 4; i++) {
+        const ms_file *f = x->files + module->file[i];
+        if (ms_lookup_file(NULL, f->request) != f) {
+            if (out)
+                snprintf(out->reason, sizeof out->reason, "Check the %s in this version of the mod.", components[i]);
             return 0;
         }
     }
-    return owner == g_index;
+    return g_index == x;
 }
-int sh_module_admit(const char *name, sh_module_row *out)
+
+static int admit(const char *name, sh_module_row *out, char *revision, int native)
 {
-    sh_module_row temp;
-    int ok;
-    if (!name || _strnicmp(name, "maps/modules/mods/", 18))
+    const ms_index *x = NULL;
+    int ok = 0;
+    if (!name)
         return 0;
     sh_modserve_read_begin();
-    ok = admit(name, out ? out : &temp, out != NULL);
+    const ms_file *root = ms_lookup_file(&x, name);
+    if (root) {
+        int lo = 0, hi = x->nmodules, index = (int)(root - x->files);
+        while (lo < hi) {
+            int mid = lo + (hi - lo) / 2;
+            const ms_module *m = x->modules + mid;
+            if (m->file[0] == index) {
+                ok = current(x, m, out);
+                if (ok && revision)
+                    memcpy(revision, native ? m->native_revision : m->row.revision, 65);
+                break;
+            }
+            if (m->file[0] < index) lo = mid + 1;
+            else hi = mid;
+        }
+    }
     sh_modserve_read_end();
     return ok;
 }
-int sh_module_revision(const char *name, char *revision)
+
+int sh_module_admit(const char *name, sh_module_row *out)
 {
-    sh_module_row row;
-    int ok;
-    sh_modserve_read_begin();
-    ok = admit(name, &row, 0);
-    sh_modserve_read_end();
-    if (ok)
-        memcpy(revision, row.revision, 65);
-    return ok;
+    return name && !_strnicmp(name, "maps/modules/mods/", 18) && admit(name, out, NULL, 0);
 }
+int sh_module_revision(const char *name, char *revision) { return admit(name, NULL, revision, 0); }
+int sh_module_native_revision(const char *name, char *revision) { return admit(name, NULL, revision, 1); }
+
+uint64_t sh_module_publication(void)
+{
+    sh_modserve_read_begin();
+    const ms_index *x = g_index;
+    unsigned id = x ? x->publication : 0;
+    sh_modserve_read_end();
+    /* Map choices can change the selected provider without a new index. */
+    return ((uint64_t)id << 32) | (unsigned)sh_modserve_scope_choice_revision();
+}
+
 size_t sh_module_catalog(sh_module_row **rows)
 {
-    size_t count = 0, cap = 0;
+    size_t count = 0;
     *rows = NULL;
     sh_modserve_read_begin();
     const ms_index *x = g_index;
-    for (int i = 0; x && i < x->nfiles; i++) {
-        const ms_file *f = x->files + i;
-        sh_module_row row;
-        if (!f->ptype || strcmp(f->ptype, "snapModule") || ms_lookup_file(NULL, f->request) != f)
-            continue;
-        if (!admit(f->request, &row, 1) && !row.reason[0])
-            continue;
-        if (count == cap) {
-            sh_module_row *p = realloc(*rows, (cap + 16) * sizeof *p);
-            if (!p)
-                break;
-            *rows = p;
-            cap += 16;
+    if (x && x->nmodules && (*rows = malloc((size_t)x->nmodules * sizeof **rows)) != NULL) {
+        for (int i = 0; i < x->nmodules; i++) {
+            const ms_module *m = x->modules + i;
+            if (ms_lookup_file(NULL, m->row.name) == x->files + m->file[0])
+                current(x, m, *rows + count++);
         }
-        (*rows)[count++] = row;
-    }
-    if (x != g_index) {
-        free(*rows);
-        *rows = NULL;
-        count = 0;
+        if (x != g_index || !count) {
+            free(*rows);
+            *rows = NULL;
+            count = 0;
+        }
     }
     sh_modserve_read_end();
     return count;

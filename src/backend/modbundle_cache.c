@@ -657,7 +657,7 @@ static int mb_reading_earlier_assets;
 
 static int mb_load_block_file(sh_mb_bundle *b, const mpj *e, size_t index, int pointer)
 {
-    static const char *const keys[] = { "needs", "path", "provides", "sha256", "size", NULL };
+    static const char *const keys[] = { "generated", "needs", "path", "provides", "sha256", "size", NULL };
     static const char *const pkeys[] = { "closure", "needs", "path", "provides", "sha256", "source", NULL };
     const char *list = pointer ? "stock" : "files";
     const mpj *sha, *needs, *path, *prov, *size, *src, *closure, *pt, *pn;
@@ -736,6 +736,22 @@ static int mb_load_block_file(sh_mb_bundle *b, const mpj *e, size_t index, int p
     f->pname = mb_strdup(pn->text);
     f->is_decl = mb_starts(expect, "generated/decls/");
     f->is_module = strcmp(type, "snapModule") == 0;
+    const mpj *generated = mpj_get(e, "generated");
+    if (generated) {
+        if (pointer || !f->is_decl || generated->type != MPJ_ARR) { mb_error(b, MB_BLOCK_EDITED); return 0; }
+        f->generated = (char **)calloc(generated->n + 1, sizeof *f->generated);
+        if (!f->generated) { mb_error(b, "out of memory"); return 0; }
+        for (int j = 0; j < generated->n; ++j) {
+            const mpj *v = generated->items[j];
+            if (!v || v->type != MPJ_STR || strlen(v->text) != v->len || !sh_mb_check_request(v->text, NULL)) {
+                mb_error(b, MB_BLOCK_EDITED);
+                return 0;
+            }
+            char *alias = mb_strdup(v->text);
+            if (!alias) { mb_error(b, "out of memory"); return 0; }
+            f->generated[f->generated_count++] = alias;
+        }
+    }
     if (pointer) {
         f->stock = 1;
         f->stock_source = mb_strdup(src->text);
@@ -789,11 +805,20 @@ int mb_units_of_read(sh_mb_bundle *out, const mpj *block)
     return 1;
 }
 
+/* Only a standalone author identity can omit the version. Cached builds
+ * and older inline build records still require an explicit format. */
+int mb_source_format(const mpj *block)
+{
+    if (!block || block->type != MPJ_OBJ) return 0;
+    const mpj *format = mpj_get(block, "format");
+    if (!format) return block->n == 1 && mpj_get(block, "salt") != NULL;
+    return format->type == MPJ_NUM && !strcmp(format->text, "2");
+}
+
 const char *mb_identity(const mpj *block)
 {
-    const mpj *format = mpj_get(block, "format"), *salt = mpj_get(block, "salt");
-    if (!format || format->type != MPJ_NUM || strcmp(format->text, "2") || !salt || salt->type != MPJ_STR ||
-        !sh_salt_valid(salt->text, salt->len)) return NULL;
+    const mpj *salt = mpj_get(block, "salt");
+    if (!mb_source_format(block) || !salt || salt->type != MPJ_STR || !sh_salt_valid(salt->text, salt->len)) return NULL;
     return salt->text;
 }
 
@@ -840,6 +865,7 @@ char *sh_mb_read_manifest_file(const char *folder, size_t *len)
 #include "editor_panel_schema.h"
 #include "sdk_module_compiler.h"
 #include "modbundle_editor.inc"
+#include "modbundle_player.inc"
 #include "modbundle_tiles.inc"
 
 mpj *mb_read_manifest(const wchar_t *root, const char *salt)
@@ -849,13 +875,13 @@ mpj *mb_read_manifest(const wchar_t *root, const char *salt)
     mpj *doc = text ? mb_json_parse(text, len, NULL) : NULL;
     const char *id = mb_identity(doc);
     free(text);
-    if (!id || strcmp(id, salt)) { mpj_free(doc); return NULL; }
+    if (!id || !mpj_get(doc, "format") || strcmp(id, salt)) { mpj_free(doc); return NULL; }
     return doc;
 }
 
 static int mb_load_root(sh_mb_bundle *out, mpj *root, const mpj *block, int unbuilt)
 {
-    static const char *const bkeys[] = { "build", "built", "campaign_cvars", "cause", "classes", "edits", "editor", "files", "fonts", "format",
+    static const char *const bkeys[] = { "build", "built", "campaign_cvars", "campaign_plan", "cause", "classes", "edits", "editor", "files", "fonts", "format",
                                          "map_rules", "registries", "rules", "salt", "scripts", "shadows", "spelled", "stock", "tree",
                                          "units_of", "warnings", NULL };
     const mpj *v, *files, *stock, *bundle, *sh;
@@ -867,7 +893,7 @@ static int mb_load_root(sh_mb_bundle *out, mpj *root, const mpj *block, int unbu
         return 0;
     }
     v = mpj_get(block, "format");
-    if (!v || v->type != MPJ_NUM || strcmp(v->text, "2") != 0) {
+    if (!mb_source_format(block) || (!v && !unbuilt)) {
         mb_error(out, sh_mb_format_refusal(v ? v->text : NULL, v && v->type == MPJ_NUM));
         return 0;
     }
@@ -1010,41 +1036,65 @@ int sh_mb_verify_earlier_assets_text(const char *text, size_t len, const char *h
 static int mb_load_modjson(const char *text, size_t len, sh_mb_bundle *out, const wchar_t *folder)
 {
     char *cause = NULL;
-    mpj *root;
-    int ok;
+    mpj *root, *manifest = NULL;
+    int ok = 0;
     if (!out) return 0;
     memset(out, 0, sizeof *out);
     if (!text) { mb_error(out, "cannot read mod.json"); return 0; }
     root = mb_json_parse(text, len, &cause);
     if (!root) { mb_error(out, "mod.json: %s", cause ? cause : "out of memory"); free(cause); return 0; }
-    if (!mb_cvar_ownership(mpj_get(root, SH_MB_BLOCK_KEY), &out->campaign_cvars)) {
-        mpj_free(root); mb_error(out, "mod.json has invalid campaign CVar ownership"); return 0;
+    const mpj *identity = mpj_get(root, SH_MB_BLOCK_KEY);
+    const char *salt = mb_identity(identity);
+    if (!mb_cvar_ownership(identity, &out->campaign_cvars)) {
+        mb_error(out, "mod.json has invalid campaign CVar ownership");
+        goto done;
     }
-    {
-        /* The author's part read as the engine names it (modauthor.h), as the build read it. */
-        const mpj *block = mpj_get(root, SH_MB_BLOCK_KEY), *salt = block ? mpj_get(block, "salt") : NULL;
-        if (salt && salt->type == MPJ_STR && sh_salt_valid(salt->text, salt->len)) {
-            char id[SH_SALT_LEN + 1], *engine;
-            size_t en = 0;
-            mpj *again;
-            memcpy(id, salt->text, SH_SALT_LEN);
-            id[SH_SALT_LEN] = 0;
-            if (!sh_ma_string_keys(text, len, sh_strkey_author, &out->own_keys, &out->own_key_count)) {
-                mpj_free(root);
-                mb_error(out, "out of memory");
-                return 0;
+    if (folder) {
+        /* Recreate the effective source before resolving names and checking the
+         * build hash. Old manifests and inline bundles already have their settings. */
+        manifest = mb_read_manifest(folder, salt);
+        size_t assembled_len = 0;
+        out->unit_source = mb_editor_source(folder, text, len, &assembled_len, &cause);
+        if (cause) { mb_error(out, "%s", cause); goto done; }
+        const mpj *plan = mpj_get(manifest, "campaign_plan");
+        if (plan) {
+            memcpy(out->id, salt, SH_SALT_LEN + 1);
+            if (plan->type != MPJ_BOOL || !mb_plan_campaign_cvars(out, text, len, plan->b, out->unit_source)) {
+                mb_error(out, MB_BLOCK_EDITED);
+                goto done;
             }
-            engine = sh_ma_json(id, text, len, sh_strkey_author, &en);
-            if (engine && (again = mb_json_parse(engine, en, NULL)) != NULL) { mpj_free(root); root = again; }
-            free(engine);
+        }
+        if (out->updated_source) {
+            free(out->unit_source);
+            out->unit_source = NULL;
+            text = out->updated_source;
+            len = strlen(text);
+        } else if (out->unit_source) {
+            text = out->unit_source;
+            len = assembled_len;
+        }
+        if (out->unit_source || out->updated_source) {
+            mpj_free(root);
+            root = mb_json_parse(text, len, NULL);
+            if (!root) { mb_error(out, MB_BLOCK_EDITED); goto done; }
+            salt = mb_identity(mpj_get(root, SH_MB_BLOCK_KEY));
         }
     }
-    {
-        const mpj *identity = mpj_get(root, SH_MB_BLOCK_KEY);
-        mpj *manifest = folder ? mb_read_manifest(folder, mb_identity(identity)) : NULL;
-        ok = mb_load_root(out, root, manifest ? manifest : identity, folder && !manifest);
-        mpj_free(manifest);
+    if (salt) {
+        size_t en = 0;
+        if (!sh_ma_string_keys(text, len, sh_strkey_author, &out->own_keys, &out->own_key_count)) {
+            mb_error(out, "out of memory");
+            goto done;
+        }
+        char *engine = sh_ma_json(salt, text, len, sh_strkey_author, &en);
+        mpj *again = engine ? mb_json_parse(engine, en, NULL) : NULL;
+        if (again) { mpj_free(root); root = again; }
+        free(engine);
     }
+    ok = mb_load_root(out, root, manifest ? manifest : mpj_get(root, SH_MB_BLOCK_KEY), folder && !manifest);
+done:
+    free(cause);
+    mpj_free(manifest);
     mpj_free(root);
     return ok;
 }
@@ -1059,21 +1109,12 @@ int sh_mb_load(const char *path, sh_mb_bundle *out)
     size_t len = 0;
     wchar_t *full = path ? sh_mb_wpath(path) : NULL, *leaf = full ? wcsrchr(full, L'\\') : NULL;
     char *text = full ? (char *)mb_read_wfile(full, MB_ANY_SIZE, &len) : NULL;
-    int source = leaf && !_wcsicmp(leaf + 1, L"mod.json"), assembled = 0, ok;
+    int source = leaf && !_wcsicmp(leaf + 1, L"mod.json"), ok;
     if (source) {
         if (leaf > full && leaf[-1] == L':') leaf[1] = 0;
         else *leaf = 0;
     }
-    if (source && text) {
-        char *reason = NULL, *effective = mb_editor_source(full, text, len, &len, &reason);
-        if (reason) {
-            if (out) { memset(out, 0, sizeof *out); mb_error(out, "%s", reason); }
-            free(reason); free(text); free(full); return 0;
-        }
-        if (effective) { free(text); text = effective; assembled = 1; }
-    }
     ok = mb_load_modjson(text, len, out, source ? full : NULL);
-    if (ok && assembled) { out->unit_source = text; text = NULL; }
     free(text);
     free(full);
     return ok;
@@ -1340,25 +1381,25 @@ static char *mb_edit_campaign_cvar(const char *text, size_t len, const char *nam
     return NULL;
 }
 
-char *mb_campaign_source(const char *text, size_t len, size_t *written)
+int mb_source_current(const sh_mb_bundle *b, const char *text, size_t size, char **cause)
 {
-    char *one = mb_edit_campaign_cvar(text, len, mb_campaign_cvars[0], "\"0\"", &len);
-    char *both = one ? mb_edit_campaign_cvar(one, len, mb_campaign_cvars[1], "\"0\"", written) : NULL;
-    free(one);
-    return both;
+    char digest[SH_MB_HASH_HEX + 1];
+    if (!b->updated_source || b->errors) return 1;
+    if (text) {
+        sh_mb_sha256_hex(text, size, digest);
+        if (!strcmp(digest, b->cvar_source_hash) || !strcmp(digest, b->cvar_identity_hash)) return 1;
+    }
+    return mb_cause(cause, "mod.json changed during the build; press Refresh to build the latest edits");
 }
 
 int mb_source_update(const sh_mb_bundle *b, const char *text, size_t size,
                             char **update, size_t *len, char **cause)
 {
-    char digest[SH_MB_HASH_HEX + 1];
     *len = size;
     *update = NULL;
     if (!b->updated_source || b->errors) return 1;
     if (!strcmp(b->updated_source, text)) return 1;
-    sh_mb_sha256_hex(text, size, digest);
-    if (strcmp(digest, b->cvar_source_hash))
-        return mb_cause(cause, "mod.json changed during the build; press Refresh to build the latest edits");
+    if (!mb_source_current(b, text, size, cause)) return 0;
     *len = strlen(b->updated_source);
     *update = mb_strndup(b->updated_source, *len);
     return *update != NULL || mb_cause(cause, "out of memory");
@@ -1469,8 +1510,12 @@ char *sh_mb_salt_modjson(const char *text, size_t n, const char *from, const cha
 }
 
 /* A null entry remembers an insertion. A scalar remembers the author's value while the gate is forced off. */
-int mb_plan_campaign_cvars(sh_mb_bundle *b, const char *text, size_t len, int needed)
+int mb_plan_campaign_cvars(sh_mb_bundle *b, const char *raw, size_t raw_len, int needed, const char *assembled)
 {
+    /* Project over the assembled requirements. Guard the original mod.json
+     * separately so a sidecar can never be written back into it. */
+    const char *text = assembled ? assembled : raw;
+    size_t len = assembled ? strlen(assembled) : raw_len;
     mpj *doc = mb_json_parse(text, len, NULL);
     const mpj *current = mpj_get(mpj_get(doc, "requirements"), "cvars");
     const mpj *previous = mpj_get(mpj_get(doc, SH_MB_BLOCK_KEY), "campaign_cvars");
@@ -1534,7 +1579,14 @@ int mb_plan_campaign_cvars(sh_mb_bundle *b, const char *text, size_t len, int ne
         if (history.oom) goto done;
         b->updated_source = mb_salt_source(edited ? edited : text, size, NULL, b->id, history.p, NULL);
         if (!b->updated_source) goto done;
-        sh_mb_sha256_hex(text, len, b->cvar_source_hash);
+        sh_mb_sha256_hex(raw, raw_len, b->cvar_source_hash);
+        if (!mpj_get(doc, SH_MB_BLOCK_KEY)) {
+            size_t salted_len;
+            char *salted = mb_salt_source(raw, raw_len, NULL, b->id, NULL, &salted_len);
+            if (!salted) goto done;
+            sh_mb_sha256_hex(salted, salted_len, b->cvar_identity_hash);
+            free(salted);
+        }
         free(b->campaign_cvars);
         b->campaign_cvars = history.p;
         history.p = NULL;
@@ -1546,6 +1598,24 @@ done:
     mpj_free(doc);
     return ok;
 }
+int sh_mb_campaign_requirements(const char *salt, const char *text, size_t len, int needed, char **result)
+{
+    sh_mb_bundle b = {0};
+    int ok;
+    *result = NULL;
+    if (!salt || !sh_salt_valid(salt, strlen(salt))) return 0;
+    memcpy(b.id, salt, sizeof b.id);
+    ok = mb_plan_campaign_cvars(&b, text, len, needed, NULL);
+    if (ok) {
+        if (b.updated_source) { text = b.updated_source; len = strlen(text); }
+        ok = mb_read_completed_requirements(&b, text, len);
+        *result = b.requirements;
+        b.requirements = NULL;
+    }
+    sh_mb_free(&b);
+    return ok;
+}
+
 /* ------------------------------------------- a new mod's strings keys ---- */
 /* At every scan that moves a folder's own content under its salt, its strings keys without the "<salt>_"
  * prefix (string edits aside) gain it and their "#str_<key>" references follow (sh_ms_assign_salt). A key is
@@ -1887,6 +1957,8 @@ char *mb_block_text(const sh_mb_bundle *b, int inline_source)
     int first;
     mb_puts(&o, "{\"format\":2,\"salt\":");
     mb_put_jcstr(&o, b->id);
+    if (!inline_source && b->updated_source)
+        mb_puts(&o, mb_uses_campaign(b) ? ",\"campaign_plan\":true" : ",\"campaign_plan\":false");
     if (inline_source && b->campaign_cvars) {
         mb_puts(&o, ",\"campaign_cvars\":");
         mb_puts(&o, b->campaign_cvars);
@@ -1966,6 +2038,14 @@ char *mb_block_text(const sh_mb_bundle *b, int inline_source)
         mb_put_jcstr(&o, f->blob);
         mb_puts(&o, ",\"size\":");
         mb_put_u64(&o, f->size);
+        if (!inline_source && f->generated_count) {
+            mb_puts(&o, ",\"generated\":[");
+            for (size_t j = 0; j < f->generated_count; ++j) {
+                if (j) mb_put(&o, ",", 1);
+                mb_put_jcstr(&o, f->generated[j]);
+            }
+            mb_put(&o, "]", 1);
+        }
         mb_put_needs(&o, f);
         mb_put(&o, "}", 1);
     }

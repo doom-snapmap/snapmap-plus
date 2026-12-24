@@ -271,7 +271,9 @@ char *sh_mb_read_editor_source(const char *folder, size_t *len)
     return source;
 }
 
-static int mb_module_sources(mpj *doc,const wchar_t *dir,const char *prefix,int depth){
+#include "modbundle_sidecars.inc"
+
+static int mb_module_sources(mpj *doc,const wchar_t *dir,const char *prefix,int depth,char **cause){
  if(depth>48)return 0;
  wchar_t *pattern=mb_wjoin(dir,L"*");WIN32_FIND_DATAW data;
  HANDLE h=pattern?FindFirstFileW(pattern,&data):INVALID_HANDLE_VALUE;free(pattern);
@@ -283,7 +285,8 @@ static int mb_module_sources(mpj *doc,const wchar_t *dir,const char *prefix,int 
  char *leaf=sh_mb_utf8(data.cFileName),*key=leaf?sh_textf("%s%s%s",prefix,*prefix?"/":"",leaf):NULL;
  wchar_t *path=mb_wjoin(dir,data.cFileName);
  if(!path||!key)ok=0;
- else if(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)ok=mb_module_sources(doc,path,key,depth+1);
+ else if(data.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY)ok=mb_module_sources(doc,path,key,depth+1,cause);
+ else if(mb_ends(key,".source.json"))ok=mb_recipe_add(doc,dir,path,key,cause);
  else if(mb_ends(key,".decl")){
  size_t n=0;char *body=(char*)mb_read_wfile(path,64u<<20,&n);
  key[strlen(key)-5]=0;
@@ -293,14 +296,14 @@ static int mb_module_sources(mpj *doc,const wchar_t *dir,const char *prefix,int 
  }while(ok&&FindNextFileW(h,&data));
  FindClose(h);return ok;
 }
-char *mb_editor_source(const wchar_t *folder,const char *source,size_t len,size_t *size,char **cause){
+static char *mb_editor_modules(const wchar_t *folder,const char *source,size_t len,size_t *size,char **cause){
  char *base=mb_editor_base(folder,source,len,size,cause);
  if(!folder||(cause&&*cause))return base;
  wchar_t *dir=mb_wjoin(folder,L"map-modules");
  DWORD attr=dir?GetFileAttributesW(dir):INVALID_FILE_ATTRIBUTES;
  if(attr==INVALID_FILE_ATTRIBUTES){free(dir);return base;}
  mpj *doc=mb_json_parse(base?base:source,base?*size:len,cause);
- int ok=doc&&!(attr&FILE_ATTRIBUTE_REPARSE_POINT)&&mb_module_sources(doc,dir,"",0);
+ int ok=doc&&!(attr&FILE_ATTRIBUTE_REPARSE_POINT)&&mb_module_sources(doc,dir,"",0,cause);
  free(dir);free(base);
  const mpj *rows=mpj_get(mpj_get(doc,"editor"),"modules");
  if(rows&&rows->type!=MPJ_OBJ)ok=0;

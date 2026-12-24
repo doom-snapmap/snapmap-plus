@@ -184,6 +184,7 @@ static void test_install(const char *fixture, const char *tmp)
     mt_mkdirs_for(src);
     CreateDirectoryA(path, NULL);
     CHECK(mt_copy_tree(fixture, src));
+    mt_write(src, "player\\skins\\test.decl", "{ type player_skin, name Test, first_person \"meshes/imp_copy.md6\" }");
     CHECK(sh_ms_set_root(root));
     CHECK(sh_ms_enumerate(&list) && list.count == 0);
     sh_ms_list_free(&list);
@@ -197,6 +198,9 @@ static void test_install(const char *fixture, const char *tmp)
     _snprintf_s(path, sizeof path, _TRUNCATE,
                 "%s\\alex.r2-imp\\meshes\\imp_copy.md6.decl", root);
     CHECK(links_of(path) == 1 && !(GetFileAttributesA(path) & FILE_ATTRIBUTE_READONLY));
+    CHECK(b.extra && strstr(b.extra, "player_skins"));
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\alex.r2-imp\\player\\skins\\test.decl", root);
+    CHECK(GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES);
     strcpy_s(h1, sizeof h1, b.hash);
     sh_mb_free(&b);
 
@@ -299,6 +303,19 @@ static void test_fresh_folder_salted(const char *tmp)
         CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.rebuilt == 1);
         CHECK(entry_of("cyberprobe", s2, h2, &usable) && usable && !strcmp(s2, salt) && strcmp(h2, hash));
         strcpy_s(hash, sizeof hash, h2);
+    }
+    /* A switch is a profile update only. Boot leaves a disabled folder
+     * untouched. An explicit Refresh repairs it without activating it. */
+    {
+        char s2[SH_SALT_LEN + 1], h2[65], before[65], after[65];
+        CHECK(sh_mb_tree_hash(dir, before) && sh_ms_set_disabled(salt, 1));
+        CHECK(sh_mb_tree_hash(dir, after) && !strcmp(before, after));
+        mt_delete(dir, SH_MB_BUILD_MANIFEST);
+        CHECK(sh_ms_boot_sync(&RESOLVER, NULL, 0) == 0 && !mt_has(dir, SH_MB_BUILD_MANIFEST));
+        CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.rebuilt == 1 && sh_ms_disabled(salt));
+        CHECK(sh_ms_set_disabled(salt, 0));
+        CHECK(sh_mb_tree_hash(dir, after) && !strcmp(before, after));
+        CHECK(entry_of("cyberprobe", s2, h2, &usable) && usable && !strcmp(s2, salt) && !strcmp(h2, hash));
     }
     /* Discarding or mixing the local build cache never changes the source's identity. */
     {
@@ -533,7 +550,7 @@ static void test_fresh_folder_refusals(const char *tmp)
     }
 }
 
-/* An outside converter (Doomforge) writes a folder already salted, with only {"format":2,"salt":"<salt>"}
+/* An outside converter (Doomforge) writes a folder already salted, with only {"salt":"<salt>"}
  * and binaries naming that salt. The first scan keeps the salt; a second folder of the same salt is a copy
  * and gets a new one, with its build recording the binaries' salt as "spelled" for serving to map. */
 static void conv_make(const char *dir, const char *salt)
@@ -542,7 +559,7 @@ static void conv_make(const char *dir, const char *salt)
     FILE *f = NULL;
     static const char bytes[] = "MD6\0\0\0material mods/cvsalt00/skin\0";
     _snprintf_s(text, sizeof text, _TRUNCATE,
-                "{\r\n  \"name\": \"Converted demon\",\r\n  \"snapmap-plus\": {\"format\": 2, \"salt\": \"%s\"}\r\n}\r\n", salt);
+                "{\r\n  \"name\": \"Converted demon\",\r\n  \"snapmap-plus\": {\"salt\": \"%s\"}\r\n}\r\n", salt);
     mt_write(dir, "mod.json", text);
     mt_write(dir, FB_BASE, "{\r\n\tinherit = \"monster/imp\";\r\n}");
     _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\meshes\\m.bmd6model", dir);
@@ -562,8 +579,13 @@ static void test_converter_salt(const char *tmp)
     CHECK(sh_ms_set_root(root));
     _snprintf_s(a, sizeof a, _TRUNCATE, "%s\\Converted demon", root);
     conv_make(a, "cvsalt00");
+    mj0 = slurp(a, "mod.json", NULL);
     CHECK(sh_ms_sync(&RESOLVER, &ss) && ss.rebuilt == 1 && ss.failed == 0 && ss.resalted == 0);
     CHECK(entry_of("Converted demon", salt, NULL, &usable) && usable && !strcmp(salt, "cvsalt00"));
+    mj1 = slurp(a, "mod.json", NULL);
+    CHECK(mj0 && mj1 && !strcmp(mj0, mj1));
+    free(mj0);
+    free(mj1);
     /* The same converter output again, in another folder. */
     _snprintf_s(b, sizeof b, _TRUNCATE, "%s\\Converted demon again", root);
     conv_make(b, "cvsalt00");
@@ -917,15 +939,14 @@ static void test_new_mod(const char *tmp)
     if (cause[0]) fprintf(stderr, "  new mod: %s\n", cause);
     fl = strlen(folder);
     CHECK(sh_salt_valid(salt, strlen(salt)) && fl > 11 && !strcmp(folder + fl - 12, "\\Hell Guards"));
-    CHECK(!strcmp(example, "editor/toybox.json"));
+    CHECK(!strcmp(example, "entities/example_crate.decl"));
     t = slurp(folder, "mod.json", NULL);
     CHECK(t && !strstr(t, "\"strings\"") && strstr(t, "\"format\": 2") && strstr(t, salt));
     free(t);
-    t = slurp(folder, "editor/strings.json", NULL);
-    CHECK(t && strstr(t, "\"category\": \"Hell Guards\"") && strstr(t, "\"example_crate_name\""));
-    free(t);
+    CHECK(!mt_has(folder, "editor\\toybox.json") && !mt_has(folder, "editor\\strings.json"));
     t = slurp(folder, example, NULL);
-    CHECK(t && strstr(t, "\"entity\": \"entities/example_crate\"") && strstr(t, "editor/templates/example_crate.decl"));
+    CHECK(t && strstr(t, "type prop") && strstr(t, "name \"Example crate\"") &&
+          strstr(t, "models/snapmaps/props/new/crate01.lwo") && !strstr(t, salt));
     free(t);
     CHECK(sh_mb_descriptor_state(folder) == SH_MB_DESC_BUILT);
     CHECK(HO2(folder, cause, sh_ms_new_mod("Hell Guards", s2, HO_P(0), HO_P(1))) && strstr(folder, "Hell Guards (2)") && strcmp(s2, salt));
@@ -942,10 +963,17 @@ static void test_new_mod(const char *tmp)
         sh_ms_install_stats st;
         _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\Hell Guards", root);
         _snprintf_s(second, sizeof second, _TRUNCATE, "%s\\newmod-import\\mods", tmp);
+        mt_write(src, "map-modules\\hall.decl", "{ type module, title Hall, source room, size { 2048, 2048, 512 } }");
+        mt_write(src, "map-modules\\hall.source.json", "{\"source\":\"doom2016-stock\",\"recipe\":{\"map\":\"maps/game/test\"},"
+                 "\"resources\":[],\"files\":{\"map-modules/hall.decl\":{\"mode\":\"derived\"}}}");
+        mt_write(src, "gameplay\\requirements.json", "{\"cvars\":{\"g_test\":2}}");
+        mt_write(src, "gameplay\\carriers.json", "{\"animation_events\":[]}");
         CHECK(sh_ms_set_root(second));
         CHECK(HO2(imported, cause, sh_ms_install_from_folder(src, &GAME, HO_P(0), &st, NULL, HO_P(1))));
         _snprintf_s(dest, sizeof dest, _TRUNCATE, "%s\\%s", second, imported);
-        CHECK(mt_has(dest, "editor\\toybox.json") && mt_has(dest, "editor\\strings.json") &&
+        CHECK(mt_has(dest, "map-modules\\hall.source.json") && mt_has(dest, "gameplay\\requirements.json"));
+        CHECK(mt_has(dest, "gameplay\\carriers.json"));
+        CHECK(mt_has(dest, "entities\\example_crate.decl") && !mt_has(dest, "editor\\toybox.json") &&
               !mt_has(dest, "decls\\snapeditorentitydef\\example_crate.decl"));
         CHECK(sh_ms_sync(&GAME, &ss) && !ss.failed);
     }

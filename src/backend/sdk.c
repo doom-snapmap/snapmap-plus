@@ -11,6 +11,7 @@
 #include "modprog.h"
 #include "modwound.h"
 #include "modenemy.h"
+#include "enemy_placement.h"
 #include "sdk_archetypes.h"
 #include "sdk_logic_node.h"
 #include "sdk_weapon.h"
@@ -159,6 +160,32 @@ void sh_sdk_entity_rows(const char *salt, const char *mod_name, const char *defa
     (void)default_category_tag;
     if (!request || !text || !len || !add_decl) return;
     if (!sdk_first_type(text, len, kind, sizeof kind)) return;
+
+    /* The builder already included this enemy's encounter and row in the
+     * selected unit. Resolve its labels with the other SDK strings. */
+    if (!strcmp(kind, "enemy")) {
+        sdk_doc doc;
+        enemy_placement place;
+        char why[200];
+        if (!add_string || sdk_parse(request, text, len, &doc, why, sizeof why) != 1) return;
+        char *actor = sh_sdk_decl_name(request);
+        if (actor && enemy_placement_read(&doc, &place, why, sizeof why) && place.toybox) {
+            char key[512];
+            const char *leaf = strrchr(actor, '/');
+            const char *title = *place.title ? place.title : leaf ? leaf + 1 : actor;
+            if (enemy_string_key(key, sizeof key, actor, "title", place.title))
+                (void)add_string(ctx, key, title);
+            if (enemy_string_key(key, sizeof key, actor, "description", place.description))
+                (void)add_string(ctx, key, *place.description ? place.description : title);
+            if (*place.category && enemy_string_key(key, sizeof key, actor, "category", place.category))
+                (void)add_string(ctx, key, place.category);
+            if (*place.tab && enemy_string_key(key, sizeof key, actor, "tab", place.tab))
+                (void)add_string(ctx, key, place.tab);
+        }
+        free(actor);
+        sdk_doc_free(&doc);
+        return;
+    }
 
     if (!strcmp(kind, "logic_node")) {
         sh_logic_node_result res;

@@ -1189,7 +1189,7 @@ These backend files share the work:
   "choices"?,"labels"?}`: the salt names the mod, the units name the content by
   root, and the composition hash of the units is the row's build. A local row
   is `{"mod":"<salt>","name","size","local":true,"roots":[...],"choices"?,
-  "build"?, "labels"?}` and follows its installed folder. **Use in this map** is the root `map` in a
+  "build"?, "labels"?}` and follows its installed folder. **Apply to map** is the root `map` in a
   local row's `roots` and a `map` unit in a pin. Placeable mods derive membership from object and
   asset names. On local resolution an installed placeable build clears a stale map flag. Readers
   discard obsolete `rule/` selections from roots, units and unavailable names, including rows left
@@ -6240,7 +6240,7 @@ the placement applies its map requirements, and cancelling releases the temporar
   any placed object does. A row whose roots hold `map` (the prefab's map used
   the mod map-wide) is, when the open map does not list it (its scope listing,
   else its manifest rows), given to the open map the same way through the Mods
-  tab's Use in this map (`sh_modui_run(SH_MODS_ACT_MAP_ADD)`, given the folder
+  tab's Apply to map (`sh_modui_run(SH_MODS_ACT_MAP_ADD)`, given the folder
   of the build that serves the row, else its salt); the Mods tab shows the new
   row, and a row that could not be added gets one console line. Then the
   placement goes on unchanged.
@@ -6683,7 +6683,7 @@ author. There are four kinds.
 - `support` belongs to a mod with Toybox cards, modules or encounter demons. Its
   native edits, replacements, CVars, commands, unowned entry scripts, shared HUD,
   scenes, player definitions and strings follow any placed object or referenced asset.
-- `map` carries those changes for a mod with nothing to place. **Use in this map**
+- `map` carries those changes for a mod with nothing to place. **Apply to map**
   is the only manual selection. Editor-only mods have no map unit.
 
 The editor keeps palette resources available without activating global changes.

@@ -10,7 +10,7 @@ Actor health and combat notifications.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `act:health_fraction()` | `number\|nil` | server | none | Returns current health divided by maximum health, or nil without a positive maximum. |
+| `act:health_fraction()` | `number\|nil` | server (`client_callable`) | none | Returns current health divided by maximum health, or nil without a positive maximum. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|
@@ -36,37 +36,37 @@ Entity queries, transforms, physics, interaction and lifetime notifications.
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
 | `entity.spawn(definition, position [, yaw_or_opts [, opts]])` | `entity\|nil` | server | entity | Creates an instance owned by the calling mod and applies its edits before spawn callbacks run. Options: `yaw` (number) Overrides positional yaw, in degrees; `angles` (vec3) Full pitch, yaw and roll in degrees, overriding yaw; `scale` (number\|vec3) Positive uniform scale or scale on each model axis; `args` (table) Writable inline edit properties by reflected path, with boolean, numeric or enum values. Invalid edits reject the whole spawn. |
-| `e:position()` | `vec3\|nil` | server | none | Returns the entity's position in game units. |
+| `e:position()` | `vec3\|nil` | server (`client_callable`) | none | Returns the entity's position in game units. |
 | `e:set_position(position)` | `boolean` | server | entity | Moves the entity to a position, keeping its facing. |
-| `e:yaw()` | `number\|nil` | server | none | Returns the direction the entity faces, in degrees around the vertical axis. |
+| `e:yaw()` | `number\|nil` | server (`client_callable`) | none | Returns the direction the entity faces, in degrees around the vertical axis. |
 | `e:set_yaw(yaw)` | `boolean` | server | entity | Turns the entity to face a direction in degrees around the vertical axis, keeping its position. |
 | `e:face_body(target [, blend [, min_angle]])` | `boolean` | server | entity | Turns the entity's body part of the way toward a target in its own plane, so calling it each frame eases it around. |
-| `e:axis()` | `table\|nil` | server | none | Returns the entity's orientation as its forward, left and up direction vectors. |
-| `e:velocity()` | `vec3\|nil` | server | none | Returns the entity's velocity. |
+| `e:axis()` | `table\|nil` | server (`client_callable`) | none | Returns the entity's orientation as its forward, left and up direction vectors. |
+| `e:velocity()` | `vec3\|nil` | server (`client_callable`) | none | Returns the entity's velocity. |
 | `e:set_velocity(velocity)` | `boolean` | server | entity | Sets the entity's velocity. |
-| `e:health()` | `number\|nil` | server | none | Returns the entity's current health. |
+| `e:health()` | `number\|nil` | server (`client_callable`) | none | Returns the entity's current health. |
 | `e:spawn_id()` | `integer\|nil, boolean\|nil` | server | none | Identifies one lifetime and reports ownership so scripts can track their own helpers. |
 | `e:sh_props()` | `table\|nil` | server | none | Reads this mod's declared Object Properties switches from the placement. |
-| `e:max_health()` | `number\|nil` | server | none | Returns the maximum health of a player or demon. |
+| `e:max_health()` | `number\|nil` | server (`client_callable`) | none | Returns the maximum health of a player or demon. |
 | `e:set_health(health)` | `boolean` | server | entity | Sets a demon's health (at least 1), or heals a player up to their maximum; it cannot hurt a player or kill. |
-| `e:alive()` | `boolean` | server | none | Tells whether the entity still exists and, for a demon or player, has health left. |
-| `e:definition()` | `string\|nil` | server | none | Returns the name of the entity definition the entity was made from, as a script writes it. |
-| `e:distance(to)` | `number\|nil` | server | none | Returns the straight-line distance from the entity to a position or another entity. |
-| `e:is_player()` | `boolean` | server | none | Tells whether the entity is a player. |
+| `e:alive()` | `boolean` | server (`client_callable`) | none | Tells whether the entity still exists and, for a demon or player, has health left. |
+| `e:definition()` | `string\|nil` | server (`client_callable`) | none | Returns the name of the entity definition the entity was made from, as a script writes it. |
+| `e:distance(to)` | `number\|nil` | server (`client_callable`) | none | Returns the straight-line distance from the entity to a position or another entity. |
+| `e:is_player()` | `boolean` | server (`client_callable`) | none | Tells whether the entity is a player. |
 | `e:remove()` | `boolean` | server | entity | Removes the entity from the map. |
-| `e:view_angle_to(target [, from_eye [, include_weapon_kick]])` | `number\|nil` | server | none | Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target. |
+| `e:view_angle_to(target [, from_eye [, include_weapon_kick]])` | `number\|nil` | server (`client_callable`) | none | Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target. |
 | `e:animation_state(node [, via])` | `boolean` | server | entity | Asks the entity to change to an animWeb animation node, optionally passing through another node first. |
 | `e:force_animation(node [, blend])` | `boolean` | server | entity | Forces the entity into an animWeb animation node, blending over a number of seconds. |
-| `e:animation_finished()` | `boolean\|nil` | server | none | Tells whether the animation last requested with animation_state or force_animation has finished. |
-| `e:current_animation()` | `string\|nil` | server | none | Returns the animWeb node a demon is currently playing, or nil for any other entity. |
-| `e:animation_event(event)` | `boolean\|nil` | server | none | Tells whether a stage of a demon's requested animation has been reached; nil for any other entity. |
+| `e:animation_finished()` | `boolean\|nil` | server (`client_callable`) | none | Tells whether the animation last requested with animation_state or force_animation has finished. |
+| `e:current_animation()` | `string\|nil` | server (`client_callable`) | none | Returns the animWeb node a demon is currently playing, or nil for any other entity. |
+| `e:animation_event(event)` | `boolean\|nil` | server (`client_callable`) | none | Tells whether a stage of a demon's requested animation has been reached; nil for any other entity. |
 | `e:tint(red, green, blue [, seconds])` | `boolean\|nil` | server | entity | Tints the entity's colour, fading over a number of seconds. |
 | `e:glow(red, green, blue [, seconds [, strength]])` | `boolean\|nil` | server | entity | Makes the entity glow in a colour, fading over a number of seconds. |
-| `entity.all([filter_or_opts])` | `entity[]` | server | none | Lists live map entities in slot order, including subclasses and matching all supplied filters. |
-| `e:responds_to(event_name [, base_only])` | `boolean` | server | none | Tests whether the entity handles a named event, optionally using the base event predicate. |
-| `e:team()` | `enum:gameTeam_t\|nil` | server | none | Returns the team member name, or nil for a gone handle or unknown team. |
+| `entity.all([filter_or_opts])` | `entity[]` | server (`client_callable`) | none | Lists live map entities in slot order, including subclasses and matching all supplied filters. |
+| `e:responds_to(event_name [, base_only])` | `boolean` | server (`client_callable`) | none | Tests whether the entity handles a named event, optionally using the base event predicate. |
+| `e:team()` | `enum:gameTeam_t\|nil` | server (`client_callable`) | none | Returns the team member name, or nil for a gone handle or unknown team. |
 | `e:set_team(team)` | `boolean` | server | none | Changes team through the game so it can issue the team change notice. |
-| `trig:is_enabled()` | `boolean` | server | none | Tests whether this trigger is currently enabled. |
+| `trig:is_enabled()` | `boolean` | server (`client_callable`) | none | Tests whether this trigger is currently enabled. |
 | `trig:set_enabled(enabled)` | `boolean` | server | none | Sends the enable or disable event to the trigger. |
 | `e:add_force(force [, point [, opts]])` | `boolean` | server | none | Applies a world-space force at the given point or at the entity origin. Options: `body` (integer) Physics body index, default zero; `source` (entity) Entity exerting the force, omitted for the world. |
 | `e:wake_physics()` | `boolean` | server | none | Wakes the physics object. |

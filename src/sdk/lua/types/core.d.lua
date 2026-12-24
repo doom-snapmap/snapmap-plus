@@ -619,7 +619,7 @@ function Handle:run_event(name, ...) end
 function Handle:queue_event(name, ...) end
 
 ---Reads one of the handle's engine fields by name.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param path? string A field name or dotted path such as "team"; empty or absent reads the whole object.
 ---@return any # The field's value: a number, boolean, string, entity or table, as its type describes
 function Handle:get(path) end
@@ -632,13 +632,13 @@ function Handle:get(path) end
 function Handle:set(path, value) end
 
 ---Lists the engine fields the entity (or the object at a path in it) has.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param path? string A field name or dotted path; empty or absent lists the entity itself.
 ---@return table|nil # A list of { name, type, kind } records, one per field; nil when the entity is gone. For a path that is a single value, one { kind, type } record
 function Handle:fields(path) end
 
 ---Returns the name of the handle's engine class.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil # the engine class name, such as "idAI2"; nil when the entity is gone
 function Handle:class() end
 
@@ -652,7 +652,7 @@ function Handle:exists() end
 local Entity = {}
 
 ---Returns the corners of the entity's bounding box, or nil when it cannot be read.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Vec3|nil mins # the box's lowest corner
 ---@return Vec3|nil maxs # the box's highest corner
 function Entity:bounds() end
@@ -692,7 +692,7 @@ function Timer:active() end
 local Decl = {}
 
 ---Reads one of the decl's fields by name.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param path? string A field name or dotted path; empty or absent reads the whole decl.
 ---@return any # The field's value
 function Decl:get(path) end
@@ -705,33 +705,33 @@ function Decl:get(path) end
 function Decl:set(path, value) end
 
 ---Lists the fields the decl (or the object at a path in it) has.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param path? string A field name or dotted path; empty or absent lists the decl itself.
 ---@return table # A list of { name, type, kind } records, one per field
 function Decl:fields(path) end
 
 ---Returns the decl's name.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil
 function Decl:name() end
 
 ---Returns the decl's type, as it was named in the call that made it.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string
 function Decl:type() end
 
 ---Returns true while the declaration is registered under its original name.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean
 function Decl:exists() end
 
 ---Returns the declaration's reflected class when the registry describes it.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil
 function Decl:class() end
 
 ---Lists loaded names with decl.list(type, prefix_or_opts), optionally filtering by prefix and mod.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param type string An offered decl type such as damage.
 ---@param prefix_or_opts? string|table A case-insensitive full-name prefix or a table with prefix and mod. Set mod to true for this mod, a salt for that mod, or false for all.
 ---@return table # Sorted full resource names.
@@ -788,7 +788,7 @@ function console.variable(name, default_value, opts) end
 events = {}
 
 ---Describes the arguments, result, documentation and permitted operations of an engine event.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param name string The engine event's name.
 ---@return table|nil
 function events.info(name) end
@@ -805,7 +805,7 @@ on = {}
 function on.enemy(entitydef) end
 
 ---Registers a handler on a named hook, the same as calling on.<hook>(key, fn); a second call with the same key replaces the first.
----Realm: server. Leaves behind: hooks.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: hooks.
 ---@param hook string The hook's name, such as before_player_input or camera.
 ---@param key string|Entity A name that identifies this handler, or an entity that ties it to that entity and is passed to the handler first.
 ---@param handler? function The handler; nil removes the handler registered under this key.
@@ -814,7 +814,7 @@ function on.enemy(entitydef) end
 function on.add(hook, key, handler, opts) end
 
 ---Removes a hook by key, or both event registrations with on.unhook("event", name, key).
----Realm: server. Leaves behind: hooks.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: hooks.
 ---@param hook string
 ---@param key string|Entity
 ---@param event_key? string|Entity
@@ -1072,7 +1072,7 @@ function platform() end
 function read_data(path) end
 
 ---Looks up a decl by type and name and returns an object to read and write it.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param type string The decl's type, such as "damage".
 ---@param name string|GameName The decl's name in this mod, or a game decl written native(name).
 ---@return Decl
@@ -1087,7 +1087,7 @@ function decl(type, name) end
 function create_decl(type, name, text_or_table) end
 
 ---Returns a game enumeration as a table from member name to number.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param name string The engine enumeration's name.
 ---@return table # A table mapping each member's name to its number
 function enum(name) end

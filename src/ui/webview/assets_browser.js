@@ -715,6 +715,9 @@
       var p = abPins[i];
       if (!p || !p.name || !p.type) continue;
       abPinIx[abPinKey(p.name)] = p.type;
+      /* Hide unavailable rooms without removing a saved favorite. */
+      if (p.type === 'module' && abCustomModule(p.name) &&
+          !(abSources.module && abSources.module[abPinKey(p.name)])) continue;
       names.push(p.name);
     }
     abNames['pinned'] = names;
@@ -3176,7 +3179,36 @@
     if (type === 'sound' && !abSndBank) abRequestKind(AB_KIND_SNDBANK);
     abFetchQualifier(type);
   }
+  /* Only the Modules list includes dynamic mod rows. Both mounts share
+   * that catalog. Discard a reply already in flight before asking again. */
+  var abCatalogRevision = null;
+  function abModsPublished(revision) {
+    var before = abCatalogRevision;
+    abCatalogRevision = revision;
+    if (before === null || before === revision) return;
+    post({cmd:'settingsLoad'}); /* Player skins, HUDs, scripts and settings. */
+    var kind = abType('module').kind;
+    delete abNames.module;
+    delete abSources.module;
+    delete abCounts.module;
+    delete abSourceCounts.module;
+    delete abTrees.module;
+    delete abTrees['module@snapmap'];
+    delete abTrees['module@campaign'];
+    abPinsRebuild();
+    abMounts.forEach(function(m) {
+      if (m.type === 'module' && abCustomModule(m.sel)) abClearSelection(m);
+    });
+    if (abPendingKinds[kind]) abPendingKinds[kind] = 2;
+    else if (abCatalogResident('module')) abRequestKind(kind);
+    abMounts.forEach(abRenderTree);
+  }
   function onAssetList(d) {
+    if (abPendingKinds[d.assetKind] === 2) {
+      delete abPendingKinds[d.assetKind];
+      if (abCatalogResident('module')) abRequestKind(d.assetKind);
+      return;
+    }
     delete abPendingKinds[d.assetKind];
     if (d.assetKind === AB_KIND_SNDBANK) {
       var map = {};
@@ -3226,6 +3258,7 @@
     if (!abCatalogResident(t.id)) { abMounts.forEach(abRenderTree); return; }
     abNames[t.id] = names;
     abSources[t.id] = merged.sources;
+    if (t.id === 'module') abPinsRebuild();
     abTrees[t.id] = null;
     abTrees[t.id + '@snapmap'] = null;
     abTrees[t.id + '@campaign'] = null;

@@ -496,7 +496,8 @@ void mb_hud_compile(mb_walk *w)
                 mb_error(b,"Check the name, description and size of %s/%s in mod.json.",kind,id);
         }
     }
-    if (!b->errors) {
+    /* An atlas without a font adds no catalog. Keep absent metadata absent in the build hash. */
+    if (!b->errors && root && root->n) {
         char *text = mpj_dump_canonical(root,NULL,NULL,0);
         if (text) { free(b->extra); b->extra = text; }
         else mb_error(b,"Could not save HUD metrics. Use plain decimal pixel values.");

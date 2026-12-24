@@ -3,12 +3,14 @@
 
 #include <ctype.h>
 #include <math.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "sdk.h"
 #include "sdkparse.h"
+#include "sdk_weapon_rig.h"
 #include "modlook.h"
 #include "sha256.h"
 
@@ -1049,6 +1051,7 @@ static int compile_variant(const char *path, const wpn_mod_slice *ms, const char
         if (!out->propitem_text || !out->pickup_text || !out->drop_text ||
             !out->spawner_text || !out->sedef_text)
             goto oom;
+        append_provide(nb, "snapeditorentitydef", out->weapon_name);
         append_provide(nb, "propItem", out->weapon_name);
         append_provide(nb, "entityDef", out->pickup_name);
         append_provide(nb, "entityDef", out->drop_name);
@@ -1086,7 +1089,7 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
 {
     static const char *const WEAPON_FIELDS[] = {
         "name", "label", "description", "base", "viewmodel", "worldmodel", "pickup_model",
-        "subweb", "ammo", "fire_interval", "slot", "family", "secondary",
+        "subweb", "ammo", "clip", "fire_interval", "slot", "family", "secondary",
         "fx", "fx_3rd", "reticle", "icon", "category", "toybox",
         "play_pickup_animation", "play_intro", "starting_ammo", "edit", "mod"
     };
@@ -1109,6 +1112,8 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
     int has_play_intro = 0, play_intro = 0;
     int has_starting_ammo = 0, starting_ammo = -1;
     double fire_interval = 0;
+    int clip = 0;
+    wr_rig rig = {0};
 
     char hex8[9], str_key[96], name_tag[128] = "", desc_tag[128] = "", cat_tag[128] = "";
     const char *eff_pickup_model;
@@ -1159,7 +1164,13 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
         } else if (sdk_is(&it->atoms[0], "base")) {
             if (!parse_str_item(it, base_decl, sizeof base_decl, &d, "base", why, why_len)) goto mistake;
         } else if (sdk_is(&it->atoms[0], "viewmodel")) {
-            if (!parse_str_item(it, w_vm, sizeof w_vm, &d, "viewmodel", why, why_len)) goto mistake;
+            if (rig.group || w_vm[0]) {
+                sdk_say(why, why_len, &d, it->line, "Give the weapon one viewmodel path or one viewmodel block.");
+                goto mistake;
+            }
+            if (it->count == 2 && it->atoms[1].kind == SDK_A_GROUP) {
+                if (!wr_parse(&rig, &d, it->atoms[1].group, why, why_len)) goto mistake;
+            } else if (!parse_str_item(it, w_vm, sizeof w_vm, &d, "viewmodel", why, why_len)) goto mistake;
         } else if (sdk_is(&it->atoms[0], "worldmodel")) {
             if (!parse_str_item(it, w_wm, sizeof w_wm, &d, "worldmodel", why, why_len)) goto mistake;
         } else if (sdk_is(&it->atoms[0], "pickup_model")) {
@@ -1168,6 +1179,14 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
             if (!parse_str_item(it, w_subweb, sizeof w_subweb, &d, "subweb", why, why_len)) goto mistake;
         } else if (sdk_is(&it->atoms[0], "ammo")) {
             if (!parse_str_item(it, w_ammo, sizeof w_ammo, &d, "ammo", why, why_len)) goto mistake;
+        } else if (sdk_is(&it->atoms[0], "clip")) {
+            if (clip || it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER ||
+                !(it->atoms[1].num >= 1 && it->atoms[1].num <= INT_MAX) ||
+                floor(it->atoms[1].num) != it->atoms[1].num) {
+                sdk_say(why, why_len, &d, it->line, "Give 'clip' once as a positive whole number of rounds.");
+                goto mistake;
+            }
+            clip = (int)it->atoms[1].num;
         } else if (sdk_is(&it->atoms[0], "fire_interval")) {
             if (it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER || it->atoms[1].num <= 0.0) {
                 sdk_say(why, why_len, &d, it->line, "'fire_interval' needs a positive duration in milliseconds.");
@@ -1250,6 +1269,20 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
     snprintf(out->pickup_name, sizeof out->pickup_name, "%s_pickup", out->weapon_name);
     snprintf(out->drop_name, sizeof out->drop_name, "%s_drop", out->weapon_name);
     out->toybox = toybox_on;
+    wr_names(&rig, out->weapon_name);
+    if (!w_family[0]) copyz(w_family, sizeof w_family, rig.key);
+    if (rig.group) {
+        if (w_subweb[0]) {
+            sdk_say(why, why_len, &d, rig.group->line, "Remove 'subweb' when the viewmodel block supplies its own clips.");
+            goto mistake;
+        }
+        copyz(w_vm, sizeof w_vm, rig.view);
+        copyz(w_subweb, sizeof w_subweb, rig.key);
+        if (!w_wm[0]) sdk_text(rig.model, w_wm, sizeof w_wm);
+        append_need(&nb, "handsSubweb", rig.web);
+        append_need(&nb, "md6Def", rig.hands_def);
+        append_need(&nb, "md6Def", rig.body_def);
+    }
 
     /* Deterministic 8-hex suffix for `#str_` keys derived from logical decl name. */
     {
@@ -1301,6 +1334,22 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
         if (!wnode_set_quoted_path(root, "initialAmmoDecl", w_ammo)) goto oom;
         if (!wnode_set_quoted_path(root, "validAmmoClips.item[0].validAmmoDecl", w_ammo)) goto oom;
         append_need(&nb, "ammo", w_ammo);
+    }
+    if (clip) {
+        char count[32];
+        if (!w_ammo[0]) {
+            sdk_say(why, why_len, &d, sdk_find(d.root, "clip")->line, "Give this weapon an 'ammo' declaration for its clip.");
+            goto mistake;
+        }
+        snprintf(count, sizeof count, "%d", clip);
+        /* The weapon owns its magazine. Reserve grants and limits belong to
+         * the ammo declaration. An edit can specialize a per-shell reload. */
+        if (!wnode_set_scalar_path(root, "noAmmoCache", "false") ||
+            !wnode_set_scalar_path(root, "infiniteAmmo", "false") ||
+            !wnode_set_scalar_path(root, "validAmmoClips.num", "1") ||
+            !wnode_set_scalar_path(root, "validAmmoClips.item[0].clipSize", count) ||
+            !wnode_set_scalar_path(root, "validAmmoClips.item[0].ammoPerReload", count) ||
+            !wnode_set_scalar_path(root, "validAmmoClips.item[0].ammoPerShot", "1")) goto oom;
     }
     if (has_fire_interval) {
         char num[32];
@@ -1381,6 +1430,7 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
                                                cat_tag, w_icon, eff_pickup_model);
         if (!out->propitem_text || !out->pickup_text || !out->drop_text || !out->sedef_text)
             goto oom;
+        append_provide(&nb, "snapeditorentitydef", out->weapon_name);
         append_provide(&nb, "propItem", out->weapon_name);
         append_provide(&nb, "entityDef", out->pickup_name);
         append_provide(&nb, "entityDef", out->drop_name);

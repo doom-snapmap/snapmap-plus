@@ -19,7 +19,7 @@ function Entity:emp_stun(enable, opts) end
 function Entity:is_projectile() end
 
 ---Lists the projectiles other than this entity's own that are flying toward a box around it, with seconds until they arrive.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param size Vec3 the box in game units: x forward, y left, z up; it stands on the entity's origin and turns with it
 ---@return table hits # an array, soonest first, of { projectile = projectile, seconds = number }
 function Entity:incoming_projectiles(size) end
@@ -44,17 +44,17 @@ function Actor:set_burn(enable, opts) end
 function Actor:launch(projectile, origin, velocity) end
 
 ---Lists occupied status slots, empty for actors without a status component.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return StatusEffect[]
 function Actor:status_effects() end
 
 ---Returns the active burn intensity, rate and attacker or nil when extinguished.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return table|nil
 function Actor:burn() end
 
 ---Checks whether the fire manager currently tracks this actor.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean|nil
 function Actor:is_burning() end
 
@@ -83,7 +83,7 @@ function AI:fire(projectile, origin, target, spread) end
 local Player = {}
 
 ---Returns the name of the weapon the player has equipped.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil # The full name of the weapon's decl; nil when the player holds none or it cannot be read.
 function Player:active_weapon() end
 
@@ -101,13 +101,13 @@ function Player:give_weapon(weapon, opts) end
 function Player:select_weapon(weapon) end
 
 ---Returns whether the player has a given weapon in inventory.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param weapon string The weapon decl or entityDef name: a name from this mod, or native("name") for one of DOOM's own.
 ---@return boolean # True when the player's inventory contains the weapon.
 function Player:has_weapon(weapon) end
 
 ---Returns all weapon decl names currently in the player's inventory.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string[] # List of weapon decl names currently in the player's inventory.
 function Player:weapons() end
 
@@ -118,13 +118,13 @@ function Player:weapons() end
 function Player:take_weapon(weapon) end
 
 ---Returns whether the player has a given perk unlocked or available.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param perk string The perk decl name: a name from this mod, or native("name") for one of DOOM's own.
 ---@return boolean # True when the player has the perk available.
 function Player:has_perk(perk) end
 
 ---Returns whether a given perk is currently active on the player.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param perk string The perk decl name: a name from this mod, or native("name") for one of DOOM's own.
 ---@return boolean # True when the perk is currently active on the player.
 function Player:perk_active(perk) end
@@ -150,7 +150,7 @@ function Player:hands_state() end
 function Player:weapon_set_submesh(mesh_name, visible, slot) end
 
 ---Reads clip or reserve ammo on the player's equipped weapon or inventory.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param ammo_name? string Optional "reserve" or an ammo decl name. Left out, reads the ammo the equipped weapon holds for its current fire mode, or its reserve when it holds none; "clip" reads the same ammo without that fallback.
 ---@return integer|nil count # The current ammo count, or nil when unavailable.
 ---@return integer|nil max_count # Effective capacity for a separate magazine, or the maximum of the requested ammo item.
@@ -158,7 +158,7 @@ function Player:weapon_set_submesh(mesh_name, visible, slot) end
 function Player:weapon_ammo(ammo_name) end
 
 ---Reads the equipped weapon's magazine count, magazine capacity and separate reserve.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return integer|nil loaded # Rounds in the active magazine, or nil for a weapon without a separate magazine.
 ---@return integer|nil capacity # Magazine capacity including active upgrades.
 ---@return integer|nil reserve # Matching rounds in inventory, including zero after the reserve is exhausted.
@@ -198,20 +198,20 @@ function Player:weapon_muzzle_pos(slot) end
 function Player:weapon_state() end
 
 ---Reads a custom sh_props value captured when the weapon was picked up or granted, preserved across weapon variant swaps.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param key string Custom property name authored on the weapon pickup or Give Weapon spawner.
 ---@param weapon? string Optional weapon decl name; defaults to the player's currently equipped weapon.
 ---@return any # The typed custom property value (boolean, number, string, vec3 or color), or nil when unset.
 function Player:weapon_prop(key, weapon) end
 
 ---Returns all custom sh_props values captured when the weapon was picked up or granted.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param weapon? string Optional weapon decl name; defaults to the player's currently equipped weapon.
 ---@return table # A table of all captured sh_props key/value pairs for that weapon (empty table when none).
 function Player:weapon_props(weapon) end
 
 ---Applies an angular velocity or target-angle spin impulse to the equipped weapon's animatedSpinnyThing barrel.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param dps number Angular velocity impulse in degrees per second to add to animatedSpinnyThingDegsPerSecond (0 to keep velocity unchanged).
 ---@param target_degs? number Optional target angle advance in degrees; pass 360 to spin one full revolution at perShotDegsPerSecond and stop cleanly at the aligned rest angle.
 ---@return boolean # True when the active weapon's animatedSpinnyThing state was updated.
@@ -226,29 +226,29 @@ function Player:weapon_spin_impulse(dps, target_degs) end
 function Player:weapon_set_render_parm(parm, value, opts) end
 
 ---Lists the carried items in inventory order.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Item[]
 function Player:items() end
 
 ---Finds a carried item by its inventory declaration.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param decl string
 ---@return Item|nil
 function Player:item(decl) end
 
 ---Returns the equipped weapon or finds a carried weapon by declaration or quick slot.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param decl_or_slot? string|integer Omit for the equipped weapon.
 ---@return Weapon|nil
 function Player:weapon(decl_or_slot) end
 
 ---Returns the player's first-person hands.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Hands|nil
 function Player:hands() end
 
 ---Returns the current fire mode, 0 or 1.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return integer|nil
 function Player:weapon_fire_mode() end
 
@@ -260,7 +260,7 @@ function Player:weapon_fire_mode() end
 function Player:set_weapon_fire_mode(mode, opts) end
 
 ---Returns the charge fraction.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return number|nil
 function Player:weapon_charge() end
 
@@ -277,7 +277,7 @@ function Player:set_weapon_charge(fraction) end
 function Player:discharge_weapon_charge(opts) end
 
 ---Returns the active upgrade declaration name or nil.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil
 function Player:weapon_mod() end
 
@@ -288,7 +288,7 @@ function Player:weapon_mod() end
 function Player:set_weapon_mod(upgrade) end
 
 ---Checks whether the weapon can fire in the selected or current mode.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param mode? integer 0 for primary or 1 for secondary.
 ---@return boolean|nil
 function Player:weapon_can_fire(mode) end
@@ -326,7 +326,7 @@ function Projectile:set_gravity(gravity) end
 local Hands = {}
 
 ---Returns the player who owns this handle, or nil when gone.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Player|nil
 function Hands:owner() end
 
@@ -336,12 +336,12 @@ function Hands:owner() end
 local Item = {}
 
 ---Returns the player who owns this handle, or nil when gone.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Player|nil
 function Item:owner() end
 
 ---Returns the full declaration name, or nil when gone.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil
 function Item:decl() end
 
@@ -350,7 +350,7 @@ function Item:decl() end
 local Weapon = {}
 
 ---Returns the current fire mode, 0 or 1.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return integer|nil
 function Weapon:weapon_fire_mode() end
 
@@ -362,7 +362,7 @@ function Weapon:weapon_fire_mode() end
 function Weapon:set_weapon_fire_mode(mode, opts) end
 
 ---Returns the charge fraction.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return number|nil
 function Weapon:weapon_charge() end
 
@@ -379,7 +379,7 @@ function Weapon:set_weapon_charge(fraction) end
 function Weapon:discharge_weapon_charge(opts) end
 
 ---Returns the active upgrade declaration name or nil.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil
 function Weapon:weapon_mod() end
 
@@ -390,7 +390,7 @@ function Weapon:weapon_mod() end
 function Weapon:set_weapon_mod(upgrade) end
 
 ---Checks whether the weapon can fire in the selected or current mode.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param mode? integer 0 for primary or 1 for secondary.
 ---@return boolean|nil
 function Weapon:weapon_can_fire(mode) end
@@ -401,12 +401,12 @@ function Weapon:weapon_can_fire(mode) end
 local StatusEffect = {}
 
 ---Returns the player who owns this handle, or nil when gone.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Player|nil
 function StatusEffect:owner() end
 
 ---Returns the full declaration name, or nil when gone.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil
 function StatusEffect:decl() end
 
@@ -420,7 +420,7 @@ function StatusEffect:remove() end
 local DamageView = {}
 
 ---Returns the traced body ID or nil when the hit has no contact record.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return integer|nil
 function DamageView:location() end
 

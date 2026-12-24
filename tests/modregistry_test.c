@@ -1772,6 +1772,8 @@ static void test_spawn_choices(void)
     sh_modregistry_result_free(&r);
 }
 
+#include "enemy_registry_test.inc"
+
 int main(int argc, char **argv)
 {
     char tmp[MAX_PATH];
@@ -1784,6 +1786,8 @@ int main(int argc, char **argv)
     test_text();
     test_contract();
     test_pins_and_flags();
+    test_enemy_registry();
+    test_enemy_manual();
     test_body_clip_count();
     test_generation();
     test_rule_only_view();

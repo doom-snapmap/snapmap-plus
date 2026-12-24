@@ -272,6 +272,29 @@ test('the reference and the stubs carry every row, each on its module\'s page an
   }
 });
 
+test('client_callable is visible on the flagged server calls in the guide and LuaLS', () => {
+  const out = gen.outputs(root);
+  const rows = JSON.parse(out.merged).api;
+  const index = out.files.get(path.join('docs', 'engine-api.md'));
+  assert.match(index, /`server` call marked `client_callable`/);
+  for (const mod of new Set(rows.map(r => r.module))) {
+    const flags = rows.filter(r => r.module === mod && r.client_callable);
+    const doc = page(out, mod);
+    assert.equal(doc.split('(`client_callable`)').length - 1, flags.length, mod);
+    const stubs = stubsOf(out, mod).split('\n\n').filter(chunk => chunk.includes('(client_callable)'));
+    assert.equal(stubs.length, flags.length, mod);
+    const summary = index.split('\n').find(line => line.includes('](api/' + mod + '.md)'));
+    assert.ok(summary && summary.endsWith('| ' + flags.length + ' |'), mod);
+    for (const flag of flags) {
+      const spelled = flag.signature.replace(/\|/g, '\\|');
+      assert.ok(doc.split('\n').some(line => line.startsWith('| `' + spelled + '` |') &&
+        line.includes('| server (`client_callable`) |')), flag.signature);
+      assert.ok(stubs.some(chunk => chunk.includes('---Realm: server. Also callable on remote co-op clients') &&
+        chunk.includes(flag.name.split('.').pop() + '(')), flag.name);
+    }
+  }
+});
+
 test('client_callable is validated and combat mutators stay host-only', () => {
   refuses(base([row({ client_callable: 'yes' })]), /"client_callable" is true or false/);
   refuses(base([row({ realm: 'client', client_callable: true })]), /"client_callable" only applies to "server" realm rows/);

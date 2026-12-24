@@ -179,6 +179,11 @@ static void test_build(void)
     CHECK(!build(defs, 6, NULL, 0, &oom) && !oom);
 }
 
+static int carrier_selected(void *context, const char *carrier)
+{
+    return !strcmp((const char *)context, carrier);
+}
+
 static void test_registry(void)
 {
     sh_md6_registry r;
@@ -191,6 +196,19 @@ static void test_registry(void)
     const char *other = "{\"attachmentTags\":[{\"md6Def\":\"mods/zzzz9999/tags.md6\",\"base\":\"player/tp_body.md6\","
                         "\"props\":[\"mods/zzzz9999/a.md6\",\"" GUN "\"]}]}";
     memset(&r, 0, sizeof r);
+    {
+        const char *two = "{\"attachmentTags\":[{\"md6Def\":\"mods/" SALT "/off.md6\","
+            "\"base\":\"player/tp_body.md6\",\"props\":[\"" GUN "\",\"" GUN2 "\"]},"
+            "{\"md6Def\":\"mods/" SALT "/on.md6\",\"base\":\"player/tp_body.md6\",\"props\":[\"" GUN "\"]}]}";
+        char selected[] = "mods/" SALT "/on.md6";
+        CHECK(sh_md6_registry_add_selected(&r, SH_MD6_ATTACHMENT_TAGS, SALT, NULL, two,
+                                           NULL, NULL, carrier_selected, selected) == 1);
+        sh_md6_registry_seal(&r);
+        w = sh_md6_registry_find(&r, GUN);
+        CHECK(w && !strcmp(w->carrier, selected) && !sh_md6_registry_find(&r, GUN2));
+        sh_md6_registry_free(&r);
+        memset(&r, 0, sizeof r);
+    }
     g_nlines = 0;
     CHECK(sh_md6_registry_add(&r, SH_MD6_ATTACHMENT_TAGS, SALT, "Guns (mods\\guns)", reg, collect, NULL) == 2);
     /* a stock prop and a carrier that is a game model are never registered, whatever a build says */

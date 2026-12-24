@@ -26,6 +26,13 @@ typedef struct projection {
     choice *choices;
 } projection;
 static projection shown;
+/* The active widget outlives an empty projection (last mod disabled).
+ * Keep enough context to lend it new descriptors after a later enable. */
+static struct {
+    module_ptr editor, mode;
+    int view;
+    uint64_t publication;
+} picker;
 static void *original[6];
 static __declspec(thread) int busy;
 static int *restricted;
@@ -41,6 +48,7 @@ static void release(projection *p)
 }
 void sh_module_picker_detach(void)
 {
+    memset(&picker, 0, sizeof picker);
     if (!shown.palette)
         return;
     memcpy(shown.palette + 8, shown.saved, sizeof shown.saved);
@@ -234,25 +242,36 @@ static void enter(module_ptr mode, module_ptr b, module_ptr e)
         return;
     ((mode_fn)original[0])(mode, b, e);
 }
-static void rebuild(module_ptr mode, module_ptr e, int view)
+static void present(module_ptr mode, module_ptr e, int view, int native_rebuild)
 {
     char remember[512] = {0};
     if (shown.palette) {
         int i = MD(int, shown.palette, 8);
         if (i >= shown.first && i < shown.total)
             strcpy_s(remember, sizeof remember, shown.choices[i - shown.first].item.name);
+        else if (!native_rebuild && i >= 0 && i < shown.first)
+            memcpy(shown.saved, &i, sizeof i);
         sh_module_picker_detach();
     }
-    ((rebuild_fn)original[1])(mode, e, view);
+    if (native_rebuild)
+        ((rebuild_fn)original[1])(mode, e, view);
     if (busy)
         return;
     busy++;
+    picker.mode = mode;
+    picker.editor = e;
+    picker.view = view;
+    picker.publication = sh_module_publication();
     __try {
         project(mode, e, view, remember);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         sh_module_picker_detach();
     }
     busy--;
+}
+static void rebuild(module_ptr mode, module_ptr e, int view)
+{
+    present(mode, e, view, 1);
 }
 static void leave(module_ptr mode, module_ptr b, module_ptr e)
 {
@@ -261,18 +280,24 @@ static void leave(module_ptr mode, module_ptr b, module_ptr e)
 }
 static void reset(module_ptr p)
 {
-    if (p == shown.palette)
+    if (p == shown.palette || (picker.editor && p == picker.editor + 0x206c0))
         sh_module_picker_detach();
     ((palette_fn)original[3])(p);
 }
 static void clear(module_ptr p)
 {
-    if (p == shown.palette)
+    if (p == shown.palette || (picker.editor && p == picker.editor + 0x206c0))
         sh_module_picker_detach();
     ((palette_fn)original[4])(p);
 }
 static void update(module_ptr mode, module_ptr b, module_ptr e)
 {
+    /* Native selection is base + index * 0x98. Replace the borrowed array
+     * before it can be read, even when the changed row wasn't selected.
+     * Stock is already sorted and grouped for this view. */
+    if (!busy && e && picker.editor == e && picker.mode == mode &&
+        picker.publication != sh_module_publication())
+        present(mode, e, picker.view, 0);
     if (shown.palette) {
         int i = MD(int, shown.palette, 8);
         if (i < 0 || i >= shown.total)

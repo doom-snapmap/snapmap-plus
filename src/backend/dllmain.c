@@ -425,7 +425,9 @@ static void install_features(const sig_result *results, size_t db)
         sh_modserve_set_blob_source(sh_cache_file_source, sh_cache_local_changed);
         (void)sh_ws_boot();
     }
+    sh_modserve_boot_strings(g_doom_base);
     (void)sh_modserve_index_boot();
+    sh_strids_request_refresh();   /* also cover a boot with no main-thread declaration reads */
     /* Folders not built yet are built off this thread as a rescan builds
      * them, then indexed, once this install has released the store
      * (sh_ms_boot_release below), so the install never waits on it. */
@@ -458,9 +460,6 @@ static void install_features(const sig_result *results, size_t db)
     /* The free spawn-type bits' enum members, for the AI Filter's flags (modregistry.h). */
     sh_modserve_set_enum_extend(sh_typeinfo_enum_extend);
 
-    /* Refresh the #str_ table once the boot mod index has published its bundle strings. */
-    sh_strids_request_refresh();
-
     /* Dimension-bearing module names use the same backend resource provider.
      * Construct native variants only when a map actually requests one. */
     int grid_installed = overrides_installed &&
@@ -469,7 +468,8 @@ static void install_features(const sig_result *results, size_t db)
     /* Bundle modules take the same private palette route. */
     if (grid_installed) {
         sh_grid_native_set_module_source(bundle_module_served);
-        sh_grid_native_set_revision(sh_module_revision);
+        sh_grid_native_set_revision(sh_module_native_revision);
+        sh_grid_native_set_refresh(sh_modserve_refresh_module);
         sh_grid_native_set_validator(validate_module_record);
         sh_grid_native_set_keeper(sh_modserve_keep);
         sh_grid_native_set_standins(sh_cache_module_standin);

@@ -1856,6 +1856,12 @@ static void test_local_standins(const char *top)
     CHECK(t && !strcmp(t, "This map is playing without 2 objects from Crates and barrels (the Crate and the Barrel): your folder "
                           "of it cannot be used. The Mods tab says why."));
     free(t);
+    row.local_broken = SH_MODMANIFEST_LOCAL_DISABLED;
+    load_rows(&row, 1, placed2, 2);
+    t = sh_cache_take_notice();
+    CHECK(t && strstr(t, "2 objects from Crates and barrels") && strstr(t, "disabled mod") &&
+          strstr(t, "Enable it in the Mods tab"));
+    free(t);
     row.local_broken = SH_MODMANIFEST_LOCAL_STALE;
     load_rows(&row, 1, placed2, 2);
     t = sh_cache_take_notice();

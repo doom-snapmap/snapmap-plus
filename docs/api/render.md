@@ -10,9 +10,9 @@ Per-model visibility and shader parameters.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `e:set_opacity(opacity)` | `boolean` | server | entity | Sets how see-through the entity is. |
-| `e:set_render_parm(name_or_index, value [, opts])` | `boolean` | server | entity | Sets a shader parameter on the entity's render model. Options: `y` (number) Override the y component; `z` (number) Override the z component; `w` (number) Override the w component. |
-| `e:mirror_parent_looks(enable)` | `boolean` | server | entity | Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights. |
+| `e:set_opacity(opacity)` | `boolean` | server (`client_callable`) | entity | Sets how see-through the entity is. |
+| `e:set_render_parm(name_or_index, value [, opts])` | `boolean` | server (`client_callable`) | entity | Sets a shader parameter on the entity's render model. Options: `y` (number) Override the y component; `z` (number) Override the z component; `w` (number) Override the w component. |
+| `e:mirror_parent_looks(enable)` | `boolean` | server (`client_callable`) | entity | Makes this attached entity copy its parent's opacity and render-parameter changes, such as fades and highlights. |
 
 ## render/combat
 
@@ -32,7 +32,7 @@ Effects, ribbons, line of sight, hitscans and decals.
 | `e:draw_ribbon_strip(knots, v [, opts])` | `boolean` | client | hud | Draws a strip from pairs of world-space edge points with explicit texture coordinates. Options: `width` (number) Full width in game units, default from declaration or edge pair; `start_width` (number) Width at the first knot; `end_width` (number) Width at the last knot; `color` (color) RGB or RGBA, default white; `decl` (string) Loaded or mod-created ribbon name, independent of emitter; `ribbon_decl` (string) Ribbon name when decl is absent; `material` (string) Loaded material to use for this draw; `uv_scale` (number) Longitudinal texture scale, default 1; `v_range` (table) Two transverse texture coordinates; `flipbook` (table) Cell from 0 to 255 and blend from 0 to 1 as {cell=...,blend=...}; `view_offset` (table) Shift toward the viewer with {origin=vec3,distance=number}. |
 | `e:start_fx(condition)` | `boolean` | server | none | Starts a native fxCondition_t action on this entity via virtual idEntity::StartFX. |
 | `e:stop_fx(condition)` | `boolean` | server | none | Stops a native fxCondition_t action on this entity via virtual idEntity::StopFX. |
-| `e:can_see_from(other, tag [, opts])` | `boolean\|nil` | server | none | Tells whether a clear line runs from a tag or joint of this entity to another entity. Options: `target_offset` (number\|vec3) Vertical or world offset, default 40 up from origin or zero from a tag; `target_tag` (string) Target tag or joint in place of its origin; `mask` (integer\|string) Trace contents mask or default, demon or all. |
+| `e:can_see_from(other, tag [, opts])` | `boolean\|nil` | server (`client_callable`) | none | Tells whether a clear line runs from a tag or joint of this entity to another entity. Options: `target_offset` (number\|vec3) Vertical or world offset, default 40 up from origin or zero from a tag; `target_tag` (string) Target tag or joint in place of its origin; `mask` (integer\|string) Trace contents mask or default, demon or all. |
 | `fx:is_spawned_effect()` | `boolean` | server | none | Tests whether this mod spawned this effect at a position and still owns it. |
 
 ## render/environment

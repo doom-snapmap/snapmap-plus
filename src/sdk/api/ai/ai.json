@@ -730,7 +730,8 @@
       "name": "request_pain", "form": "method", "on": "ai", "c": "l_request_pain",
       "args": [
         { "name": "reaction", "type": "string", "doc": "A pain reaction name such as \"PAIN_FALTER\" (the PAIN_ prefix may be left off)." },
-        { "name": "damage", "type": "number", "optional": true, "doc": "The damage the pain answers, 0 to 1e9; sets its intensity." }
+        { "name": "damage", "type": "number", "optional": true, "doc": "The damage the pain answers, 0 to 1e9; sets its intensity." },
+        { "name": "joint", "type": "integer", "optional": true, "doc": "A zero-based index from joints() for a localized reaction, such as a wound opening. Omit it for an unlocated reaction." }
       ],
       "returns": [
         { "type": "boolean", "doc": "True when the demon took the pain." },

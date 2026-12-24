@@ -90,7 +90,7 @@ typedef struct fent {
     int   aimed;
     char  pain[512];
     int   block_reaction, block_ms;
-    int   pain_asked; float pain_damage;
+    int   pain_asked, pain_joint, falter_joint; float pain_damage;
     uint32_t monster;      /* getMonsterType */
     char  node[96];        /* the animWeb node playing */
     float vel[3];
@@ -115,6 +115,7 @@ typedef struct fent {
     unsigned no_turn_entry; /* bit per idle turn type: no turnParms entry */
     /* a step of the engine's: the animFSM's stage and the command it waits on */
     int   moving, stage, waiting, idle_turn_on, idle_turn;
+    float idle_seconds;
     int   interrupts;
     unsigned char conductor_storage[0x23d70]; /* space for the real actor offsets */
 } fent;
@@ -539,8 +540,10 @@ static int f_spline(void *ai, const sh_ai_spline_query *q, float (*out)[3], int 
 }
 static int f_pain_string(void *ai, const char *t) { strcpy(((fent *)ai)->pain, t ? t : "(engine)"); return 1; }
 static int f_block_pain(void *ai, int r, int ms) { ((fent *)ai)->block_reaction = r; ((fent *)ai)->block_ms = ms; return 1; }
-static int f_request_pain(void *ai, int r, float damage, char *why, size_t cap)
+static int f_request_pain(void *ai, int r, float damage, int joint, char *why, size_t cap)
 {
+    ((fent *)ai)->pain_joint = joint;
+    if (r == 6) ((fent *)ai)->falter_joint = joint;
     ((fent *)ai)->pain_asked = r; ((fent *)ai)->pain_damage = damage;
     if (r == 3) { strncpy(why, "the pain graph has no clip for it", cap - 1); why[cap - 1] = '\0'; return 0; }
     return 1;
@@ -551,6 +554,7 @@ static int f_step_state(void *ai, sh_ai_step_state *out)
     fent *f = (fent *)ai;
     out->moving = f->moving; out->stage = f->stage; out->waiting = f->waiting;
     out->idle_turn = f->idle_turn_on ? f->idle_turn : -1;
+    out->idle_seconds = f->idle_seconds;
     return 1;
 }
 static int f_step_interrupt(void *ai)
@@ -579,9 +583,11 @@ static int f_snapmap_order(void *ai, sh_ai_order *out)
     return 1;
 }
 
+static int g_reacting;
 static int f_body_status(void *ai, enum sh_ai_body_query query)
 {
     (void)ai;
+    if (query == SH_AI_BODY_REACTING) return g_reacting;
     if (query == SH_AI_BODY_SCRIPT_READY) return g_script_ready;
     return query == SH_AI_BODY_PATH && g_no_path_state ? -1 : g_native_body_busy;
 }
@@ -1597,7 +1603,7 @@ static void test_brain_calls(void)
         "    print('mt ' .. tostring(ent(4):monster_type()) .. ' ' .. tostring(ent(3):monster_type()) .. ' ' .. tostring(self:monster_type()))\n"
         "    self:pain_string('combo')\n"
         "    self:block_pain('PAIN_PUSHBACK', 7)\n"
-        "    print('pain ' .. tostring(self:request_pain('PAIN_FALTER', 800)) .. ' ' .. table.concat({tostring(select(1, self:request_pain('falter_light'))), select(2, self:request_pain('falter_light'))}, ' '))\n"
+        "    print('pain ' .. tostring(self:request_pain('PAIN_FALTER', 800, 17)) .. ' ' .. table.concat({tostring(select(1, self:request_pain('falter_light'))), select(2, self:request_pain('falter_light'))}, ' '))\n"
         "  else\n"
         "    local p, length = self:path_points({x = 30, y = 40, z = 0}, true)\n"
         "    print('pts2 ' .. #p .. ' ' .. p[2].x .. ' ' .. p[3].y .. ' ' .. length)\n"
@@ -1642,6 +1648,7 @@ static void test_brain_calls(void)
     CHECK(strstr(log, "pain true false the pain graph has no clip for it\n") != NULL);
     CHECK(g_ent[1].block_reaction == 7 && g_ent[1].block_ms == 7000);    /* PAIN_PUSHBACK */
     CHECK(g_ent[1].pain_asked == 3 && g_ent[1].pain_damage == 0.0f);   /* the last ask: PAIN_FALTER_LIGHT, no damage */
+    CHECK(g_ent[1].falter_joint == 17 && g_ent[1].pain_joint == -1);
     CHECK(!strcmp(g_ent[1].pain, "(engine)"));                            /* combo, then nil */
     CHECK(strstr(log, "pts2 3 30.0 40.0 70.0\n") != NULL);
     CHECK(strstr(log, "fp true nil\n") != NULL);
@@ -2331,7 +2338,7 @@ static void test_a_spawned_demon_gets_its_gore(void)
 
 static void test_orders_around_a_step(void)
 {
-    sh_ai_step_state s = { 1, SH_AI_STAGE_MOVE_STEP, 1, -1 };
+    sh_ai_step_state s = { 1, SH_AI_STAGE_MOVE_STEP, 1, -1, 0 };
     printf("-- orders around a step of the engine's\n");
     CHECK(sh_ai_step_in_flight(&s) == 1);
     s.stage = SH_AI_STAGE_ARRIVAL; CHECK(sh_ai_step_in_flight(&s) == 1);
@@ -2340,6 +2347,88 @@ static void test_orders_around_a_step(void)
     s.stage = SH_AI_STAGE_MOVE_STEP; s.waiting = 0; CHECK(sh_ai_step_in_flight(&s) == 0);   /* the command ended */
     s.waiting = 1; s.moving = 0; CHECK(sh_ai_step_in_flight(&s) == 0);                      /* not in the move state */
     CHECK(sh_ai_step_in_flight(NULL) == 0);
+
+    /* A focus turn can stay in MOVE without ever selecting a step. */
+    CHECK(start(
+        "api = 1\n"
+        "local asked = false\n"
+        "on.think('ai/brute', function(self)\n"
+        "  if not asked then self:hold(); asked = true end\n"
+        "end)\n"));
+    tick();
+    g_ent[1].moving = g_ent[1].idle_turn_on = 1;
+    g_ent[1].stage = SH_AI_STAGE_MOVE;
+    g_ent[1].idle_turn = SH_AI_IDLETURN_COMBAT;
+    g_ent[1].idle_seconds = 0.23f;
+    g_events[0] = 0;
+    tick();
+    g_ent[1].idle_seconds = 0.5f;
+    g_ent[1].stage = SH_AI_STAGE_MOVE_STEP;
+    tick();
+    g_ent[1].stage = SH_AI_STAGE_MOVE;
+    g_native_body_busy = 1;
+    tick();
+    g_native_body_busy = 0;
+    g_reacting = 1;
+    tick();
+    g_reacting = 0;
+    g_ent[1].idle_turn = SH_AI_IDLETURN_RELAXED;
+    tick();
+    CHECK(g_events[0] == 0);
+    g_ent[1].idle_turn = SH_AI_IDLETURN_COMBAT;
+    tick();
+    CHECK(!strcmp(g_events, "clear_move\n"));
+    sh_script_map_end();
+
+    /* Lost target during scripted combat. A stranded search can replan,
+     * but reclaiming the body or a plain release ends this responsibility. */
+    CHECK(start(
+        "api = 1\n"
+        "local frame = 0\n"
+        "on.think('ai/brute', function(self)\n"
+        "  frame = frame + 1\n"
+        "  if frame == 1 then self:hold(); self:release(true) end\n"
+        "  if frame == 3 then self:reclaim(true) end\n"
+        "  if frame == 5 then self:release() end\n"
+        "end)\n"));
+    tick();
+    g_ent[1].moving = 1;
+    g_ent[1].stage = SH_AI_STAGE_MOVE;
+    g_ent[1].idle_seconds = 0.6f;
+    g_events[0] = 0;
+    tick();
+    CHECK(!strcmp(g_events, "clear_move\n"));
+    g_ent[1].idle_seconds = 0.0f;
+    tick();
+    g_ent[1].idle_seconds = 0.6f;
+    g_events[0] = 0;
+    tick();
+    CHECK(g_events[0] == 0);
+    tick();
+    g_events[0] = 0;
+    tick();
+    CHECK(g_events[0] == 0);
+    sh_script_map_end();
+
+    /* Travel that lost locomotion must fail so that the controller replans. */
+    CHECK(start(
+        "api = 1\n"
+        "local asked = false\n"
+        "on.think('ai/brute', function(self)\n"
+        "  if not asked then self:move_to({500,0,0}); asked = true end\n"
+        "  local done, failed = self:move_done()\n"
+        "  if done and failed then print('replan') end\n"
+        "end)\n"));
+    tick();
+    g_events[0] = 0;
+    g_ent[1].moving = 1;
+    g_ent[1].stage = SH_AI_STAGE_MOVE;
+    g_ent[1].idle_seconds = 0.6f;
+    tick();
+    tick();
+    CHECK(!strcmp(g_events, "clear_move\n"));
+    CHECK(strstr(log_of("aaaaaaaa"), "replan\n") != NULL);
+    sh_script_map_end();
 
     /* an animation order waits for the turn; a hold with the standing turn type leaves the turn alone */
     CHECK(start(
@@ -2367,6 +2456,25 @@ static void test_orders_around_a_step(void)
     g_events[0] = 0;
     tick();                                              /* given once */
     CHECK(g_events[0] == 0);
+    sh_script_map_end();
+
+    /* A native reaction starting during a turn cancels its queued destination,
+     * even if the turn ends after the reaction is over. */
+    CHECK(start(
+        "api = 1\n"
+        "local once = false\n"
+        "on.think('ai/brute', function(self)\n"
+        "  if not once then once = true; self:animation_state('shoot/combo_hold', 'shoot/combo_fire') end\n"
+        "end)\n"));
+    g_ent[1].moving = 1; g_ent[1].stage = SH_AI_STAGE_MOVE_STEP; g_ent[1].waiting = 1;
+    g_events[0] = 0;
+    tick();
+    g_reacting = 1;
+    tick();
+    g_reacting = 0;
+    g_ent[1].waiting = 0;
+    tick();
+    CHECK(strstr(g_events, "ssaction_ChangeAnimState") == NULL);
     sh_script_map_end();
 
     /* a forced order is given at once and the step's command is ended the engine's way; a move drops a held order */

@@ -22,7 +22,7 @@ function Entity:damage(damage, attacker, from) end
 function Entity:damage_hit(options) end
 
 ---Returns the entity's position in game units.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Vec3|nil # nil when the entity is gone
 function Entity:position() end
 
@@ -33,7 +33,7 @@ function Entity:position() end
 function Entity:set_position(position) end
 
 ---Returns the direction the entity faces, in degrees around the vertical axis.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return number|nil # degrees; nil when the entity is gone
 function Entity:yaw() end
 
@@ -52,12 +52,12 @@ function Entity:set_yaw(yaw) end
 function Entity:face_body(target, blend, min_angle) end
 
 ---Returns the entity's orientation as its forward, left and up direction vectors.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return table|nil # { forward, left, up }, each a vec3; nil when the entity is gone
 function Entity:axis() end
 
 ---Returns the entity's velocity.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Vec3|nil # game units per second; nil when it cannot be read
 function Entity:velocity() end
 
@@ -68,7 +68,7 @@ function Entity:velocity() end
 function Entity:set_velocity(velocity) end
 
 ---Returns the entity's current health.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return number|nil # nil when the entity is gone or has no health
 function Entity:health() end
 
@@ -84,7 +84,7 @@ function Entity:spawn_id() end
 function Entity:sh_props() end
 
 ---Returns the maximum health of a player or demon.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return number|nil # nil when the entity is gone or has no health
 function Entity:max_health() end
 
@@ -95,23 +95,23 @@ function Entity:max_health() end
 function Entity:set_health(health) end
 
 ---Tells whether the entity still exists and, for a demon or player, has health left.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean # false when the entity is gone or its health is 0 or less
 function Entity:alive() end
 
 ---Returns the name of the entity definition the entity was made from, as a script writes it.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil # nil when the entity is gone
 function Entity:definition() end
 
 ---Returns the straight-line distance from the entity to a position or another entity.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param to Vec3|Entity A position or an entity.
 ---@return number|nil # game units; nil when either end is gone
 function Entity:distance(to) end
 
 ---Tells whether the entity is a player.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean
 function Entity:is_player() end
 
@@ -121,7 +121,7 @@ function Entity:is_player() end
 function Entity:remove() end
 
 ---Returns the angle in degrees between where the entity (or its player's view) is facing and the direction to a target.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param target Vec3|Entity A position or an entity.
 ---@param from_eye? boolean For a player, measure from the eye instead of the body's position.
 ---@param include_weapon_kick? boolean Include player weapon kick in the view direction.
@@ -143,17 +143,17 @@ function Entity:animation_state(node, via) end
 function Entity:force_animation(node, blend) end
 
 ---Tells whether the animation last requested with animation_state or force_animation has finished.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean|nil # nil when the entity is gone or the game cannot answer
 function Entity:animation_finished() end
 
 ---Returns the animWeb node a demon is currently playing, or nil for any other entity.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil # "subweb/state"; nil when the demon has none
 function Entity:current_animation() end
 
 ---Tells whether a stage of a demon's requested animation has been reached; nil for any other entity.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param event string DEST_BLEND_START, DEST_REACHED, VIA_BLEND_IN_START, VIA_BLEND_OUT_START or FINISHED (an AWCMD_EVENT_ prefix is allowed).
 ---@return boolean|nil # true when that event has happened for the requested animation
 function Entity:animation_event(event) end
@@ -178,14 +178,14 @@ function Entity:tint(red, green, blue, seconds) end
 function Entity:glow(red, green, blue, seconds, strength) end
 
 ---Tests whether the entity handles a named event, optionally using the base event predicate.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param event_name string
 ---@param base_only? boolean
 ---@return boolean
 function Entity:responds_to(event_name, base_only) end
 
 ---Returns the team member name, or nil for a gone handle or unknown team.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return gameTeam_t|nil
 function Entity:team() end
 
@@ -231,7 +231,7 @@ function Entity:use(activator_or_opts, opts) end
 local Actor = {}
 
 ---Returns current health divided by maximum health, or nil without a positive maximum.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return number|nil
 function Actor:health_fraction() end
 
@@ -240,7 +240,7 @@ function Actor:health_fraction() end
 local Trigger = {}
 
 ---Tests whether this trigger is currently enabled.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean
 function Trigger:is_enabled() end
 
@@ -264,7 +264,7 @@ entity = {}
 function entity.spawn(definition, position, yaw_or_opts, opts) end
 
 ---Lists live map entities in slot order, including subclasses and matching all supplied filters.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param filter_or_opts? string|table An engine class or handle kind, or { class = name, def = exactDefinition, tag = modelTagOrJoint }.
 ---@return Entity[] # every entity of the map, players first
 function entity.all(filter_or_opts) end

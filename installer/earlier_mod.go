@@ -162,6 +162,9 @@ func earlierAuthorSettings(doc map[string]any) bool {
 	block, present := doc["snapmap-plus"]
 	identity, _ := block.(map[string]any)
 	salt, _ := identity["salt"].(string)
+	if len(identity) == 1 && modSalt.MatchString(salt) {
+		return schema || events // Current author identity. Only the build needs a format.
+	}
 	// A damaged, nonempty format-2 salt alone is not an earlier identity.
 	return schema || events || present && (identity["format"] != json.Number("2") || salt == "")
 }

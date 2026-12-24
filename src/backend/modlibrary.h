@@ -33,6 +33,12 @@ int  sh_ms_set_root(const char *root_utf8);
  * %LOCALAPPDATA% cannot be resolved. */
 const char *sh_ms_root(void);
 
+/* Library preferences belong to the local profile, keyed by stable mod id.
+ * Both sources share that identity. Published compositions are independent. */
+int sh_ms_disabled(const char *salt);
+int sh_ms_disabled_folder(const char *root, const char *folder);
+int sh_ms_set_disabled(const char *salt, int disabled);
+
 typedef struct sh_ms_entry {
     char *folder;               /* absolute UTF-8 folder of the mod */
     char *name;                 /* the folder's path under mods\ ("x", "group\x") */
@@ -209,7 +215,7 @@ typedef struct sh_ms_sync_stats {
  * under the salt. Logs one "MODS: store:" line per change. Returns 1 when the store could be read. */
 int  sh_ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *stats);
 
-/* The root folders sh_ms_sync would change: new mods, copies, and built folders whose block's tree or rules
+/* The root folders a boot scan would change: new mods, copies, and enabled folders whose block's tree or rules
  * differ (file sizes and times: no file is read) or whose last build failed. -1 when the store cannot be read. */
 int  sh_ms_sync_pending(void);
 
@@ -256,10 +262,9 @@ void sh_ms_note_build_failure(const char *folder, const char *cause);
  * description and author, the block {"format": 2, "salt": <a new salt>} and an empty assets\; the caller's scan
  * builds it. Returns 1 with the salt and the absolute folder (malloc'd into *folder_out), else 0 with the cause. */
 int  sh_ms_new_mod(const char *name, char salt_out[SH_MB_ID_MAX + 1], char **folder_out, char **cause);
-/* New mod from the Mods tab: as sh_ms_new_mod, plus an example that places and plays untouched: an entityDef
- * at mods/<salt>/example_crate (the game's SnapMap crate01 model), its Toybox row (snapEditorEntityDef) and the
- * row's strings in mod.json's author part (<salt>_category named after the mod, <salt>_example_crate_name and
- * _desc). Nothing binary. *example_out (malloc'd) receives the row's path below the folder, with '/'. */
+/* New mod from the Mods tab adds one typed prop using the stock crate.
+ * The compiler supplies its tile and strings. *example_out receives the
+ * malloc'd source path relative to the folder, with '/' separators. */
 int  sh_ms_new_mod_example(const char *name, char salt_out[SH_MB_ID_MAX + 1], char **folder_out, char **example_out,
                            char **cause);
 

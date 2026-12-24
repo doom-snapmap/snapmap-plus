@@ -7,14 +7,14 @@
 local Entity = {}
 
 ---Answers who the target and the instigator are in the sync this entity takes part in, such as a glory kill.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Entity|nil target # the entity acted on in the sync; nil when this entity is in no sync
 ---@return Entity|string|nil instigator # the entity that started the sync; when the first value is nil, the reason as text
 ---@return Entity|nil sync # the sync entity
 function Entity:sync_partner() end
 
 ---Removes one named constraint from an entity's ragdoll so the body comes apart there.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param name string the constraint's name in the ragdoll, compared without case
 ---@return boolean broken
 ---@return string|nil why # the reason when the first value is false
@@ -34,20 +34,25 @@ function Entity:ragdoll_gravity(factor) end
 function Entity:ragdoll_gravity_factor() end
 
 ---Lists the constraints still present on this articulated figure.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string[]|nil names # the remaining constraint names in figure order
 ---@return string|nil why # the reason on failure
 function Entity:ragdoll_constraints() end
 
----Answers the world position and facing of a model tag or joint of this entity.
+---Immediately stops the effects on this body's gore graph while preserving wounds and the body's death fade.
 ---Realm: server. Leaves behind: none.
+---@return boolean ok
+function Entity:stop_gore_fx() end
+
+---Answers the world position and facing of a model tag or joint of this entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param name string a tag of a demon's model, else a joint name
 ---@return Vec3|nil position # world position; nil when the entity has no such tag or joint
 ---@return Vec3|nil forward # the direction the tag or joint faces
 function Entity:tag(name) end
 
 ---Answers the world position and the full forward, left and up axes of a demon's model tag.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param name string a model tag name
 ---@return Vec3|nil origin # nil when the entity has no such tag
 ---@return Vec3 forward
@@ -56,19 +61,19 @@ function Entity:tag(name) end
 function Entity:tag_frame(name) end
 
 ---Reads the final skeletal pose of named joints of an entity.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param joints string[] 1 to 256 joint names of the entity's model
 ---@return table|nil matrices # one 12-number joint matrix (3 rows of 4) per name, in model space; nil on failure
 ---@return integer|string ticks # the animation tick of the pose when it succeeded; the reason as text when the first value is nil
 function Entity:joint_snapshot(joints) end
 
 ---Reads the animation blend tree an entity is playing this frame, with clip, frame and weight per leaf.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return table|nil sample # { tick, delta_ticks, completed_tick?, current_uses_completed?, history_uses_completed?, commands = { { kind = "blend" or "leaf", weight, ... } } }; nil when none is available
 function Entity:animation_snapshot() end
 
 ---Drives this entity and the listed render entities from one owner's pose, cloth and joints every frame.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param program PoseProgram a program from anim.pose_program
 ---@param roles Entity[] the other render entities, in role order after this one; all must belong to this mod
 ---@return boolean|nil ok # true when bound
@@ -76,13 +81,13 @@ function Entity:animation_snapshot() end
 function Entity:bind_pose(program, roles) end
 
 ---Ends the shared pose this entity owns and releases its render entities.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@return boolean|nil ok
 ---@return string why # the reason when the first value is nil
 function Entity:unbind_pose() end
 
 ---Checks whether this entity owns an active shared pose.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean|nil bound
 ---@return string|nil why # the reason on failure
 function Entity:is_pose_bound() end
@@ -92,7 +97,7 @@ function Entity:is_pose_bound() end
 local Animated = {}
 
 ---Reads the first compatible loaded variant of an alias or a named clip.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param clip string a loaded clip name or model alias for this skeleton
 ---@return table|nil info # frames, fps, duration in seconds, root_translation (vec3), root_rotation (angles in degrees) and looped (whether currently repeating on this entity)
 ---@return string|nil why # the reason on failure
@@ -127,13 +132,13 @@ function Animated:animation_phase() end
 function Animated:set_animation_phase(fraction) end
 
 ---Lists the joints in skeleton order.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return table|nil joints # one {index, name, parent} per joint, with zero-based indices and -1 for a root
 ---@return string|nil why # the reason on failure
 function Animated:joints() end
 
 ---Reads the origin and axes of a joint from the last published pose.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param joint integer|string a zero-based joint index or name
 ---@param opts? { space?: string }
 ---@return Vec3|nil origin
@@ -143,20 +148,20 @@ function Animated:joints() end
 function Animated:joint_transform(joint, opts) end
 
 ---Lists the model meshes with their effective materials and visibility.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return table|nil surfaces # one {index, name, material, visible} per mesh, in zero-based index order
 ---@return string|nil why # the reason on failure
 function Animated:surfaces() end
 
 ---Checks the mesh visibility bit on this animator.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param surface integer|string a zero-based mesh index or name from surfaces()
 ---@return boolean|nil visible
 ---@return string|nil why # the reason on failure
 function Animated:is_surface_visible(surface) end
 
 ---Shows or hides one mesh on this entity locally until teardown.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param surface integer|string a zero-based mesh index or name from surfaces()
 ---@param visible boolean
 ---@return boolean ok
@@ -164,14 +169,14 @@ function Animated:is_surface_visible(surface) end
 function Animated:set_surface_visible(surface, visible) end
 
 ---Reads the material selected for a mesh.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param surface integer|string a zero-based mesh index or name from surfaces()
 ---@return string|nil material # effective material name
 ---@return boolean|string overridden # whether this instance overrides the mesh material, or the reason on failure
 function Animated:surface_material(surface) end
 
 ---Overrides one material on this entity locally until teardown.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param surface integer|string a zero-based mesh index or name from surfaces()
 ---@param material string|nil a loaded material name or nil to remove the override
 ---@return boolean ok
@@ -179,14 +184,14 @@ function Animated:surface_material(surface) end
 function Animated:set_surface_material(surface, material) end
 
 ---Reads the current damage skin, morph weight and available skins.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil name # the selected damage skin or nil for none
 ---@return number|string weight # the morph weight or the reason on failure
 ---@return string[]|nil skins # available skin names
 function Animated:damage_skin() end
 
 ---Selects the damage skin and morph weight on this entity locally until teardown.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param name string|nil a name returned by damage_skin() or nil to clear
 ---@param opts? { weight?: number }
 ---@return boolean ok
@@ -198,7 +203,7 @@ function Animated:set_damage_skin(name, opts) end
 anim = {}
 
 ---Compiles which source joints and cloth each render entity takes so bind_pose can drive them.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param cloth string|nil cloth data, or nil for none
 ---@param joint_names string[] the source skeleton's joint names
 ---@param physical_joints integer[] 1-based indices of source joints that are simulated

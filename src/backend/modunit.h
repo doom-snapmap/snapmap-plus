@@ -82,6 +82,12 @@ typedef struct sh_unit {
  * exists; `empty` says it carries nothing. */
 int  sh_unit_of(const sh_mb_bundle *b, const char *folder, const char *name, const sh_unit_env *env, sh_unit *out,
                 char **why);
+/* Trace local bank membership in a private graph. The reader borrows b and folder
+ * until close. Each trace owns its result (sh_unit_free), with no manifest or hash. */
+typedef struct sh_unit_bank_reader sh_unit_bank_reader;
+sh_unit_bank_reader *sh_unit_bank_open(const sh_mb_bundle *b, const char *folder);
+int sh_unit_bank_trace(sh_unit_bank_reader *reader, const char *name, sh_unit *out, char **why);
+void sh_unit_bank_close(sh_unit_bank_reader *reader);
 /* Compute `out[0..count-1]` for `roots[0..count-1]` over one shared graph of `b` in `folder`. Each `out[i]` matches
  * sh_unit_of(b, folder, roots[i], env, &out[i], why); a root absent from `b` sets out[i].absent_root = 1 without
  * failing the batch. Returns 1 on success (including count == 0), or 0 with *why on error (any partial out[] freed). */

@@ -12,6 +12,7 @@
 #include "../src/backend/modlibrary.h"
 #include "../src/backend/modserve.h"
 #include "../src/backend/modstock.h"
+#include "../src/backend/script/script_compile.h"
 #include "../src/backend/module_prefab_map.h"
 #include "../src/backend/modmanifest.h"
 #include "../src/backend/mp_json.h"
@@ -257,6 +258,23 @@ static void test_builder(const char *tmp, const char *install)
     sh_mb_free(&back);
     sh_mb_free(&b);
 
+    /* Real worlds can carry Lua alongside the room. Check the same compiler
+     * the acceptance build uses, including refusal of broken source. */
+    {
+        static const char good[] = "api = 1\nlocal room = 1\n";
+        static const char bad[] = "api = 1\nlocal room = )\n";
+        _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\scripted_room", tmp);
+        make_module_mod(dir, R_DECL, 1, MODULE_TEXT);
+        put_rel(dir, "scripts/room.lua", good, sizeof good - 1);
+        CHECK(sh_mb_build(dir, "tarenaaa", &RESOLVER, &b));
+        CHECK(b.errors == 0 && find(&b, R_DECL) && find(&b, "mods/" ID "/scripts/room.lua"));
+        sh_mb_free(&b);
+        put_rel(dir, "scripts/room.lua", bad, sizeof bad - 1);
+        CHECK(!sh_mb_build(dir, "tarenaaa", &RESOLVER, &b));
+        CHECK_CAUSE(b, "room.lua");
+        sh_mb_free(&b);
+    }
+
     /* A carried copy of an installed .sbsp is a pointer; one with other bytes is refused. */
     _snprintf_s(dir, sizeof dir, _TRUNCATE, "%s\\arena_copy", tmp);
     make_module_mod(dir, R_DECL, 1, MODULE_TEXT);
@@ -435,6 +453,42 @@ static void test_compiled_room(const char *tmp)
     size_t expected_len=len;
     CHECK(sh_module_preview(R_MODEL,4,&bytes,&len)==-1&&!bytes&&len==expected_len);
     CHECK(sh_module_preview(R_MODEL,1024*1024,&bytes,&len)==1&&len==expected_len);free(bytes);
+    /* Metadata and geometry checks belong to preparation. Once published,
+     * asking again needs no access to the model or its folder. */
+    {
+        char rev[65], native[65], path[1024], copy[1030];
+        uint64_t publication=sh_module_publication();
+        sh_modserve_hit hit;
+        CHECK(publication && sh_module_revision(R_DECL,rev) && !strcmp(row.revision,rev));
+        CHECK(sh_module_native_revision(R_DECL,native) && strlen(native)==64);
+        CHECK(sh_modserve_lookup(R_MODEL,&hit) && hit.disk_path);
+        strcpy_s(path,sizeof path,hit.disk_path);
+        snprintf(copy,sizeof copy,"%s.hold",path);
+        CHECK(!rename(path,copy));
+        CHECK(sh_module_catalog(&items)==1 && !items[0].reason[0]);
+        free(items);
+        CHECK(sh_module_admit(R_DECL,&row) && !strcmp(row.title,"Annex"));
+        CHECK(!rename(copy,path));
+        sh_modserve_prepared *prepared=sh_modserve_index_prepare();
+        int changed=-1;
+        CHECK(prepared && sh_modserve_index_commit(prepared,&changed)==1 && changed==0);
+        CHECK(sh_module_publication()==publication);
+        CHECK(sh_modserve_scope_set_choices(NULL,NULL,0,1)>=0);
+        CHECK(sh_module_publication()!=publication);
+        publication=sh_module_publication();
+        char folder[1024];
+        snprintf(folder,sizeof folder,"%s\\%s",store,key);
+        mt_write(folder,"editor\\toybox.json","{\"modules\":{\"map-modules/arena\":{\"order\":7,\"tab\":\"rooms\"}},\"tabs\":{\"rooms\":{\"title\":\"Annexes\"}}}");
+        sh_ms_sync_stats stats={0};
+        sh_mb_set_bank_need(module_bank);
+        CHECK(sh_ms_sync(&RESOLVER,&stats)&&stats.rebuilt==1);
+        sh_mb_set_bank_need(NULL);
+        prepared=sh_modserve_index_prepare();
+        CHECK(prepared && sh_modserve_index_commit(prepared,&changed)==1 && changed==1);
+        CHECK(sh_module_publication()!=publication);
+        CHECK(sh_module_admit(R_DECL,&row)&&row.order==7&&!strcmp(row.group,"Annexes"));
+        CHECK(sh_module_native_revision(R_DECL,rev)&&!strcmp(native,rev));
+    }
     char *canonical=sh_ma_module_identity(ID,"map-modules/arena");
     CHECK(canonical&&!strcmp(canonical,R_DECL));free(canonical);
     canonical=sh_ma_module_identity(ID,"map-modules\\ARENA.decl");
@@ -622,6 +676,7 @@ int main(void)
     _snprintf_s(install, sizeof install, _TRUNCATE, "%s\\doom", tmp);
     make_install(install);
     sh_modstock_register();
+    sh_mb_set_script_check(sh_script_compile_check);
     test_names();
     test_slots();
     test_builder(tmp, install);
@@ -644,6 +699,7 @@ int main(void)
         printf("modmodule_test: acceptance build skipped (set SH_MODMODULE_SOURCE to a mod folder, SH_MODMODULE_DOOM to the install)\n");
     }
     sh_mb_set_stock_ops(NULL);
+    sh_mb_set_script_check(NULL);
     if (g_failed) { fprintf(stderr, "modmodule_test: %d of %d checks failed\n", g_failed, g_checks); return 1; }
     printf("modmodule_test: module names, pointer-only kinds, stock restores, module builds and refusals, serving and plans pass (%d checks)\n",
            g_checks);

@@ -8,6 +8,18 @@ import (
 	"testing"
 )
 
+func TestSaltOnlyAuthorIdentity(t *testing.T) {
+	block := map[string]any{"salt": "a1234567"}
+	doc := map[string]any{"name": "Gear", "snapmap-plus": block}
+	if earlierAuthorSettings(doc) {
+		t.Fatal("a salt-only descriptor must survive an installer scan unchanged")
+	}
+	block["build"] = "legacy"
+	if !earlierAuthorSettings(doc) {
+		t.Fatal("a versionless inline build still needs migration")
+	}
+}
+
 func TestEarlierModFolder(t *testing.T) {
 	requireWindowsSlicer(t)
 	rig := newUpdateRig(t, "dev")

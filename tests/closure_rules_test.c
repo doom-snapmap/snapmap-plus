@@ -241,6 +241,22 @@ static void test_scan(void)
     sh_mb_script_scan(text, sizeof text - 1, scan_cb, NULL);
     CHECK(!strcmp(g_scan, want));
     if (strcmp(g_scan, want)) fprintf(stderr, "  got  %s\n  want %s\n", g_scan, want);
+    static const char kit_text[] =
+        "local e = require('enemy')\n"
+        "e.ground_class({tick=function(x) if x then f(')') end end}):bind('guard')\n"
+        "local w=require('weapon')\n"
+        "w.class { reload=true }:bind('pistol')\n"
+        "require('world').register_module('hall', {})\n"
+        "local other=require('helper'); other.ground_class({}):bind('no')\n"
+        "local w = {}; w.class({}):bind('no')\n"
+        "function f(e) e.ground_class({}):bind('no') end\n"
+        "local m=require('world'); m = fake; m.register_module('no',{})\n"
+        "require('enemy').flight_class({}):bind(prefix .. 'one')\n"
+        "-- w.class({}):bind('no')\n";
+    g_scan[0] = 0;
+    sh_mb_script_scan(kit_text, sizeof kit_text - 1, scan_cb, NULL);
+    CHECK(!strcmp(g_scan,"2:enemy.class:guard|4:weapon.class:pistol|5:world.register_module:hall|10:enemy.class?:|"));
+
 }
 
 /* ---------------------------------------------- what a build takes from them */
@@ -330,6 +346,18 @@ static void test_closure(const char *top)
              "api = 1\non.spawn(\"barrel\", function(e) audio.post_event(\"play_boom\") end)\n");
     if (!build(folder, &b)) { sh_mb_free(&b); return; }
     CHECK(!warned(&b, "plays the event") && !warned(&b, "each hold an event"));   /* every sound has its event */
+    /* The bank reader traces both an indirect sound and a directly posted
+     * event, without selecting an unrelated bank in the same pack. */
+    sh_unit_bank_reader *reader = sh_unit_bank_open(&b, folder);
+    CHECK(reader != NULL);
+    const char *roots[] = { "mods/" SALT "/crate", "mods/" SALT "/barrel" };
+    for (int i = 0; i < 2; ++i) {
+        sh_unit trace = {0};
+        CHECK(sh_unit_bank_trace(reader, roots[i], &trace, NULL));
+        CHECK(trace.keep && kept(&b, &trace, "sounds/fx.bnk") == 1 && kept(&b, &trace, "sounds/extra.bnk") == 0);
+        sh_unit_free(&trace);
+    }
+    sh_unit_bank_close(reader);
     if (unit(&b, folder, "mods/" SALT "/crate", &u)) {
         CHECK(kept(&b, &u, "scripts/crate.lua") == 1);
         CHECK(kept(&b, &u, "sounds/crate/creak.decl") == 1);         /* a sound by the name the runtime gives it */

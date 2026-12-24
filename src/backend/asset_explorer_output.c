@@ -555,13 +555,18 @@ static int xo_destinations(sh_text_buf *out, char *why, size_t cap)
     modlibrary_unlock();
     if (!ok) return sh_asset_fail(why, cap, "Could not list local mods. Check your mods folder.");
     const sh_ms_entry *folder = *managed ? sh_ms_find_salt(&list, managed, NULL) : NULL;
-    sh_text_append_str(out, "{\"destinations\":[{\"id\":\"managed\",\"name\":");
-    sh_asset_json_string(out, folder ? folder->name : XO_MOD);
-    sh_text_append_str(out, "}");
+    int emitted = 0;
+    sh_text_append_str(out, "{\"destinations\":[");
+    if (!*managed || !sh_ms_disabled(managed)) {
+        sh_text_append_str(out, "{\"id\":\"managed\",\"name\":");
+        sh_asset_json_string(out, folder ? folder->name : XO_MOD);
+        sh_text_append_str(out, "}");
+        emitted++;
+    }
     for (size_t i = 0; i < list.count; ++i) {
         sh_ms_entry *e = list.items + i;
-        if (!sh_ms_entry_usable(e) || !strcmp(e->salt, managed)) continue;
-        sh_text_append_str(out, ",{\"id\":");
+        if (!sh_ms_entry_usable(e) || !strcmp(e->salt, managed) || sh_ms_disabled(e->salt)) continue;
+        sh_text_append_str(out, emitted++ ? ",{\"id\":" : "{\"id\":");
         sh_asset_json_string(out, e->salt);
         sh_text_append_str(out, ",\"name\":");
         sh_asset_json_string(out, e->name);
@@ -696,6 +701,8 @@ static int xo_save_locked(xo_transaction *tx, const xo_mesh *m, const sh_text_bu
         if (!m->new_mod[0]) return sh_asset_fail(why, cap, "Enter a name for the new mod.");
     } else if (sh_salt_valid(m->dest, strlen(m->dest))) strcpy_s(tx->salt, sizeof tx->salt, m->dest);
     else return sh_asset_fail(why, cap, "Choose a local mod first.");
+    if (*tx->salt && sh_ms_disabled(tx->salt))
+        return sh_asset_fail(why, cap, "Choose another destination or enable this mod in the Mods tab.");
     char slug[64];
     const char *leaf = strrchr(m->first->material, '/');
     xo_slug(slug, leaf ? leaf + 1 : m->first->material);

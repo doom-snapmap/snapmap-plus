@@ -33,6 +33,10 @@ typedef struct sh_md6_registry {
 } sh_md6_registry;
 
 /* Each name keeps its first valid carrier. Returns the number added, or -1 if allocation failed. */
+typedef int (*sh_md6_selected_fn)(void *context, const char *carrier);
+int sh_md6_registry_add_selected(sh_md6_registry *r, sh_md6_registry_kind kind, const char *salt, const char *label,
+                                 const char *registries, sh_ce_line_fn line, void *context,
+                                 sh_md6_selected_fn selected, void *selection);
 int sh_md6_registry_add(sh_md6_registry *r, sh_md6_registry_kind kind, const char *salt, const char *label,
                         const char *registries, sh_ce_line_fn line, void *context);
 void sh_md6_registry_seal(sh_md6_registry *r);

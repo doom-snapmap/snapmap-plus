@@ -91,10 +91,14 @@ static int game(void *ctx, const char *request, char sha256[SH_MB_HASH_HEX + 1],
     unsigned long long size = 0;
     int got;
     if (sdk && !sh_modprog_owns(request) && (sh_mb_product_decl(request) || sh_mb_product_hashed(request))) {
-        /* A loaded manifest names SDK results whose bytes are derived in the process that reads them. */
+        /* Derive SDK bytes in this process using the same input layout as the original build.
+         * Only compositions hold materialized units. Author folders can still contain font and editor sources. */
         if (!sdk->prepared) {
             sh_mb_bundle derived;
-            sdk->prepared = sh_mb_build_composition(sdk->folder, sdk->stored->id, &g_resolver, &derived) ? 1 : -1;
+            int ok = sdk->stored->units_of_count
+                         ? sh_mb_build_composition(sdk->folder, sdk->stored->id, &g_resolver, &derived)
+                         : sh_mb_build(sdk->folder, sdk->stored->id, &g_resolver, &derived);
+            sdk->prepared = ok ? 1 : -1;
             sh_mb_free(&derived);
         }
         if (sdk->prepared < 0) return -1;

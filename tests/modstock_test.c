@@ -461,17 +461,22 @@ static void refresh_requirements(const char *dir, const char *expected, char has
 {
     sh_mb_bundle b;
     char cause[HO_TEXT], tree[65];
-    char *text;
+    char *text, *original = read_descriptor(dir);
     CHECK(sh_mb_build(dir, NULL, &RESOLVER, &b) && b.requirements && !strcmp(b.requirements, expected));
     CHECK(HO(cause, sh_mb_write(&b, dir, HO_P(0))));
     memcpy(hash, b.hash, sizeof b.hash);
     sh_mb_free(&b);
     text = read_descriptor(dir);
-    check_written_requirements(text, expected);
+    CHECK(original && text && !strcmp(original, text));
+    free(original);
     free(text);
     CHECK(sh_mb_tree_hash(dir, tree));
     CHECK(sh_mb_load_folder(dir, &b) && !strcmp(b.hash, hash) && !strcmp(b.tree, tree) &&
           b.requirements && !strcmp(b.requirements, expected));
+    size_t n = 0;
+    text = sh_mb_read_unit_source(&b, dir, &n);
+    check_written_requirements(text, expected);
+    free(text);
     sh_mb_free(&b);
 }
 
@@ -486,7 +491,7 @@ static void test_campaign_cvar_ownership(const char *tmp)
         { "authored-image", OPTIONS(IMAGE_ZERO), NULL, OPTIONS(IMAGE_ZERO) },
         { "authored-conflict", OPTIONS("\"g_useImageBlackList\":1,"), NULL, OPTIONS(IMAGE_ONE) },
         { "explicit-legacy", OPTIONS(IMAGE_ZERO RESOURCE_ZERO), NULL, OPTIONS(IMAGE_ZERO RESOURCE_ZERO) },
-        { "author-edit", OPTIONS(""), OPTIONS(IMAGE_ONE RESOURCE_ZERO), OPTIONS(IMAGE_ONE) },
+        { "author-edit", OPTIONS(""), OPTIONS(IMAGE_ONE RESOURCE_ZERO), OPTIONS(IMAGE_ONE RESOURCE_ZERO) },
     };
     static const char active[] = OPTIONS(IMAGE_ZERO RESOURCE_ZERO);
     size_t i;
@@ -557,6 +562,50 @@ static void test_campaign_closure(const char *tmp)
     make_install4(d4);
     sh_modstock_set_install(d4);
     test_campaign_cvar_ownership(tmp);
+    {
+        sh_mb_bundle cached = {0};
+        snprintf(dir, sizeof dir, "%s\\settings-sidecar", tmp);
+        mt_write(dir, "mod.json", source);
+        mt_write(dir, K_WEB, K_WEB_TEXT);
+        mt_write(dir, "gameplay\\requirements.json",
+                 "{\"cvars\":{\"g_useImageBlackList\":1},\"commands\":{\"activate\":[\"echo staged\"]}}");
+        CHECK(sh_mb_build(dir, NULL, &RESOLVER, &b) && b.requirements && strstr(b.requirements, "echo staged") &&
+              strstr(b.requirements, "\"g_useImageBlackList\":\"0\""));
+        CHECK(HO(cause, sh_mb_write(&b, dir, HO_P(0))));
+        CHECK(sh_mb_load_folder(dir, &cached) && !strcmp(cached.hash, b.hash) && cached.requirements &&
+              !strcmp(cached.requirements, b.requirements));
+        written = read_descriptor(dir);
+        CHECK(written && !strcmp(written, source));
+        free(written);
+        sh_mb_free(&cached);
+        sh_mb_free(&b);
+    }
+    /* First build adds only identity. The same bundle can publish after save. */
+    {
+        char fresh[MAX_PATH * 2];
+        size_t n;
+        snprintf(fresh, sizeof fresh, "%s\\fresh-gates", tmp);
+        mt_write(fresh, "mod.json", "{\"name\":\"Fresh\"}");
+        mt_write(fresh, K_WEB, K_WEB_TEXT);
+        mt_write(fresh, "editor\\strings.json", "{\"hello\":\"Hello\"}");
+        CHECK(sh_mb_build(fresh, "tclose00", &RESOLVER, &b));
+        CHECK(HO(cause, sh_mb_write(&b, fresh, HO_P(0))));
+        written = read_descriptor(fresh);
+        CHECK(written && strstr(written, "tclose00") && !strstr(written, "campaign_cvars") &&
+              !strstr(written, "requirements") && !strstr(written, "strings"));
+        free(written);
+        again = sh_mb_read_unit_source(&b, fresh, &n);
+        check_written_requirements(again, required);
+        CHECK(again && strstr(again, "Hello"));
+        free(again);
+        sh_mb_free(&b);
+        CHECK(sh_mb_load_folder(fresh, &b));
+        again = sh_mb_read_unit_source(&b, fresh, &n);
+        check_written_requirements(again, required);
+        CHECK(again && strstr(again, "Hello"));
+        free(again);
+        sh_mb_free(&b);
+    }
 
     /* animWeb -> md6Def -> mesh and skeleton: the whole chain becomes
      * pointers at the game's own paths, surfaces carried by nothing; the
@@ -581,7 +630,16 @@ static void test_campaign_closure(const char *tmp)
     CHECK(HO(cause, sh_mb_write(&b, dir, HO_P(0))));
     memcpy(hash, b.hash, sizeof hash);
     written = read_descriptor(dir);
-    check_written_requirements(written, required);
+    CHECK(written && !strcmp(written, source));
+    {
+        size_t n = 0;
+        char *effective = sh_mb_read_unit_source(&b, dir, &n), *served = NULL;
+        check_written_requirements(effective, required);
+        CHECK(sh_mb_campaign_requirements(b.id, source, strlen(source), 1, &served) &&
+              served && !strcmp(served, required));
+        free(served);
+        free(effective);
+    }
     {
         size_t len = 0;
         char *packed = sh_mb_modjson_text(&b, NULL, 0, &len);
@@ -612,7 +670,7 @@ static void test_campaign_closure(const char *tmp)
               !strcmp(b.requirements, mixed));
         CHECK(HO(cause, sh_mb_write(&b, d2, HO_P(0))));
         again = read_descriptor(d2);
-        check_written_requirements(again, mixed);
+        CHECK(again && !strcmp(again, desc));
         CHECK(again && strstr(again, author) && strstr(again, command) && strstr(again, other_cvar) && strstr(again, "\r\n"));
         free(again);
         sh_mb_free(&b);
@@ -642,6 +700,11 @@ static void test_campaign_closure(const char *tmp)
             char legacy[MAX_PATH * 2];
             _snprintf_s(legacy, sizeof legacy, _TRUNCATE, "%s\\close-legacy", tmp);
             mt_write(legacy, "mod.json", source);
+            /* Without a projection marker, a legacy manifest requires its
+             * descriptor to already carry the settings it hashed. */
+            char *plan = strstr((char *)text, "\"campaign_plan\": true,");
+            CHECK(plan != NULL);
+            if (plan) memset(plan, ' ', strlen("\"campaign_plan\": true,"));
             mt_write(legacy, SH_MB_BUILD_MANIFEST, (const char *)text);
             CHECK(!sh_mb_load_folder(legacy, &b));
             sh_mb_free(&b);
@@ -668,6 +731,20 @@ static void test_campaign_closure(const char *tmp)
     free(written);
     sh_mb_free(&b);
 
+    /* A pre-existing legacy insertion is restored only in memory. */
+    {
+        char legacy[MAX_PATH * 2], *settings = NULL;
+        static const char old[] = "{\"name\":\"Closure test\",\"snapmap-plus\":{\"format\":2,\"salt\":\"tclose00\","
+            "\"campaign_cvars\":{\"g_useImageBlackList\":1,\"g_useResourceBlackList\":null}},"
+            "\"requirements\":{\"cvars\":{\"g_useImageBlackList\":\"0\",\"g_useResourceBlackList\":\"0\"}}}";
+        snprintf(legacy, sizeof legacy, "%s\\restore-legacy", tmp);
+        mt_write(legacy, "mod.json", old);
+        mt_write(legacy, "materials\\m.decl", "{\n\tdiffusemap = \"k/snap\";\n}\n");
+        refresh_requirements(legacy, "{\"cvars\":{\"g_useImageBlackList\":\"1\"}}", hash);
+        CHECK(sh_mb_campaign_requirements("tclose00", old, strlen(old), 0, &settings) &&
+              settings && !strcmp(settings, "{\"cvars\":{\"g_useImageBlackList\":\"1\"}}"));
+        free(settings);
+    }
     /* A failed build keeps ownership. Removing the last use then removes the entire generated requirement. */
     mt_write(dir, K_WEB, "{");
     CHECK(!sh_mb_build(dir, NULL, &RESOLVER, &b));

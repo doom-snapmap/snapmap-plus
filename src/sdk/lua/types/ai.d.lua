@@ -7,12 +7,12 @@
 local Entity = {}
 
 ---Returns the game's monster type of a demon, or nil for any other entity.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil # The game's monster type name such as "AI_MONSTER_BARON"; nil for an entity that is not a demon.
 function Entity:monster_type() end
 
 ---Hides the named meshes of a demon or gore entity when the game shows a gore wound.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param wound string A gorewounds decl name.
 ---@param meshes string[] Names of the model meshes to hide.
 ---@return boolean # True when the hide list was set.
@@ -20,7 +20,7 @@ function Entity:monster_type() end
 function Entity:wound_hides(wound, meshes) end
 
 ---Registers an effect that starts when a gore wound actually opens on a demon or gore entity.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param wound string A gorewounds decl name.
 ---@param condition string The name of the effect condition to start when the wound opens.
 ---@return boolean # True when the effect was registered.
@@ -28,18 +28,18 @@ function Entity:wound_hides(wound, meshes) end
 function Entity:wound_effect(wound, condition) end
 
 ---Tells whether the game marks an actor off-limits to the demons around it, as a sync interaction's instigator is.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean|nil # nil when the entity is not an actor or is gone.
 function Entity:off_limits() end
 
 ---Lists the gore nodes where a demon has an open or pending wound.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string[]|nil nodes # names of the gore nodes with an open wound, those about to show last
 ---@return string|nil why # the reason when the first value is nil
 function Entity:wounds_open() end
 
 ---Answers the pain reaction a demon is playing now.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return string|nil reaction # the pain reaction name such as PAIN_FALTER, or nil when none is playing
 function Entity:pain() end
 
@@ -91,7 +91,7 @@ function AI:pursue(target, opts) end
 function AI:stop() end
 
 ---Reports whether the demon's last move order has finished and whether it failed.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean|nil done # True when no move is running; nil when the demon is gone.
 ---@return boolean|nil failed # True when the move ended without arriving.
 function AI:move_done() end
@@ -130,49 +130,49 @@ function AI:combat_mods() end
 function AI:stagger_policy() end
 
 ---Returns the demon's current enemy, or nil when it has none.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Entity|nil
 function AI:enemy() end
 
 ---Tells whether the demon's senses saw the entity within the last second and no world geometry blocks its view.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param target Entity
 ---@param opts? { raise?: number }
 ---@return boolean|nil # nil when the game cannot answer.
 function AI:can_see(target, opts) end
 
 ---Returns the angle in degrees between the demon's facing and an entity or position.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param target Entity|Vec3
 ---@return number|nil # Degrees from the demon's facing, -180 to 180, positive to its left.
 function AI:angle_to(target) end
 
 ---Tells whether the demon is aware of its enemy.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean|nil
 function AI:aware() end
 
 ---Returns how aware the demon is of an entity, or of its enemy when none is named.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param target? Entity|nil The entity to ask about; absent means the demon's enemy.
 ---@return string|nil # "unaware", "lost", "suspected" or "confirmed"; nil when there is no one to be aware of.
 function AI:awareness(target) end
 
 ---Returns how far the demon would walk to reach an entity or position, asking the game's navigation.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param target Entity|Vec3
 ---@return number|nil # Length along the route in game units (inches); nil with a reason when unknown.
 ---@return string|nil # "searching", "no path" or "unavailable" when the length is nil.
 function AI:path_length(target) end
 
 ---Tells whether the game's navigation finds a path from the demon to an entity or position.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param target Entity|Vec3
 ---@return boolean|nil # nil while the game is still searching.
 function AI:can_reach(target) end
 
 ---Finds a reachable standing point around a target at a wanted distance, preferring points that see the target and are close to walk to.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param opts? { target?: Entity|Vec3, min?: number, max?: number, ideal?: number, count?: integer, path_weight?: number, max_path?: number, visible?: boolean, raise?: number, eye_height?: number }
 ---@return Vec3|nil # The best position found.
 ---@return string|nil # "searching" or "none" when no position is returned.
@@ -186,7 +186,7 @@ function AI:find_position(opts) end
 function AI:trigger(on, hand) end
 
 ---Tells whether the trigger of the weapon in a hand is held, as during a burst.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param hand? string "left" or "right"; absent uses the demon's weapon hand.
 ---@return boolean|nil # nil when that hand holds no weapon.
 function AI:trigger_pulled(hand) end
@@ -218,7 +218,7 @@ function AI:laser_sweep(name) end
 function AI:focus_tag(tag) end
 
 ---Tells whether the demon now faces the target of its last face order.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param opts? { degrees?: number }
 ---@return boolean|nil # True when facing the last face target or when no face order stands; nil while the target is gone.
 function AI:turn_done(opts) end
@@ -237,7 +237,7 @@ function AI:laser_state(tag, on) end
 function AI:recoil(weight) end
 
 ---Tells whether the weapon in a hand may fire again after its wait between bursts.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param hand? string "left" or "right"; absent uses the demon's weapon hand.
 ---@return boolean|nil # nil when that hand holds no weapon.
 function AI:weapon_ready(hand) end
@@ -255,7 +255,7 @@ function AI:weapon_use(name) end
 function AI:aim_point(pos) end
 
 ---Tests whether an animation of a node would carry the demon somewhere acceptable from where it stands.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param node string An animWeb node as "subweb/state".
 ---@param opts? { tests?: string, side?: integer, seed?: integer }
 ---@return boolean|nil # True when an animation fits; false when none does; nil when unknown.
@@ -272,14 +272,14 @@ function AI:animation_fits(node, opts) end
 function AI:force_animation_via(dest, via, blend, opts) end
 
 ---Asks the game's own position search for a place from which the demon can fire at a target.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param settings table { target = entity or vec3 (default the demon's enemy), kind = "any", "new", "superior" or "reposition", min, max, ideal = distances in game units (inches), visible = boolean (default true), count = candidate points, path_weight = number, parms }.
 ---@return Vec3|nil # The position found.
 ---@return string|nil # "searching", "none" or "unavailable" when no position is returned.
 function AI:firing_position(settings) end
 
 ---Returns the points of the route the demon would walk to an entity or position.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param target Entity|Vec3
 ---@param with_length? boolean True to return the path length as a second value.
 ---@return Vec3[]|nil # The points of the walking route; nil when unavailable.
@@ -287,7 +287,7 @@ function AI:firing_position(settings) end
 function AI:path_points(target, with_length) end
 
 ---Tests whether a curved path from the demon to where a target will be is free of world geometry.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param target Entity
 ---@param spline table { times = {0..1 rising}, values = {numbers}, roll = degrees from -360 to 360 (default 90, left) }, or knots { { t =, v = }, ... }.
 ---@param seconds number How many seconds ahead to predict the target's position; 0 or more.
@@ -297,7 +297,7 @@ function AI:path_points(target, with_length) end
 function AI:spline_clear(target, spline, seconds, flags) end
 
 ---Tests whether a straight walk from the demon to a point stands on the floor and is clear of world geometry.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param target Entity|Vec3
 ---@return boolean|nil # nil when the demon or target cannot be read.
 function AI:clear_walk_line(target) end
@@ -308,7 +308,7 @@ function AI:clear_walk_line(target) end
 function AI:reset_motion_correction() end
 
 ---Tells whether the demon is standing on the ground.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean|nil # True when grounded, false when airborne, nil when a different physics body is active.
 function AI:is_on_ground() end
 
@@ -319,27 +319,27 @@ function AI:is_on_ground() end
 function AI:flight_enabled(enabled) end
 
 ---Tells whether a flying demon is in the middle of a flight traversal.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean|nil
 function AI:flight_traversal() end
 
 ---Tells whether a flying demon is flying level.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean
 function AI:level_flight() end
 
 ---Returns how far a flying demon is banked.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return number|nil # The bank the game reports; nil when unavailable.
 function AI:flight_bank() end
 
 ---Tells whether a flying demon's route still has a traversal ahead.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return boolean|nil
 function AI:flight_traversals_ahead() end
 
 ---Returns the point a charging demon is heading for.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Vec3|nil # The charge's destination; nil when the demon is not charging.
 function AI:charge_destination() end
 
@@ -355,7 +355,7 @@ function AI:configure_charge(settings) end
 function AI:detonate() end
 
 ---Finds the point of a flying demon's flight map nearest to a position.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param pos Vec3
 ---@param max_distance? number Largest accepted distance from pos in game units (inches), 0 or more; default 0, which accepts only a point already inside the area.
 ---@return Vec3|nil # The nearest point of the demon's flight map; nil when none is within max_distance.
@@ -378,9 +378,10 @@ function AI:block_pain(reaction, seconds) end
 ---Realm: server. Leaves behind: entity.
 ---@param reaction string A pain reaction name such as "PAIN_FALTER" (the PAIN_ prefix may be left off).
 ---@param damage? number The damage the pain answers, 0 to 1e9; sets its intensity.
+---@param joint? integer A zero-based index from joints() for a localized reaction, such as a wound opening. Omit it for an unlocated reaction.
 ---@return boolean # True when the demon took the pain.
 ---@return string|nil # Why not, when the first value is false.
-function AI:request_pain(reaction, damage) end
+function AI:request_pain(reaction, damage, joint) end
 
 ---Sets how the demon's fire control decides to pull the trigger, or reads the fire modes in force when called with no argument.
 ---Realm: server. Leaves behind: entity.
@@ -404,7 +405,7 @@ function AI:pull_trigger(check, hand) end
 function AI:release_trigger(hand) end
 
 ---Runs the game's test of whether the demon's muzzle points at its aim focus and returns the focus state it read.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param test? string "pull" (default), "firing" or "plain":     which radius weight the game's muzzle test uses.
 ---@param hand? string "left" or "right"; absent uses the demon's weapon hand.
 ---@return boolean|nil # True when the muzzle points at the aim focus; nil when the test cannot run.
@@ -468,7 +469,7 @@ function AI:rear_footsteps(front, rear) end
 function AI:wound_disables_hit_group(wound, group) end
 
 ---Returns the item the demon holds in a hand.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param hand? string "left" or "right"; absent uses the demon's weapon hand.
 ---@return string|nil # The held item's decl name as equip takes it; nil when the hand is empty.
 function AI:held(hand) end
@@ -529,7 +530,7 @@ function AI:reclaim(scripted_combat) end
 function AI:anim_variable(name, value) end
 
 ---Returns the demon's relations to the entities it senses, with how aware it is of each.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return table[]|nil # A list of { entity, respect = string, emotion = string, awareness = string, life = player respawn count when nonzero, unlimited = true when set }, most hostile first; nil when the table cannot be read.
 function AI:relations() end
 
@@ -540,27 +541,27 @@ function AI:relations() end
 function AI:twitch_response(rows) end
 
 ---Finds the area under a point on the demon navigation mesh.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param position? Vec3 Defaults to the demon position.
 ---@param opts? { area_flags?: integer, exclude_travel?: integer, tree?: integer }
 ---@return table|nil # Area number, flags, travel_flags, cluster, center and bounds with min and max, or nil outside the mesh.
 function AI:nav_area(position, opts) end
 
 ---Lists matching areas in ascending order up to the file count.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param opts? { area_flags?: integer, exclude_travel?: integer, require_travel?: integer, first?: integer, limit?: integer }
 ---@return table[]|nil # Each entry contains number, flags, travel_flags, cluster, center and bounds with min and max.
 function AI:nav_areas(opts) end
 
 ---Looks up a route from the demon to a goal or area center.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param goal Vec3|Entity|integer Destination point, entity or area number.
 ---@param opts? { area_flags?: integer, exclude_travel?: integer, tree?: integer, travel_flags?: integer, from?: Vec3, route_flags?: integer, user?: integer, budget?: integer }
 ---@return table|nil # Reachable flag reachable, status, area and on success travel_time, next_area and point when available.
 function AI:nav_route(goal, opts) end
 
 ---Traces the floor to the destination area.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param to Vec3|Entity Destination point or entity origin.
 ---@param area? integer Goal area number. Defaults to the area at the destination.
 ---@param opts? { area_flags?: integer, exclude_travel?: integer, tree?: integer, travel_flags?: integer, from?: Vec3, same_up?: boolean, flat?: boolean, clip?: boolean }
@@ -568,21 +569,21 @@ function AI:nav_route(goal, opts) end
 function AI:nav_trace_to_area(to, area, opts) end
 
 ---Traces the floor toward a point.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param to Vec3|Entity Destination point or entity origin.
 ---@param opts? { area_flags?: integer, exclude_travel?: integer, tree?: integer, travel_flags?: integer, from?: Vec3, same_up?: boolean, flat?: boolean, clip?: boolean }
 ---@return table|nil # The fraction, position, area and reached flag, or nil without a valid trace.
 function AI:nav_trace(to, opts) end
 
 ---Measures how far the floor carries a line, returning one for identical horizontal coordinates on a loaded mesh.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param to Vec3|Entity Destination point or entity origin.
 ---@param opts? { area_flags?: integer, exclude_travel?: integer, tree?: integer, travel_flags?: integer, from?: Vec3 }
 ---@return number|nil # Fraction from zero to one, or nil without navigation.
 function AI:nav_trace_fraction(to, opts) end
 
 ---Checks the targeting relation and the separate hostility test.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param other Entity Another actor.
 ---@return string|nil # The team-aware result, hostile or friendly.
 ---@return boolean|nil # The independent hostility test.
@@ -590,12 +591,12 @@ function AI:nav_trace_fraction(to, opts) end
 function AI:disposition(other) end
 
 ---Returns the world position of the eyes.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@return Vec3|nil
 function AI:eye_position() end
 
 ---Reads the active states by machine name, including alert_cycle, while preserving your own script data.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param machine? string Omit for all active machines.
 ---@return string|table|nil # State name, table of states or nil for an unknown machine.
 function AI:state(machine) end
@@ -617,7 +618,7 @@ local AIManager = {}
 ai = {}
 
 ---Registers how each piece of the named entityDef is thrown when it breaks until map end, with no effect on clients.
----Realm: server. Leaves behind: entity.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: entity.
 ---@param entitydef string This mod's entityDef name, as the mod names its own defs.
 ---@param spec table { ignore_external = boolean, max_speed = number, max_spin = number, pieces = { { preset = 0 to 5, min, max, spin_min, spin_max, pitch, yaw, bottom, random = boolean, owner = boolean (default true), dir = vec3, speed, spin }, ... } }; pieces needs at least one entry.
 ---@return boolean # True when the destructible was registered.

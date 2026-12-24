@@ -651,6 +651,8 @@ static void test_archetypes(void)
     release(&x);
 }
 
+#include "enemy_sdk_test.inc"
+
 int main(void)
 {
     test_parse();
@@ -668,6 +670,7 @@ int main(void)
     test_wound();
     test_emitter_served();
     test_archetypes();
+    test_enemy_sdk();
     printf("sdk_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

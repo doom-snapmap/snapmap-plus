@@ -1192,6 +1192,7 @@ int sh_sdk_logic_node_build(const char *path, const char *text, size_t len, int 
         if (needs) sdk_printf(&nb, "snapEditorEntityDef %s\n", out->row_sedef_name);
     } else {
         copyz(out->row_sedef_name, sizeof out->row_sedef_name, out->node_type);
+        if (needs) sdk_printf(&nb, "provides snapeditorentitydef %s\n", out->row_sedef_name);
     }
 
     out->schema_json = build_schema_json(out);

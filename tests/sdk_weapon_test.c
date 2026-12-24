@@ -98,6 +98,7 @@ static void test_full_weapon_family_and_mods(void)
         "\tpickup_model \"mods/abcd1234/arc_lance_world.md6\"\n"
         "\tsubweb \"arc_lance\"\n"
         "\tammo \"ammo/player/coop/loadout/pistol_mp_base\"\n"
+        "\tclip 30\n"
         "\tfire_interval 420\n"
         "\tslot 3\n"
         "\tfamily \"WEAPON_FAMILY_PISTOL\"\n"
@@ -197,6 +198,10 @@ static void test_full_weapon_family_and_mods(void)
     CHECK(has(wpn, "initialAmmoDecl = \"ammo/player/coop/loadout/pistol_mp_base\";"));
     CHECK(has(wpn, "validAmmoDecl = \"ammo/player/coop/loadout/pistol_mp_base\";"));
     CHECK(has(wpn, "firingInterval = 420;"));
+    CHECK(has(wpn, "noAmmoCache = false;") && has(wpn, "infiniteAmmo = false;"));
+    CHECK(has(wpn, "clipSize = 30;") && has(wpn, "ammoPerReload = 30;") && has(wpn, "ammoPerShot = 1;"));
+    /* Variants inherit the magazine with the rest of the base weapon. */
+    CHECK(!has(m1_wpn, "clipSize") && !has(m2_wpn, "clipSize"));
     CHECK(has(wpn, "weaponSelectionGroup = \"WEAPONSELECTIONGROUP_3\";"));
     CHECK(has(wpn, "snapWeaponFamily = \"WEAPON_FAMILY_PISTOL\";"));
     CHECK(has(wpn, "secondaryFireDecl = NULL;"));
@@ -280,6 +285,13 @@ static void test_diagnostics(void)
     CHECK(r == SH_LOOK_MISTAKE && has(why, "'slot' needs an integer from 0 to 9"));
     free(out); out = NULL;
 
+    const char *bad_clip[] = { "{type weapon, clip 30}", "{type weapon, ammo cells, clip 0}",
+        "{type weapon, ammo cells, clip 1.5}", "{type weapon, ammo cells, clip 12, clip 3}" };
+    for (int i = 0; i < (int)_countof(bad_clip); ++i) {
+        r = sh_sdk_compile(req, bad_clip[i], strlen(bad_clip[i]), &out, NULL, why, sizeof why, NULL, NULL);
+        CHECK(r == SH_LOOK_MISTAKE && has(why, "clip"));
+        free(out); out = NULL;
+    }
     /* Negative fire_interval */
     r = sh_sdk_compile(req, "{\n\ttype weapon\n\tfire_interval -5\n}\n", 35, &out, NULL, why, sizeof why, NULL, NULL);
     CHECK(r == SH_LOOK_MISTAKE && has(why, "'fire_interval' needs a positive duration"));
@@ -338,11 +350,14 @@ static void test_weapon_archetype_props(void)
     sh_sdk_weapon_free(&res);
 }
 
+#include "sdk_weapon_rig.inc"
+
 int main(void)
 {
     test_full_weapon_family_and_mods();
     test_toybox_off_and_weapon_path_compile();
     test_weapon_archetype_props();
+    test_rig();
     test_diagnostics();
     printf("sdk_weapon_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

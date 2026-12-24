@@ -427,7 +427,7 @@ func (s *contentStage) promote() error {
 
 // Must match SH_MB_RULES in src/backend/modbundle.h. Inline builds recorded under an earlier rule
 // number are rebuilt so the slicer uses the current support and map roots.
-const modBuildRules = 44
+const modBuildRules = 46
 
 func (p *earlierPins) resolveBundleRow(row earlierObject, id string, b *earlierBundle, names []string, usesMap bool) (earlierObject, map[string]string, []earlierGlobalName, error) {
 	if err := p.ready(); err != nil {

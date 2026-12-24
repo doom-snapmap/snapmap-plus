@@ -458,6 +458,20 @@ static void test_body_edit(int mixed)
     CHECK(b.file_count == 7 && b.scope_rule == 1 + (unsigned)mixed && !b.scope_support);
     CHECK(sh_mb_write(&b, folder, &why));
     CHECK(sh_modserve_index_build(g_root) >= 0);
+    if (mixed) {
+        /* Selecting banks must work without a stock reader. Its reduced
+         * model edges cannot hide inherited campaign files from the next
+         * Play view or publication in the same process. */
+        sh_unit trace = {0};
+        sh_unit_forget();
+        sh_mb_set_stock_ops(NULL);
+        sh_unit_bank_reader *reader = sh_unit_bank_open(&b, folder);
+        CHECK(reader && sh_unit_bank_trace(reader, SH_UNIT_ROOT_MAP, &trace, &why));
+        sh_unit_bank_close(reader);
+        CHECK(!trace.manifest && !trace.hash[0]);
+        sh_unit_free(&trace);
+        sh_mb_set_stock_ops(&stock);
+    }
     strcpy_s(row.salt, sizeof row.salt, BODY_SALT);
     strcpy_s(row.build, sizeof row.build, b.hash);
     row.uses_map = 1;

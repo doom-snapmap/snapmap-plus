@@ -780,18 +780,18 @@ row's glyph, the This map window and the Prefabs tab (`mods_tab.js` `mapState`, 
 **What it reads.** The document's `map.mods` are exactly the rows the open map's save would write now
 (`modui.c` `mu_map_build` over `sh_modmanifest_rows_for` with the live placed names): each mod whose
 objects are placed, a row that uses its mod
-map-wide (Use in this map: its roots hold `map`), a published or downloaded map's pinned row (`pinned`) with the installed folder of the same
+map-wide (Apply to map: its roots hold `map`), a published or downloaded map's pinned row (`pinned`) with the installed folder of the same
 mod alongside in the editor overlay, and a row kept for placed objects whose mod is not installed. A mod
 of editor tweaks only is never a row, and the Snapmap+ entry of a map that uses Snapmap+'s own features
 (resized modules, navigation, direct actors) is no mod. A mod is matched to its entry by its namespace (`salt`), then by its folder (`key`),
 so every folder of a mod shows the map's use of it. `tests/mods_inmap_test.c` holds `map.mods` equal to
 what `sh_modmanifest_on_save` writes at every step an author takes (placing before any save, a second
-object, a mod reached through needs, Use in this map, deleting the last object, undo, an editor tweak,
+object, a mod reached through needs, Apply to map, deleting the last object, undo, an editor tweak,
 a downloaded map's content beside the installed folder of its mod, Remove from map, a published map's content, Update, the product self-entry, no map), and
 `tests/mods_inmap_test.js` runs the page's rule over the same steps.
 
 **When it moves.** The backend checks the committed editor snapshot for changes in placed mod references. Adding or deleting another copy of the same mod object updates the visible count. The mod's scope changes only when its set of names changes. The native budget includes a temporary Toybox preview. Budget updates feed the Limits view independently of the Mods document. Every action
-(Use in this map, Remove from map, Update, Uninstall) answers with a fresh document.
+(Apply to map, Remove from map, Update, Uninstall) answers with a fresh document.
 
 **The states, word for word.**
 
@@ -799,17 +799,26 @@ a downloaded map's content beside the installed folder of its mod, Remove from m
 |---|---|---|---|
 | "No map open" | no map is open in the editor | "Open a map in the editor, then place its objects from the Toybox." (a mod with something to place), else "Open a map in the editor to use it in the whole map." | none |
 | "Not used by maps" | a folder of editor tweaks only (`facts.editorOnly`) | "It changes only this computer's editor; a map never carries it." | none |
-| "Not in this map" | the save writes no row of it | "Place its objects from the Toybox; the map then carries their pieces." for a mod with Toybox rows, modules or demons it lists for encounters; else "It has nothing to place, so a map uses it as a whole." | Use in this map (`mapAddMod`) only for a mod with nothing to place; disabled, with the cause as its hover, while the mod needs attention |
+| "Not in this map" | the save writes no row of it | "Place its objects from the Toybox; the map then carries their pieces." for a mod with Toybox rows, modules or demons it lists for encounters; else "It has nothing to place, so a map uses it as a whole." | Apply to map (`mapAddMod`) only for a mod with nothing to place; disabled, with the cause as its hover, while the mod needs attention |
 | "In this map: 2 objects placed (Tyrant and Arachnotron)" | its row names placed objects (`objects`, as the Toybox names them) | "The map carries these objects' pieces." | Remove from map |
 | "In this map: the whole map uses it" (", and 2 objects placed (...)" when some are placed too) | its row names the map root (`usesMap`) | "The map carries what the mod changes in the whole map." | Remove from map |
 | "In this map: listed, with nothing of it placed" | a leftover local row without any content in use | "An earlier save listed it. The next save drops it, or remove it now." | Remove from map |
 
+The **Enabled** switch controls availability in the editor for both local and installed Workshop
+mods. The profile stores disabled mod IDs in `disabledMods`. Switching a mod leaves its author
+files, build and Workshop subscription intact. The switch waits for publication before changing
+state. The editor refuses to disable content the current map or its undo history still needs.
+Opening a map with a disabled dependency shows **Enable** beside that dependency. A published
+map can still supply its own pinned copy.
+
 The block follows the rows a save would write. A placeable mod joins through an object or asset
 reference. Removing the last reference removes the row and undo restores it. Only a gameplay mod
-with nothing to place offers **Use in this map**. Editor tweaks stay local.
+with whole-map changes and nothing to place offers **Apply to map**. Editor tweaks stay local.
+The backend sends `placeable` and `mapWide` for both sources. Counts of visible rows alone
+cannot identify a player skin, HUD theme, script node or room.
 
 A pinned row adds "The map holds its own published copy of this mod." The **This map** section
-follows the identity and warning sections. Use in this map is neutral when the pane already offers
+follows the identity and warning sections. Apply to map is neutral when the pane already offers
 Publish. Remove from map takes the danger color on hover or keyboard focus.
 
 **Choices between mods** lists
@@ -823,8 +832,15 @@ A third line holds the description. Long descriptions end in an ellipsis and hov
 Reserving that line keeps the tabs aligned with Entity State. Build warnings, missing files,
 restart notices and script errors appear just below the tabs.
 
+Publish update opens the current Workshop name, description, tags and gallery,
+including edits made on the website. A field edited while the listing loads keeps
+the new input. An untouched gallery sends no media changes. The button stays
+disabled when the listing matches and the release unit is known to be unchanged.
+If the publishing account conflicts with an owned release, the update stops and
+keeps the local mod's ID.
+
 - **Overview** opens by default. This map shows the current placement or whole-map state. For a
-  gameplay mod with nothing to place, Use in this map adds it or previews removal. A placed mod
+  gameplay mod with nothing to place, Apply to map adds it or previews removal. A placed mod
   has a Remove from map button. Selecting a Toybox item opens actions in the grid. Copy entity ID copies its full entity definition name. An item without a definition offers Copy name. View declaration opens the tile's file. Each tile carries
   its display name, category, file, entityDef and previewImage. The read-only modTile worker
   resolves pictures from the selected bundle or installed resources. Tiles sharing a picture
@@ -1086,7 +1102,7 @@ savedMapNames: string[], rawmaps: string[], prefabs: string[], incomplete?, kept
 | Console verb | Tab equivalent |
 |---|---|
 | `sh_mods map` | **Map > Installed Mods** modal |
-| `sh_mods map add "<mod folder>"` | Use in this map (`mapAddMod`) |
+| `sh_mods map add "<mod folder>"` | Apply to map (`mapAddMod`) |
 | `sh_mods map remove "<mod folder>" [--yes]` | Remove from map |
 | `sh_mods uninstall "<mod folder>" [--yes]` | Uninstall (the one folder it names, the player's own first, as the tab does) |
 | `sh_mods choose "<slot>" "<mod name>"` (its name or its folder) | Choices between mods (`chooseRegistry`) |

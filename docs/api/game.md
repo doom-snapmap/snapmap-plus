@@ -12,8 +12,8 @@ Map rules, player state and scoring.
 
 | Call | Returns | Realm | Leaves | What it does |
 |---|---|---|---|---|
-| `game.difficulty()` | `integer\|nil` | server | none | Returns the player difficulty from easy (0) through nightmare (4). |
-| `game.map_setting(id)` | `boolean\|number\|string` | server | none | Reads this mod's map setting, returning false for an unknown ID. |
+| `game.difficulty()` | `integer\|nil` | server (`client_callable`) | none | Returns the player difficulty from easy (0) through nightmare (4). |
+| `game.map_setting(id)` | `boolean\|number\|string` | server (`client_callable`) | none | Reads this mod's map setting, returning false for an unknown ID. |
 | `game.challenge()` | `entity\|nil` | server | none | Returns the active rule entity whose difficulty applies only to this map. |
 | `game.state()` | `enum:challengeState_t\|nil` | server | none | Returns the requested match state. |
 | `game.set_state(state)` | `boolean` | server | entity | Requests a match state for the challenge to handle on its next update. |

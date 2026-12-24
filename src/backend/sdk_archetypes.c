@@ -700,7 +700,7 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
     arch_node *root = NULL;
     sdk_buf outb = { 0 }, nb = { 0 };
     char inherit_def[256] = "";
-    int solid_explicit = 0, is_water = 0;
+    int solid_explicit = 0, is_water = 0, tile;
     int r;
 
     *out = NULL;
@@ -711,6 +711,7 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
     if (!sdk_first_type(text, len, kind, sizeof kind)) return SH_LOOK_SAME;
     arch = sh_sdk_archetype_find(kind);
     if (!arch) return SH_LOOK_SAME;
+    tile = arch->toybox.auto_toybox;
 
     /* Extract raw `edit { ... }` escape-hatch blocks before strict SDK parsing. */
     r = extract_edit_blocks(path, text, len, &cleaned, &edit_slices, &n_edit_slices, why, why_len);
@@ -846,7 +847,7 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
             int bv = 0;
             if (!read_bool_atom(it, &bv, &d, why, why_len)) goto mistake;
             if (f->flags & SH_ARCH_FF_META_TOYBOX) {
-                /* Validated here; Toybox row emission happens once at serve time via sh_sdk_entity_rows. */
+                tile = bv;
             } else if (f->flags & SH_ARCH_FF_WATER) {
                 is_water = bv;
                 if (bv) {
@@ -926,6 +927,11 @@ int sh_sdk_archetypes_compile(const char *path, const char *text, size_t len, ch
     node_emit_children(root, &outb, 2);
     sdk_printf(&outb, "\t}\n}\n");
 
+    if (tile && needs) {
+        char *id = sh_sdk_decl_name(path);
+        if (id) sdk_printf(&nb, "provides snapeditorentitydef %s\n", id);
+        free(id);
+    }
     if (outb.oom || nb.oom) goto oom;
     *out = outb.p;
     if (out_len) *out_len = outb.n;

@@ -1927,6 +1927,11 @@ static int c_set_effect_owner_rec(void *fx_ent, void *owner)
     return 1;
 }
 
+static int c_stop_gore_fx_rec(void *ent)
+{
+    return ent == &g_ents[0];
+}
+
 static void test_decal_burn_owner(void)
 {
     sh_script_combat_engine ce = k_combat;
@@ -1934,6 +1939,7 @@ static void test_decal_burn_owner(void)
     ce.remove_decal = c_remove_decal_rec;
     ce.decal_reset = c_decal_reset_rec;
     ce.set_burn = c_set_burn_rec;
+    ce.stop_gore_fx = c_stop_gore_fx_rec;
     ce.set_effect_owner = c_set_effect_owner_rec;
     sh_script_combat_set_engine(&ce);
 
@@ -1953,6 +1959,7 @@ static void test_decal_burn_owner(void)
         "  assert(ai0:set_burn(true, { intensity = 0.85, rate = -0.1, force_lower = true, attacker = ply }) == true)\n"
         "  assert(ai0:set_burn(false) == true)\n"
         "  assert(ply:set_burn(true) == false)\n"
+        "  assert(ai0:stop_gore_fx() == true and ply:stop_gore_fx() == false)\n"
         "  local fx = render.play_effect('fx/rock_burst', {10, 20, 0}, { owner = ply })\n"
         "  assert(fx ~= nil)\n"
         "  print('decal_burn_owner_ok')\n"
@@ -1993,7 +2000,7 @@ static void test_client_realm_combat_refusals(void)
         "  -- All 6 previously-leaking FX/EMP mutators + all 7 damage mutators MUST refuse on client\n"
         "  expect_host_only('start_fx', function() ai0:start_fx('FX_BURN_1_START') end)\n"
         "  expect_host_only('start_fx', function() ai0:start_fx('FX_BURN_1_START') end)\n"
-        "  expect_host_only('stop_fx', function() ai0:stop_fx('FX_BURN_1_START') end)\n"
+        "  expect_host_only('stop_gore_fx', function() ai0:stop_gore_fx() end)\n"
         "  expect_host_only('stop_fx', function() ai0:stop_fx('FX_BURN_1_START') end)\n"
         "  expect_host_only('emp_stun', function() ai0:emp_stun(true) end)\n"
         "  expect_host_only('emp_stun', function() ai0:emp_stun(true) end)\n"

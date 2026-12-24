@@ -35,6 +35,7 @@ void *sh_grid_native_find_module(const char *name);
 void sh_grid_native_set_validator(int (*validate)(const void *,const void *));
 void sh_grid_native_set_keeper(int (*keep)(void *resource));
 void sh_grid_native_set_revision(int (*revision)(const char *,char *));
+void sh_grid_native_set_refresh(int (*refresh)(const char *,void *,void *,void *));
 void sh_grid_native_stock(void *palette,unsigned char *records,int count);
 unsigned sh_grid_private_count(void);
 void *sh_grid_private_at(unsigned index);

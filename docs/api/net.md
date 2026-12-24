@@ -20,7 +20,7 @@ Co-op realm and session inspection, host-driven stock SnapMap presentation messa
 | `net.is_multiplayer()` | `boolean` | shared | none | Reports whether a multiplayer session with peers is active. |
 | `net.peer_count()` | `integer` | shared | none | Returns the number of connected peers in the session (1 in solo). |
 | `net.local_peer()` | `integer` | shared | none | Returns this machine's peer index, numbered as every machine numbers it. |
-| `net.player_peer(player)` | `integer\|nil` | server | none | Returns the peer index of a player's machine, through the player's slot and its lobby user. |
+| `net.player_peer(player)` | `integer\|nil` | server (`client_callable`) | none | Returns the peer index of a player's machine, through the player's slot and its lobby user. |
 | `net.show_message(target, text [, style])` | `boolean` | server | net | Sends stock SnapMap HUD message 0x7D (SendSnapMessage) to the target player or all peers. |
 | `net.send_transmission(target, entity)` | `boolean` | server | net | Sends stock SnapMap transmission message 0x7E (SendSnapTransmissionMessage) for a networked entity. |
 | `net.send_codex(target, entity)` | `boolean` | server | net | Sends stock SnapMap codex message 0x7F (SendSnapCodexMessage) for a networked entity. |

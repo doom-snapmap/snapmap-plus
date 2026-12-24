@@ -136,7 +136,7 @@ end
 
 M.damage_hit = combat.damage_hit
 
-function M.register(def_name, spec)
+local function register(def_name, spec, exact)
     assert(type(def_name) == "string" and def_name ~= "", "weapon.register needs a weapon decl name")
     assert(type(spec) == "table", "weapon.register needs a spec table")
 
@@ -229,6 +229,7 @@ function M.register(def_name, spec)
     end
 
     local function matches_weapon(actual)
+        if exact then return decl_text(actual) == def_name end
         if matches_def(actual, def_name) then return true end
         if mods then
             for i = 1, #mods do
@@ -710,6 +711,86 @@ function M.register(def_name, spec)
         if need_hud then on.unhook("hud_paint", key .. ":hud") end
     end
 
+    return handle
+end
+
+function M.register(def_name, spec)
+    return register(def_name, spec, false)
+end
+
+-- A single authored weapon. The native clip and ammo declarations own
+-- counts and transfer timing. Lua only translates input and observes events.
+local Class = {}
+Class.__index = Class
+
+function M.class(spec)
+    assert(type(spec) == "table", "weapon.class needs a table")
+    local fields = {
+        reload = "boolean", on_fire = "function", on_reload = "function",
+        on_deploy = "function", on_holster = "function", alt_fire = "function",
+        cooldown = "number", alt_cooldown = "number", draw_hud = "function",
+        reticle = "table", hud = "table",
+    }
+    local copy = {}
+    for k, v in pairs(spec) do
+        local kind = fields[k]
+        assert(kind, "Unknown weapon.class field '" .. tostring(k) ..
+            "'. Set clip and ammo in the weapon declaration. Use weapon.register for variants.")
+        assert(type(v) == kind or ((k == "hud" or k == "reticle") and type(v) == "boolean"),
+            "weapon.class field '" .. k .. "' needs a " .. kind)
+        if kind == "number" then
+            assert(v >= 0 and v < math.huge, k .. " needs a nonnegative duration in seconds")
+        end
+        copy[k] = v
+    end
+    copy.primary_fire = copy.on_fire
+    return setmetatable({ spec = copy }, Class)
+end
+
+function Class:bind(id)
+    assert(type(id) == "string" and id ~= "", "weapon class needs this mod's weapon name")
+    -- hud_material uses the runtime's shared mod-name resolver. Like the HUD
+    -- publisher, compare the entire name so another pack can use the same id.
+    local name = ui.hud_material(id)
+    local spec = self.spec
+    local handle = register(name, spec, true)
+    local key = "swep:" .. name .. ":reload"
+    local client = net.is_client()
+    if spec.on_reload and not client then
+        on.weapon_reload(key, function(ply, weapon, mode, phase)
+            if weapon and weapon:decl() == name then spec.on_reload(ply, phase, mode, handle) end
+        end)
+    end
+    if spec.reload then
+        local held = setmetatable({}, { __mode = "k" })
+        on.before_player_input(key, function(ply, cmd)
+            if ply:active_weapon() ~= name then held[ply] = nil; return end
+            local down = ply == player.local_player() and cmd:key_held("R")
+            local requested = cmd:pressed("RELOAD") or (down and not held[ply])
+            held[ply] = down
+            if not requested or cmd.inhibited or cmd:held("MELEE") then return end
+            local clip, capacity, reserve = ply:weapon_magazine()
+            if not clip or not capacity or not reserve then
+                if client then cmd:set_button("RELOAD") end
+                return
+            end
+            if clip >= capacity or reserve <= 0 then return end
+            local h = ply:hands_state()
+            if not h or (h.weapon and h.weapon ~= name) or h.pending_action == "reload" or
+               (h.node or ""):match("^reload") or (h.state or ""):match("^reloading") then return end
+            if client then cmd:set_button("RELOAD") end
+            if ply:hands_play_action("reload") then
+                cmd:clear_button("SPRINT")
+                cmd:clear_button("PRIMARY")
+            end
+        end)
+    end
+    local unregister = handle.unregister
+    function handle:unregister()
+        if spec.reload then on.unhook("before_player_input", key) end
+        if spec.on_reload and not client then on.unhook("weapon_reload", key) end
+        unregister(self)
+    end
     return handle
 end
 

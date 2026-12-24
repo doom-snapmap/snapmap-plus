@@ -13,6 +13,7 @@
 
 #include "snapmap_plus_iface.h"
 #include "modui.h"
+#include "sdk.h"
 #include "saved_maps.h"
 #include "modlibrary.h"
 #include "modserve.h"
@@ -186,6 +187,12 @@ static int capture_map(sh_main_call_fn fn, void *context)
 
 static const char *g_placed[8];
 static int g_placed_count = -1;   /* -1: no editor map */
+static int g_undo_mod;
+static int fake_history(sh_modui_name_fn emit, void *context)
+{
+    if (g_undo_mod > 0) emit(context, "mods/alexrimp/imp_copy");
+    return g_undo_mod;
+}
 static int fake_placed(sh_modui_name_fn emit, void *context)
 {
     int i;
@@ -653,7 +660,8 @@ static char *worker_doc(int action, const char *arg, int timeout, int store_chan
         CHECK(rc == -1 && !call.busy);
         return NULL;
     }
-    CHECK(rc == 1 && call.busy == (timeout != 0));
+    /* Switches report a failed action after rolling back a timed out apply. */
+    CHECK(rc == 1 && call.busy == (timeout != 0 && action != SH_MODS_ACT_DISABLE && action != SH_MODS_ACT_ENABLE));
     return fetch();
 }
 
@@ -907,9 +915,10 @@ static void load_map_naming(const char *salt, const char *build, const char *nam
 static void put_fresh_mod(const char *folder, const char *name, const char *leaf, const char *body)
 {
     char desc[512];
-    (void)leaf;
+    /* Twin A exercises a whole-map rule. Its sibling has only an asset. */
     _snprintf_s(desc, sizeof desc, _TRUNCATE, "{\"name\":\"%s\",\"version\":\"1.0.0\",\"author\":\"tester\","
-                "\"description\":\"A test mod.\",\"tags\":[\" Prop SET \",\"props\",\"prop_set\"]}", name);
+                "%s\"description\":\"A test mod.\",\"tags\":[\" Prop SET \",\"props\",\"prop_set\"]}", name,
+                !strcmp(leaf, "twin_a") ? "\"requirements\":{\"cvars\":{\"g_useImageBlackList\":\"0\"}}," : "");
     CreateDirectoryA(folder, NULL);
     mt_write(folder, "mod.json", desc);
     mt_write(folder, "entities\\twin.decl", body);
@@ -1094,6 +1103,7 @@ int main(int argc, char **argv)
     CHECK(sh_ms_set_root(g_root));
     bind_fakes();
     sh_mb_set_script_check(fake_script_check);
+    sh_mb_set_sdk_compiler(sh_sdk_build_compile);
     note_salt("alexrimp");
 
     printf("-- an empty store: payload v4, every section present and empty, no migration state\n");
@@ -1351,6 +1361,55 @@ int main(int argc, char **argv)
     CHECK(!has(doc, "\"bundle\"") && !has(doc, "\"id\":") && doc_prose_ok(doc));
     CHECK(g_rescans == 1);
     free(doc);
+    {
+        printf("-- local library switch: worker admission, stable id, races, active map and rollback\n");
+        sh_modui_engine e = *sh_modscope_engine_get();
+        e.rescan = sh_modserve_index_rescan;
+        e.history_names = fake_history;
+        sh_modui_bind(&e);
+        g_placed_count = -1;
+        g_map_on = 0;
+        doc = worker_doc(SH_MODS_ACT_DISABLE, "alexrimp", 0, 0, 2);
+        CHECK(has(doc, "\"action\":\"disableMod\",\"ok\":true") && sh_ms_disabled("alexrimp"));
+        free(doc);
+        CHECK(sh_modserve_salt_area("alexrimp") == 0 && sh_modserve_salt_installed("alexrimp") == SH_MODMANIFEST_LOCAL_DISABLED);
+        CHECK(sh_ms_set_root(g_root) && sh_ms_disabled("alexrimp")); /* reload from disk */
+        CHECK(sh_modserve_index_rescan() == 0 && !sh_modserve_salt_area("alexrimp"));
+        doc = list_doc();
+        CHECK(row_has(doc, "alex.r2-imp", "\"disabled\":true") && row_has(doc, "alex.r2-imp", "\"placeable\":true,\"mapWide\":false"));
+        free(doc);
+        doc = worker_doc(SH_MODS_ACT_ENABLE, "alexrimp", 0, 0, 2);
+        CHECK(has(doc, "\"action\":\"enableMod\",\"ok\":true") && !sh_ms_disabled("alexrimp"));
+        free(doc);
+        CHECK(sh_modserve_salt_area("alexrimp") == SH_MODSERVE_AREA_MODS);
+        g_placed[0] = "mods/alexrimp/imp_copy";
+        g_placed_count = 1;
+        doc = worker_doc(SH_MODS_ACT_DISABLE, "alexrimp", 0, 0, 1);
+        CHECK(has(doc, "\"ok\":false") && has(doc, "Close the map") && !sh_ms_disabled("alexrimp"));
+        free(doc);
+        g_placed_count = 0;
+        g_undo_mod = 1;
+        doc = worker_doc(SH_MODS_ACT_DISABLE, "alexrimp", 0, 0, 1);
+        CHECK(has(doc, "\"ok\":false") && has(doc, "Close the map") && !sh_ms_disabled("alexrimp"));
+        free(doc);
+        g_undo_mod = -1;
+        doc = worker_doc(SH_MODS_ACT_DISABLE, "alexrimp", 0, 0, 1);
+        CHECK(has(doc, "\"ok\":false") && has(doc, "could not be checked") && !sh_ms_disabled("alexrimp"));
+        free(doc);
+        g_undo_mod = 0;
+        g_placed_count = -1;
+        doc = worker_doc(SH_MODS_ACT_DISABLE, "alexrimp", 2, 0, 2);
+        CHECK(has(doc, "\"ok\":false") && !sh_ms_disabled("alexrimp"));
+        CHECK(sh_modserve_salt_area("alexrimp") == SH_MODSERVE_AREA_MODS);
+        free(doc);
+        doc = worker_doc(SH_MODS_ACT_DISABLE, "alexrimp", 0, 0, 2);
+        free(doc);
+        CHECK(sh_ms_disabled("alexrimp"));
+        doc = worker_doc(SH_MODS_ACT_ENABLE, "alexrimp", 0, 0, 2);
+        free(doc);
+        CHECK(!sh_ms_disabled("alexrimp"));
+        bind_fakes();
+    }
     {
         static const char stock[] = "{\"entities\":[],\"variables\":{}}";
         sh_modmanifest_list rows = {0};
@@ -2262,13 +2321,15 @@ int main(int argc, char **argv)
         CHECK(has(doc, "\"ok\":true,\"message\":\"Created Crate Pack in your mods folder, as Crate Pack. Its Example crate is in the "
                        "Toybox. After you change its files, press Refresh to see the change.\""));
         CHECK(has(doc, "\"key\":\"Crate Pack\""));
-        CHECK(has(doc, "\"file\":\"editor/toybox.json\""));
+        CHECK(has(doc, "\"file\":\"entities/example_crate.decl\""));
         CHECK(doc_prose_ok(doc));
         free(doc);
         doc = list_doc();
         CHECK(bundle_has(doc, "Crate Pack", "\"name\":\"Crate Pack\"") && bundle_has(doc, "Crate Pack", "\"state\":\"ready\""));
         _snprintf_s(want, sizeof want, _TRUNCATE, "\"editorRowNames\":[\"Example crate\"]");
         CHECK(row_has(doc, "Crate Pack", want));
+        CHECK(row_has(doc, "Crate Pack", "\"file\":\"entities/example_crate.decl\""));
+        CHECK(row_has(doc, "Crate Pack", "\"category\":\"Examples\""));
         {
             char s[16];
             row_salt(doc, "Crate Pack", s, sizeof s);

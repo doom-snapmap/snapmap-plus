@@ -411,7 +411,9 @@ typedef struct sh_ai_step_state {
     int stage;              /* its move stage (SH_AI_STAGE_*) */
     int waiting;            /* the command context's active command has not ended */
     int idle_turn;          /* the turn type of a standing idle order (ssaction_Idle), -1 with none */
+    float idle_seconds;     /* accumulated by the move FSM only while stranded on a non-blending idle */
 } sh_ai_step_state;
+#define SH_AI_STAGE_MOVE          1    /* before a step, turn or arrival has started */
 #define SH_AI_STAGE_MOVE_STEP     2    /* STAGE_MOVE_STEP: a step or a turn in place */
 #define SH_AI_STAGE_ARRIVAL       7    /* STAGE_ARRIVAL */
 #define SH_AI_STAGE_ARRIVAL_SOFT  8    /* STAGE_ARRIVAL_SOFT */
@@ -423,7 +425,7 @@ typedef struct {
 } sh_ai_flight_node;
 int sh_ai_route_has_traversal(const sh_ai_flight_node *nodes, int count, int next);
 
-enum sh_ai_body_query { SH_AI_BODY_BUSY, SH_AI_BODY_PATH, SH_AI_BODY_SCRIPT_READY };
+enum sh_ai_body_query { SH_AI_BODY_BUSY, SH_AI_BODY_PATH, SH_AI_BODY_SCRIPT_READY, SH_AI_BODY_REACTING };
 
 typedef struct sh_script_ai_engine {
     void    *(*entity)(sh_script_handle h);          /* the live entity, NULL when gone */
@@ -567,7 +569,7 @@ typedef struct sh_script_ai_engine {
     /* Ask the engine for pain reaction `reaction` (painType_t) as its pain start does for a frame's damage: its gates,
      * the pain graph's clip choice, the pending request and the alert cycle's FSM request, with `damage` as the
      * intensity. 1 the alert cycle took it, 0 refused (why says by what), -1 unavailable. */
-    int      (*request_pain)(void *ai, int reaction, float damage, char *why, size_t cap);
+    int      (*request_pain)(void *ai, int reaction, float damage, int joint, char *why, size_t cap);
     /* Register one owner FX condition to start when the native wound actually opens. */
     int (*wound_effect)(void *ent, const char *wound, const char *condition);
     /* Query the native alert cycle. A state that cannot be read answers -1. */
@@ -861,6 +863,7 @@ enum sh_ai_sig {
     SH_AI_SIG_GAME_TIME,           /* the game's time record an FSM request is given */
     SH_AI_SIG_RESET_CORRECTION,    /* reset the active animFSM's root-motion correction */
     SH_AI_SIG_SPHERE_CONTACT,
+    SH_AI_SIG_PAIN_GROUP_INDEX,
     SH_AI_SIG_COUNT
 };
 #define SH_AI_SPHERE_STOLEN 15
@@ -1129,6 +1132,8 @@ static const uint8_t k_ai_move_prologue[SH_AI_MOVE_STOLEN] = {
 #define SH_AI_FSM_STATE           0x2A98u   /* animFSM: [state], 1 while it moves */
 #define SH_AI_FSM_STAGE           0x2A9Cu   /* animFSM: [subState], the move stage */
 #define SH_AI_FSM_STATE_MOVE      1
+/* Accumulated dt in the MOVE update, VK 14051C4C0 / GL 14051B1F0 (13954591). Read only. */
+#define SH_AI_FSM_IDLE_SECONDS    0x198Cu
 #define SH_AI_FSM_MOVE_FLAGS      0xB6Cu    /* animFSM: [overrideMoveFlags]; ssaction_Idle sets bit 8 */
 #define SH_AI_FSM_IDLE_TURN_FLAG  8
 #define SH_AI_FSM_IDLE_TURN       0xBF0u    /* animFSM: [idleTurnType] */

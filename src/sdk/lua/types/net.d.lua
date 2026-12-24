@@ -109,7 +109,7 @@ function net.peer_count() end
 function net.local_peer() end
 
 ---Returns the peer index of a player's machine, through the player's slot and its lobby user.
----Realm: server. Leaves behind: none.
+---Realm: server. Also callable on remote co-op clients (client_callable). Leaves behind: none.
 ---@param player Player The player handle to query.
 ---@return integer|nil # The peer index of the player's machine as every machine numbers it (-1 the host, 0 to 15 a client), or nil when unavailable.
 function net.player_peer(player) end
