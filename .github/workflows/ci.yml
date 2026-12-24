@@ -1,4 +1,4 @@
-# Build and test pull requests and main without secrets; release.yml runs these jobs on a tag first.
+# Build and test pull requests and main without secrets; release.yml requires all three jobs before signing a tag.
 # Use pull_request, not pull_request_target, for untrusted fork code, and pin actions to commit SHAs.
 name: CI
 
@@ -10,6 +10,10 @@ on:
   workflow_dispatch:
   # The release gate.
   workflow_call:
+    inputs:
+      full:
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -94,26 +98,47 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      - name: Check for documentation-only changes
+        id: changes
+        if: "!inputs.full && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))"
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./tools/ci-changes.ps1
       - name: Install Node
+        if: steps.changes.outputs.docs != 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
       - name: Cache the WebView2 SDK
+        if: steps.changes.outputs.docs != 'true'
         # The pinned SDK version lives in src/ui/build.ps1, so that file keys the cache.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/webview2sdk
           key: webview2sdk-${{ hashFiles('src/ui/build.ps1') }}
       - name: Restore the build and test objects
+        if: steps.changes.outputs.docs != 'true'
         # Each object carries a key over its flags, toolset, and source and include text (tools/cbuild.ps1),
         # so a restored object is used only when its inputs are unchanged.
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: build/obj
-          key: build-obj-${{ runner.os }}-${{ github.run_id }}
+          # Cache only reusable test outputs. Logs, locks and scratch stay on the runner.
+          path: |
+            build/obj/backend
+            build/obj/uiwv
+            build/obj/tests
+            tests/obj/*.exe
+            tests/obj/*.link.txt
+            tests/obj/sdk_lua_host/lua54.exe
+            tests/obj/xinput_proxy/XINPUT1_4.dll
+          key: msvc-tests-v2-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
           restore-keys: |
-            build-obj-${{ runner.os }}-
+            msvc-tests-v2-${{ runner.os }}-${{ runner.arch }}-
       - name: Build backend + frontend
+        if: steps.changes.outputs.docs != 'true'
         shell: pwsh
         run: |
           # Scripts throw on failure. A cmdlet-only script may leave LASTEXITCODE
@@ -121,14 +146,17 @@ jobs:
           $ErrorActionPreference = 'Stop'
           .\build.ps1
       - name: Package the overlay
+        if: steps.changes.outputs.docs != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           .\package.ps1
       - name: Bundle guard (the April 2024 pair, Qt-free)
+        if: steps.changes.outputs.docs != 'true'
         shell: pwsh
         run: ./tools/bundle_guard.ps1
       - name: XInput ordinal parity (must match System32)
+        if: steps.changes.outputs.docs != 'true'
         shell: pwsh
         run: |
           $dumpbin = (Get-ChildItem "C:\Program Files*\Microsoft Visual Studio\*\*\VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe" | Select-Object -First 1).FullName
@@ -139,30 +167,38 @@ jobs:
           }
           Write-Host "ordinals OK (2=GetState, 3=SetState)"
       - name: Native and JavaScript tests
+        if: steps.changes.outputs.docs != 'true'
         shell: pwsh
         run: |
           .\tests\run-tests.ps1
           if ($LASTEXITCODE -ne 0) { throw "C unit tests failed" }
-      - name: Cache the Worker test dependency
+      - name: Cache the Worker and Studio test dependencies
+        if: steps.changes.outputs.docs != 'true'
         id: miniflare
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/worker-tests
           key: miniflare-${{ runner.os }}-${{ hashFiles('tools/worker-tests/package-lock.json') }}
-      - name: Install the Worker test dependency
+      - name: Install the Worker and Studio test dependencies
+        if: steps.changes.outputs.docs != 'true' && steps.miniflare.outputs.cache-hit != 'true'
         # npm ci installs exactly the lockfile's versions and checks each package's integrity hash.
-        if: steps.miniflare.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force build/worker-tests | Out-Null
           Copy-Item tools/worker-tests/package.json, tools/worker-tests/package-lock.json build/worker-tests
           npm ci --prefix build/worker-tests --no-audit --no-fund
           if ($LASTEXITCODE -ne 0) { throw "Worker test dependency installation failed" }
-      - name: Worker runtime tests
+      - name: Worker runtime and Studio browser tests
+        if: steps.changes.outputs.docs != 'true'
         shell: pwsh
         run: |
           node tests/worker_runtime_test.js build/worker-tests/node_modules/miniflare
           if ($LASTEXITCODE -ne 0) { throw "Worker runtime tests failed" }
+          $env:NODE_PATH = (Resolve-Path build/worker-tests/node_modules).Path
+          node tests/studio_authoring_browser_test.js
+          if ($LASTEXITCODE -ne 0) { throw "Studio authoring tests failed" }
+          node tests/studio_controls_browser_test.js
+          if ($LASTEXITCODE -ne 0) { throw "Studio controls tests failed" }
 
   installer:
     name: Installer (Windows)
@@ -170,16 +206,28 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
+      - name: Check for documentation-only changes
+        id: changes
+        if: "!inputs.full && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main'))"
+        shell: pwsh
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./tools/ci-changes.ps1
       - name: Test the release signature verifier
+        if: steps.changes.outputs.docs != 'true'
         shell: pwsh
         run: .\tests\verify_signatures_test.ps1
       - name: Install Go
+        if: steps.changes.outputs.docs != 'true'
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
           # The installer uses only the Go standard library and the in-tree native slicer.
           cache: false
       - name: Cache the Go build and module caches
+        if: steps.changes.outputs.docs != 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -188,15 +236,42 @@ jobs:
           key: go-${{ runner.os }}-1.26-${{ hashFiles('installer/go.mod', 'installer/go.sum', 'installer/**/*.go') }}
           restore-keys: |
             go-${{ runner.os }}-1.26-
+      - name: Cache pinned installer tools
+        if: steps.changes.outputs.docs != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/tools/llvm-mingw-*/**
+            !build/tools/*.zip
+            ~/go/bin/goversioninfo.exe
+          # native-env.ps1 contains both the LLVM-MinGW package name and its SHA-256.
+          key: installer-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('installer/native-env.ps1', 'installer/build.ps1', 'src/migrator/sources.txt') }}
+      - name: Cache native slicer objects and dependencies
+        id: slicer
+        if: steps.changes.outputs.docs != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/obj/installer
+            installer/internal/slicer/*_windows_amd64.syso
+          # Make compares timestamps. Only reuse .syso files on an exact match
+          # of all native source, header, recipe and toolchain inputs.
+          key: slicer-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('installer/native-env.ps1', 'installer/build.ps1', 'installer/internal/slicer/native.mk', 'src/backend/**', 'src/common/**', 'src/migrator/**', 'src/third_party/**') }}
       - name: Installer -- gofmt + vet + test + build
+        if: steps.changes.outputs.docs != 'true'
         shell: pwsh
         working-directory: installer
         run: |
           $ErrorActionPreference = 'Stop'
           $u = gofmt -l .
           if ($u) { throw "gofmt: these files need formatting: $u" }
+          if ('${{ steps.slicer.outputs.cache-hit }}' -eq 'true') {
+            Get-ChildItem internal/slicer -Filter '*_windows_amd64.syso' | ForEach-Object { $_.LastWriteTimeUtc = [DateTime]::UtcNow }
+          }
           .\native-env.ps1
           go vet ./...;   if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
-          go test ./...;  if ($LASTEXITCODE -ne 0) { throw "go test failed" }
+          # Exercise every fixture and avoid replaying hundreds of thousands
+          # of temporary path lookups for Go's test result cache on Windows.
+          go test -count=1 ./...; if ($LASTEXITCODE -ne 0) { throw "go test failed" }
           .\build.ps1 -Out snapmap-plus.exe
           if ($LASTEXITCODE -ne 0) { throw "installer build.ps1 failed" }

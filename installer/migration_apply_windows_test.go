@@ -7,7 +7,32 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+// These serial tests hold a real sharing lock until the operation returns.
+// Check the full backoff without sleeping for a lock we cannot release yet.
+func checkMigrationBackoff(t *testing.T) {
+	t.Helper()
+	sleep := migrationRetrySleep
+	var waits []time.Duration
+	migrationRetrySleep = func(d time.Duration) { waits = append(waits, d) }
+	t.Cleanup(func() {
+		migrationRetrySleep = sleep
+		for i := 0; i+8 <= len(waits); i++ {
+			match := true
+			for j := 0; j < 8; j++ {
+				if waits[i+j] != 25*time.Millisecond<<j {
+					match = false
+				}
+			}
+			if match {
+				return
+			}
+		}
+		t.Errorf("missing full migration retry schedule: %v", waits)
+	})
+}
 
 func TestLockedMigrationItemDoesNotBlockSiblingsAndCanResume(t *testing.T) {
 	data := t.TempDir()
@@ -45,6 +70,7 @@ func TestLockedMigrationItemDoesNotBlockSiblingsAndCanResume(t *testing.T) {
 		defer func() { ui = oldUI }()
 		console, output := testConsole(false)
 		ui = console
+		checkMigrationBackoff(t)
 		lockFile(t, locked) // The contents can be verified and backed up, but cannot be replaced.
 		if err := p.commit(); err == nil {
 			t.Fatal("expected a partial migration")
@@ -129,6 +155,7 @@ func TestUpdateReportsMigrationAndResumesOnTheSameRelease(t *testing.T) {
 	writeF(t, filepath.Join(r.data, "maps", "Annex.json"), earlierTestMap(missing))
 
 	t.Run("upgrade with a locked rawmap", func(t *testing.T) {
+		checkMigrationBackoff(t)
 		lockFile(t, locked)
 		screen := update(t)
 		for _, want := range []string{"MIGRATED", "FAILED", "SKIPPED", "MADE VANILLA", "Original mod files unavailable: missing.props"} {

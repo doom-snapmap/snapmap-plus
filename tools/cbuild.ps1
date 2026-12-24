@@ -56,54 +56,56 @@ function Import-MsvcEnv([string]$VcVarsVer) {
 # The SHA-256 of a file's bytes, and the quoted includes it names, memoized per run.
 $script:CbHashMemo = @{}
 $script:CbDepsMemo = @{}
+$script:CbClosureMemo = @{}
 $script:CbSha = [System.Security.Cryptography.SHA256]::Create()
 function Get-CbHex([byte[]]$Bytes) {
-    return (-join ($script:CbSha.ComputeHash($Bytes) | ForEach-Object { $_.ToString("x2") }))
+    return [BitConverter]::ToString($script:CbSha.ComputeHash($Bytes)).Replace('-', '').ToLowerInvariant()
 }
 
-# The content key of a source compiled with Flags: see the header of this file.
+# Includes depend on search order. Cache the complete sorted closure per source
+# and search path, then mix in the flags separately for each test configuration.
 function Get-CbInputKey([string]$Path, [string[]]$IncludeDirs, [string]$Flags) {
     if (-not $script:CbCl) { $script:CbCl = (Get-Command cl).Source }
-    $seen = @{}
-    $stack = New-Object System.Collections.Stack
-    $stack.Push([System.IO.Path]::GetFullPath($Path))
-    while ($stack.Count) {
-        $file = $stack.Pop()
-        $k = $file.ToLowerInvariant()
-        if ($seen.ContainsKey($k)) { continue }
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
-        if (-not $script:CbHashMemo.ContainsKey($k)) {
-            $script:CbHashMemo[$k] = Get-CbHex ([System.IO.File]::ReadAllBytes($file))
-        }
-        $seen[$k] = $script:CbHashMemo[$k]
-        $memoKey = "$k|" + ($IncludeDirs -join ";")
-        $deps = $script:CbDepsMemo[$memoKey]
-        if ($null -eq $deps) {
-            $deps = @()
-            $dir = Split-Path -Parent $file
-            foreach ($line in [System.IO.File]::ReadLines($file)) {
-                if ($line -match '^\s*#\s*include\s*"([^"]+)"') {
-                    $name = $matches[1]
-                    foreach ($base in @($dir) + $IncludeDirs) {
-                        $cand = [System.IO.Path]::GetFullPath((Join-Path $base $name))
-                        if (Test-Path -LiteralPath $cand -PathType Leaf) { $deps += $cand; break }
+    $path = [IO.Path]::GetFullPath($Path)
+    $search = $IncludeDirs -join ';'
+    $rootKey = "$path|$search"
+    if (!$script:CbClosureMemo.ContainsKey($rootKey)) {
+        $seen = @{}
+        $stack = [Collections.Generic.Stack[string]]::new()
+        $stack.Push($path)
+        while ($stack.Count) {
+            $file = $stack.Pop()
+            if ($seen.ContainsKey($file)) { continue }
+            $memoKey = "$file|$search"
+            if (!$script:CbDepsMemo.ContainsKey($memoKey)) {
+                $bytes = [IO.File]::ReadAllBytes($file)
+                if (!$script:CbHashMemo.ContainsKey($file)) { $script:CbHashMemo[$file] = Get-CbHex $bytes }
+                $dirs = @([IO.Path]::GetDirectoryName($file)) + $IncludeDirs
+                $text = [Text.Encoding]::UTF8.GetString($bytes).TrimStart([char]0xfeff)
+                $deps = foreach ($m in [regex]::Matches($text, '(?m)^\s*#\s*include\s*"([^"]+)"')) {
+                    foreach ($base in $dirs) {
+                        $candidate = [IO.Path]::GetFullPath([IO.Path]::Combine($base, $m.Groups[1].Value))
+                        if ([IO.File]::Exists($candidate)) { $candidate; break }
                     }
                 }
+                $script:CbDepsMemo[$memoKey] = $deps
             }
-            $script:CbDepsMemo[$memoKey] = $deps
+            $seen[$file] = $script:CbHashMemo[$file]
+            foreach ($d in $script:CbDepsMemo[$memoKey]) { $stack.Push($d) }
         }
-        foreach ($d in $deps) { $stack.Push($d) }
+        [string[]]$files = @($seen.Keys)
+        [Array]::Sort($files, [StringComparer]::OrdinalIgnoreCase)
+        $sb = [Text.StringBuilder]::new()
+        foreach ($f in $files) { [void]$sb.Append($f.ToLowerInvariant()).Append("`t").Append($seen[$f]).Append("`n") }
+        $script:CbClosureMemo[$rootKey] = Get-CbHex ([Text.Encoding]::UTF8.GetBytes($sb.ToString()))
     }
-    $sb = New-Object System.Text.StringBuilder
-    [void]$sb.Append("flags=$Flags`ntoolset=$env:VCToolsVersion`ncl=$($script:CbCl)`n")
-    foreach ($f in @($seen.Keys | Sort-Object)) { [void]$sb.Append("$f`t$($seen[$f])`n") }
-    return Get-CbHex ([System.Text.Encoding]::UTF8.GetBytes($sb.ToString()))
+    $key = "$Flags`n$env:VCToolsVersion`n$env:WindowsSDKVersion`n$script:CbCl`n$($script:CbClosureMemo[$rootKey])"
+    return Get-CbHex ([Text.Encoding]::UTF8.GetBytes($key))
 }
 
-# The key an object was compiled with, or $null when the object or its key is missing.
 function Get-CbObjectKey([string]$Obj) {
-    if (-not (Test-Path -LiteralPath $Obj) -or -not (Test-Path -LiteralPath "$Obj.key")) { return $null }
-    return [System.IO.File]::ReadAllText("$Obj.key")
+    if (![IO.File]::Exists($Obj) -or ![IO.File]::Exists("$Obj.key")) { return $null }
+    return [IO.File]::ReadAllText("$Obj.key")
 }
 
 # Compile the stale sources of one flag set into ObjDir with a single cl /c /MP call, run from
@@ -178,8 +180,11 @@ function Invoke-CbVersionResource([string]$Source, [string]$ObjDir) {
 # Link when the output is missing or the link command or an input's key changed (the record
 # beside the output holds both). The previous PDB is removed first so a rebuild writes the same
 # bytes as a clean build.
-function Get-CbLinkRecord([string]$Command, [string[]]$Objects) {
-    return $Command + "`n" + (($Objects | ForEach-Object { Get-CbObjectKey $_ }) -join "`n")
+function Get-CbLinkRecord([string]$Command, [string[]]$Objects, [hashtable]$Keys) {
+    $lines = foreach ($obj in $Objects) {
+        if ($Keys) { $Keys[$obj] } else { Get-CbObjectKey $obj }
+    }
+    return $Command + "`n" + ($lines -join "`n")
 }
 function Invoke-CbLink {
     param([string]$WorkDir, [string]$Command, [string[]]$Objects, [string]$Output, [string]$Log,
@@ -202,38 +207,55 @@ function Invoke-CbLink {
     [System.IO.File]::WriteAllText($record, $want)
 }
 
-# Run command lines through cmd.exe, at most $Max at a time, each with its output in its own log.
-# A job is @{ dir; cmd; log } with an optional weight (higher starts first, for example the job's
-# previous duration). Each job gets .seconds, its run time. Returns the exit codes in job order.
+# Each job has tool, args, dir and log. Reserve one slot per compiler
+# worker, or one per ordinary process. Return codes stay in manifest order.
 function Invoke-CbParallel([object[]]$Jobs, [int]$Max = [Environment]::ProcessorCount) {
-    $codes = New-Object int[] $Jobs.Count
-    $order = @(0..($Jobs.Count - 1) | Where-Object { $Jobs.Count } |
-               Sort-Object @{ Expression = { -[double]$Jobs[$_].weight } }, @{ Expression = { $_ } })
+    $codes = [int[]]::new($Jobs.Count)
+    if (!$Jobs.Count) { return ,$codes }
+    $order = @(0..($Jobs.Count - 1) | Sort-Object { -[double]$Jobs[$_].weight }, { $_ })
     $running = @{}
     $next = 0
+    $free = $Max
     while ($next -lt $order.Count -or $running.Count) {
-        while ($next -lt $order.Count -and $running.Count -lt $Max) {
+        while ($next -lt $order.Count -and $free) {
             $i = $order[$next]
             $j = $Jobs[$i]
-            $psi = New-Object System.Diagnostics.ProcessStartInfo
-            $psi.FileName = $env:ComSpec
-            $psi.Arguments = "/s /c `"$($j.cmd) > `"$($j.log)`" 2>&1`""
+            $slots = [Math]::Max(1, [int]$j.slots)
+            if ($slots -gt $Max) { throw "Job requires $slots slots, limit is $Max" }
+            if ($slots -gt $free) { break }
+            $psi = [Diagnostics.ProcessStartInfo]::new($j.tool, $j.args)
             $psi.WorkingDirectory = $j.dir
             $psi.UseShellExecute = $false
             $psi.CreateNoWindow = $true
-            $running[$i] = @{ p = [System.Diagnostics.Process]::Start($psi); t = [Diagnostics.Stopwatch]::StartNew() }
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            if ([IO.Path]::GetFileName($j.tool) -eq 'node.exe') {
+                $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+                $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+            }
+            # Drain both pipes concurrently, including when a failing suite
+            # writes more than one pipe buffer. Never pass test args to cmd.
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $p = [Diagnostics.Process]::Start($psi)
+            $running[$i] = @{ p = $p; t = $timer; slots = $slots
+                stdout = $p.StandardOutput.ReadToEndAsync(); stderr = $p.StandardError.ReadToEndAsync() }
+            $free -= $slots
             $next++
         }
-        $done = @($running.Keys | Where-Object { $running[$_].p.HasExited })
-        if (-not $done.Count) { [System.Threading.Thread]::Sleep(10); continue }
-        foreach ($i in $done) {
+        $done = $false
+        foreach ($i in @($running.Keys)) {
             $r = $running[$i]
+            if (!$r.p.HasExited) { continue }
             $r.p.WaitForExit()
             $codes[$i] = $r.p.ExitCode
             $Jobs[$i].seconds = $r.t.Elapsed.TotalSeconds
+            [IO.File]::WriteAllText($Jobs[$i].log, $r.stdout.Result + $r.stderr.Result)
             $r.p.Dispose()
+            $free += $r.slots
             $running.Remove($i)
+            $done = $true
         }
+        if (!$done) { [Threading.Thread]::Sleep(5) }
     }
     return ,$codes
 }

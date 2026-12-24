@@ -8,7 +8,9 @@ $sha256 = "89853ceeae5863c9e69b13576d0da910b586aff5b250a3a4c2951cd71b497158"
 $bin = Join-Path $tools "$package\bin"
 $compiler = "x86_64-w64-mingw32-clang.exe"
 
-if (-not (Test-Path -LiteralPath (Join-Path $tools "$package\.verified"))) {
+$verified = Join-Path $tools "$package\.verified"
+if (![IO.File]::Exists($verified) -or [IO.File]::ReadAllText($verified) -ne $sha256 -or
+    ![IO.File]::Exists("$bin\$compiler") -or ![IO.File]::Exists("$bin\mingw32-make.exe")) {
     New-Item -ItemType Directory -Force $tools | Out-Null
     $zip = Join-Path $tools "$package.zip"
     if (-not (Test-Path -LiteralPath $zip) -or (Get-FileHash -LiteralPath $zip).Hash -ne $sha256) {
@@ -19,7 +21,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $tools "$package\.verified"))) {
     }
     tar.exe -xf $zip -C $tools
     if ($LASTEXITCODE -ne 0) { throw "LLVM-MinGW extraction failed" }
-    [IO.File]::WriteAllText((Join-Path $tools "$package\.verified"), $sha256)
+    [IO.File]::WriteAllText($verified, $sha256)
 }
 if (($env:Path -split ';')[0] -ne $bin) { $env:Path = "$bin;$env:Path" }
 $env:CGO_ENABLED = "1"

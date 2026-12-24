@@ -35,13 +35,16 @@ From this directory:
 gofmt -l .
 .\native-env.ps1
 go vet ./...
-go test ./...
+go test -count=1 ./...
 powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 ```
 
-`gofmt -l .` should print nothing. `build.ps1 -Version v1.2.3` stamps the version
-resource and executable; CI passes the release tag. The script installs
-`goversioninfo` as a build tool, not a runtime dependency. Generated
+`gofmt -l .` should print nothing. `-count=1` runs each test once and avoids
+Go's expensive test result cache checks on Windows temporary trees. Compiled
+packages still use the build cache. `build.ps1 -Version v1.2.3` stamps the version
+resource and executable. CI passes the release tag. The script reuses
+`goversioninfo` when its Go command and module version match the pin,
+and installs the pinned build tool otherwise. Generated
 `resource.syso` is ignored. Do not bump the placeholder version in
 `versioninfo.json` for each release.
 

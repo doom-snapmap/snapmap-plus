@@ -100,6 +100,10 @@ function readDetour(d, where) {
   }
   if (d.relocates !== undefined) { out.policy = 'relocates'; out.reloc = parseHex(d.relocates, where, '"relocates"', { max: 0xff }); }
   if (d.stub_ret !== undefined) { out.policy = 'stub'; out.reloc = parseHex(d.stub_ret, where, '"stub_ret"', { max: 0xff }); }
+  if (out.policy === 'relocates' && out.reloc >= out.steal)
+    fail(where, '"relocates" must point inside a fixed window');
+  if (out.policy === 'stub' && (!out.reloc || out.reloc > out.steal))
+    fail(where, '"stub_ret" must end an instruction within a fixed window');
   return out;
 }
 
@@ -164,10 +168,13 @@ function load(root) {
       fail(`${e.file}: "${e.name}"`, `checks a call to "${c.target}", which no signature table defines`);
     for (const d of e.detours) if (!fs.existsSync(path.join(root, 'src', d.in)))
       fail(`${e.file}: "${e.name}"`, `names "${d.in}" as the file that installs its detour, but src/${d.in} does not exist ("in" is relative to src/)`);
-    const key = `${e.rva_vk}/${e.rva_gl}`;
-    const other = byRva.get(key);
-    if (other) fail(`${e.file}: "${e.name}"`, `records the same function as "${other.name}" (${other.file}); use that entry`);
-    byRva.set(key, e);
+    for (const renderer of ['rva_vk', 'rva_gl']) {
+      if (e[renderer] === null) continue;
+      const key = renderer + '/' + e[renderer];
+      const other = byRva.get(key);
+      if (other) fail(`${e.file}: "${e.name}"`, `shares ${renderer} with "${other.name}" (${other.file})`);
+      byRva.set(key, e);
+    }
   }
   return { files, entries, byName };
 }

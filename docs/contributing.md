@@ -160,7 +160,7 @@ cd installer
 gofmt -l .            # must print nothing (format with: gofmt -w .)
 .\native-env.ps1      # prepare the native slicer and select the C compiler for this shell
 go vet ./...
-go test ./...
+go test -count=1 ./...
 cd ..
 ```
 
@@ -172,19 +172,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\run-tests.ps1
 
 The runner builds and executes the self-contained native suites and the
 JavaScript suites (Node 22.13 or newer). No game is needed for these checks.
-It compiles each source once per set of defines into `build/obj/tests/<flags-hash>/`
-(again only when the source or an included project file changed), links each suite
-from those objects, and runs the native and JavaScript suites in parallel, one per
-core, printing each suite's output in manifest order. `-Only` and `-Skip` select
-native suites by name.
+It batches changed sources per set of flags in `build/obj/tests/<flags-hash>/`,
+shares the pure Lua and zstd libraries and relinks only affected suites. Native
+and JavaScript suites run in parallel with output in manifest order. `-Only` and
+`-Skip` select native suites by name. The default run checks all signature tables,
+their generated headers and the detour windows visible in the patterns.
 They cover patch ownership and rollback, edit dispatch, resource lifetimes,
 navigation, crash records, previews, frontend contracts and Worker
 request handling. The current test manifest is `tests/run-tests.ps1`.
 
 Run the Worker runtime suite as well when changing the feedback relay. It files
 a synthetic report against a GitHub mock. See [tests/README.md](../tests/README.md)
-for its pinned dependency and command. CI runs both the normal suite and the
-Worker runtime suite.
+for the pinned dependencies and commands, including the two Studio browser
+checks that CI runs against local pages with headless Edge.
 
 More tests scan a **real DOOM image** (`sig_test` and `globals_test`, plus `build_identity_test`, `x64_len_test` and the other image-backed suites [tests/README.md](../tests/README.md) lists) &mdash; the executables of the supported build (the April 2024
 update, Steam build 13954591; they are not DRM-wrapped, so use the shipped files). **Running these is
@@ -275,8 +275,8 @@ A third test, `xinput_ordinal_test.c`, is a **runtime** cross-check of the XInpu
 a built DLL and calls its exports by ordinal. CI verifies that same invariant *statically* with `dumpbin` (the
 "XInput ordinal parity" step), so you normally don't need to run it by hand.
 
-CI runs the self-contained native tests, JavaScript tests, and installer tests on every PR; the DOOM-image tests are local-only
-(CI has no game image).
+CI runs the self-contained native, JavaScript and installer tests on code changes.
+The DOOM-image tests are local only.
 
 After the normal test run has built its executables, contributors with DOOM installed can also
 exercise catalog parsing and metadata compaction against their own installed files:
@@ -316,9 +316,11 @@ that are merged but not yet tagged do not appear.
 8. The **CI gate** runs automatically, as three parallel jobs: a security scan (no-new-binaries &middot;
    capability-surface scan &middot; gitleaks); the build (`build.ps1` / `package.ps1`, `tools/bundle_guard.ps1`,
    which asserts the bundle is the 2-file overlay, XInput ordinal parity, `tests/run-tests.ps1` and the
-   Worker runtime suite); and the installer's `gofmt` / `vet` / `test` / `build`. CI calls the same
-   scripts as a local build and caches fetched dependencies (the WebView2 SDK, miniflare and the Go
-   caches) and `build/obj/`, whose content keys decide what a run recompiles. It runs in a **secretless** sandbox &mdash; fork PRs get a read-only token and zero
+   Worker runtime and Studio browser suites) and the installer's `gofmt` / `vet` / `test` / `build`.
+   Both Windows jobs report success after checking the diff if a PR or main push changes only
+   `CHANGELOG.md`, `README.md`, root `LICENSE*` files or `docs/**`. Security checks still run.
+   Missing bases, empty diffs, manual runs and release calls get the full gate. CI caches toolchains,
+   dependencies, objects, test binaries and link records. Fork PRs get a read-only token and zero
    repo secrets.
 9. A **maintainer reviews** and merges (changes under `.github/`, `*.ps1`, `installer/` and `tools/` are
    CODEOWNERS-gated). Releases are cut from reviewed, tagged commits &mdash; see the README's
@@ -435,8 +437,9 @@ workflow refuses to draft from the entire history. Pass the last beta as the bas
 
 `release.yml` checks the tag before building: it must be `vMAJOR.MINOR.PATCH` or
 `vMAJOR.MINOR.PATCH-beta.N`, point at a commit on `main`, and have a written changelog entry (the
-`NEEDS WRITING` draft is refused here and by the pull-request lint). The whole CI gate then runs on the
-tag. The release is created as a draft, every asset is uploaded and read back unchanged, and only then is
+`NEEDS WRITING` draft is refused here and by the pull-request lint). The full CI gate and versioned
+build run in parallel on the tag. Both must succeed before signing and packaging. The release is
+created as a draft, every asset is uploaded and read back unchanged, and only then is
 it published, so the newest release never lacks its downloads.
 
 With signing configured, the release verifies Authenticode signatures and timestamps on the installer

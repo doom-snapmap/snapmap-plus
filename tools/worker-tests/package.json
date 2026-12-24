@@ -1,8 +1,9 @@
 {
   "name": "snapmap-plus-worker-tests",
   "private": true,
-  "description": "The Worker runtime suite's one dependency, installed by CI with npm ci from the lockfile.",
+  "description": "Worker runtime and Studio browser test dependencies, installed by CI with npm ci from the lockfile.",
   "devDependencies": {
-    "miniflare": "5.20261207.1"
+    "miniflare": "5.20261207.1",
+    "playwright-core": "1.56.1"
   }
 }

@@ -354,6 +354,8 @@ func (p *migrationPlan) empty(dir string) {
 	}
 }
 
+var migrationRetrySleep = time.Sleep
+
 // Windows scanners can briefly hold newly written exports. Each retry checks the original identity again.
 func retryMigrationAccess(run func() error) error {
 	for attempt := 0; ; attempt++ {
@@ -361,7 +363,7 @@ func retryMigrationAccess(run func() error) error {
 		if err == nil || runtime.GOOS != "windows" || attempt == 8 || (!errors.Is(err, fs.ErrPermission) && !errors.Is(err, syscall.Errno(32))) {
 			return err
 		}
-		time.Sleep(25 * time.Millisecond << attempt)
+		migrationRetrySleep(25 * time.Millisecond << attempt)
 	}
 }
 

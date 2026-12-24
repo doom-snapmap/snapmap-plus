@@ -1321,19 +1321,11 @@ static void test_boot_release(const char *tmp)
     CloseHandle(g_between_seen);
 }
 
-static long long bin_items(const char *path)
-{
-    SHQUERYRBINFO q;
-    char drive[4] = { path[0], ':', '\\', 0 };
-    memset(&q, 0, sizeof q);
-    q.cbSize = sizeof q;
-    return SHQueryRecycleBinA(drive, &q) == S_OK ? q.i64NumItems : -1;
-}
-
 static void test_recycle(const char *tmp)
 {
     char root[MAX_PATH], outside[MAX_PATH], precious[MAX_PATH], dir[MAX_PATH], cmd[MAX_PATH * 3], cause[300];
-    long long before, after;
+    HANDLE tracked;
+    wchar_t moved[MAX_PATH * 2];
     int r, ci = getenv("CI") != NULL;
     printf("-- removal: to the Recycle Bin, links never followed; outright when the shell refuses\n");
     _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\recycle\\mods", tmp);
@@ -1345,17 +1337,22 @@ static void test_recycle(const char *tmp)
     make_small_mod(dir, "binned");
     _snprintf_s(cmd, sizeof cmd, _TRUNCATE, "cmd /c mklink /J \"%s\\link\" \"%s\" >nul 2>&1", dir, outside);
     (void)system(cmd);
-    before = bin_items(dir);
+    /* Follow this directory across the rename. Counting the entire Recycle
+     * Bin is expensive and can mistake a concurrent deletion for ours. */
+    tracked = CreateFileA(dir, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    CHECK(tracked != INVALID_HANDLE_VALUE);
     g_logged = 0;
     r = HO(cause, sh_ms_delete_mod_folder(dir, HO_P(0)));
-    after = bin_items(dir);
     if (r != SH_MS_RECYCLED) fprintf(stderr, "  recycle: %d (%s)\n", r, cause);
     CHECK(ci ? r != 0 : r == SH_MS_RECYCLED);
     CHECK(!mt_exists(dir) && mt_exists(precious));
     if (r == SH_MS_RECYCLED) {
         CHECK(log_has("MODS: store: moved mods\\binned to the Recycle Bin"));
-        CHECK(before < 0 || after > before);
+        DWORD n = GetFinalPathNameByHandleW(tracked, moved, _countof(moved), FILE_NAME_NORMALIZED);
+        CHECK(n && n < _countof(moved) && wcsstr(_wcslwr(moved), L"\\$recycle.bin\\"));
     }
+    if (tracked != INVALID_HANDLE_VALUE) CloseHandle(tracked);
     CHECK(!HO(cause, sh_ms_delete_mod_folder(outside, HO_P(0))) && strstr(cause, "is not a mod folder of the store"));
     CHECK(!sh_ms_remove_folder(outside) && mt_exists(precious));
     CHECK(!sh_ms_remove_folder(root) && mt_exists(root));

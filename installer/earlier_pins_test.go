@@ -107,6 +107,7 @@ func TestEarlierPinRebuildsDecalAtlasDependency(t *testing.T) {
 }
 
 func TestEarlierUnitOutputLongPathAndWriteFailure(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	src := tinyFixture(t, data)
 	p := tinyResolver(t, data, nil)
@@ -149,6 +150,7 @@ func TestEarlierUnitOutputLongPathAndWriteFailure(t *testing.T) {
 }
 
 func TestEarlierPinExactObjectAndMapUnit(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	builds := filepath.Join(data, "mods", ".builds")
 	if err := os.MkdirAll(builds, 0755); err != nil {
@@ -227,6 +229,7 @@ func TestEarlierPinExactObjectAndMapUnit(t *testing.T) {
 	}
 }
 func TestEarlierPinNeedsOriginalAndVerifiedFiles(t *testing.T) {
+	t.Parallel()
 	data := t.TempDir()
 	src := tinyFixture(t, data)
 	p := tinyResolver(t, data, nil)
@@ -285,6 +288,7 @@ func tinyZIP(t *testing.T, extra string) *zip.Reader {
 	return z
 }
 func TestEarlierPinArchiveCompleteness(t *testing.T) {
+	t.Parallel()
 	for _, extra := range []string{"", "mods/alex.tiny@1.0.0+1/unverified.txt"} {
 		data := t.TempDir()
 		p := tinyResolver(t, data, tinyZIP(t, extra))
@@ -308,6 +312,7 @@ func TestEarlierPinArchiveCompleteness(t *testing.T) {
 }
 
 func TestEarlierSaltedPins(t *testing.T) {
+	t.Parallel()
 	const salt = "ac97d421"
 	for _, assets := range []bool{true, false} {
 		data := t.TempDir()

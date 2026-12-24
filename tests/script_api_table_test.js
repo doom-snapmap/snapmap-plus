@@ -11,6 +11,9 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '..');
 const genPath = path.join(root, 'tools', 'gen_script_api.js');
 const gen = require(genPath);
+// The checked-in tree is read-only across these assertions. Synthetic
+// trees and CLI checks still reload their fixtures after every mutation.
+const product = gen.outputs(root);
 const run = (args) => spawnSync(process.execPath, [genPath, ...args], { encoding: 'utf8' });
 
 const row = (over) => Object.assign({
@@ -121,7 +124,7 @@ test('the checked-in generated files are what the table gives (gen_script_api.js
 });
 
 test('every row records a realm and a teardown class, and every hook how it composes', () => {
-  const t = gen.load(root);
+  const t = product.t;
   const realms = t.schema.realms.map((x) => x.name), teardown = t.schema.teardown.map((x) => x.name);
   assert.deepStrictEqual(teardown, ['none', 'entity', 'cvar', 'decl', 'audio', 'hud', 'camera', 'time', 'hooks', 'environment', 'net', 'command']);
   for (const r of t.rows) {
@@ -132,7 +135,7 @@ test('every row records a realm and a teardown class, and every hook how it comp
 });
 
 test('enemy policy, identity and placement snapshots are read-only and nil when gone', () => {
-  const rows = gen.load(root).rows;
+  const rows = product.t.rows;
   for (const [on, leaf, results] of [
     ['ai', 'combat_mods', ['number|nil', 'number|nil', 'boolean|nil']],
     ['ai', 'stagger_policy', ['number|nil', 'boolean|nil']],
@@ -147,7 +150,7 @@ test('enemy policy, identity and placement snapshots are read-only and nil when 
 });
 
 test('net probes retain their session observations and both camera actions keep cross-module coverage', () => {
-  const rows = gen.load(root).rows.filter((r) => r.module === 'net');
+  const rows = product.t.rows.filter((r) => r.module === 'net');
   for (const r of rows) {
     assert.match(r.covers[0], /^net\./, r.name);
     if (typeof r.probe === 'string') continue; // The generator resolves and checks "via" targets.
@@ -164,7 +167,7 @@ test('net probes retain their session observations and both camera actions keep 
 });
 
 test('gravity is a player call and a projectile call, each with its own function', () => {
-  const t = gen.load(root);
+  const t = product.t;
   const rows = t.rows.filter((r) => r.form === 'method' && r.name === 'gravity');
   assert.deepStrictEqual(rows.map((r) => r.on).sort(), ['player', 'projectile']);
   assert.notStrictEqual(rows[0].c + rows[0].module, rows[1].c + rows[1].module);
@@ -246,7 +249,7 @@ const page = (out, mod) => out.files.get(path.join('docs', 'api', `${mod || 'cor
 const stubsOf = (out, mod) => out.files.get(path.join('src', 'sdk', 'lua', 'types', `${mod || 'core'}.d.lua`));
 
 test('the reference and the stubs carry every row, each on its module\'s page and in its module\'s stubs', () => {
-  const out = gen.outputs(root), { t, merged } = out;
+  const out = product, { t, merged } = out;
   const table = JSON.parse(merged);
   assert.match(stubsOf(out, 'core'), /function on\.event\(name, key, fn, opts\) end/);
   assert.match(stubsOf(out, 'core'), /function on\.before_event\(name, key, fn, opts\) end/);
@@ -273,7 +276,7 @@ test('the reference and the stubs carry every row, each on its module\'s page an
 });
 
 test('client_callable is visible on the flagged server calls in the guide and LuaLS', () => {
-  const out = gen.outputs(root);
+  const out = product;
   const rows = JSON.parse(out.merged).api;
   const index = out.files.get(path.join('docs', 'engine-api.md'));
   assert.match(index, /`server` call marked `client_callable`/);
@@ -300,7 +303,7 @@ test('client_callable is validated and combat mutators stay host-only', () => {
   refuses(base([row({ realm: 'client', client_callable: true })]), /"client_callable" only applies to "server" realm rows/);
   refuses(base([row({ form: 'hook', bus: 'engine', c: undefined, compose: 'notify', client_callable: true, handler: { args: [], returns: [] } })]),
     /hooks use "realm" directly/);
-  const t = gen.load(root);
+  const t = product.t;
   const blocked = new Set(['render.hitscan', 'weapon.radius_damage', 'damage', 'damage_hit', 'start_fx', 'stop_fx', 'emp_stun', 'weapon.explode']);
   const mutators = t.rows.filter((x) => x.form !== 'hook' && blocked.has(x.name));
   assert.ok(mutators.length >= blocked.size, 'every combat mutator is still in the table');
@@ -313,9 +316,9 @@ test('client_callable is validated and combat mutators stay host-only', () => {
 // ---------------------------------------------------------------- handle kinds
 
 test('the handle kinds come from src/sdk/api/kinds, parents first and children in name order', () => {
-  const t = gen.load(root);
+  const t = product.t;
   assert.deepStrictEqual(t.kinds.map((k) => k.name), ['entity', 'animated', 'actor', 'ai', 'player', 'mover', 'projectile', 'camera', 'effect', 'light', 'snapmap_camera', 'speaker', 'timeline', 'trigger', 'ai_manager', 'game_local', 'hands', 'hud_element', 'item', 'weapon', 'movie', 'peer', 'physics_body', 'sound', 'status_effect', 'view', 'damage_view']);
-  const h = gen.outputs(root).files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.h'));
+  const h = product.files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.h'));
   assert.match(h, /SH_API_KIND_ENTITY,\n    SH_API_KIND_ANIMATED,\n    SH_API_KIND_ACTOR,\n    SH_API_KIND_AI,\n    SH_API_KIND_PLAYER,/);
 });
 
@@ -448,6 +451,20 @@ test('covers names ledger ids and needs names signatures, each once', () => {
   assert.match(c, /SH_API_PART_CORE, 0, 0, 2, 0, 0 \}/);
 });
 
+test('the signature loader rejects malformed masks and detour offsets before generation', () => {
+  const check = (over, why) => refuses(base([row({ needs: ['PlayerJump'] })]), why, { sigs: [sig('PlayerJump', 0, over)] });
+  check({ pattern: '' }, /needs a "pattern"/);
+  check({ pattern: '48 ZZ' }, /neither a hex byte/);
+  check({ pattern: '?? 48' }, /starts with a wildcard/);
+  check({ pattern: '48 '.repeat(257) }, /at most 256/);
+  check({ rva_vk: null, rva_gl: null }, /no RVA in either/);
+  const usesA = base([row({ needs: ['A'] })]);
+  refuses(usesA, /signature name is global/, { sigs: [sig('A', 0), sig('A', 1)] });
+  refuses(usesA, /shares rva_gl/, { sigs: [sig('A', 0), sig('B', 1, { rva_gl: '0x9000' })] });
+  check({ detours: [{ in: 'x.c', steal: 14, relocates: '0xE' }] }, /inside a fixed window/);
+  check({ detours: [{ in: 'x.c', decoded: true, stub_ret: '0x1' }] }, /within a fixed window/);
+});
+
 test('a signature a row needs or a site patches is in src/sdk/sigs with an RVA in both executables (G9)', () => {
   refuses(base([row({ needs: ['PlayerDuck'] })]), /global "thing": needs the signature "PlayerDuck", which no table of src\/sdk\/sigs defines \(G9\)/);
   refuses(base([row({ needs: ['PlayerJump'] })]), /needs the signature "PlayerJump", which src\/sdk\/sigs\/core\.json records for one renderer only/,
@@ -472,11 +489,11 @@ test('opts declares the keys of a last optional table argument; write_only expla
 // ---------------------------------------------------------------- the sorted index
 
 test('the index lists every row with a function, by form, place, name in byte order', () => {
-  const t = gen.load(root);
-  const h = gen.outputs(root).files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.h'));
+  const t = product.t;
+  const h = product.files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.h'));
   const withFn = t.rows.filter((r) => r.c !== undefined || r.binds !== undefined);
   assert.match(h, new RegExp(`#define SH_API_ROW_COUNT +${withFn.length}\\b`));
-  const c = gen.outputs(root).files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.c'));
+  const c = product.files.get(path.join('src', 'backend', 'script', 'script_api_table.gen.c'));
   const rows = c.slice(c.indexOf('SH_API_ROWS['), c.indexOf('SH_API_PLACES[')).split('\n')
     .map((l) => l.match(/^ {4}\{ "([^"]+)", (\d), ([A-Z_0-9]+), .*?, (\d+), (\d+), /)).filter(Boolean);
   assert.strictEqual(rows.length, withFn.length);

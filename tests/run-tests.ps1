@@ -264,6 +264,7 @@ $tests = @(
     @{ name = "mods_inmap_test"; src = 'mods_inmap_test.c ..\src\backend\modcache.c ..\src\backend\modpin.c ..\src\backend\modunit.c ..\src\backend\modnet.c ..\src\backend\config.c ..\src\backend\modprog.c ..\src\backend\programs\programs_layered.c ..\src\backend\programs\programs_particles.c ..\src\backend\programs\programs_hair.c ..\src\backend\modstock.c ..\src\backend\grid_room.c ..\src\backend\modscope.c ..\src\backend\modui.c ..\src\backend\modbankinfo.c ..\src\backend\raw_deflate.c ..\src\backend\saved_maps.c ..\src\backend\modmap.c ..\src\backend\modlibrary.c ..\src\backend\mp_json.c ..\src\backend\modbundle.c ..\src\backend\modbundle_scan.c ..\src\backend\modbundle_closure.c ..\src\backend\modbundle_cache.c ..\src\backend\script\script_sdk_lua.c ..\src\backend\script\api\snapmap\script_node_row.c ..\src\backend\strkeys.c ..\src\backend\modsalt.c ..\src\backend\modauthor.c ..\src\backend\companion.c ..\src\backend\modserve.c ..\src\backend\modserve_index.c ..\src\backend\modserve_scope.c ..\src\backend\modserve_plan.c ..\src\backend\modregistry.c ..\src\backend\modregistry_choices.c ..\src\backend\modmanifest.c ..\src\backend\map_shards.c ..\src\backend\map_carrier.c ..\src\backend\config_json.c ..\src\backend\decl_text.c ..\src\backend\decl_tree.c ..\src\backend\feature_health.c ..\src\common\snapmap_plus_iface.c ..\src\backend\modzip.c ..\src\backend\sha256.c'; defs = '/DSH_SAVED_MAP_FIXTURE /DSH_MODUI_PURE /DSH_MODUI_TESTING /DSH_MODSERVE_PURE'; libs = 'shell32.lib ole32.lib winhttp.lib ws2_32.lib bcrypt.lib crypt32.lib'; arg = @((Join-Path $here 'fixtures\mods\alex.r2-imp'), (Join-Path $here 'fixtures\mods_inmap_cases.json'), (Join-Path $obj 'mods_inmap_cases.json')) }
     @{ name = "play_view_test"; src = 'play_view_test.c ..\src\backend\modcache.c ..\src\backend\modpin.c ..\src\backend\modunit.c ..\src\backend\modnet.c ..\src\backend\config.c ..\src\backend\modprog.c ..\src\backend\programs\programs_layered.c ..\src\backend\programs\programs_particles.c ..\src\backend\programs\programs_hair.c ..\src\backend\modstock.c ..\src\backend\grid_room.c ..\src\backend\modscope.c ..\src\backend\modui.c ..\src\backend\modbankinfo.c ..\src\backend\raw_deflate.c ..\src\backend\saved_maps.c ..\src\backend\modmap.c ..\src\backend\modlibrary.c ..\src\backend\mp_json.c ..\src\backend\modbundle.c ..\src\backend\modbundle_scan.c ..\src\backend\modbundle_closure.c ..\src\backend\modbundle_cache.c ..\src\backend\script\script_sdk_lua.c ..\src\backend\script\api\snapmap\script_node_row.c ..\src\backend\strkeys.c ..\src\backend\modsalt.c ..\src\backend\modauthor.c ..\src\backend\companion.c ..\src\backend\modserve.c ..\src\backend\modserve_index.c ..\src\backend\modserve_scope.c ..\src\backend\modserve_plan.c ..\src\backend\modregistry.c ..\src\backend\modregistry_choices.c ..\src\backend\modmanifest.c ..\src\backend\map_shards.c ..\src\backend\map_carrier.c ..\src\backend\config_json.c ..\src\backend\decl_text.c ..\src\backend\decl_tree.c ..\src\backend\feature_health.c ..\src\common\snapmap_plus_iface.c ..\src\backend\modzip.c ..\src\backend\sha256.c'; defs = '/DSH_SAVED_MAP_FIXTURE /DSH_MODUI_PURE /DSH_MODUI_TESTING /DSH_MODSERVE_PURE'; libs = 'shell32.lib ole32.lib winhttp.lib ws2_32.lib bcrypt.lib crypt32.lib'; arg = "" }
 )
+$tests += @{ name = "signature_metadata_test"; src = 'signature_metadata_test.c ..\src\backend\signatures.c ..\src\backend\host_image.c ..\src\backend\x64_len.c'; defs = '/DSH_SIGNATURE_SCAN_TESTING /DSH_HOST_IMAGE_TESTING'; arg = "" }
 if ($Doom) {
     if (-not (Test-Path $Doom)) { throw "-Doom path not found: $Doom" }
     $da = (Resolve-Path $Doom).Path
@@ -629,84 +630,162 @@ foreach ($test in $tests) {
 # manifest order.
 $cache = Join-Path $repo "build\obj\tests"
 $incDirs = @("src\backend", "src\common", "src\fault_shield", "src\ui\webview") | ForEach-Object { Join-Path $repo $_ }
-$sha = [System.Security.Cryptography.SHA256]::Create()
-$units = [ordered]@{}
-foreach ($t in $tests) {
-    $defs = if ($t.defs) { " $($t.defs)" } else { "" }
-    $cxx  = if ($t.cxx)  { " /EHsc /std:c++17" } else { "" }
-    # /we4013: a call to a function with no declaration in scope is an error, not an int-returning guess (a missing
-    # include once truncated a returned pointer to 32 bits and crashed a suite; R-NM1).
-    $repro = if ($t.name -eq "unit_cli") { " /Brepro" } else { "" }
-    $flags = "/nologo /O2 /MT$repro /we4013 /I..\src\backend /I..\src\common /I..\src\fault_shield /I..\src\ui\webview$cxx$defs"
-    $hash = (-join ($sha.ComputeHash([System.Text.Encoding]::ASCII.GetBytes($flags)) | ForEach-Object { $_.ToString("x2") })).Substring(0, 12)
-    $setDir = Join-Path $cache $hash
-    $t.objs = @()
-    foreach ($src in @($t.src -split '\s+' | Where-Object { $_ } | Select-Object -Unique)) {
-        # Name the object by its path so same-named files in different folders cannot collide.
-        $stem = ($src -replace '^(\.\.\\)+', '' -replace '[\\/:]', '_') -replace '\.(c|cpp)$', ''
-        $unit = Join-Path $setDir ($stem + ".obj")
-        $t.objs += $unit
-        if (-not $units.Contains($unit)) { $units[$unit] = @{ src = $src; flags = $flags; obj = $unit } }
-    }
-    $t.cxx = $cxx
+$units = @{}
+$keys = @{}
+$archives = @{}
+$common = Join-Path $cache 'common'
+$baseFlags = '/nologo /O2 /MT /we4013 /I..\src\backend /I..\src\common /I..\src\fault_shield /I..\src\ui\webview'
+$vendors = @{ lua54 = $luaCore; zstd = @('..\src\third_party\zstd\zstd.c') }
+$vendorOf = @{}
+foreach ($name in $vendors.Keys) {
+    foreach ($src in $vendors[$name]) { $vendorOf[$src] = $name }
 }
-$jobs = @()
-foreach ($u in @($units.Values | Where-Object { $_ })) {
-    $u.ok = $true
-    $u.key = Get-CbInputKey (Join-Path $here $u.src) $incDirs $u.flags
-    if ((Get-CbObjectKey $u.obj) -eq $u.key) { continue }
-    New-Item -ItemType Directory -Force (Split-Path -Parent $u.obj) | Out-Null
-    Remove-Item $u.obj, "$($u.obj).key" -Force -ErrorAction SilentlyContinue
-    $u.log = $u.obj -replace '\.obj$', '.log'
-    $jobs += @{ dir = $here; cmd = "cl /c $($u.flags) $($u.src) /Fo`"$($u.obj)`""; log = $u.log; unit = $u }
-}
-$codes = Invoke-CbParallel $jobs
-for ($i = 0; $i -lt $jobs.Count; $i++) {
-    if ($codes[$i] -ne 0) { $jobs[$i].unit.ok = $false }
-    else { [System.IO.File]::WriteAllText("$($jobs[$i].unit.obj).key", $jobs[$i].unit.key) }
-}
-Write-Host ("[tests] compiled {0} of {1} objects" -f $jobs.Count, @($units.Values | Where-Object { $_ }).Count)
 
-# Link each suite whose objects compiled, unless its executable was linked by the same command
-# from objects with the same keys.
-$fail = 0
-$linkJobs = @()
-foreach ($t in $tests) {
-    $bad = @($t.objs | Where-Object { -not $units[$_].ok })
-    if ($bad.Count) {
-        foreach ($o in $bad) { Get-Content $units[$o].log | Write-Host }
-        Write-Host "[FAIL] compile $($t.name)"; $fail++; $t.skip = $true; continue
+# cl /Fo<directory> chooses the basename. A second source with that name
+# gets its own output directory and response file, even on a partial rebuild.
+function Add-TestUnit($src, $dir, $flags) {
+    $leaf = [IO.Path]::GetFileNameWithoutExtension($src) + '.obj'
+    $path = [IO.Path]::Combine($dir, $leaf)
+    if ($units[$path] -and $units[$path].src -ne $src) {
+        $dir = [IO.Path]::Combine($dir, (Get-CbHex ([Text.Encoding]::UTF8.GetBytes($src))).Substring(0, 12))
+        $path = [IO.Path]::Combine($dir, $leaf)
     }
-    $outRel = if ($t.out) { $t.out } else { $t.name + ".exe" }
-    $exe = Join-Path $obj $outRel
-    $outParent = Split-Path -Parent $exe
-    if (-not (Test-Path $outParent)) { New-Item -ItemType Directory -Force $outParent | Out-Null }
-    $dllFlag = if ($t.dll) { " /LD" } else { "" }
-    $reproCompile = if ($t.name -eq "unit_cli") { " /Brepro" } else { "" }
-    $linkArgs = @()
-    if ($t.name -eq "unit_cli") { $linkArgs += "/Brepro" }
-    if ($t.libs) { $linkArgs += $t.libs }
-    $libs = if ($linkArgs.Count) { " /link " + ($linkArgs -join " ") } else { "" }
-    $objArgs = ($t.objs | ForEach-Object { '"' + $_ + '"' }) -join " "
-    # The objects go in a response file: a suite that links many sources from a deep checkout passes cmd.exe's
-    # 8,191-character line limit, and cmd then fails before the compiler writes a log.
-    $rsp = Join-Path $obj ($t.name + ".objs.rsp")
-    [System.IO.File]::WriteAllText($rsp, $objArgs)
-    $cmd = "cl /nologo /O2 /MT$dllFlag$reproCompile$($t.cxx) `"@$rsp`" /Fe:obj\$outRel$libs"
-    $record = Join-Path $obj ($t.name + ".link.txt")
-    $want = Get-CbLinkRecord $cmd $t.objs
-    if (-not (Test-Path $exe) -or -not (Test-Path $record) -or [System.IO.File]::ReadAllText($record) -ne $want) {
-        Remove-Item $exe, $record -Force -ErrorAction SilentlyContinue
-        $linkJobs += @{ dir = $here; cmd = $cmd; log = (Join-Path $obj ($t.name + ".build.log")); test = $t; record = $record; want = $want }
+    if (!$units[$path]) {
+        $units[$path] = @{ src = $src; dir = $dir; obj = $path; flags = $flags }
+    } elseif ($units[$path].flags -cne $flags -or $units[$path].src -ne $src) {
+        throw "Object name collision: $path"
+    }
+    return $path
+}
+
+$timer = [Diagnostics.Stopwatch]::StartNew()
+foreach ($t in $tests) {
+    # /O2 already enables /Gy. Preserve all product defines and their order.
+    $defs = if ($t.defs -and $t.defs -ne '/Gy') { " $($t.defs)" } else { "" }
+    $t.cxx = if ($t.cxx) { " /EHsc /std:c++17" } else { "" }
+    $repro = if ($t.name -eq "unit_cli") { " /Brepro" } else { "" }
+    $flags = "$baseFlags$repro$($t.cxx)$defs"
+    $hash = (Get-CbHex ([Text.Encoding]::UTF8.GetBytes($flags))).Substring(0, 12)
+    $setDir = [IO.Path]::Combine($cache, $hash)
+    $seen = @{}
+    $libs = @()
+    $t.objs = @(foreach ($src in $t.src -split '\s+') {
+        if (!$src -or $seen[$src]) { continue }
+        $seen[$src] = $true
+        $name = $vendorOf[$src]
+        if (!$name) { Add-TestUnit $src $setDir $flags; continue }
+        # Only pure vendor sources are shared. The Lua host's stock lstrlib
+        # and the sandbox's script_lstrlib wrapper stay separate.
+        $lib = [IO.Path]::Combine($common, "$name.lib")
+        if ($lib -notin $libs) { $libs += $lib }
+        if (!$archives[$lib]) {
+            $archives[$lib] = @(foreach ($file in $vendors[$name]) {
+                Add-TestUnit $file $common "$baseFlags /Brepro"
+            })
+        }
+    })
+    $t.objs += $libs
+}
+$dirty = @{}
+$stale = 0
+foreach ($u in $units.Values) {
+    $key = Get-CbInputKey ([IO.Path]::Combine($here, $u.src)) $incDirs $u.flags
+    $keys[$u.obj] = $key
+    if ((Get-CbObjectKey $u.obj) -eq $key) { continue }
+    if (!$dirty[$u.dir]) {
+        [void][IO.Directory]::CreateDirectory($u.dir)
+        $dirty[$u.dir] = [Collections.Generic.List[object]]::new()
+    }
+    [IO.File]::Delete("$($u.obj).key")
+    [IO.File]::Delete($u.obj)
+    $dirty[$u.dir].Add($u)
+    $stale++
+}
+$plan = $timer.Elapsed.TotalSeconds
+$cores = [Environment]::ProcessorCount
+$limit = if ($dirty.Count -gt 1) { [Math]::Max(1, [int][Math]::Floor($cores / 2)) } else { $cores }
+$jobs = @(foreach ($dir in $dirty.Keys) {
+    $batch = $dirty[$dir]
+    $rsp = "$dir\sources.rsp"
+    [IO.File]::WriteAllLines($rsp, [string[]]@(foreach ($u in $batch) { '"' + $u.src + '"' }))
+    $slots = [Math]::Min($batch.Count, $limit)
+    @{ dir = $here; tool = 'cl.exe'; log = "$scratch\$([IO.Path]::GetFileName($dir)).compile.log"
+       args = "/c /MP$slots $($batch[0].flags) /Fo`"$dir\\`" @`"$rsp`""
+       batch = $batch; weight = $batch.Count; slots = $slots }
+})
+$codes = Invoke-CbParallel $jobs
+$failed = 0
+for ($i = 0; $i -lt $jobs.Count; $i++) {
+    $j = $jobs[$i]
+    if ($codes[$i] -ne 0) {
+        Write-Host ([IO.File]::ReadAllText($j.log))
+        Write-Host "[FAIL] compile $($j.batch[0].dir) (exit $($codes[$i]))"
+        $affected = @{}
+        foreach ($u in $j.batch) { $affected[$u.obj] = $true }
+        foreach ($lib in $archives.Keys) {
+            foreach ($o in $archives[$lib]) { if ($affected[$o]) { $affected[$lib] = $true; break } }
+        }
+        foreach ($t in $tests) {
+            foreach ($o in $t.objs) { if ($affected[$o]) { Write-Host "  blocked: $($t.name)"; break } }
+        }
+        $failed++
+        continue
+    }
+    foreach ($u in $j.batch) {
+        if (![IO.File]::Exists($u.obj)) { throw "Compiler did not write $($u.obj)" }
+        [IO.File]::WriteAllText("$($u.obj).key", $keys[$u.obj])
     }
 }
+Write-Host ("[tests] compiled {0} of {1} objects in {2} batches (plan {3:N2}s, compile {4:N2}s)" -f
+    $stale, $units.Count, $jobs.Count, $plan, ($timer.Elapsed.TotalSeconds - $plan))
+if ($failed) { throw "$failed compile batch(es) failed" }
+$timer.Restart()
+foreach ($lib in $archives.Keys) {
+    $objects = $archives[$lib]
+    $record = Get-CbLinkRecord 'lib /nologo' $objects $keys
+    $keys[$lib] = Get-CbHex ([Text.Encoding]::UTF8.GetBytes($record))
+    if ((Get-CbObjectKey $lib) -eq $keys[$lib]) { continue }
+    [IO.File]::Delete("$lib.key")
+    [IO.File]::Delete($lib)
+    & lib.exe /nologo "/OUT:$lib" @objects
+    if ($LASTEXITCODE -ne 0) { throw "lib failed for $lib" }
+    [IO.File]::WriteAllText("$lib.key", $keys[$lib])
+}
+
+# Link records use the keys already computed above. A warm run neither
+# reopens every shared key per suite nor rewrites hundreds of response files.
+$fail = 0
+$linkJobs = @(foreach ($t in $tests) {
+    $outRel = if ($t.out) { $t.out } else { $t.name + ".exe" }
+    $exe = [IO.Path]::Combine($obj, $outRel)
+    $dllFlag = if ($t.dll) { " /LD" } else { "" }
+    $repro = if ($t.name -eq 'unit_cli') { ' /Brepro' } else { '' }
+    $libs = if ($t.libs -or $repro) { " /link$repro $($t.libs)" } else { "" }
+    $rsp = "$obj\$($t.name).objs.rsp"
+    $argsText = "/nologo /O2 /MT$dllFlag$repro$($t.cxx) @`"$rsp`" /Fe:obj\$outRel$libs"
+    $record = "$obj\$($t.name).link.txt"
+    $want = Get-CbLinkRecord "cl $argsText" $t.objs $keys
+    if ($t.libs -match '/DEF:(\S+)') {
+        $want += Get-CbInputKey ([IO.Path]::Combine($here, $Matches[1])) @() '/DEF'
+    }
+    if ([IO.File]::Exists($exe) -and [IO.File]::Exists($record) -and [IO.File]::ReadAllText($record) -ceq $want) { continue }
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($exe))
+    [IO.File]::Delete($record)
+    [IO.File]::Delete($exe)
+    [IO.File]::WriteAllLines($rsp, [string[]]@(foreach ($o in $t.objs) { '"' + $o + '"' }))
+    @{ dir = $here; tool = 'cl.exe'; args = $argsText; log = "$obj\$($t.name).build.log"
+       test = $t; record = $record; want = $want }
+})
 $codes = Invoke-CbParallel $linkJobs
 for ($i = 0; $i -lt $linkJobs.Count; $i++) {
     $j = $linkJobs[$i]
     if ($codes[$i] -ne 0) {
-        Get-Content $j.log | Write-Host; Write-Host "[FAIL] compile $($j.test.name)"; $fail++; $j.test.skip = $true
-    } else { [System.IO.File]::WriteAllText($j.record, $j.want) }
+        Write-Host ([IO.File]::ReadAllText($j.log))
+        Write-Host "[FAIL] link $($j.test.name)"; $fail++; $j.test.skip = $true
+    } else { [IO.File]::WriteAllText($j.record, $j.want) }
 }
+Write-Host ("[tests] linked {0} of {1} suites in {2:N2}s" -f $linkJobs.Count, $tests.Count, $timer.Elapsed.TotalSeconds)
+$timer.Restart()
 
 # Run the native suites, and the JavaScript suites unless -Only selected native ones, side by side
 # from the caller's directory; output prints in manifest order. Each suite names its temporary
@@ -725,21 +804,25 @@ $runJobs = @()
 foreach ($t in @($tests | Where-Object { -not $_.skip -and -not $_.buildOnly })) {
     $exe = Join-Path $obj ($t.name + ".exe")
     $argText = (@($t.arg) | Where-Object { $_ } | ForEach-Object { '"' + $_ + '"' }) -join " "
-    $runJobs += @{ dir = $cwd; cmd = "`"$exe`" $argText"; log = (Join-Path $obj ($t.name + ".run.log")); name = $t.name; serial = $t.serial }
+    $runJobs += @{ dir = $cwd; tool = $exe; args = $argText; log = (Join-Path $obj ($t.name + ".run.log")); name = $t.name; serial = $t.serial }
 }
 # The SDK library tests run as native suites on that host, from the caller's directory.
 if (@($tests | Where-Object { $_.name -eq 'sdk_lua_host' -and -not $_.skip }).Count) {
     foreach ($lt in @(Get-ChildItem (Join-Path $here 'sdk') -Filter 'test_*.lua' | Sort-Object Name)) {
-        $runJobs += @{ dir = $cwd; cmd = "`"$(Join-Path $obj 'sdk_lua_host\lua54.exe')`" `"$($lt.FullName)`""; log = (Join-Path $obj ("sdk_" + $lt.Name + ".run.log")); name = "sdk\$($lt.Name)" }
+        $runJobs += @{ dir = $cwd; tool = (Join-Path $obj 'sdk_lua_host\lua54.exe'); args = "`"$($lt.FullName)`""; log = (Join-Path $obj ("sdk_" + $lt.Name + ".run.log")); name = "sdk\$($lt.Name)" }
     }
 }
 $nativeCount = $runJobs.Count
 $jsTests = @("player_skin_test.js", "script_api_table_test.js", "author_example_test.js", "package_sdk_test.js", "decl_overlay_test.js", "decl_index_order_test.js", "decl_enum_values_test.js", "decl_language_test.js", "typed_inspector_test.js", "ui_assets_test.js", "asset_browser_test.js", "asset_stage_material_test.js", "asset_stage_model_test.js", "asset_explorer_test.js", "asset_explorer_stream_test.js", "asset_stage_audio_test.js", "asset_stage_fx_test.js", "asset_stage_env_test.js", "asset_stage_media_test.js", "asset_stage_gameplay_test.js", "asset_export_test.js", "entity_list_test.js", "prefab_transform_test.js", "prefab_viewport_contract_test.js", "window_chrome_contract_test.js", "feedback_channel_test.js", "feedback_renderer_test.js", "feedback_game_test.js", "issues_retest_test.js", "worker_body_test.js", "rawmap_menu_test.js", "delete_result_test.js", "prefab_tree_test.js", "tree_drag_test.js", "timeline_tree_test.js", "timeline_eventcall_test.js", "timeline_canvas_test.js", "prefab_budget_test.js", "mods_tab_test.js", "mods_workshop_test.js", "mods_inmap_test.js", "publishing_key_test.js", "settings_modal_test.js", "prefab_mods_test.js", "prefab_details_test.js", "prefab_rename_test.js", "timeline_target_test.js", "page_keys_test.js", "page_messages_test.js", "multilayer_gen_test.js", "programs_rp_test.js", "script_sdk_lua_test.js", "player_words_test.js")
 $node = Get-Command node -ErrorAction SilentlyContinue
 if (-not $Only.Count -and $node) {
+    # Run --check even without build.ps1, so standalone CI-style test runs
+    # validate every JSON table against both generated headers.
+    $runJobs += @{ dir = $cwd; tool = $node.Source; args = "`"$repo\tools\signatures\gen_signatures.js`" --check"
+                   log = "$obj\gen_signatures.js.run.log"; name = 'gen_signatures.js' }
     foreach ($jsTest in $jsTests) {
         $arg = if ($jsTest -in @("author_example_test.js", "package_sdk_test.js") -and $Doom) { ' "doom=' + (Split-Path -Parent $Doom) + '"' } else { '' }
-        $runJobs += @{ dir = $cwd; cmd = "`"$($node.Source)`" `"$(Join-Path $here $jsTest)`"$arg"; log = (Join-Path $obj ($jsTest + ".run.log")); name = $jsTest }
+        $runJobs += @{ dir = $cwd; tool = $node.Source; args = "`"$(Join-Path $here $jsTest)`"$arg"; log = (Join-Path $obj ($jsTest + ".run.log")); name = $jsTest }
     }
 }
 foreach ($j in $runJobs) { $j.weight = $times[$j.name] }
@@ -749,13 +832,14 @@ $alone = @(0..($runJobs.Count - 1) | Where-Object { $runJobs.Count -and $runJobs
 $c = Invoke-CbParallel @($together | ForEach-Object { $runJobs[$_] })
 for ($k = 0; $k -lt $together.Count; $k++) { $codes[$together[$k]] = $c[$k] }
 foreach ($i in $alone) { $codes[$i] = (Invoke-CbParallel @($runJobs[$i]) 1)[0] }
+Write-Host ("[tests] ran {0} suites in {1:N2}s" -f $runJobs.Count, $timer.Elapsed.TotalSeconds)
 foreach ($j in $runJobs) { $times[$j.name] = $j.seconds }
 $lines = foreach ($k in $times.Keys) { "{0}`t{1:0.00}" -f $k, $times[$k] }
 [System.IO.File]::WriteAllLines($timesPath, [string[]]@($lines | Where-Object { $_ }))   # none when nothing ran (a compile failure)
 
 for ($i = 0; $i -lt $nativeCount; $i++) {
     $j = $runJobs[$i]
-    Get-Content $j.log | Write-Host
+    Write-Host ([IO.File]::ReadAllText($j.log)) -NoNewline
     if ($codes[$i] -ne 0) { Write-Host "[FAIL] $($j.name) (exit $($codes[$i]))"; $fail++ }
     else { Write-Host "[ok]   $($j.name)" }
 }
@@ -769,11 +853,11 @@ if (-not $node) { Write-Host "[FAIL] node not found (required for decl editor te
 $jsFail = 0
 for ($i = $nativeCount; $i -lt $runJobs.Count; $i++) {
     $j = $runJobs[$i]
-    Get-Content $j.log | Write-Host
+    Write-Host ([IO.File]::ReadAllText($j.log)) -NoNewline
     if ($codes[$i] -ne 0) { Write-Host "[FAIL] $($j.name) (exit $($codes[$i]))"; $jsFail++ }
     else { Write-Host "[ok]   $($j.name)" }
 }
-if ($jsFail -gt 0) { Write-Host "$jsFail JavaScript test(s) FAILED" } else { Write-Host "all JavaScript tests passed ($($jsTests.Count))" }
+if ($jsFail -gt 0) { Write-Host "$jsFail JavaScript test(s) FAILED" } else { Write-Host "all JavaScript tests passed ($($runJobs.Count - $nativeCount))" }
 if ($fail -gt 0 -or $jsFail -gt 0) { exit 1 }
 } finally {
     $outputLock.Dispose()

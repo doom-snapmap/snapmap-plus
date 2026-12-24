@@ -53,6 +53,7 @@ func frozenTiny(t *testing.T, data string) (string, earlierObject) {
 }
 
 func TestEarlierFrozenSnapshotPin(t *testing.T) {
+	t.Parallel()
 	for _, location := range []string{"mods", "archived", "zip"} {
 		t.Run(location, func(t *testing.T) {
 			data := t.TempDir()
@@ -122,6 +123,7 @@ func TestEarlierFrozenSnapshotPin(t *testing.T) {
 }
 
 func TestEarlierFrozenSnapshotRejectsChanges(t *testing.T) {
+	t.Parallel()
 	for _, failure := range []string{"requested-hash", "claimed-hash", "author", "unvalidated", "format", "asset"} {
 		t.Run(failure, func(t *testing.T) {
 			data := t.TempDir()

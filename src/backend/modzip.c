@@ -400,15 +400,21 @@ static int zip_find_dir(sh_zip_reader *r, const unsigned char *tail, size_t tail
 int sh_zip_reader_open(sh_zip_reader *r, const char *path, char **cause)
 {
     wchar_t *w = sh_mb_wpath(path);
+    HANDLE h = w ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL) : INVALID_HANDLE_VALUE;
+    free(w);
+    return sh_zip_reader_take(r, h, cause);
+}
+
+int sh_zip_reader_take(sh_zip_reader *r, HANDLE h, char **cause)
+{
     LARGE_INTEGER sz;
     unsigned char tail[65557], *cd = NULL;
     size_t tail_n, pos, found = (size_t)-1;
     uint64_t entries = 0, cd_size = 0, cd_off = 0, dir_end = 0, i, at;
     int dir;
     memset(r, 0, sizeof *r);
-    r->h = w ? CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL) : INVALID_HANDLE_VALUE;
-    free(w);
-    if (r->h == INVALID_HANDLE_VALUE) { r->h = NULL; return zip_cause(cause, "cannot open the export"); }
+    r->h = h;
+    if (!h || h == INVALID_HANDLE_VALUE) { r->h = NULL; return zip_cause(cause, "cannot open the export"); }
     if (!GetFileSizeEx(r->h, &sz) || sz.QuadPart < 22) {
         sh_zip_reader_close(r);
         return zip_cause(cause, "the export is not a ZIP file" ZIP_AGAIN);

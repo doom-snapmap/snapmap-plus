@@ -18,13 +18,20 @@ try {
         $pat = [int]$m.Groups[3].Value
     }
 
-    # Pin the resource generator (a build tool, not a dependency).
-    go install github.com/josephspurrier/goversioninfo/cmd/goversioninfo@v1.4.1
-    if ($LASTEXITCODE -ne 0) { throw "goversioninfo install failed" }
+    # A shared Go bin directory may contain a different version or command.
+    # Inspect the embedded module metadata without executing the candidate.
+    $module = 'github.com/josephspurrier/goversioninfo'
+    $pin = 'v1.4.1'
+    $command = "$module/cmd/goversioninfo"
     $goBin = & go env GOBIN
     if (-not $goBin) { $goBin = Join-Path ((& go env GOPATH) -split ';')[0] "bin" }
     $gvi = Join-Path $goBin "goversioninfo.exe"
-    if (-not (Test-Path $gvi)) { throw "goversioninfo.exe not found at $gvi" }
+    $info = if ([IO.File]::Exists($gvi)) { & go version -m $gvi 2>$null }
+    if (!$info -or !($info -cmatch "^\s*path\s+$([regex]::Escape($command))$") -or
+        !($info -cmatch "^\s*mod\s+$([regex]::Escape($module))\s+$([regex]::Escape($pin))\s+h1:")) {
+        go install "$command@$pin"
+        if ($LASTEXITCODE -ne 0) { throw "goversioninfo install failed" }
+    }
 
     # Go embeds resource.syso from this directory. Generate it from the manifest,
     # static branding and requested version.

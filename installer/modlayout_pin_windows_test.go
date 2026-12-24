@@ -25,6 +25,7 @@ func TestMoveModCacheKeepsVerifiedMixedCaseUnit(t *testing.T) {
 }
 
 func TestCacheMoveRestoresDestinationWhenSourceBusy(t *testing.T) {
+	checkMigrationBackoff(t)
 	data := t.TempDir()
 	payload := "verified object"
 	key := sha256Hex([]byte(payload))

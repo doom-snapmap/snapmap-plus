@@ -30,6 +30,26 @@ wchar_t *sh_mb_wpath(const char *utf8)
 
 static char g_path[MAX_PATH];
 
+/* Keep the mutation corpus on one temporary file. Each reader owns its
+ * duplicate handle and runs the same size, seek, read and cleanup paths. */
+static HANDLE corpus = INVALID_HANDLE_VALUE;
+static int mutate(const unsigned char *data, size_t len)
+{
+    LARGE_INTEGER start = {0};
+    DWORD written;
+    if (corpus == INVALID_HANDLE_VALUE)
+        corpus = CreateFileA(g_path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                             FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    return corpus != INVALID_HANDLE_VALUE && SetFilePointerEx(corpus, start, NULL, FILE_BEGIN) &&
+           WriteFile(corpus, data, (DWORD)len, &written, NULL) && written == len && SetEndOfFile(corpus);
+}
+
+static void end_mutations(void)
+{
+    if (corpus != INVALID_HANDLE_VALUE) CloseHandle(corpus);
+    corpus = INVALID_HANDLE_VALUE;
+}
+
 static int spit(const unsigned char *data, size_t len)
 {
     /* Read-only observers can hold the temporary ZIP between test cases. */
@@ -63,7 +83,16 @@ static int exercise(char *cause, size_t cap)
     size_t i;
     int opened;
     cause[0] = 0;
-    opened = HOC(cause, cap, sh_zip_reader_open(&r, g_path, HO_P(0)));
+    if (corpus != INVALID_HANDLE_VALUE) {
+        HANDLE copy = NULL;
+        if (!DuplicateHandle(GetCurrentProcess(), corpus, GetCurrentProcess(), &copy, GENERIC_READ, FALSE, 0)) {
+            CHECK(0);
+            return 0;
+        }
+        opened = HOC(cause, cap, sh_zip_reader_take(&r, copy, HO_P(0)));
+    } else {
+        opened = HOC(cause, cap, sh_zip_reader_open(&r, g_path, HO_P(0)));
+    }
     if (!opened) {
         CHECK(cause[0] && strlen(cause) < cap - 1 && !strchr(cause, '\n'));
         return 0;
@@ -180,7 +209,7 @@ static void fuzz(void)
     printf("-- every truncation and every one-byte change of the records\n");
     /* Truncated anywhere. */
     for (i = 0; i < g_good_len; i++) {
-        CHECK(spit(g_good, i));
+        CHECK(mutate(g_good, i));
         (void)exercise(cause, sizeof cause);
     }
     /* Each byte of the directory, the end record and both local records,
@@ -191,7 +220,7 @@ static void fuzz(void)
             memcpy(z, g_good, g_good_len);
             if (z[i] == vals[k]) continue;
             z[i] = vals[k];
-            CHECK(spit(z, g_good_len));
+            CHECK(mutate(z, g_good_len));
             (void)exercise(cause, sizeof cause);
         }
     }
@@ -202,9 +231,10 @@ static void fuzz(void)
             seed = seed * 1103515245u + 12345u;
             z[(seed >> 8) % g_good_len] = (unsigned char)(seed >> 20);
         }
-        CHECK(spit(z, g_good_len));
+        CHECK(mutate(z, g_good_len));
         (void)exercise(cause, sizeof cause);
     }
+    end_mutations();
     free(z);
 }
 
@@ -296,14 +326,14 @@ static void zip64_reads(void)
     /* Every truncation, every one-byte change, random damage: no crash, and
      * every refusal is one sentence. */
     z = (unsigned char *)malloc(g_z64_len);
-    for (i = 0; i < g_z64_len; i++) { CHECK(spit(g_z64, i)); (void)exercise(cause, sizeof cause); }
+    for (i = 0; i < g_z64_len; i++) { CHECK(mutate(g_z64, i)); (void)exercise(cause, sizeof cause); }
     for (i = 0; i < g_z64_len; i++) {
         static const unsigned char vals[] = {0x00, 0x01, 0x08, 0x10, 0x7F, 0x80, 0xFE, 0xFF};
         for (k = 0; k < sizeof vals; k++) {
             memcpy(z, g_z64, g_z64_len);
             if (z[i] == vals[k]) continue;
             z[i] = vals[k];
-            CHECK(spit(z, g_z64_len));
+            CHECK(mutate(z, g_z64_len));
             (void)exercise(cause, sizeof cause);
         }
     }
@@ -313,9 +343,10 @@ static void zip64_reads(void)
             seed = seed * 1103515245u + 12345u;
             z[(seed >> 8) % g_z64_len] = (unsigned char)(seed >> 20);
         }
-        CHECK(spit(z, g_z64_len));
+        CHECK(mutate(z, g_z64_len));
         (void)exercise(cause, sizeof cause);
     }
+    end_mutations();
     /* Particular damage: a marker without its extra value, an extra holding
      * more than the markers ask, a locator pointing elsewhere. */
     {

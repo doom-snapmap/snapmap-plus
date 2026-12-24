@@ -74,6 +74,9 @@ int  sh_zip_name_ok(const char *s, size_t n);
  * and r zeroed. */
 int  sh_zip_reader_open(sh_zip_reader *r, const char *path, char **cause);
 
+/* Same checks on a seekable file. Takes ownership of h even on failure. */
+int  sh_zip_reader_take(sh_zip_reader *r, HANDLE h, char **cause);
+
 /* A folder reader's entry (r->dir set by the caller): `name` relative to the
  * folder, '/'-separated. Returns 1; 0 when out of memory.
  * sh_zip_reader_sort indexes the entries once they are all added. */

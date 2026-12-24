@@ -1,5 +1,5 @@
 # Build and publish a release on a version tag after the reviewed changelog entry is merged (docs/contributing.md).
-# The tag is vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N on a commit of main, and full CI runs on it first.
+# The tag is vMAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH-beta.N on a commit of main, and full CI gates signing and publication.
 # The release stays a draft until every asset is uploaded and read back; actions are SHA-pinned and artifacts attested.
 name: Release
 
@@ -56,7 +56,7 @@ jobs:
 
   build:
     name: Build release binaries
-    needs: [validate, ci]
+    needs: validate
     # Pin the runner family and MSVC toolset; /Brepro removes PE timestamps.
     # Other runner dependencies can still change, so verify reproducibility separately.
     runs-on: windows-2022
@@ -73,28 +73,46 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Test the signature verifier
-        shell: pwsh
-        run: .\tests\verify_signatures_test.ps1
       - name: Install Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26'
           # The installer has no external Go module dependencies.
           cache: false
+      - name: Cache pinned installer tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/tools/llvm-mingw-*/**
+            !build/tools/*.zip
+            ~/go/bin/goversioninfo.exe
+          # native-env.ps1 contains both the LLVM-MinGW package name and its SHA-256.
+          key: installer-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('installer/native-env.ps1', 'installer/build.ps1', 'src/migrator/sources.txt') }}
+      - name: Cache release objects and SDK
+        id: objects
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            build/obj
+            installer/internal/slicer/*_windows_amd64.syso
+            build/webview2sdk
+          key: release-windows-2022-${{ env.SNAPMAPPLUS_VCVARS_VER }}-Brepro-${{ hashFiles('src/ui/build.ps1', 'installer/native-env.ps1', 'installer/internal/slicer/native.mk', 'src/migrator/sources.txt') }}-${{ github.sha }}
+          restore-keys: |
+            release-windows-2022-${{ env.SNAPMAPPLUS_VCVARS_VER }}-Brepro-${{ hashFiles('src/ui/build.ps1', 'installer/native-env.ps1', 'installer/internal/slicer/native.mk', 'src/migrator/sources.txt') }}-
       - name: Build the DLLs (version-stamped)
         shell: pwsh
         run: |
           # Scripts throw on failure; cmdlet-only scripts may leave LASTEXITCODE unset.
           $ErrorActionPreference = 'Stop'
           .\build.ps1 -Version $env:TAG
-      - name: Test and build the installer (version-stamped, with version resource + manifest)
+      - name: Build the installer (version-stamped, with version resource + manifest)
         shell: pwsh
         working-directory: installer
         run: |
-          .\native-env.ps1
-          go vet ./...;  if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
-          go test ./...; if ($LASTEXITCODE -ne 0) { throw "go test failed" }
+          # Only an exact hit is from this checkout. Prefix hits must go through Make as-is.
+          if ('${{ steps.objects.outputs.cache-hit }}' -eq 'true') {
+            Get-ChildItem internal/slicer -Filter '*_windows_amd64.syso' | ForEach-Object { $_.LastWriteTimeUtc = [DateTime]::UtcNow }
+          }
           .\build.ps1 -Version $env:TAG -Out ..\build\snapmap-plus.exe
           if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
       - name: Zip the debug symbols (maintainer artifact)
@@ -119,7 +137,7 @@ jobs:
 
   package:
     name: Sign, verify and package
-    needs: build
+    needs: [ci, build]
     runs-on: windows-2022
     environment: release-signing
     permissions:

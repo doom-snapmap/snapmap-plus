@@ -14,6 +14,11 @@ Checks native helpers, engine-interface contracts, frontend JavaScript and optio
   fail; the default continues to run every suite.
 - `*_test.c` and `*_test.cpp` exercise runtime helpers and source contracts.
 - `*_test.js` checks page behavior, browser modules and the feedback relay.
+- `signature_metadata_test.c` checks generated patterns and detour windows
+  offline alongside `gen_signatures.js --check`. Masked bytes are representative.
+  Real addresses, operands, call targets and padding still require both images.
+- `script_pose_test.c` is shared by the generated animation API suites. Run
+  `run-tests.ps1 -Only script_api_anim_pose_test` to select the pose cases.
 - `publishing_key_dispatch_test.cpp` drives every publishing key request of
   the Settings page (status, Not now, backup, restore, a closed picker, a
   wrong passphrase) end to end: `publishing_key.js` runs in node
@@ -365,14 +370,24 @@ Checks native helpers, engine-interface contracts, frontend JavaScript and optio
 
 From the repository root, run `powershell -NoProfile -ExecutionPolicy Bypass -File tests/run-tests.ps1` with Node 22.13 or newer installed. Objects are cached per set of defines in ignored `build/obj/tests/`; suite executables and their build and run logs go to ignored `tests/obj/`. Suites run in parallel, so a suite must name any temporary folder it creates uniquely (the process id, as `mod_test_util.h` does). A suite that asserts on wall-clock timing is marked `serial = $true` in the manifest and runs alone after the others.
 
-The Worker runtime suite runs the feedback relay under Miniflare against a GitHub mock. Install its pinned
-dependency as CI does: copy `tools/worker-tests/package.json` and `package-lock.json` into
+The Worker runtime suite runs the feedback relay under Miniflare against a GitHub mock. To install its
+pinned dependencies and Playwright Core, copy `tools/worker-tests/package.json` and `package-lock.json` into
 `build/worker-tests/` and run `npm ci --prefix build/worker-tests --no-audit --no-fund`, then run
 `node tests/worker_runtime_test.js build/worker-tests/node_modules/miniflare`.
 
-The long-values flow runs against the mod store Worker itself: after `run-tests.ps1` has built
-`prefab_mods_test`, `node tests/long_values_worker_test.js build/worker-tests/node_modules/miniflare <snapmap-web checkout>`
-serves the website repository's `api/worker.js` under Miniflare and builds, publishes, saves, downloads and installs a mod
+CI also exercises Studio with the installed Edge browser. Run these in PowerShell from the root.
+
+```powershell
+$env:NODE_PATH = (Resolve-Path build/worker-tests/node_modules).Path
+node tests/studio_authoring_browser_test.js
+node tests/studio_controls_browser_test.js
+```
+
+The optional long-values flow needs a separate `snapmap-web` checkout with its own locked
+Miniflare 4 installation. Build `claim_roundtrip` with `tests/run-tests.ps1 -Only claim_roundtrip`.
+Run `node tests/long_values_worker_test.js ../snapmap-web/node_modules/miniflare ../snapmap-web`
+with both paths adjusted to that checkout. This serves `api/worker.js` on loopback
+and builds, publishes, saves, downloads and installs a mod
 with a 2,000-character name and author, a 10,000-character homepage and a 60-folder, 5,000-byte path under a long mods folder.
 Tests read a heap result into their own buffers through `heap_out.h`.
 
