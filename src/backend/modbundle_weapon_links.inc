@@ -144,11 +144,11 @@ static void mb_weapon_links(sh_mb_bundle *b, const wchar_t *root, mpj *extra)
          * description. Comments and quoted strings stay atomic. */
         size_t pos = 0;
         for (;;) {
-            md6_token key = md6_next(o->text, o->len, &pos);
-            if (key.k == MD6_END) break;
-            if (!md6_word(&key, "handsmodelmd6") && !md6_word(&key, "thirdpersonmd6") &&
-                !md6_word(&key, "viewmodel") && !md6_word(&key, "worldmodel") &&
-                !md6_word(&key, "hands") && !md6_word(&key, "body") && !md6_word(&key, "model")) continue;
+            md6_token field = md6_next(o->text, o->len, &pos);
+            if (field.k == MD6_END) break;
+            if (!md6_word(&field, "handsmodelmd6") && !md6_word(&field, "thirdpersonmd6") &&
+                !md6_word(&field, "viewmodel") && !md6_word(&field, "worldmodel") &&
+                !md6_word(&field, "hands") && !md6_word(&field, "body") && !md6_word(&field, "model")) continue;
             md6_token t = md6_next(o->text, o->len, &pos);
             if (t.k == MD6_OTHER && pos && o->text[pos-1] == '=') t = md6_next(o->text, o->len, &pos);
             if (t.k != MD6_STR || t.n < 5 || _strnicmp(t.p, "mods/", 5) ||
