@@ -427,16 +427,22 @@ void ui_mods_open_folder(const std::wstring &folder)
         ui_mods_post_result(L"openFolder", false, L"That folder is not a mod folder.", nullptr);
         return;
     }
+    std::string ws_arg;
     memset(&call, 0, sizeof call);
     call.op = SH_MODS_ROOT;
-    call.arg = is_ws ? "workshop" : nullptr;
+    if (is_ws) {
+        ws_arg = sh_webview_json::to_utf8(folder);
+        call.arg = ws_arg.c_str();
+    }
     if (ui_mods_slot(&call, &root) == 1) {
         std::wstring w = ui_widen(root.c_str());
         if (!w.empty()) {
             if (folder.empty()) SHCreateDirectoryExW(nullptr, w.c_str(), nullptr);
             else {
-                w += L"\\";
-                w += is_ws ? ws_id : folder;
+                if (!is_ws) {
+                    w += L"\\";
+                    w += folder;
+                }
                 DWORD at = GetFileAttributesW(w.c_str());
                 if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) {
                     ui_mods_post_result(L"openFolder", false, L"That mod folder is no longer there.", nullptr);
@@ -498,11 +504,15 @@ void ui_mods_open_file(const std::wstring &arg)
         ui_mods_post_result(L"openFile", false, L"For safety, Snapmap+ only opens text and asset files from the Files view. Open the mod folder in Explorer to view other files.", nullptr);
         return;
     }
+    std::string ws_arg;
     memset(&call, 0, sizeof call);
     call.op = SH_MODS_ROOT;
-    call.arg = is_ws ? "workshop" : nullptr;
+    if (is_ws) {
+        ws_arg = sh_webview_json::to_utf8(folder);
+        call.arg = ws_arg.c_str();
+    }
     if (ui_mods_slot(&call, &root) == 1) {
-        std::wstring w = ui_widen(root.c_str()) + L"\\" + (is_ws ? ws_id : folder) + L"\\" + rel;
+        std::wstring w = ui_widen(root.c_str()) + (is_ws ? L"\\" : (L"\\" + folder + L"\\")) + rel;
         for (wchar_t &c : w) if (c == L'/') c = L'\\';
         DWORD at = GetFileAttributesW(w.c_str());
         if (at == INVALID_FILE_ATTRIBUTES || (at & FILE_ATTRIBUTE_DIRECTORY)) {

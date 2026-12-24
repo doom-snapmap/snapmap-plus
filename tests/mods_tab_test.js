@@ -2386,6 +2386,12 @@ test('the Workshop: Publish in the details pane, Get <name> from the Workshop on
     files: imp.files, size: imp.size, editorRows: imp.editorRows, modules: imp.modules
   }]);
   h.ui.select('Arena Gates');
+  const headChildren = h.nodes.modsDetail.all('mods-detail-head')[0].children;
+  assert.deepEqual(
+    headChildren.map(n => n.className),
+    ['mods-detail-name', 'mods-workshop-status', 'ti-toggle'],
+    'Title and On Workshop stay on the left; Enabled toggle sits last (right-aligned) on the same row'
+  );
   assert.ok(h.nodes.modsDetail.all('mods-detail-head')[0].textContent.indexOf('On Workshop') >= 0);
   assert.equal(h.nodes.modsPublishBtn.textContent, 'Publish update');
   h.ui.select('Broken Barrels');
@@ -2565,6 +2571,39 @@ test('Workshop mods section appears after Your mods with Open folder and Unsubsc
   assert.equal(hOnly.nodes.modsList.children.length, 1);
   assert.equal(hOnly.nodes.modsList.children[0].getAttribute('data-group'), 'area:workshop');
   assert.equal(hOnly.nodes.modsDetail.textContent.indexOf('Select a mod') >= 0, true);
+
+  /* Shadowed Workshop subscription (author also has the mod in Your mods) inherits full Toybox items, description, and Files instead of an empty stub. */
+  const shadowedDoc = clone(v4);
+  shadowedDoc.mods = [{
+    key: 'dark-ages-cosmic-props', salt: 'k8csmprp', name: 'Dark Ages Cosmic Props',
+    author: 'alex', size: 1048576, files: 12, folderFiles: 12, folderSize: 1048576,
+    state: 'ready', cause: '', editorRows: 2, folder: 'dark-ages-cosmic-props', group: '',
+    description: 'Cosmic Realm architecture and props.',
+    requirements: {cvars: {}}, editorRowNames: ['Cosmic Obelisk', 'Cosmic Brazier'],
+    tiles: [
+      {name: 'Cosmic Obelisk', entityDef: 'mods/k8csmprp/obelisk', category: 'props'},
+      {name: 'Cosmic Brazier', entityDef: 'mods/k8csmprp/brazier', category: 'props'}
+    ],
+    modules: 0, warnings: []
+  }];
+  shadowedDoc.workshopMods = [{
+    key: 'workshop/k8csmprp', workshop: true, hasFolder: false, workshopState: 'shadowed',
+    workshopSentence: 'Your copy in mods is used', salt: 'k8csmprp', name: 'Dark Ages Cosmic Props',
+    author: '', size: 1048576, files: 0, folderFiles: 0, folderSize: 0, state: 'ready', cause: '',
+    editorRows: 0, folder: 'k8csmprp', group: '', description: '',
+    requirements: {cvars: {}}, editorRowNames: [], tiles: [], modules: 0, warnings: []
+  }];
+  const hShadow = harness({workshop});
+  shown(hShadow, shadowedDoc);
+  hShadow.ui.select('workshop/k8csmprp');
+  assert.match(hShadow.nodes.modsDetail.textContent, /Your copy in mods is used/);
+  assert.match(hShadow.nodes.modsDetail.textContent, /Cosmic Realm architecture and props\./);
+  assert.match(hShadow.nodes.modsDetail.textContent, /Cosmic Obelisk/);
+  assert.match(hShadow.nodes.modsDetail.textContent, /Cosmic Brazier/);
+  assert.match(hShadow.nodes.modsDetail.textContent, /12 files/);
+  const shadowBtns = hShadow.nodes.modsDetailActions.tags('button');
+  assert.deepEqual(shadowBtns.map(b => b.textContent), ['Open folder', 'Unsubscribe']);
+  assert.equal(shadowBtns[0].disabled, false, 'Open folder opens the active local copy when shadowed');
 });
 
 console.log('mods_tab_test: OK (' + passed + ' tests)');

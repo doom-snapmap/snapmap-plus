@@ -2650,7 +2650,32 @@ static int mu_workshop_key_id(const char *key, char id_out[SH_WS_ID_LEN + 1])
     return 1;
 }
 
-static void mu_put_workshop_rows(mu_buf *b)
+/* The active folder on disk for a Workshop subscription: its materialized
+ * workshop\<id> release folder when present, else the player's local mods\
+ * folder of the same salt when a local copy shadows the subscription. */
+static char *mu_workshop_dir_for(const char *ws_id)
+{
+    char *dir = sh_ws_release_dir(ws_id);
+    if (dir && mu_dir_exists(dir)) return dir;
+    free(dir);
+    dir = NULL;
+    {
+        mu_catalog *cat = mu_catalog_acquire();
+        if (cat) {
+            size_t i;
+            for (i = 0; i < cat->list.count; i++) {
+                const sh_ms_entry *e = &cat->list.items[i];
+                if (_stricmp(e->salt, ws_id) || !e->folder || !mu_dir_exists(e->folder)) continue;
+                if (e->loaded && !e->refused) { free(dir); dir = sh_text(e->folder); break; }
+                if (!dir) dir = sh_text(e->folder);
+            }
+            mu_catalog_release(cat);
+        }
+    }
+    return dir;
+}
+
+static void mu_put_workshop_rows(mu_buf *b, const mu_model *m)
 {
     sh_ws_list ws;
     size_t i, emitted = 0;
@@ -2664,7 +2689,7 @@ static void mu_put_workshop_rows(mu_buf *b)
         const sh_ws_sub *s = &ws.subs[i];
         const char *ws_state = "";
         char *sentence, *dir;
-        int has_folder, attn, ok;
+        int has_folder, shadow_at, attn, ok;
         const char *cause;
         char ws_key[32];
         sh_ms_entry se;
@@ -2673,6 +2698,43 @@ static void mu_put_workshop_rows(mu_buf *b)
         sentence = sh_ws_state_sentence(s, &ws_state);
         dir = sh_ws_release_dir(s->id);
         has_folder = dir && mu_dir_exists(dir);
+        shadow_at = (!has_folder && s->shadowed && m) ? mu_find_salt(m, s->id, -1) : -1;
+        _snprintf_s(ws_key, sizeof ws_key, _TRUNCATE, "workshop/%s", s->id);
+        if (shadow_at >= 0) {
+            const mu_entry *su = &m->entries[shadow_at];
+            const sh_ms_entry *lse = &m->list.items[shadow_at];
+            const mu_status *lst = &m->status[shadow_at];
+            int lok = (lst->admitted || (lst->disabled && sh_ms_entry_usable(lse))) && !lst->cause;
+            if (emitted++) mu_putn(b, ",", 1);
+            mu_putn(b, "{", 1);
+            mu_kstr(b, "key", ws_key, 1);
+            mu_kbool(b, "workshop", 1, 0);
+            mu_kbool(b, "disabled", lst->disabled, 0);
+            mu_kbool(b, "hasFolder", lse->folder && lse->folder[0], 0);
+            mu_kstr(b, "workshopState", ws_state, 0);
+            mu_kstr(b, "workshopSentence", sentence ? sentence : "", 0);
+            mu_kstr(b, "salt", s->id, 0);
+            mu_kstr(b, "name", su->name && su->name[0] ? su->name : (s->name && s->name[0] ? s->name : s->id), 0);
+            mu_kstr(b, "author", lse->loaded && lse->bundle.author ? lse->bundle.author : "", 0);
+            mu_knum(b, "size", lse->loaded ? lse->bundle.total_size : (s->active.bytes ? s->active.bytes : s->head_bytes), 0);
+            mu_knum(b, "files", lse->loaded ? lse->bundle.file_count - lse->bundle.stock_count : 0, 0);
+            mu_knum(b, "folderFiles", su->folder.n, 0);
+            mu_knum(b, "folderSize", su->folder.bytes, 0);
+            mu_kstr(b, "state", lok ? "ready" : "attention", 0);
+            mu_kstr(b, "cause", lok || !lst->cause ? "" : lst->cause, 0);
+            if (su->details.p) mu_putn(b, su->details.p, su->details.len);
+            if (lse->loaded) {
+                mu_put_stock_banks(b, &lse->bundle);
+                mu_putn(b, "}", 1);
+            }
+            mu_put_script_run(b, "scriptRun", s->id);
+            mu_put_closure_misses(b, s->id);
+            mu_put_restart_banks(b, s->id);
+            mu_putn(b, "}", 1);
+            free(dir);
+            free(sentence);
+            continue;
+        }
         memset(&se, 0, sizeof se);
         memset(&u, 0, sizeof u);
         se.folder = dir ? dir : (char *)s->id;
@@ -2692,7 +2754,7 @@ static void mu_put_workshop_rows(mu_buf *b)
                 if (mu_editor_row(f)) u.editor_rows++;
                 if (f->shadowed && !f->edited && f->cls != SH_MB_CLASS_EDITOR) u.shadows++;
             }
-            mu_fill_entry_rows(&u, NULL, 0);
+            mu_fill_entry_rows(&u, m ? m->catalog : NULL, (size_t)-1);
             sh_json_object_free(&u.english);
         }
         mu_put_details(&u.details, &u);
@@ -2702,7 +2764,6 @@ static void mu_put_workshop_rows(mu_buf *b)
         ok = !attn;
         cause = ok ? "" : (sentence && sentence[0] ? sentence
                            : "This Workshop download cannot be used right now; check for updates in the Workshop.");
-        _snprintf_s(ws_key, sizeof ws_key, _TRUNCATE, "workshop/%s", s->id);
         if (emitted++) mu_putn(b, ",", 1);
         mu_putn(b, "{", 1);
         mu_kstr(b, "key", ws_key, 1);
@@ -2737,7 +2798,7 @@ static void mu_put_workshop_rows(mu_buf *b)
     sh_ws_list_free(&ws);
 }
 #else
-static void mu_put_workshop_rows(mu_buf *b) { (void)b; }
+static void mu_put_workshop_rows(mu_buf *b, const mu_model *m) { (void)b; (void)m; }
 #endif
 
 typedef struct mu_list_view {
@@ -2773,7 +2834,7 @@ static int mu_list_document(sh_mods_call *call)
     }
     mu_putn(&b, "]", 1);
     mu_puts(&b, ",\"workshopMods\":[");
-    mu_put_workshop_rows(&b);
+    mu_put_workshop_rows(&b, &v.model);
     mu_putn(&b, "]", 1);
     mu_put_map(&b, &v.model, &v.map);
     {
@@ -5424,7 +5485,7 @@ static int mu_tile_picture(const char *arg)
         char *key = sh_textn(arg, tab - arg);
         char ws_id[SH_WS_ID_LEN + 1];
         if (key && mu_workshop_key_id(key, ws_id)) {
-            char *dir = sh_ws_release_dir(ws_id);
+            char *dir = mu_workshop_dir_for(ws_id);
             sh_ms_entry ws_entry;
             memset(&ws_entry, 0, sizeof ws_entry);
             ws_entry.folder = dir;
@@ -5468,7 +5529,7 @@ static int mu_files(const char *key)
     memset(&ws_entry, 0, sizeof ws_entry);
     if (mu_workshop_key_id(key, ws_id)) {
         is_ws = 1;
-        ws_dir = sh_ws_release_dir(ws_id);
+        ws_dir = mu_workshop_dir_for(ws_id);
         if (!ws_dir || !mu_dir_exists(ws_dir)) {
             free(ws_dir);
             return mu_simple_result(action, 0, "This Workshop mod has not finished downloading yet.");
@@ -5593,7 +5654,7 @@ static int mu_file_text(const char *arg)
     memset(&ws_entry, 0, sizeof ws_entry);
     if (mu_workshop_key_id(key, ws_id)) {
         is_ws = 1;
-        ws_dir = sh_ws_release_dir(ws_id);
+        ws_dir = mu_workshop_dir_for(ws_id);
         if (!ws_dir || !mu_dir_exists(ws_dir)) {
             free(ws_dir);
             free(key);
@@ -6336,6 +6397,14 @@ int sh_modui_slot(struct sh_iface *self, struct sh_mods_call *call)
         return 1;
     case SH_MODS_ROOT: {
 #ifndef SH_MODUI_PURE
+        char ws_id[SH_WS_ID_LEN + 1];
+        if (call->arg && mu_workshop_key_id(call->arg, ws_id)) {
+            char *dir = mu_workshop_dir_for(ws_id);
+            if (!dir) return 0;
+            call->out = sh_iface_text(dir);
+            free(dir);
+            return call->out != NULL;
+        }
         if (call->arg && !strcmp(call->arg, "workshop")) {
             char *ws = sh_ws_root();
             if (!ws) return 0;

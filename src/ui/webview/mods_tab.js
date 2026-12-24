@@ -548,7 +548,7 @@ var modsTab = (function () {
               action: '', entry: null};
     if (b && b.facts && b.facts.editorOnly)
       return {state: 'editorOnly', head: MAP_STATE.editorOnly, line: MAP_LINES.editorOnly, action: '', entry: null};
-    var whole = b && b.mapWide && !placeable(b) && (!b.workshop || (b.hasFolder && b.workshopState !== 'shadowed'));
+    var whole = b && b.mapWide && !placeable(b) && (!b.workshop || b.hasFolder);
     var how = b && b.workshop && !b.hasFolder ? b.workshopSentence :
               'Choose its content in the editor to add it to a map.';
     if (!map || !map.open)
@@ -1032,8 +1032,32 @@ var modsTab = (function () {
       return (folderOnly ? FOLDER_BUSY_TEXT[action] : BUSY_TEXT[action]) || 'Working...';
     }
 
+    function localModBySalt(salt) {
+      for (var i = 0; i < model.mods.length; i++) {
+        if (sameId(model.mods[i].salt, salt)) return model.mods[i];
+      }
+      return null;
+    }
+    function projectLocalToWorkshop(wsRow, local) {
+      if (!local) return wsRow;
+      return Object.assign({}, local, {
+        key: wsRow.key,
+        workshop: true,
+        hasFolder: true,
+        workshopState: wsRow.workshopState,
+        workshopSentence: wsRow.workshopSentence,
+        name: local.name || wsRow.name,
+        author: local.author || wsRow.author
+      });
+    }
     function currentWorkshopMods() {
-      var base = arr(model.workshopMods);
+      var base = arr(model.workshopMods).map(function (b) {
+        if (!b.hasFolder && b.workshopState === 'shadowed') {
+          var local = localModBySalt(b.salt);
+          if (local) return projectLocalToWorkshop(b, local);
+        }
+        return b;
+      });
       var wsKnown = !!(env.workshop && typeof env.workshop.linkState === 'function' && env.workshop.linkState().known &&
                        typeof env.workshop.subscriptions === 'function');
       if (!wsKnown) return base;
@@ -1047,26 +1071,36 @@ var modsTab = (function () {
         var s = byIdMap[k];
         if (!s) return;
         seen[k] = true;
+        var row = b;
         if (s.state !== b.workshopState || (s.sentence && s.sentence !== b.workshopSentence)) {
           var copy = Object.assign({}, b, {workshopState: str(s.state), workshopSentence: str(s.sentence)});
           if (s.state === 'removed' || s.state === 'newer') {
             copy.state = 'attention';
             copy.cause = str(s.sentence) || copy.cause;
           }
-          merged.push(copy);
-        } else merged.push(b);
+          row = copy;
+        }
+        if (!row.hasFolder && (row.workshopState === 'shadowed' || localModBySalt(k))) {
+          var local = localModBySalt(k);
+          if (local) row = projectLocalToWorkshop(row, local);
+        }
+        merged.push(row);
       });
       subs.forEach(function (s) {
         var k = s && s.id ? str(s.id).toLowerCase() : '';
         if (!k || seen[k]) return;
         var attn = s.state === 'removed' || s.state === 'newer';
-        merged.push(normWorkshopMod({
+        var local = !attn ? localModBySalt(k) : null;
+        var wsState = str(s.state) || (local ? 'shadowed' : '');
+        var wsSentence = str(s.sentence) || (local ? 'Your copy in mods is used' : '');
+        var stub = normWorkshopMod({
           key: 'workshop/' + k, salt: k, name: str(s.name) || k, author: str(s.author),
           size: num(s.size || s.headBytes), files: 0, folderFiles: 0, folderSize: 0,
           state: attn ? 'attention' : 'ready', cause: attn ? str(s.sentence) : '',
           folder: k, group: '', hasFolder: false,
-          workshopState: str(s.state), workshopSentence: str(s.sentence)
-        }));
+          workshopState: wsState, workshopSentence: wsSentence
+        });
+        merged.push(local ? projectLocalToWorkshop(stub, local) : stub);
       });
       merged.sort(compareMods);
       return merged;
@@ -1511,7 +1545,7 @@ var modsTab = (function () {
       if (info.tone !== 'ok') {
         box.appendChild(banner(info.tone === 'stop' ? 'danger' : 'warn', 'triangle-alert', info.sentence,
                                'mods-detail-sentence ' + info.tone));
-      } else if (b.workshop && !b.hasFolder && b.workshopSentence) {
+      } else if (b.workshop && (!b.hasFolder || b.workshopState === 'shadowed') && b.workshopSentence) {
         box.appendChild(banner('info', 'circle-info', b.workshopSentence, 'mods-same'));
       }
       if (b.sameFilesAs) box.appendChild(banner('info', 'circle-info', sameFilesText(b.sameFilesAs), 'mods-same'));
@@ -1805,8 +1839,10 @@ var modsTab = (function () {
         pills.appendChild(pill(info.label, info.tone === 'stop' ? 'danger' : 'warn'));
         head.appendChild(pills);
       }
+      var release = !b.workshop && env.workshop && b.state === 'ready' ? env.workshop.ownedRelease(b.salt) : 0;
+      if (release) head.appendChild(el('span', 'mods-workshop-status', 'On Workshop'));
       if (/^[a-z][a-z0-9]{7}$/.test(b.salt) && (b.disabled || b.state === 'ready') &&
-          (!b.workshop || (b.hasFolder && b.workshopState !== 'shadowed'))) {
+          (!b.workshop || b.hasFolder)) {
         var label = head.appendChild(el('label', 'ti-toggle'));
         var toggle = label.appendChild(el('input', 'ti-toggle-input'));
         toggle.id = 'modsEnabled';
@@ -1828,8 +1864,6 @@ var modsTab = (function () {
       if (b.salt) meta.appendChild(el('span', 'st-mono mods-hero-id', 'ID ' + b.salt));
       var desc = hero.appendChild(el('p', 'mods-detail-desc', b.description));
       if (b.description) desc.title = b.description;
-      var release = !b.workshop && env.workshop && b.state === 'ready' ? env.workshop.ownedRelease(b.salt) : 0;
-      if (release) head.appendChild(el('span', 'mods-workshop-status', 'On Workshop'));
 
       box.appendChild(hero);
       var bar = byId('modsDetailActions');
@@ -1929,7 +1963,7 @@ var modsTab = (function () {
     function stopEvery(t) { if (env.cancel) env.cancel(t); }
     /* Ask while the tab shows a mod with scripts; stop when it hides or none is left. */
     function syncScriptPoll() {
-      var want = windowVisible && sl.visible && model.mods.some(function (b) { return !!b.scripts; });
+      var want = windowVisible && sl.visible && allMods().some(function (b) { return !!b.scripts; });
       if (want && sl.timer === null) sl.timer = every(SCRIPT_POLL_MS, askScripts);
       else if (!want && sl.timer !== null) { stopEvery(sl.timer); sl.timer = null; }
     }
@@ -1938,7 +1972,7 @@ var modsTab = (function () {
       if (!data) return;
       var runs = {}, sel = selectedMod(), changed = false, selChanged = false;
       arr(data.mods).forEach(function (m) { m = obj(m) || {}; if (str(m.salt)) runs[str(m.salt).toLowerCase()] = normRun(m); });
-      model.mods.forEach(function (b) {
+      model.mods.concat(model.workshopMods).forEach(function (b) {
         if (!b.scripts) return;
         var k = b.salt.toLowerCase(), nr = has(runs, k) ? runs[k] : null;
         if (JSON.stringify(nr) === JSON.stringify(b.scriptRun)) return;
@@ -2290,8 +2324,8 @@ var modsTab = (function () {
       if (fm.asked) read('modFileText', fm.key + '\t' + path);
     }
     function filesTitle() {
-      var b = null;
-      for (var i = 0; i < model.mods.length; i++) if (model.mods[i].key === fm.key) b = model.mods[i];
+      var b = null, list = allMods();
+      for (var i = 0; i < list.length; i++) if (list[i].key === fm.key) b = list[i];
       return b ? title(b) : (fm.data && fm.data.name) || fm.key;
     }
     function renderFiles(host) {

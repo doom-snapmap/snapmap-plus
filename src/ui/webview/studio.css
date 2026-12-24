@@ -1378,6 +1378,7 @@
   .st-pill { display: inline-flex; align-items: center; gap: 4px; flex: none; height: 18px; padding: 0 7px;
     border: 1px solid var(--border2); border-radius: 999px; background: var(--panel); color: var(--muted);
     font-size: 10px; font-weight: 600; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .st-pill[hidden] { display: none; }
   .st-pill .ui-icon { width: 11px; height: 11px; }
   .st-pill.ok { border-color: transparent; background: var(--okBg); color: var(--okText); }
   .st-pill.warn { border-color: transparent; background: var(--warnBg); color: var(--warnText); }
@@ -1874,6 +1875,7 @@
   .mods-insp .st-note { font-size: 10.5px; }
   /* Identity stays above the active inspector. */
   .mods-insp .mods-detail-head { display: flex; align-items: center; gap: 8px; min-width: 0; height: 20px; }
+  .mods-insp .mods-detail-head > .ti-toggle { margin-left: auto; flex: none; }
   .mods-insp .mods-detail-name { min-width: 0; font-size: 15px; font-weight: 600; color: var(--text); line-height: 20px; }
   .mods-insp .mods-detail-name, .mods-detail-desc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .mods-hero-meta.st-dot-meta { flex-wrap: nowrap; line-height: 16px; white-space: nowrap; }

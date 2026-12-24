@@ -826,8 +826,11 @@ conflicts between current rows for declaration fields, binary replacements, CVar
 script hooks. Removing a row takes its entries out of this list.
 
 **Mod Details.** Open folder and Uninstall (Remove folder for a failed build) live in the
-header. Ready mods also offer Publish to the Workshop or Publish update. The identity row shows the
-mod name and green On Workshop text for an owned release. The line below shows the file count, size and ID.
+header. Ready mods also offer Publish to the Workshop or Publish update. Subscribed Workshop
+mods offer Open folder and Unsubscribe, and shadowed subscriptions display the active local
+copy's details and files alongside a notice that the copy in mods is used. The identity row
+shows the mod name and green On Workshop text on the left with the Enabled switch right-aligned
+inline on the same row. The line below shows the file count, size and ID.
 A third line holds the description. Long descriptions end in an ellipsis and hovering reveals the full text.
 Reserving that line keeps the tabs aligned with Entity State. Build warnings, missing files,
 restart notices and script errors appear just below the tabs.
