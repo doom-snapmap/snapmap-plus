@@ -3,6 +3,22 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.24 -- 2026-12-23 (beta)
+
+**Co-op skin sync, multiplayer fixes, and Mods tab details**
+
+Co-op matches synchronize custom player skins across players, keep modded entity snapshots aligned during Play, and enforce shared multiplayer cheat restrictions. The Mods tab also shows full details and files for Workshop subscriptions when you keep a local copy.
+
+### Improved
+- Other players in co-op now see your active custom third-person player skin while your first-person hands and HUD stay local.
+- The Mods tab keeps the Enabled switch right-aligned beside the mod title and On Workshop label in Mod Details.
+- Shared multiplayer sessions block gameplay console settings and Studio cheat changes so every player follows the host rules.
+
+### Fixed
+- Joining or playing modded co-op matches avoids entity snapshot mismatches that disconnected players during Play.
+- Custom weapon and HUD scripts start reliably in published Play and time muzzle flash effects from local shots.
+- Workshop subscriptions that match a local copy in your mods folder show their description, Toybox items, technical details, and files in Mod Details.
+
 ## v1.0.0-beta.23 -- 2026-12-23 (beta)
 
 **Faster mod placement, per-mod toggles, and cleaner mods**
