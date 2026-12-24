@@ -64,6 +64,12 @@ static int log_has(const char *needle) { return strstr(g_log, needle) != NULL; }
 /* ------------------------------------------------------------------ link stand-ins */
 
 void sh_script_game_cvar_recover_poll(void) {}
+int sh_script_dev_locked(void) { return 0; }
+int sh_script_game_requirement_allowed(const char *name, const char *value)
+{
+    (void)name; (void)value;
+    return !sh_script_dev_locked();
+}
 static int g_smodel_begins, g_smodel_reloads;
 void sh_static_model_reload_begin(void) { g_smodel_begins++; }
 int sh_static_model_reloaded(const void *backing) { (void)backing; g_smodel_reloads++; return 1; }

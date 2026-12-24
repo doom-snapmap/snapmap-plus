@@ -1834,6 +1834,11 @@ static void test_requirements_general(void)
 /* A map's requirements are decided by the mods it uses, in its row order:
  * an earlier install the map does not use never takes a cvar from one of its
  * rows, and two rows give the same result whichever was installed first. */
+static int reject_shared_requirement(const char *name, const char *value)
+{
+    return strcmp(name, "com_showFPS") || strcmp(value, "60");
+}
+
 static void test_requirements_by_map(void)
 {
     char top[MAX_PATH], root[MAX_PATH], h_b[65], h_c[65];
@@ -1869,6 +1874,15 @@ static void test_requirements_by_map(void)
     CHECK(strstr(g_report, "requirements: bmine000: cvar com_showFPS=60: live\n") != NULL);
     CHECK(strstr(g_report, "requirements: aold0000: cvar com_showFPS=120: not active for this map (the open map does not "
                            "use it") != NULL);
+    /* Changing session releases an existing solo hold and rejects readmission. */
+    {
+        sh_modserve_gate_ops locked = g_gates;
+        locked.allow_requirement = reject_shared_requirement;
+        CHECK(sh_modserve_requirements_apply(&locked, "peer joined", &r) == -1);
+        CHECK(r.not_live == 1 && r.restored == 1 && !strcmp(g_text_val[0], "200"));
+        CHECK(sh_modserve_requirements_apply(&locked, "shared", &r) == -1);
+        CHECK(!r.changed && r.not_live == 1 && !strcmp(g_text_val[0], "200"));
+    }
     /* Its Play: only the map's own mods apply. */
     CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) > 0);
     CHECK(sh_modserve_requirements_apply(&g_gates, "play", &r) == 1 && !strcmp(g_text_val[0], "60") && r.live == 1);

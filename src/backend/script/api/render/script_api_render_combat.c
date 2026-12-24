@@ -2245,7 +2245,8 @@ static int launch_from(lua_State *L, const char *call, void *self, sh_script_han
     uint32_t id;
     int from_tag = 0, started_there = 0;
     float tag_pos[3], tag_axis[9], aim[3];
-    if (!self || !decl || !CE(entity_name) || (!how->point && !how->velocity && !how->target)) return nil1(L);
+    if (!sh_script_api_shared_actor(self) || !decl || sh_script_api_spawn_refusal(decl) ||
+        !CE(entity_name) || (!how->point && !how->velocity && !how->target)) return nil1(L);
     sh_script_api_check_room(L, call);
     if (!g_ce.entity_name(how->target ? how->target : self, name, sizeof name) || !name[0]) return nil1(L);
     if (!joint) memcpy(tag_pos, origin, sizeof tag_pos);
@@ -2269,6 +2270,10 @@ static int launch_from(lua_State *L, const char *call, void *self, sh_script_han
     {
         void *p = e->resolve(id);
         if (!p) return nil1(L);
+        if (!sh_script_api_shared_actor(p)) {
+            (void)sh_script_api_post(p, "remove", NULL, 0);
+            return nil1(L);
+        }
         /* without the launch hook the projectile started at the origin: put it on the tag */
         if (from_tag && !started_there && e->place) (void)e->place(p, tag_pos, tag_axis);
         if (how->velocity) {
@@ -2288,7 +2293,8 @@ static int fire_hitscan_from(lua_State *L, void *self, sh_script_handle self_h, 
 {
     const sh_script_engine *e = eng();
     float tag_pos[3], tag_axis[9], aim[3];
-    if (!self || !decl || !CE(fire_hitscan) || (!how->point && !how->target)) return nil1(L);
+    if (!sh_script_api_shared_actor(self) || !decl || sh_script_api_spawn_refusal(decl) ||
+        !CE(fire_hitscan) || (!how->point && !how->target)) return nil1(L);
     if (!joint) {
         memcpy(tag_pos, origin, sizeof tag_pos);
     } else if (!point_of(self, joint, tag_pos, NULL)) {

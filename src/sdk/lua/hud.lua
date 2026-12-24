@@ -268,15 +268,17 @@ end
 local function replicate(key, spec, controller, packet)
     local channel = (spec.channel or key) .. "_state"
     if net.is_client() then
-        local listener = net.on(channel, function(_, data)
+        local listener = net.on(channel, function(_, data, owner)
+            if not owner or owner ~= player.local_player() then return end
             controller.remote = data.weapon and data or nil
-        end, {from="host", args={"table"}})
+            controller.remote_owner = controller.remote and owner
+        end, {from="host", args={"table","player"}})
         return function() listener:remove() end
     end
-    local sent = {}
+    local sent, times = {}, {}
     on.tick(key, function()
-        if not net.is_multiplayer() then sent = {}; return end
-        local current = {}
+        if not net.is_multiplayer() then sent, times = {}, {}; return end
+        local current, latest, t = {}, {}, clock()
         for _, p in ipairs(player.all()) do
             if p ~= player.local_player() then
                 local active = p:alive() and p:active_weapon()
@@ -287,16 +289,25 @@ local function replicate(key, spec, controller, packet)
                     if packet then data = packet(p, active, recipe)
                     else data = sample(p, active, spec, recipe) end
                 end
-                if not same(old, data) and net.send(p, channel, data or {}) then
-                    old = copy(data, 4)
+                -- Coalesce continuously changing gauges. Send weapon changes
+                -- and clears immediately, and refresh an active sample for a
+                -- receiver whose player or listener was late coming up.
+                local last = times[p]
+                local age = last and t - last
+                local transition = not data or not old or old.weapon ~= data.weapon
+                if (data and age and age >= 1) or
+                    ((transition or not age or age >= 0.1) and not same(old, data)) then
+                    if net.send(p, channel, data or {}, p) then
+                        old, last = copy(data, 4), t
+                    end
                 end
-                current[p] = old
+                current[p], latest[p] = old, last
             end
         end
-        sent = current
+        sent, times = current, latest
     end)
     return function()
-        for p in pairs(sent) do if p:exists() then net.send(p, channel, {}) end end
+        for p in pairs(sent) do if p:exists() then net.send(p, channel, {}, p) end end
         on.unhook("tick", key)
     end
 end
@@ -367,7 +378,7 @@ local function controller(spec, scoped)
         local alive, active = p:alive(), p:active_weapon()
         local recipe = scoped and alive and match(spec, p, active)
         if scoped and not recipe then M.unsuppress(handle); return end
-        local remote = handle.remote
+        local remote = handle.remote_owner == p and handle.remote
         local ctx
         if remote and remote.weapon == active then
             ctx = copy(remote,4)
@@ -1010,6 +1021,67 @@ local function merge(s,layers)
     s.weapon,s.abilities = w,list
     return theme or first, custom
 end
+-- The engine's per-mode fire counter advances on FinishFire. A local
+-- edge has a local time, even if the owner joined long after the host.
+-- Equipping a gun with a nonzero counter must not replay its last shot.
+local function sample_shot(pub,p,active)
+    local state = p.weapon_state and p:weapon_state()
+    local count = state and state.shot_count
+    if not count or count<0 or (state.weapon and state.weapon~=active) then
+        pub.shot = nil
+        return
+    end
+    local shot = pub.shot
+    if not shot or shot.owner~=p or shot.weapon~=active or shot.mode~=state.fire_mode or
+        count<shot.count or (shot.time and now()<shot.time) then
+        shot = {owner=p,weapon=active,mode=state.fire_mode,count=count}
+        pub.shot = shot
+    elseif count>shot.count then
+        shot.count,shot.time = count,now()
+    end
+    return shot.time
+end
+
+local function collect_weapons(salt,s,row,player_local)
+    local active = s and s.stock_weapon.decl
+    -- The HUD can trail a weapon switch or be absent during hydration.
+    -- Always apply model controls to the currently equipped local item.
+    if player_local and player_local.active_weapon then
+        active = player_local:active_weapon()
+        if player_local.alive and not player_local:alive() then active=nil end
+    end
+    local client = net and net.is_client and net.is_client()
+    for _,pub in ipairs(publishers) do
+        local spec = pub.spec
+        spec.publisher_salt = salt
+        local recipe = pub:is_enabled() and (s or spec.viewmodel) and match(spec,player_local,active)
+        if not recipe then
+            pub.shot = nil
+        elseif spec.viewmodel or not row.weapon or row.automatic then
+            local d
+            if client then
+                if pub.remote_owner==player_local and pub.remote and pub.remote.weapon==active then d=pub.remote end
+            else
+                d = packet(spec,player_local,active,recipe)
+            end
+            local ctx = {player=player_local,weapon=active,decl=active,entry=recipe,recipe=recipe,
+                state=d,packet=d,snapshot=s}
+            for k,v in pairs(d or {}) do if ctx[k]==nil then ctx[k]=v end end
+            if spec.viewmodel and player_local then
+                ctx.shot_time = sample_shot(pub,player_local,active)
+                spec.viewmodel(ctx)
+            end
+            if d and s and not spec.viewmodel_only and (not row.weapon or row.automatic) then
+                row.weapon,row.automatic = d,spec.automatic or false
+                row.cursor = spec.cursor~=nil
+                local exclusive = spec.exclusive_cursor
+                if type(exclusive)=="function" then exclusive=exclusive(ctx) end
+                row.exclusive = row.cursor and not not exclusive
+                local_cursor = row.cursor and {draw=spec.cursor,ctx=ctx}
+            end
+        end
+    end
+end
 local function collect(salt,publish)
     local s = ui.hud_state()
     if not s then return end
@@ -1023,34 +1095,7 @@ local function collect(salt,publish)
         row.sight,row.weapon_slot = t.slots.crosshair~=nil,t.slots.weapon~=nil
     end
     local_cursor = nil
-    local active = s.stock_weapon.decl
-    local client = net and net.is_client and net.is_client()
-    if not active and player_local and not client then active = player_local:active_weapon() end
-    for _,pub in ipairs(publishers) do
-        local spec = pub.spec
-        spec.publisher_salt = salt
-        local recipe = pub:is_enabled() and match(spec,player_local,active)
-        if recipe and (not row.weapon or row.automatic) then
-            local d
-            if client then
-                if pub.remote and pub.remote.weapon==active then d=pub.remote end
-            else
-                d = packet(spec,player_local,active,recipe)
-            end
-            local ctx = {player=player_local,weapon=active,decl=active,entry=recipe,recipe=recipe,
-                state=d,packet=d,snapshot=s}
-            for k,v in pairs(d or {}) do if ctx[k]==nil then ctx[k]=v end end
-            if spec.viewmodel then spec.viewmodel(ctx) end
-            if d then
-                row.weapon,row.automatic = d,spec.automatic or false
-                row.cursor = spec.cursor~=nil
-                local exclusive = spec.exclusive_cursor
-                if type(exclusive)=="function" then exclusive=exclusive(ctx) end
-                row.exclusive = row.cursor and not not exclusive
-                local_cursor = row.cursor and {draw=spec.cursor,ctx=ctx}
-            end
-        end
-    end
+    collect_weapons(salt,s,row,player_local)
     for id,provider in pairs(abilities) do
         local a = provider(player_local,s)
         if a then
@@ -1139,6 +1184,11 @@ local function paint(h)
     local events = pending
     pending = {}
     local s = ui.hud_state()
+    -- A missing native frame skips hud_collect. Mesh masks and other
+    -- first-person effects still need their off edge on this frame.
+    if not s and #publishers>0 then
+        collect_weapons(h.salt,nil,{},player and player.local_player and player.local_player())
+    end
     if not s or s.active_hud.theme=="hidden" then release_native_visor(); claim({}); active_theme=nil; return end
     local cfg = s.active_hud
     local owner,custom = merge(s,h.layers)

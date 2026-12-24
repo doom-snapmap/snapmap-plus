@@ -7,6 +7,7 @@
 #include "config_json.h"
 #include "backend_log.h"
 #include "script/script_api_common.h"
+#include "script/script_hooks.h"
 #include "script/api/net/script_api_net.h"
 #include "script/api/ui/script_api_hud.h"
 #include "../common/text.h"
@@ -147,6 +148,7 @@ typedef struct hud_slot {
     uint32_t id;
     int valid, spawn;
     sh_player_hud_config cfg;
+    int retry;
 } hud_slot;
 static hud_rule *rules;
 static int nrules;
@@ -223,7 +225,7 @@ static hud_slot *track(unsigned slot, void *player)
 static void assign(unsigned slot, hud_slot *s, const sh_player_hud_config *cfg)
 {
     s->cfg = *cfg;
-    sh_player_hud_send(-1,slot,s->id,&s->cfg.keys);
+    s->retry = !sh_player_hud_send(-1,slot,s->id,&s->cfg.keys);
 }
 
 int sh_player_hud_input(int pin, void *activator, const char *keys[HUD_KINDS])
@@ -261,13 +263,19 @@ void sh_player_hud_frame(void)
     ReleaseSRWLockExclusive(&wire_lock);
     for (int i = 0; i < SH_HUD_SLOTS; i++) {
         void *p = sh_script_net_slot_player(i);
-        if (!p) { slots[i].valid = 0; continue; }
+        /* The client consumes only its own selection. A slot can be
+         * populated a frame before the game assigns local control. */
+        if (!p || (client && p != sh_script_api_local_player())) {
+            slots[i].valid = 0;
+            continue;
+        }
         hud_slot *s = track(i,p);
         if (!s) continue;
+        if (!client && s->retry) s->retry = !sh_player_hud_send(-1,i,s->id,&s->cfg.keys);
         if (s->spawn) {
             s->spawn = 0;
             if (client) {
-                if (p == sh_script_api_local_player()) sh_player_hud_send(-1,0,0,NULL);
+                s->spawn = !SH_NET_IS_NETWORKED(s->id) || !sh_player_hud_send(-1,0,0,NULL);
             } else for (int j = 0; j < nrules; j++) {
                 assign(i,s,&rules[j].cfg);
                 if (rules[j].uid >= 0) sh_player_hud_output(rules[j].uid,p);
@@ -279,7 +287,8 @@ void sh_player_hud_frame(void)
             sh_hud_keys keys;
             int apply = 0;
             AcquireSRWLockExclusive(&wire_lock);
-            if ((dirty & (1u << i)) && (s->id & SH_NET_ID_MASK) == pending[i].id) {
+            if ((dirty & (1u << i)) && SH_NET_IS_NETWORKED(s->id) &&
+                (s->id & SH_NET_ID_MASK) == pending[i].id) {
                 keys = pending[i].keys;
                 dirty &= ~(1u << i);
                 apply = 1;
@@ -290,7 +299,7 @@ void sh_player_hud_frame(void)
                 s->cfg = selection(values);
             }
         } else for (int j = 0; j < SH_NET_MAX_PEERS; j++)
-            if (peers & (1u << j)) sh_player_hud_send(j,i,s->id,&s->cfg.keys);
+            if ((peers & (1u << j)) && !sh_player_hud_send(j,i,s->id,&s->cfg.keys)) s->retry = 1;
     }
 }
 
@@ -340,7 +349,7 @@ int sh_player_hud_play(const char *json, size_t len)
         sh_modserve_skin_register();
         running = 1;
         sh_script_net_ensure_recv();
-        if (!sh_player_hud_start_tick()) backend_log("Player HUD: frame hook unavailable.");
+        if (!sh_script_player_start_tick()) backend_log("Player HUD: frame hook unavailable.");
         if (nrules && !sh_skin_watch_respawn()) backend_log("Player HUD: respawn hook unavailable.");
     }
     return placed;

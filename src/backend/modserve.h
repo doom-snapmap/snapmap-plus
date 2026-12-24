@@ -567,6 +567,7 @@ typedef struct sh_modserve_gate_ops {
     int (*set)(void *context, const char *cvar, const char *value);
     int (*drain)(void *context);
     int (*command)(void *context, const char *line);
+    int (*allow_requirement)(const char *name, const char *value);  /* new holds only, never blocks restoration */
 } sh_modserve_gate_ops;
 
 typedef struct sh_modserve_gates {

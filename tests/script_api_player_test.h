@@ -16,14 +16,15 @@ static void *resolve(uint32_t id)
     if ((id == 1 && !present) || (id == 3 && !camera_present)) return NULL;
     return id >= 1 && id <= 3 ? objects + id - 1 : NULL;
 }
-static void *local(void) { return resolve(1); }
+static int local_index = 1, second_player;
+static void *local(void) { return resolve(local_index); }
 static int slots(void) { return 3; }
 static uint32_t slot_id(int n) { return n + 1; }
 static uint32_t spawn_id(void *e) { return (uint32_t)((int *)e - objects + 1); }
-static int kind(void *e) { return e == objects ? SH_SCRIPT_KIND_PLAYER : SH_SCRIPT_KIND_OTHER; }
+static int kind(void *e) { return e == objects || (second_player && e == objects+1) ? SH_SCRIPT_KIND_PLAYER : SH_SCRIPT_KIND_OTHER; }
 static int is_class(void *e, const char *cls)
 {
-    return !strcmp(cls, "idEntity") || !strcmp(cls, e == objects ? "idPlayer" : e == objects+2 ? "idCamera" : "idProp");
+    return !strcmp(cls, "idEntity") || !strcmp(cls, kind(e)==SH_SCRIPT_KIND_PLAYER ? "idPlayer" : e == objects+2 ? "idCamera" : "idProp");
 }
 static int now(int *out) { *out = 100; return 1; }
 static int list(void *c, const char *s, sh_script_file_fn fn, void *fc) { (void)c; (void)s; fn(fc, "main.lua"); return 1; }

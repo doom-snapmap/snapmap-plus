@@ -19,6 +19,7 @@
 #include "engine_build.h"
 #include "typeinfo.h"
 #include "cheatkeep.h"
+#include "script/script_runtime.h"
 #include "script/script_hooks.h"
 #include "../fault_shield/load_screen_stop.h"
 
@@ -525,6 +526,11 @@ void h_cheatkeep(idCmdArgs *a)
         return;
     }
     __try {
+        if (sh_script_dev_locked()) {
+            sh_cheat_keep_release(&g_cheat_keep, player, spawns, (uint8_t *)player + PLAYER_CHEAT_FLAGS_OFF,
+                                  (uint8_t *)player + SH_PLAYER_NOCLIP_OFF);
+            return;
+        }
         set = sh_cheat_keep_frame(&g_cheat_keep, player, spawns, (uint8_t *)player + PLAYER_CHEAT_FLAGS_OFF,
                                   (uint8_t *)player + SH_PLAYER_NOCLIP_OFF);
     } __except (EXCEPTION_EXECUTE_HANDLER) { set = 0; }
@@ -541,6 +547,7 @@ static int32_t held_player_spawns(const void *player)
 static void cheat_keep_map_end(int during_load)
 {
     (void)during_load;
+    InterlockedExchange(&g_cheat_keep_queued, 0);
     sh_cheat_keep_end(&g_cheat_keep);
 }
 
@@ -551,7 +558,7 @@ void sh_player_cheats_frame(void)
     typedef void (*buffer_text_fn)(void *cmdsys, const char *text);
     buffer_text_fn fn;
     if (!sh_cheat_keep_active(&g_cheat_keep) || InterlockedCompareExchange(&g_cheat_keep_queued, 0, 0)) return;
-    if (!sh_cheat_keep_poll(&g_cheat_keep, sh_script_hooks_in_play(), held_player_spawns)) return;
+    if (!sh_script_dev_locked() && !sh_cheat_keep_poll(&g_cheat_keep, sh_script_hooks_in_play(), held_player_spawns)) return;
     if (!g_cmdsys || !(fn = (buffer_text_fn)read_vfn(g_cmdsys, VSLOT_BUFFER_CMD_TEXT))) return;
     InterlockedExchange(&g_cheat_keep_queued, 1);
     __try { fn(g_cmdsys, "sh_cheatkeep\n"); }
@@ -562,6 +569,7 @@ void sh_player_cheats_frame(void)
  * over the same player's spawn (sh_player_cheats_frame). */
 static void cheat_toggle(uint32_t field_off, uint8_t bit, const char *label)
 {
+    if (sh_script_dev_locked()) return;
     void *gm = get_gamemgr();
     if (gm == NULL) {
         sh_printf("%s: load a map / start a playtest first.\n", label);

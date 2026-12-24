@@ -24,8 +24,13 @@ int sh_cmd_lists_reserve(uint8_t *cmdsys, sh_idlist_grow_fn grow, uint32_t extra
 /* Returns 1 when the full list and the developer list both take `extra` more commands without growing. */
 int sh_cmd_lists_room(const uint8_t *cmdsys, uint32_t extra);
 
-/* Sets the flags on every command and adds each to the developer list when it is not there. Never grows a list: a
- * command the developer list has no room for is counted in *left_out. Returns the commands walked. */
+/* Capture stock restrictions before either exposure pass. Unknown argument
+ * lists may fall through to the CVar writer and are refused with peers. */
+void sh_cmd_note_flags(const char *name, uint32_t flags);
+int sh_cmd_online_allowed(const uint8_t *cmdsys, const char *name, int argc, int product);
+
+/* Sets the flags and backfills the developer list without growing it.
+ * Returns commands walked and counts those without room in *left_out. */
 uint32_t sh_cmd_lists_unlock(uint8_t *cmdsys, uint32_t *left_out);
 
 #endif

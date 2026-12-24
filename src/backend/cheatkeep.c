@@ -23,6 +23,15 @@ void sh_cheat_keep_end(sh_cheat_keep *k)
     if (k) memset(k, 0, sizeof *k);
 }
 
+void sh_cheat_keep_release(sh_cheat_keep *k, const void *player, int32_t spawns, uint8_t *flags, uint8_t *noclip)
+{
+    if (sh_cheat_keep_active(k) && player == k->player && spawns == k->spawns) {
+        if (flags && k->want[0]) *flags &= (uint8_t)~k->want[0];
+        if (noclip && k->want[1]) *noclip &= (uint8_t)~k->want[1];
+    }
+    sh_cheat_keep_end(k);
+}
+
 int sh_cheat_keep_poll(sh_cheat_keep *k, int in_play, sh_cheat_keep_spawns_fn spawns_of)
 {
     if (!sh_cheat_keep_active(k) || !spawns_of) return 0;

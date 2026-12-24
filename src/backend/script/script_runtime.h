@@ -126,6 +126,8 @@ void sh_script_set_remote_peers(int (*count)(void));
 int  sh_script_remote_peers(void);
 /* 1 once the net module has bound the query: until then "no peers" is not known (sh_scripts realm refuses). */
 int  sh_script_remote_peers_known(void);
+/* Development tools require a solo host. Recheck when queued work executes. */
+int  sh_script_dev_locked(void);
 
 /* ----------------------------------------------------------- touch pairs */
 

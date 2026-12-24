@@ -1,10 +1,22 @@
 {
   "doc": [
     "The signatures of level_templates.c, kept apart so the test links them without the",
-    "engine side. They cover the two entityDef list copies in idGameLocal::LoadMap's template walk; each matches",
-    "once in both executables."
+    "engine side. LoadMap copies the entityDef list twice. AddTemplatesForNewObjects",
+    "adds per-machine baselines to the sender's copy of the acknowledged snapshot."
   ],
   "signatures": [
+    {
+      "name": "AddTemplatesForNewObjects",
+      "pattern": [
+        "40 55 41 54 41 55 41 56 41 57 48 83 EC 70 48 8D 6C 24 30 48 89 5D 70 48",
+        "89 75 78"
+      ],
+      "rva_vk": "0x199B360",
+      "rva_gl": "0x198FBE0",
+      "detours": [
+        { "in": "backend/level_templates.c", "steal": 14 }
+      ]
+    },
     {
       "name": "SnapshotTemplateWalk",
       "pattern": [

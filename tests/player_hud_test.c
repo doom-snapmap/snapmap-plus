@@ -11,12 +11,13 @@
 #define THEME "mods/visual01/player_huds/visor"
 #define CROSS "mods/visual01/crosshairs/ring"
 static int failures, client, pulses, sends, asks, snapshots, local;
-static uint32_t ids[] = {10,11,12,13};
+static uint32_t ids[] = {0x01000000,0x01000001,0x01000002,0x01000003};
+static int reject;
 static sh_net_hud_fn receiver;
 void sh_script_net_set_hud_receiver(sh_net_hud_fn fn) { receiver = fn; }
 int sh_skin_client(void) { return client; }
 int sh_skin_watch_respawn(void) { return 1; }
-int sh_player_hud_start_tick(void) { return 1; }
+int sh_script_player_start_tick(void) { return 1; }
 void sh_script_net_ensure_recv(void) {}
 void sh_modserve_skin_register(void) {}
 void sh_script_hud_reset(void) {}
@@ -37,12 +38,13 @@ const sh_script_engine *sh_script_api_engine(void)
     static const sh_script_engine e = { .spawn_id = spawn_id };
     return &e;
 }
-void sh_player_hud_send(int peer, unsigned slot, uint32_t id, const sh_hud_keys *keys)
+int sh_player_hud_send(int peer, unsigned slot, uint32_t id, const sh_hud_keys *keys)
 {
     CHECK(slot<4 && (client ? !keys : keys && id==ids[slot]));
     if (client) asks++;
     else if (peer<0) sends++;
     else { CHECK(peer==2); snapshots++; }
+    return !reject;
 }
 void sh_player_hud_output(int uid, void *p)
 {
@@ -110,18 +112,37 @@ int main(void)
     receiver(2,0,0,NULL);
     sh_player_hud_frame();
     CHECK(snapshots==4);
+    reject = 1;
+    CHECK(sh_player_hud_input(1,ids+1,keys));
+    int before = sends;
+    reject = 0;
+    sh_player_hud_frame(); sh_player_hud_frame();
+    CHECK(sends == before + 1);
     client=1;
     CHECK(sh_player_hud_play(map,strlen(map)));
+    reject=1;
     sh_player_hud_frame();
     CHECK(asks==1 && pulses==5 && !sh_player_hud_input(1,ids,keys));
+    reject=0;
+    sh_player_hud_frame(); sh_player_hud_frame();
+    CHECK(asks==2);
     sh_hud_keys wire = {{{THEME}, {CROSS}, {"tt_supermolot_bold"}}};
-    receiver(2,1,77,&wire);
+    receiver(2,0,0,&wire); /* other player's choice */
+    receiver(2,1,0x4001,&wire);
     sh_player_hud_frame();
     expect(1,"default","default","default");
-    ids[1]=77;
+    ids[1]=0x4001; /* a local-only id cannot match a wire id */
+    sh_player_hud_frame();
+    expect(1,"default","default","default");
+    ids[1]=0x01004001;
     sh_player_hud_frame();
     expect(1,THEME,CROSS,"tt_supermolot_bold");
     expect(0,"default","default","default");
+    ids[1]=0x01008001;
+    local=1;
+    receiver(2,1,0x4001,&wire);
+    sh_player_hud_frame();
+    expect(1,"default","default","default");
     sh_player_hud_map_end();
     receiver(2,1,77,&wire);
     CHECK(!sh_player_hud_running());

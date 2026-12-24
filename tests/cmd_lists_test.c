@@ -142,6 +142,20 @@ int main(void)
     CHECK(sh_cmd_lists_reserve(NULL, fake_grow, 1) == 0);
     CHECK(sh_cmd_lists_unlock(NULL, &left) == 0 && left == 0);
     CHECK(!sh_cmd_lists_room(NULL, 0));
+    sh_cmd_note_flags("restricted", 0);
+    sh_cmd_note_flags("restricted", SH_CMD_BOTH_FLAGS);
+    CHECK(!sh_cmd_online_allowed(sys, "RESTRICTED", 1, 0));
+    CHECK(!sh_cmd_online_allowed(sys, "sh_spawn", 2, 1));
+    CHECK(!sh_cmd_online_allowed(sys, "noClip", 1, 1));
+    CHECK(sh_cmd_online_allowed(sys, "sh_help", 1, 1));
+    CHECK(!sh_cmd_online_allowed(sys, "SeTa", 3, 0));
+    CHECK(!sh_cmd_online_allowed(sys, "toggle", 2, 0));
+    CHECK(!sh_cmd_online_allowed(sys, "cvarMultiply", 3, 0));
+    CHECK(!sh_cmd_online_allowed(sys, "addWrap", 4, 0));
+    CHECK(!sh_cmd_online_allowed(sys, "exec", 2, 0));
+    CHECK(sh_cmd_online_allowed(sys, "g_gravity", 1, 0));
+    uint8_t empty[0x40] = {0};
+    CHECK(!sh_cmd_online_allowed(empty, "g_gravity", 2, 0));
 
     printf("cmd_lists_test: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

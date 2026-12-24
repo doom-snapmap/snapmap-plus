@@ -29,6 +29,9 @@ int sh_cheat_keep_active(const sh_cheat_keep *k);
 /* Ends the keep: forgets the player and the bits asked for. */
 void sh_cheat_keep_end(sh_cheat_keep *k);
 
+/* A peer joined. Only release bits enabled by this tool on the same life. */
+void sh_cheat_keep_release(sh_cheat_keep *k, const void *player, int32_t spawns, uint8_t *flags, uint8_t *noclip);
+
 /* Between-frames check, outside the game's frame; in_play is the editor's flag (1 Play on, 0 editor active, -1
  * unknown). It reads the held player's spawn count through spawns_of (may fault, returns -1) only during a Play,
  * else ends the keep; returns 1 when the count differs from the stored one, so the caller queues in-frame work. */

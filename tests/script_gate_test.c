@@ -8,7 +8,20 @@
 #include "../src/backend/script/script_source.c"
 
 int sh_skin_install(const uint8_t *base) { (void)base; return 1; }
-void sh_skin_map_end(void) {}
+static int skin_active, skin_frames, net_drains, net_resets, cancel_selection;
+int sh_skin_running(void) { return skin_active; }
+void sh_skin_frame(void)
+{
+    if (!skin_active) return;
+    skin_frames++;
+    if (cancel_selection) {
+        sh_script_hooks_map_cancel(1);
+        cancel_selection = skin_active;
+    }
+}
+void sh_skin_map_end(void) { skin_active = 0; }
+void sh_script_net_drain(void) { net_drains++; }
+void sh_script_net_reset(void) { net_resets++; }
 int sh_player_hud_running(void) { return 0; }
 void sh_player_hud_frame(void) {}
 void sh_player_hud_map_end(void) {}
@@ -536,7 +549,17 @@ int main(void)
     g_warning_until = 1;
     run_tick();
     CHECK(!g_script_warning && g_hidden == 1);
+    /* Skin-only Play receives snapshots and drains reliable frames even
+     * with no Lua VM or selected HUD. The next map clears the session. */
+    CHECK(sh_script_player_start_tick());
+    skin_active = 1;
+    run_tick();
+    CHECK(skin_frames == 1 && net_drains == 1);
     CHECK(gate(SH_SCRIPT_GATE_PLAY) && g_script_warning);
+    CHECK(!skin_active && net_resets == 1);
+    skin_active = cancel_selection = 1;
+    run_tick();
+    CHECK(cancel_selection && !skin_active && net_resets == 2);
     sh_script_hooks_map_cancel(1);
     CHECK(!g_script_warning);
     sh_script_source_set_policy(NULL);

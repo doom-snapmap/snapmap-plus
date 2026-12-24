@@ -95,6 +95,17 @@ assert(not hooks.weapon_fire and not hooks.weapon_reload)
 clip = nil
 hooks.before_player_input[2](ply, cmd)
 assert(cmd.forwarded and actions == 2)
+cmd.forwarded, clip = false, 30
+hooks.before_player_input[2](ply, cmd)
+assert(cmd.forwarded and actions == 2)
+cmd.forwarded, clip, hands = false, 4, {node="reload"}
+hooks.before_player_input[2](ply, cmd)
+assert(cmd.forwarded and actions == 2)
+cmd.forwarded, hands = false, {}
+hooks.before_player_input[2](peer, cmd)
+assert(not cmd.forwarded and actions == 2)
+hooks.before_player_input[2](ply, cmd)
+assert(cmd.forwarded and actions == 3)
 gun:unregister()
 assert(not next(hooks))
 print("weapon.class: validated fields, exact owner, cooldown, input, native reload phases and teardown pass")

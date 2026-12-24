@@ -614,6 +614,21 @@ static void test_services(void)
     refused("api = 1\ncreate_decl('weird', 'test', '{}')\n", "cannot create weird");
     sh_script_set_realm(SH_API_REALM_CLIENT);
     refused("api = 1\nconsole.run('killMonsters')\n", "cannot run an engine command on a client");
+    refused("api = 1\nconsole.set('g_scale',2)\n", "in this shared session");
+    refused("api = 1\nconsole.set('g_gravity',0)\n", "in this shared session");
+    CHECK(!sh_script_game_requirement_allowed("g_scale", "1") && sh_script_game_requirement_allowed("ai_name", "doom"));
+    CHECK(sh_script_game_requirement_allowed("g_useResourceBlackList", "0"));
+    CHECK(!sh_script_game_requirement_allowed("g_useResourceBlackList", "1"));
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    cvar_put("g_scale", "0.5");
+    run("api = 1\nassert(console.set('g_scale',2))\n");
+    CHECK(!strcmp(g_cvars_fake[2].value, "2"));
+    sh_script_set_remote_peers(one_remote);
+    sh_script_tick(5.016, 0.016);
+    CHECK(!strcmp(g_cvars_fake[2].value, "0.5"));
+    refused("api = 1\nconsole.set('g_scale',2)\n", "in this shared session");
+    refused("api = 1\nconsole.run('killMonsters')\n", "in a shared session");
+    sh_script_set_remote_peers(NULL);
     sh_script_set_realm(SH_API_REALM_SERVER);
     typed.find_def = typed_def;
     sh_script_event_bus_set_ops(&typed);
@@ -772,8 +787,8 @@ int main(void)
     static const sh_api_decl_policy decls[] = { { "snapAIEncounter", 1, 1, 1 }, { "weird", 1 } };
     static const sh_api_field_policy fields[] = { { "snapAIEncounter", SH_API_ACCESS_WRITE_RESTORE } };
     static const sh_api_cvar_policy cvars[] = {
-        { "ai_name", SH_API_ACCESS_WRITE_RESTORE }, { "g_gravity", SH_API_ACCESS_WRITE_RESTORE },
-        { "g_locked", SH_API_ACCESS_WRITE_RESTORE }, { "g_scale", SH_API_ACCESS_WRITE_RESTORE }
+        { "ai_name", SH_API_ACCESS_WRITE_RESTORE, SH_API_REALM_CLIENT }, { "g_gravity", SH_API_ACCESS_WRITE_RESTORE },
+        { "g_locked", SH_API_ACCESS_WRITE_RESTORE }, { "g_scale", SH_API_ACCESS_WRITE_RESTORE, SH_API_REALM_SHARED }
     };
     sh_policy_override(SH_POLICY_SIGNAL, signals, 2);
     sh_policy_override(SH_POLICY_DECL, decls, 2);

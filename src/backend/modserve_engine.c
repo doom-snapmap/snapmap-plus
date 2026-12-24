@@ -1176,7 +1176,7 @@ static int gate_command(void *context, const char *line)
     char *text;
     int ok = 1;
     (void)context;
-    if (!g_buffer_cmd || !g_cmdsys || !line) return 0;
+    if (sh_script_dev_locked() || !g_buffer_cmd || !g_cmdsys || !line) return 0;
     n = strlen(line);
     text = (char *)malloc(n + 2);
     if (!text) return 0;
@@ -1196,7 +1196,7 @@ static char *me_language(void)
     return language;
 }
 
-static const sh_modserve_gate_ops g_gate_ops = { NULL, gate_read, gate_set, NULL, gate_command };
+static const sh_modserve_gate_ops g_gate_ops = { NULL, gate_read, gate_set, NULL, gate_command, sh_script_game_requirement_allowed };
 /* The cvar system unresolved: no cvar is set, the lines still run. */
 static const sh_modserve_gate_ops g_lines_ops = { NULL, NULL, NULL, NULL, gate_command };
 

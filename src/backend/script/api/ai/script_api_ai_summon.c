@@ -132,6 +132,9 @@ static int l_summon(lua_State *L)
         return unavailable(L, "DOOM's summon services are unavailable.");
     decl = e->decl("entityDef", def);
     if (!decl) return unavailable(L, "The summoned entity definition is unavailable.");
+    why = sh_script_api_spawn_refusal(decl);
+    if (why) return unavailable(L, why);
+    if (!sh_script_api_shared_actor(owner)) return unavailable(L, "The summoner is not shared with the session.");
     if (!attachment(e, owner, tag, pos, axis, &joint))
         return unavailable(L, "The summoner's attachment has no current pose.");
     if (!use_axis && !e->axis(owner, axis)) return unavailable(L, "DOOM could not read the summoner's facing.");
@@ -171,6 +174,7 @@ static int l_summon(lua_State *L)
     if (!child) return unavailable(L, changed ? "None of the new entities matched the requested definition."
                                               : "DOOM did not create a surviving entity for the summon.");
     if (matches > 1) return rolled_back(L, child, "DOOM created more than one actor with the requested definition.");
+    if (!sh_script_api_shared_actor(child)) return rolled_back(L, child, "The summoned actor is not shared with the session.");
     if (sh_script_api_kind(child) != SH_SCRIPT_KIND_AI) return rolled_back(L, child, "The summoned entity is not an AI actor.");
     child_h = sh_script_handles_find(child_id, &mod);
     if ((!child_h || mod == SH_SCRIPT_HANDLE_FOREIGN) && e->record_spawn)

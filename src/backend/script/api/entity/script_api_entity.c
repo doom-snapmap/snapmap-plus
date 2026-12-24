@@ -589,12 +589,16 @@ static int spawn_recorded(lua_State *L, const char *def, const char *shown, cons
     void *ent;
     int mod = -1;
     sh_script_handle h;
-    if (!e || !e->spawn) return nil1(L);
+    if (sh_script_realm() == SH_API_REALM_CLIENT || !e || !e->spawn) return nil1(L);
     if (edit && (edit->rotated || edit->scaled || edit->args))
         ent = spawn_edited(L, def, pos, edit, &why);
     else ent = e->spawn(def, pos, (float)fmod(yaw, 360.0), &why);
     if (!ent) {
         if (why) sh_script_refuse(L, "\"spawn\" could not spawn \"%s\": %s", shown, why);
+        return nil1(L);
+    }
+    if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_AI && !sh_script_api_shared_actor(ent)) {
+        (void)sh_script_api_post(ent, "remove", NULL, 0);
         return nil1(L);
     }
     h = e->spawn_id ? sh_script_handles_find(e->spawn_id(ent), &mod) : 0;

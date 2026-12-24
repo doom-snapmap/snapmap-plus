@@ -4,26 +4,30 @@
 #include "attach_tags.h"
 
 #define BLUE "mods/skins123/player_skins/blue"
+#define GREEN "mods/skins123/player_skins/green"
+#define TORSO "mods/skins123/body"
 #define HANDS "mods/skins123/blue.md6"
 #define GUN "mods/guns1234/rocket.md6"
 #define CLIP "md6/mods/guns1234/reload.md6anim"
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); errors++; } } while (0)
 static int errors, client, warnings, sent, mods = 1;
 static unsigned char players[4][0x46000], body[0x4000], customization[0x200];
-static uint32_t ids[] = {10, 11, 12, 13};
+static uint32_t ids[] = {0x01000000, 0x01000001, 0x01000002, 0x01000003};
+static int local, active = 4, reject, asks, snapshots;
 static int stock[8], custom[2], masks;
 static int outputs;
-void sh_skin_spawn_output(int uid, void *p) { CHECK(uid == 81 && p == players[0]); outputs++; }
+void sh_skin_spawn_output(int uid, void *p) { CHECK(uid == 81 && !client && p); outputs++; }
 void backend_log(const char *msg) { if (strstr(msg, "unavailable")) warnings++; }
 int sh_skin_client(void) { return client; }
 int sh_skin_watch_respawn(void) { return 1; }
+int sh_script_player_start_tick(void) { return 1; }
 int sh_script_hooks_on_game_thread(void) { return 1; }
 int sh_script_hooks_open(void) { return 0; }
 void sh_script_net_ensure_recv(void) {}
 void sh_modserve_skin_register(void) {}
 void *sh_modserve_observer_model(void *sync) { return sync; }
-void *sh_script_api_local_player(void) { return players[0]; }
-void *sh_script_net_slot_player(int slot) { return slot >= 0 && slot < 4 ? players[slot] : NULL; }
+void *sh_script_api_local_player(void) { return local < 0 ? NULL : players[local]; }
+void *sh_script_net_slot_player(int slot) { return slot >= 0 && slot < active ? players[slot] : NULL; }
 int sh_script_net_slot_of(void *p)
 {
     for (int i = 0; i < 4; i++) if (p == players[i]) return i;
@@ -36,14 +40,17 @@ const sh_script_engine *sh_script_api_engine(void)
     static const sh_script_engine e = { .spawn_id = spawn_id };
     return &e;
 }
-void sh_skin_send(int peer, unsigned slot, uint32_t id, const char *key)
+int sh_skin_send(int peer, unsigned slot, uint32_t id, const char *key)
 {
-    (void)peer;
     CHECK(slot < 4 && (client ? !key : key && id == ids[slot]));
+    if (client) asks++;
+    if (peer >= 0) { CHECK(peer == 2); snapshots++; }
     sent++;
+    return !reject;
 }
 void *sh_modserve_engine_decl(const char *type, const char *name)
 {
+    if (!strcmp(type, "entityDef") && !strcmp(name, TORSO)) return &custom[0];
     return !strcmp(type, "md6Def") && !strcmp(name, HANDS) ? &custom[0] : NULL;
 }
 void *sh_modserve_body_model(const char *model)
@@ -53,6 +60,7 @@ void *sh_modserve_body_model(const char *model)
 void sh_modserve_each_skin(int active, sh_modserve_skin_fn fn, void *ctx)
 {
     if (!mods) return;
+    if (mods == 2) fn(ctx, "skins123", "green", "Green", HANDS, TORSO, 0, 0);
     if (!active) fn(ctx, "aaaa1234", "red", "Red", NULL, "mods/aaaa1234/body", 0, 0);
     fn(ctx, "skins123", "blue", "Blue \"Armor\"", HANDS, NULL, 0, 2);
     fn(ctx, "skins123", "blue", "Blue \"Armor\"", HANDS, NULL, 0, 2);
@@ -203,6 +211,117 @@ static void test_walk(void *p)
     common_slot = NULL;
 }
 
+/* Only PlayerUpdateModels on the local machine reaches UpdateWeapon's
+ * presentation path. Never run that hook for the other actor here. */
+static unsigned char aligned[0x4000], observer[0x1000], remote_hands[0x1000];
+static void *other;
+static int rebuilt, changed;
+
+static void remote_rebuild(void *p)
+{
+    CHECK(p == other && BYTE_AT(p, 0x45eb5) == 1);
+    CHECK(!PTR(p, 0xb4c8) && !PTR(p, 0xb4d0));
+    PTR(aligned, 0x6d0) = PTR(p, 0xb398);
+    PTR(aligned, 0xe90) = mock_def;
+    rebuilt++;
+}
+
+static int remote_swap(void *p, void *model, void *web)
+{
+    CHECK(p == other && web == &stock[5]);
+    CHECK(model == mock_def || model == &stock[0]);
+    PTR(observer, 0xe90) = model;
+    changed++;
+    return 1;
+}
+
+static void test_peers(const char *map)
+{
+    active = 2;
+    mods = 2;
+    rebuild_body = remote_rebuild;
+    set_model = remote_swap;
+    for (local = client = 0; local < 2; local++, client++) {
+        int remote = 1 - local;
+        void *mine = players[local];
+        other = players[remote];
+        memset(other, 0, sizeof players[0]);
+        PTR(mine, 0xb4b0) = &stock[2];
+        PTR(mine, 0xb4c0) = &stock[3];
+        PTR(other, 0xb388) = &stock[6];
+        PTR(other, 0xb398) = &stock[7];
+        PTR(other, 0xd180) = aligned;
+        PTR(aligned, 0x6d0) = &stock[6];
+        PTR(aligned, 0x3db0) = aligned;
+        PTR(other, 0x3db0) = observer;
+        PTR(observer, 0xe90) = &stock[0];
+        PTR(other, 0x44c48) = &stock[5];
+        PTR(other, 0x17330) = remote_hands;
+        PTR(remote_hands, 0xe90) = mock_def;
+        VISIBLE(remote_hands) = 4;
+        BYTE_AT(other, 0xb512) = 1;
+        BYTE_AT(aligned, 0x6f0) = 4;
+        CHECK(sh_skin_play(map, strlen(map)) && sh_skin_running());
+        sent = asks = snapshots = changed = rebuilt = outputs = 0;
+        reject = 1;
+        if (client) {
+            CHECK(!sh_skin_input(2, NULL, BLUE) && !sh_skin_apply(other, BLUE, NULL));
+            sh_skin_receive(2, remote, ids[remote] & SH_NET_ID_MASK, GREEN);
+            sh_skin_receive(2, local, ids[local] & SH_NET_ID_MASK, "bare_hands");
+            int prev = local;
+            local = -1;
+            sh_skin_frame();
+            CHECK(!asks && !rebuilt && !changed && !slots[prev].normal);
+            local = prev;
+        } else {
+            sh_skin_frame();
+            CHECK(!strcmp(sh_skin_current(other), "bare_hands"));
+            CHECK(!sh_skin_apply(players[2], BLUE, NULL));
+            CHECK(sh_skin_apply(other, GREEN, NULL));
+        }
+        sh_skin_frame();
+        CHECK(!rebuilt && !changed && !strcmp(sh_skin_current(mine), "bare_hands"));
+        CHECK(!strcmp(sh_skin_current(other), GREEN) && !slots[remote].normal);
+        CHECK(slots[local].normal == &stock[2] && !slots[remote].classic);
+        reject = 0;
+        BYTE_AT(aligned, 0x6f0) = 0;
+        int before = sent;
+        sh_skin_frame(); sh_skin_frame();
+        CHECK(sent == before + (client ? 1 : 2));
+        CHECK(rebuilt == 1 && changed == 1 && !slots[remote].refresh);
+        CHECK(PTR(observer, 0xe90) == mock_def && PTR(aligned, 0x6d0) == &custom[0]);
+        CHECK(PTR(other, 0xb398) == &stock[7]);
+        CHECK(BYTE_AT(other, 0xb512) && VISIBLE(remote_hands) == 4);
+        CHECK(!BYTE_AT(other, 0x45eb5) && !PTR(other, 0xb4c8));
+        if (client) {
+            CHECK(asks == 2 && !outputs);
+            sh_skin_receive(2, remote, ids[remote] & SH_NET_ID_MASK, "default");
+            sh_skin_frame();
+            CHECK(!strcmp(sh_skin_current(other), "default") && PTR(observer, 0xe90) == &stock[0]);
+            uint32_t id = ids[remote] & SH_NET_ID_MASK;
+            sh_skin_receive(2, remote, id, BLUE);
+            ids[remote] = id;
+            sh_skin_frame();
+            CHECK(!strcmp(sh_skin_current(other), "default"));
+            ids[remote] = SH_NET_ID_NETWORKED | (id + 0x4000);
+            sh_skin_frame();
+            CHECK(!strcmp(sh_skin_current(other), "default"));
+            sh_skin_receive(2, remote, id + 0x4000, BLUE);
+            sh_skin_frame();
+            CHECK(!strcmp(sh_skin_current(other), BLUE) && PTR(observer, 0xe90) == mock_def);
+        } else {
+            sh_skin_receive(2, 0, 0, NULL);
+            sh_skin_frame();
+            CHECK(snapshots == 2);
+            sh_skin_spawn(other);
+            sh_skin_frame(); sh_skin_frame();
+            CHECK(outputs == 1 && !strcmp(sh_skin_current(other), "bare_hands"));
+        }
+        sh_skin_map_end();
+        CHECK(!sh_skin_running() && !requests && !dirty);
+    }
+}
+
 int main(void)
 {
     static const char map[] = "{\"entities\":[{\"uniqueId\":81,\"entityDef\":{\"inherit\":\"custom/player_skin\","
@@ -251,15 +370,15 @@ int main(void)
     update_hook(p);
     CHECK(masks == 2 && !strcmp(sh_skin_current(p), "default"));
     CHECK(sh_skin_input(2, body, "missing") && warnings == 4 && !strcmp(sh_skin_current(players[3]), "default"));
-    ids[0]++;
+    ids[0] += 0x4000;
     update_hook(p);
     CHECK(!strcmp(sh_skin_current(p), "bare_hands"));
     client = 1;
     CHECK(!sh_skin_apply(p, "default", NULL));
-    sh_skin_receive(0, 0, ids[0]-1, BLUE);
+    sh_skin_receive(0, 0, (ids[0] & SH_NET_ID_MASK)-1, BLUE);
     update_hook(p);
     CHECK(!strcmp(sh_skin_current(p), "bare_hands"));
-    sh_skin_receive(0, 0, ids[0], BLUE);
+    sh_skin_receive(0, 0, ids[0] & SH_NET_ID_MASK, BLUE);
     update_hook(p);
     CHECK(!strcmp(sh_skin_current(p), BLUE));
     sh_skin_map_end();
@@ -269,5 +388,6 @@ int main(void)
     CHECK(sh_skin_input(1, p, "praetor") && slots[0].normal == &stock[4]);
     test_walk(p);
     sh_skin_map_end();
+    test_peers(map);
     return errors != 0;
 }

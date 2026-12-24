@@ -88,6 +88,11 @@ int sh_script_remote_peers(void)
     return n > 0 ? n : 0;
 }
 
+int sh_script_dev_locked(void)
+{
+    return sh_script_realm() == SH_API_REALM_CLIENT || sh_script_remote_peers() > 0;
+}
+
 int sh_script_remote_peers_known(void)
 {
     return g_remote_peers != NULL;
@@ -1972,8 +1977,12 @@ static void hook_count_change(shs_mod *m, int kind, int delta)
     ReleaseSRWLockExclusive(&g_lock);
 }
 
+static int hook_allowed_in_client(int kind);
+
 int sh_script_hook_active(int kind)
 {
+    /* Registrations can outlive the realm that accepted them. */
+    if (sh_script_realm() == SH_API_REALM_CLIENT && !hook_allowed_in_client(kind)) return 0;
     if (kind < 0 || kind >= SH_SCRIPT_HOOK_COUNT) return 0;
     return InterlockedCompareExchange(&g_hook_counts[kind], 0, 0) > 0;
 }
@@ -3204,7 +3213,11 @@ int sh_script_api_add(int form, const char *name, lua_CFunction fn)
     row.form = (unsigned char)form;
     row.where = form == SH_SCRIPT_API_METHOD ? SH_API_KIND_ENTITY : 0;
     row.upvalue = SH_API_NO_UPVALUE;
-    row.client_callable = 1;
+#ifdef SH_SCRIPT_PURE
+    row.client_callable = 1;   /* test fixtures */
+#else
+    row.realm = SH_API_REALM_SERVER;  /* client exposure requires a reviewed generated row */
+#endif
     return row_append(&row);
 }
 

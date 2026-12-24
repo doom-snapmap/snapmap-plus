@@ -151,6 +151,37 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 
 ---
 
+## Co-op authority and replication
+
+The host owns the simulation. It spawns actors, chooses targets, applies damage
+and impulses, and changes inventory, health and player selections. A client
+can filter its own input, paint its view and play presentation effects. The
+runtime checks the realm again when a hook fires. Keep gameplay callbacks on
+the host even when the initiating player is remote.
+
+* Let the engine allocate entity identities. A script handle is local to its
+  VM. Send a live networked entity through [net](api/net.md) when another
+  machine needs the entity. A slot number can be reused after death. Discard
+  the old handle and its cached state when the entity goes away.
+* A replicated child needs a shared parent. A local effect may follow an
+  actor. Bind, joint, tag, target and summon calls can refuse an unsafe
+  reference. Use packaged declarations for shared spawns and projectiles.
+  Check the return value before starting a dependent action.
+* Only the host writes replicated variables. Use them for state a new player
+  must see. Use messages for individual events. Clients send requests to the
+  host. Derive the player from the sending peer and validate the intended
+  operation on the host. Receiving a player argument grants no permission.
+* Keep each custom packet within 1,024 bytes. The sender waits above 4,000
+  unacknowledged bytes per connection and holds at most 16,384 bytes locally
+  per target. Coalesce changing values and retry refused state updates.
+  A successful send means accepted for delivery. Reset transient effects
+  and listeners on map end.
+
+In a session with other machines, `console.set` accepts explicitly classified
+presentation settings on both machines and server settings on the host.
+The general shared setting list includes gameplay controls and has no write
+permission in that session. Console command execution is a solo tool.
+
 ## Player appearance and shots
 
 The [player API](api/player.md) shares the Player Skin node's per-player selection.
@@ -162,6 +193,13 @@ On the server, `player.skins()` lists records with `id`, `name` and an optional
 selection. `ply:reset_skin()` selects Default Armor. Both writes leave with
 the entity. Success means the host accepted the choice. Native model selection
 can wait until the player's current action allows a change.
+
+Each viewer applies the selected third-person body to the corresponding
+player. Hands, camera effects, weapon cards and HUD text belong to the local
+viewer. HUD publishers send a remote owner its own changing sample at up to
+10 Hz, with immediate transitions and a periodic refresh. Measure a muzzle
+pulse from a change in the local shot count. A host timestamp and a client's
+clock can have different origins. Clear the pulse even when no HUD is drawn.
 
 [on.weapon_projectile](api/weapon.md) receives the player, live projectile and
 mod-relative projectile name on the host. The idle game thread delivers the

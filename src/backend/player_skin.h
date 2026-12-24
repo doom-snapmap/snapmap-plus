@@ -22,6 +22,8 @@ char *sh_skin_schemas(char *schemas);
 int sh_skin_pin(const char *def);
 void sh_skin_map_end(void);
 int sh_skin_play(const char *json, size_t len);
+int sh_skin_running(void);
+void sh_skin_frame(void);
 int sh_skin_install(const uint8_t *base);
 void sh_skin_spawn(void *player);
 void sh_skin_spawn_output(int uid, void *player);
@@ -32,6 +34,6 @@ int sh_skin_is_hands(const char *model);
 const sh_skin_list *sh_skin_available(void);
 void sh_skin_receive(int peer, unsigned slot, uint32_t id, const char *key);
 int sh_skin_client(void);
-void sh_skin_send(int peer, unsigned slot, uint32_t id, const char *key);
+int sh_skin_send(int peer, unsigned slot, uint32_t id, const char *key);
 int sh_skin_watch_respawn(void);
 #endif

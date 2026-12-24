@@ -2,6 +2,8 @@
 #include "script_phase1_test.c"
 #undef main
 
+static int one_peer(void) { return 1; }
+
 int main(void)
 {
     sh_script_engine eng = {0};
@@ -50,5 +52,34 @@ int main(void)
     CHECK(!strcmp(g_ents[1].bound_tag,"socket"));
     CHECK(g_ents[1].master==g_ents && g_ents[1].oriented);
     sh_script_map_end();
+    CHECK(!sh_script_dev_locked());
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    CHECK(sh_script_dev_locked());
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    sh_script_set_remote_peers(one_peer);
+    CHECK(sh_script_dev_locked());
+    g_ents[1].id = 0x1000066;
+    sh_script_earg a = sh_script_earg_entity(g_ents);
+    CHECK(!sh_script_api_shared_actor(g_ents));
+    CHECK(sh_script_api_shared_actor(g_ents + 1));
+    CHECK(!sh_script_api_can_reference(g_ents + 1, g_ents));
+    CHECK(sh_script_api_can_reference(g_ents, g_ents + 1));
+    CHECK(!sh_script_api_event(g_ents + 1, "setOwner", &a, 1, NULL));
+    CHECK(!sh_script_api_post(g_ents + 1, "bindToJointFlags", &a, 1));
+    g_ents[1].master = NULL;
+    g_test_src =
+        "api = 1\n"
+        "local m\n"
+        "on.spawn('parent',function(p) m=p end)\n"
+        "on.spawn('child',function(c)\n"
+        " assert(m and not c:bind(m) and not c:bind_to_joint(m,'head') and not c:bind_to_tag(m,'socket'))\n"
+        "end)\n";
+    CHECK(sh_script_map_start(&mod,1,&src,43,0)==1);
+    CHECK(sh_script_handles_add_named(0,101,"mods/testmod1/parent",NULL));
+    CHECK(sh_script_handles_add_named(0,0x1000066,"mods/testmod1/child",NULL));
+    sh_script_tick(0.016,0.016);
+    CHECK(!g_ents[1].master);
+    sh_script_map_end();
+    sh_script_set_remote_peers(NULL);
     return g_fail;
 }

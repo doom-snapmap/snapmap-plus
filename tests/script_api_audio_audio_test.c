@@ -30,8 +30,8 @@ static struct {
 static byte_t sounds[16], emitter[0x2110];
 static byte_t *emitters[1] = { emitter };
 
-static void *resolve(uint32_t id) { return id == 41 && alive ? spk : id == 42 ? ai : id == 43 ? sound_door : NULL; }
-static uint32_t spawn(void *e) { return e == spk ? 41u : e == sound_door ? 43u : 42u; }
+static void *resolve(uint32_t id) { return id == 41 && alive ? spk : id == (SH_NET_ID_NETWORKED | 42u) ? ai : id == 43 ? sound_door : NULL; }
+static uint32_t spawn(void *e) { return e == spk ? 41u : e == sound_door ? 43u : (SH_NET_ID_NETWORKED | 42u); }
 static const char *cls(void *e) { return e == spk ? "idSpeaker" : e == sound_door ? "idSoundDoor" : "idAI2"; }
 static int isa(void *e, const char *name) { return !strcmp(cls(e), name) || !strcmp(name, "idEntity"); }
 static int entity(lua_State *L) { sh_script_api_push_engine_entity(L, lua_toboolean(L, 1) ? ai : spk); return 1; }

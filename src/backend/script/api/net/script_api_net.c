@@ -122,7 +122,7 @@ typedef struct net_ent_var {
 } net_ent_var;
 
 typedef struct net_rx_pkt {
-    int     sender_peer;   /* the sender, numbered as peer:index() numbers it: -1 the host */
+    int     sender_peer;   /* physical connection until delivery, including the host */
     int     from_host;
     size_t  len;
     uint8_t data[SH_NET_CUSTOM_MAX_PACKET];
@@ -431,10 +431,9 @@ int sh_net_encode_snap_message(uint8_t *buf, size_t cap, const char *text, int32
 int sh_net_encode_spawn_id24(uint8_t *buf, size_t cap, uint32_t spawn_id, size_t *out_len)
 {
     sh_net_bitwriter bw;
-    uint32_t low24 = spawn_id & 0xFFFFFFu;
+    uint32_t low24 = spawn_id & SH_NET_ID_MASK;
     if (out_len) *out_len = 0;
-    /* Reject invalid/sentinel spawn IDs (0x1FFFFFE is engine INVALID_SPAWN_ID). */
-    if (!buf || cap < 3u || spawn_id == 0 || spawn_id == SH_SCRIPT_SPAWN_ID_NONE || low24 == 0x1FFFFEu)
+    if (!buf || cap < 3u || !SH_NET_IS_NETWORKED(spawn_id))
         return 0;
     sh_net_bw_init(&bw, buf, cap);
     if (!sh_net_bw_write_bits(&bw, low24, 24)) return 0;
@@ -961,7 +960,7 @@ static int nbr_bytes(net_buf_r *r, void *dst, size_t n)
 static void *net_entity_of(uint32_t id)
 {
     const sh_script_engine *e = sh_script_api_engine();
-    if (!e || !e->resolve || id > SH_NET_ID_MASK) return NULL;
+    if (!e || !e->resolve || !sh_net_valid_id(id)) return NULL;
     return e->resolve(id | SH_NET_ID_NETWORKED);
 }
 
@@ -1126,7 +1125,7 @@ static int validate_typed_val(net_buf_r *r, int depth)
         return nbr_bytes(r, NULL, 3u * sizeof(float));
     case SH_NET_TAG_ENTITY: {
         uint32_t id = 0;
-        if (!nbr_bytes(r, &id, sizeof id) || id > SH_NET_ID_MASK) { r->err = 1; return 0; }
+        if (!nbr_bytes(r, &id, sizeof id) || !sh_net_valid_id(id)) { r->err = 1; return 0; }
         return 1;
     }
     case SH_NET_TAG_TABLE: {
@@ -1200,7 +1199,7 @@ static int decode_lua_val(lua_State *L, net_buf_r *r, int depth)
     }
     case SH_NET_TAG_ENTITY: {
         uint32_t id = 0;
-        if (!nbr_bytes(r, &id, sizeof id) || id > SH_NET_ID_MASK) { r->err = 1; return 0; }
+        if (!nbr_bytes(r, &id, sizeof id) || !sh_net_valid_id(id)) { r->err = 1; return 0; }
         sh_script_api_push_engine_entity(L, net_entity_of(id));
         return 1;
     }
@@ -2177,7 +2176,7 @@ static int net_walk_sync(int ent, const char *salt, const uint8_t *pkt, size_t l
         uint32_t id = 0;
         char key[SH_NET_MAX_CHANNEL_LEN + 1];
         size_t val_start;
-        if (ent && (!nbr_bytes(&r, &id, sizeof id) || id > SH_NET_ID_MASK)) return 0;
+        if (ent && (!nbr_bytes(&r, &id, sizeof id) || !sh_net_valid_id(id))) return 0;
         if (!nbr_u8(&r, &klen) || klen == 0 || klen > SH_NET_MAX_CHANNEL_LEN) return 0;
         if (!nbr_bytes(&r, key, klen)) return 0;
         key[klen] = '\0';
@@ -2212,10 +2211,14 @@ static void dispatch_rx_packet(const net_rx_pkt *pkt)
     sh_net_custom_hdr hdr;
     const uint8_t *body;
     size_t body_len;
+    /* A queued call must still have the same direction and upstream
+     * when it reaches Lua. Only normalize the host after this check. */
+    int sender = pkt->from_host ? -1 : pkt->sender_peer;
+    if (net_is_client_now() != pkt->from_host || net_from_host(pkt->sender_peer) != pkt->from_host) return;
     if (mag_frame(pkt->data, pkt->len)) {
         sh_mag_message m;
         memcpy(&m, pkt->data + 5, sizeof m);
-        if (sh_mag_valid(&m, net_is_client_now(), net_from_host(pkt->sender_peer))) {
+        if (sh_mag_valid(&m, net_is_client_now(), pkt->from_host)) {
 #ifndef SH_SCRIPT_PURE
             sh_weapon_receive_magazine(pkt->sender_peer, &m);
 #endif
@@ -2233,26 +2236,26 @@ static void dispatch_rx_packet(const net_rx_pkt *pkt)
             (void)sh_script_net_sync_vars(hdr.salt, (uint16_t)(1u << (unsigned)pkt->sender_peer));
         break;
     case SH_NET_SUBOP_MSG:
-        dispatch_listeners(NET_LISTEN_MSG, pkt->sender_peer, pkt->from_host, hdr.salt, hdr.channel, 0, body, body_len, 1);
+        dispatch_listeners(NET_LISTEN_MSG, sender, pkt->from_host, hdr.salt, hdr.channel, 0, body, body_len, 1);
         break;
     case SH_NET_SUBOP_CALL:
-        dispatch_listeners(NET_LISTEN_MSG, pkt->sender_peer, pkt->from_host, hdr.salt, hdr.channel, 0, body + 1,
+        dispatch_listeners(NET_LISTEN_MSG, sender, pkt->from_host, hdr.salt, hdr.channel, 0, body + 1,
                            body_len - 1, body[0]);
         break;
     case SH_NET_SUBOP_VAR_SET:
-        dispatch_listeners(NET_LISTEN_VAR, pkt->sender_peer, pkt->from_host, hdr.salt, hdr.channel, 0, body, body_len, 1);
+        dispatch_listeners(NET_LISTEN_VAR, sender, pkt->from_host, hdr.salt, hdr.channel, 0, body, body_len, 1);
         break;
     case SH_NET_SUBOP_ENT_SET: {
         uint32_t id;
         memcpy(&id, body, sizeof id);
-        dispatch_listeners(NET_LISTEN_ENT, pkt->sender_peer, pkt->from_host, hdr.salt, hdr.channel, id, body + 4,
+        dispatch_listeners(NET_LISTEN_ENT, sender, pkt->from_host, hdr.salt, hdr.channel, id, body + 4,
                            body_len - 4, 1);
         break;
     }
     case SH_NET_SUBOP_VAR_SYNC:
     case SH_NET_SUBOP_ENT_SYNC:
         (void)net_walk_sync(hdr.subop == SH_NET_SUBOP_ENT_SYNC, hdr.salt, pkt->data, pkt->len, hdr.payload_off, 2,
-                            pkt->sender_peer, pkt->from_host);
+                            sender, pkt->from_host);
         break;
     default:
         break;
@@ -2484,8 +2487,11 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
     sh_net_custom_hdr hdr;
     net_buf_r r;
     int from_host, sender, queue = 1;
-    if (!pkt) return 0;
+    if (!pkt || (unsigned)sender_peer >= SH_NET_MAX_PEERS) return 0;
     from_host = net_from_host(sender_peer);
+    /* A client has exactly one upstream. In particular a non-host must
+     * never be presented to Lua as peer -1, even for ordinary messages. */
+    if (net_is_client_now() != from_host) return 0;
     if (len >= 6 && pkt[0] == SH_NET_CUSTOM_MAGIC_0 && pkt[1] == SH_NET_CUSTOM_MAGIC_1 &&
         pkt[2] == SH_NET_CUSTOM_VERSION && pkt[3] == SH_NET_SUBOP_SKIN && !pkt[4]) {
         if (!g_skin_fn || (unsigned)sender_peer >= SH_NET_MAX_PEERS) return 0;
@@ -2497,7 +2503,7 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
                 pkt[len - 1] || memchr(pkt + 10, 0, len - 11)) return 0;
             uint32_t id;
             memcpy(&id, pkt + 6, sizeof id);
-            if (id > SH_NET_ID_MASK) return 0;
+            if (!sh_net_valid_id(id)) return 0;
             g_skin_fn(sender_peer, pkt[5], id, (const char *)pkt + 10);
         }
         return 1;
@@ -2513,7 +2519,7 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
             sh_hud_keys keys = {0};
             if (!from_host || pkt[5] >= SH_HUD_SLOTS || len < 16 || len > 10 + sizeof keys) return 0;
             memcpy(&id, pkt + 6, sizeof id);
-            if (id > SH_NET_ID_MASK) return 0;
+            if (!sh_net_valid_id(id)) return 0;
             size_t pos = 10;
             for (int k = 0; k < HUD_KINDS; k++) {
                 const uint8_t *end = memchr(pkt + pos, 0, len - pos);
@@ -2535,7 +2541,6 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
         if (sender_peer < 0 || sender_peer >= SH_NET_MAX_PEERS) return 0;
         memcpy(&m, pkt + 5, sizeof m);
         if (!sh_mag_valid(&m, net_is_client_now(), from_host)) return 0;
-        sender = sender_peer;
         goto enqueue;
     }
     if (!sh_net_custom_parse_header(pkt, len, &hdr)) return 0;
@@ -2569,7 +2574,7 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
     case SH_NET_SUBOP_ENT_SET: {
         uint32_t id = 0;
         size_t start;
-        if (!from_host || !nbr_bytes(&r, &id, sizeof id) || id > SH_NET_ID_MASK) return 0;
+        if (!from_host || !nbr_bytes(&r, &id, sizeof id) || !sh_net_valid_id(id)) return 0;
         start = r.pos;
         if (!net_values_end(&r, 1)) return 0;
         (void)evar_set(hdr.salt, id, 0, hdr.channel, pkt + start, len - start);
@@ -2577,7 +2582,7 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
     }
     case SH_NET_SUBOP_ENT_CLEAR: {
         uint32_t id = 0;
-        if (!from_host || !nbr_bytes(&r, &id, sizeof id) || id > SH_NET_ID_MASK) return 0;
+        if (!from_host || !nbr_bytes(&r, &id, sizeof id) || !sh_net_valid_id(id)) return 0;
         evar_drop(hdr.salt, id);
         queue = 0;
         break;
@@ -2596,7 +2601,7 @@ enqueue:
         if (!g_rx_queue) g_rx_queue = (net_rx_pkt *)calloc(NET_MAX_RX_QUEUE, sizeof *g_rx_queue);
         if (g_rx_queue && g_rx_count < NET_MAX_RX_QUEUE) {
             int tail = (g_rx_head + g_rx_count) % NET_MAX_RX_QUEUE;
-            g_rx_queue[tail].sender_peer = sender;
+            g_rx_queue[tail].sender_peer = sender_peer;
             g_rx_queue[tail].from_host = from_host;
             g_rx_queue[tail].len = len;
             memcpy(g_rx_queue[tail].data, pkt, len);
@@ -2680,45 +2685,47 @@ static int net_send_custom_wire(const uint8_t *pkt, size_t len, int to_host, uin
 
 int sh_skin_client(void) { return net_is_client_now(); }
 
-void sh_player_hud_send(int peer, unsigned slot, uint32_t id, const sh_hud_keys *keys)
+int sh_player_hud_send(int peer, unsigned slot, uint32_t id, const sh_hud_keys *keys)
 {
     uint8_t pkt[10 + sizeof *keys] = {
         SH_NET_CUSTOM_MAGIC_0, SH_NET_CUSTOM_MAGIC_1, SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_HUD, 0, 255
     };
     int client = net_is_client_now();
-    if (!g_ne || !g_ne->is_multiplayer || !g_ne->is_multiplayer() || peer >= SH_NET_MAX_PEERS) return;
+    if (!g_ne || !g_ne->is_multiplayer || peer >= SH_NET_MAX_PEERS) return 0;
+    if (!g_ne->is_multiplayer()) return !client;
     size_t len = 6;
     if (client) {
-        if (keys) return;
+        if (keys) return 0;
     } else {
-        if (!SH_NET_IS_NETWORKED(id) || !keys || slot >= SH_HUD_SLOTS) return;
+        if (!SH_NET_IS_NETWORKED(id) || !keys || slot >= SH_HUD_SLOTS) return 0;
         pkt[5] = (uint8_t)slot;
         id &= SH_NET_ID_MASK;
         memcpy(pkt + 6, &id, sizeof id);
         len = 10;
         for (int k = 0; k < HUD_KINDS; k++) {
             size_t n = strnlen(keys->value[k], SH_HUD_KEY_CAP);
-            if (!n || n >= SH_HUD_KEY_CAP) return;
+            if (!n || n >= SH_HUD_KEY_CAP) return 0;
             memcpy(pkt + len, keys->value[k], n + 1);
             len += n + 1;
         }
     }
     net_ensure_recv_hook();
-    (void)net_send_custom_wire(pkt, len, client, client ? 0 : peer < 0 ? 0xFFFFu : (uint16_t)(1u << peer));
+    return net_send_custom_wire(pkt, len, client, client ? 0 : peer < 0 ? 0xFFFFu : (uint16_t)(1u << peer));
 }
 
-void sh_skin_send(int peer, unsigned slot, uint32_t id, const char *key)
+int sh_skin_send(int peer, unsigned slot, uint32_t id, const char *key)
 {
     uint8_t pkt[10 + SH_SKIN_KEY_CAP] = {
         SH_NET_CUSTOM_MAGIC_0, SH_NET_CUSTOM_MAGIC_1, SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_SKIN, 0, 255
     };
     int client = net_is_client_now();
-    if (!g_ne || !g_ne->is_multiplayer || !g_ne->is_multiplayer() || peer >= SH_NET_MAX_PEERS) return;
+    if (!g_ne || !g_ne->is_multiplayer || peer >= SH_NET_MAX_PEERS) return 0;
+    if (!g_ne->is_multiplayer()) return !client;
     size_t len = 6;
     if (client) {
-        if (key) return;
+        if (key) return 0;
     } else {
-        if (!SH_NET_IS_NETWORKED(id) || !key || !*key || strlen(key) >= SH_SKIN_KEY_CAP || slot >= SH_SKIN_SLOTS) return;
+        if (!SH_NET_IS_NETWORKED(id) || !key || !*key || strlen(key) >= SH_SKIN_KEY_CAP || slot >= SH_SKIN_SLOTS) return 0;
         pkt[5] = (uint8_t)slot;
         id &= SH_NET_ID_MASK;
         memcpy(pkt + 6, &id, sizeof id);
@@ -2726,7 +2733,7 @@ void sh_skin_send(int peer, unsigned slot, uint32_t id, const char *key)
         memcpy(pkt + 10, key, len - 10);
     }
     net_ensure_recv_hook();
-    (void)net_send_custom_wire(pkt, len, client, client ? 0 : peer < 0 ? 0xFFFFu : (uint16_t)(1u << peer));
+    return net_send_custom_wire(pkt, len, client, client ? 0 : peer < 0 ? 0xFFFFu : (uint16_t)(1u << peer));
 }
 
 int sh_script_net_magazine(int peer, const sh_mag_message *message)
@@ -3237,7 +3244,7 @@ int sh_script_net_play_ai_sound(lua_State *L, uint32_t spawn, uint32_t resource,
     int local;
     uint8_t payload[8];
     sh_net_bitwriter bw;
-    if (!spawn || spawn == SH_SCRIPT_SPAWN_ID_NONE || (spawn & 0xffffffu) == 0xfffffeu ||
+    if (!SH_NET_IS_NETWORKED(spawn) ||
         !resource || channel >= 40 || !parse_target(L, 1, "audio.play_ai_sound", &mask, &local)) return 0;
     sh_net_bw_init(&bw, payload, sizeof payload);
     return sh_net_bw_write_bits(&bw, spawn, 24) && sh_net_bw_write_bits(&bw, resource, 32) &&

@@ -18,6 +18,14 @@ typedef uint32_t sh_script_handle;   /* 0 = no entity */
 #define SH_SCRIPT_SPAWN_ID_NONE  0x1FFFFFEu  /* the engine's unset spawn id */
 #define SH_SCRIPT_SPAWN_ID_WORLD 0x1FFFFFDu  /* the world entity's spawn id */
 
+/* RegisterManagedObject uses bit 24 for networked identities. A managed
+ * reference sends 24 bits and restores exactly that bit on read. A local,
+ * unset or differently prefixed id could otherwise alias an unrelated actor. */
+static inline int sh_script_networked(uint32_t id)
+{
+    return (id >> 24) == 1u && id != SH_SCRIPT_SPAWN_ID_NONE;
+}
+
 /* The engine's lookup: the entity a spawn id names, or NULL. */
 typedef void *(*sh_script_resolve_fn)(uint32_t spawn_id);
 

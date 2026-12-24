@@ -136,7 +136,7 @@ static int l_bind(lua_State *L)
     void *master = sh_script_api_entity(L, 2, "bind", NULL);
     int oriented = opt_oriented(L, 3, "bind");
     int ok = 0;
-    if (!child || !master || child == master || !g_bind_eng || !g_bind_eng->bind) {
+    if (child == master || !sh_script_api_can_reference(child, master) || !g_bind_eng || !g_bind_eng->bind) {
         lua_pushboolean(L, 0);
         return 1;
     }
@@ -162,7 +162,7 @@ static int l_bind_to_joint(lua_State *L)
         sh_script_refuse(L, "\"bind_to_joint\" needs a joint name or index as its second value");
     }
     oriented = opt_oriented(L, 4, "bind_to_joint");
-    if (!child || !master || child == master || joint < 0 || !g_bind_eng || !g_bind_eng->bind_to_joint) {
+    if (child == master || !sh_script_api_can_reference(child, master) || joint < 0 || !g_bind_eng || !g_bind_eng->bind_to_joint) {
         lua_pushboolean(L, 0);
         return 1;
     }
@@ -178,7 +178,7 @@ static int l_bind_to_tag(lua_State *L)
     const char *tag = sh_script_api_check_text(L, 3, "bind_to_tag", "a tag name", SH_SCRIPT_TEXT_ANY);
     int oriented = opt_oriented(L, 4, "bind_to_tag");
     int ok = 0;
-    if (!child || !master || child == master || !g_bind_eng || !g_bind_eng->bind_to_tag) {
+    if (child == master || !sh_script_api_can_reference(child, master) || !g_bind_eng || !g_bind_eng->bind_to_tag) {
         lua_pushboolean(L, 0);
         return 1;
     }

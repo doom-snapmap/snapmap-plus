@@ -495,7 +495,11 @@ static void test_bounds_and_truncation(void)
     CHECK(!sh_net_encode_spawn_id24(guarded, 2u, 0x01000010u, &len));
     CHECK(!sh_net_encode_spawn_id24(guarded, 8u, 0u, &len));
     CHECK(!sh_net_encode_spawn_id24(guarded, 8u, SH_SCRIPT_SPAWN_ID_NONE, &len));
-    CHECK(!sh_net_encode_spawn_id24(guarded, 8u, 0x011FFFFEu, &len));
+    CHECK(sh_net_encode_spawn_id24(guarded, 8u, 0x011FFFFEu, &len));
+    CHECK(!sh_net_encode_spawn_id24(guarded, 8u, 0x10123u, &len));
+    CHECK(!sh_net_encode_spawn_id24(guarded, 8u, 0x02010123u, &len));
+    CHECK(!sh_net_encode_spawn_id24(guarded, 8u, 0x81010123u, &len));
+    CHECK(!sh_net_valid_id(SH_SCRIPT_SPAWN_ID_NONE & SH_NET_ID_MASK));
     CHECK(!sh_net_encode_play_sound(guarded, 11u, 1, 2, 3, &len));
     CHECK(!sh_net_encode_stop_id(guarded, 3u, 1, &len));
     CHECK(!sh_net_encode_play_music(guarded, 4u, 1, 0, &len));
@@ -1502,7 +1506,7 @@ static void test_coop_local_player_and_input_mods(void)
           g_customs[0].pkt[5] == (SH_NET_MOD_LSHIFT | SH_NET_MOD_RCTRL));
 
     {
-        sh_mag_message m = { SH_MAG_RELOAD, { 1, 2, 3, 0, 0, 6 }, 0, 0 };
+        sh_mag_message m = { SH_MAG_RELOAD, { 0x01000001u, 2, 3, 0, 0, 6 }, 0, 0 };
         CHECK(sh_script_net_magazine(-1, &m));
         CHECK(g_ncustoms == 2 && g_customs[1].to_host && g_customs[1].len == sizeof m + 5);
         CHECK(!sh_script_net_receive_raw(0, g_customs[1].pkt, g_customs[1].len));
@@ -1532,7 +1536,7 @@ static void test_coop_local_player_and_input_mods(void)
     CHECK(sh_script_api_net_remote_input_mods(&g_ents[0], &rmask) == 0);
 
     {
-        sh_mag_message m = { SH_MAG_RESULT, { 1, 2, 3, 0, 0, 6 }, 6, 0 };
+        sh_mag_message m = { SH_MAG_RESULT, { 0x01000001u, 2, 3, 0, 0, 6 }, 6, 0 };
         CHECK(sh_script_net_receive_raw(1, g_customs[1].pkt, g_customs[1].len));
         CHECK(!sh_script_net_receive_raw(1, g_customs[1].pkt, g_customs[1].len - 1));
         CHECK(sh_script_net_magazine(1, &m));
@@ -1551,6 +1555,29 @@ static void test_coop_local_player_and_input_mods(void)
 }
 
 /* ---- 14. Typed, directed channels: net.on opts (args, from), CALL frames and the drop lines ---- */
+
+typedef struct delayed_call {
+    const uint8_t *bytes;
+    size_t len;
+} delayed_call;
+
+static DWORD WINAPI receive_off_thread(void *context)
+{
+    const delayed_call *call = (const delayed_call *)context;
+    return sh_script_net_receive_raw(1, call->bytes, call->len);
+}
+
+static void queue_for_owner(const uint8_t *bytes, size_t len)
+{
+    delayed_call call = {bytes, len};
+    DWORD accepted = 0;
+    HANDLE thread = CreateThread(NULL, 0, receive_off_thread, &call, 0, NULL);
+    CHECK(thread != NULL);
+    if (!thread) return;
+    CHECK(WaitForSingleObject(thread, INFINITE) == WAIT_OBJECT_0);
+    CHECK(GetExitCodeThread(thread, &accepted) && accepted == 1);
+    CloseHandle(thread);
+}
 
 static void test_typed_channels(void)
 {
@@ -1680,8 +1707,31 @@ static void test_typed_channels(void)
     bad[14] = 2;  CHECK(sh_script_net_receive_raw(1, bad, lens[8]) == 0);
     bad[14] = 17; CHECK(sh_script_net_receive_raw(1, bad, lens[8]) == 0);
     g_trace_buf[0] = 0;
-    bad[14] = 3;  CHECK(sh_script_net_receive_raw(1, bad, lens[8]) == 1);
+    bad[14] = 3;
+    CHECK(!sh_script_net_receive_raw(-1, bad, lens[8]));
+    CHECK(!sh_script_net_receive_raw(SH_NET_MAX_PEERS, bad, lens[8]));
+    CHECK(sh_script_net_receive_raw(1, bad, lens[8]) == 1);
     CHECK(!strcmp(g_trace_buf, "U:5:u|"));
+
+    /* A peer message queued on the network thread cannot cross a role
+     * change. A host call cannot survive replacement of that upstream. */
+    g_trace_buf[0] = 0;
+    queue_for_owner(bad, lens[8]);
+    CHECK(!*g_trace_buf);
+    g_fake_is_host = 0;
+    g_fake_host_peer = 1;
+    sh_script_net_pump();
+    CHECK(!*g_trace_buf);
+    queue_for_owner(bad, lens[8]);
+    g_fake_host_peer = 2;
+    sh_script_net_pump();
+    CHECK(!*g_trace_buf);
+    g_fake_host_peer = 1;
+    queue_for_owner(bad, lens[8]);
+    sh_script_net_pump();
+    CHECK(!strcmp(g_trace_buf, "U:5:u|"));
+    g_fake_is_host = 1;
+    g_fake_host_peer = 0;
 
     /* The runtime's count of the other machines: the engine's peers less this one. */
     CHECK(sh_script_remote_peers() == 2);
@@ -2109,7 +2159,7 @@ static void test_skin_frames(void)
 
 static void test_magazine_frames(void)
 {
-    sh_mag_message m = { SH_MAG_RELOAD, { 1, 2, 3, 0, 4, 5 }, 0, 0 };
+    sh_mag_message m = { SH_MAG_RELOAD, { 0x01000001u, 2, 3, 0, 4, 5 }, 0, 0 };
     uint8_t frame[5 + sizeof m] = {
         SH_NET_CUSTOM_MAGIC_0, SH_NET_CUSTOM_MAGIC_1, SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_MAGAZINE, 0
     };
@@ -2121,6 +2171,12 @@ static void test_magazine_frames(void)
     memcpy(frame + 5, &m, sizeof m);
     CHECK(!sh_script_net_receive_raw(-1, frame, sizeof frame));
     CHECK(!sh_script_net_receive_raw(1, frame, sizeof frame - 1));
+    frame[12] = 0; /* A local entity number cannot identify a player. */
+    CHECK(!sh_script_net_receive_raw(1, frame, sizeof frame));
+    frame[12] = 1;
+    frame[sizeof frame - 1] = 1; /* No proposed reserve or clip counts. */
+    CHECK(!sh_script_net_receive_raw(1, frame, sizeof frame));
+    frame[sizeof frame - 1] = 0;
     CHECK(sh_script_net_receive_raw(1, frame, sizeof frame));
     m.kind = SH_MAG_RESULT;
     memcpy(frame + 5, &m, sizeof m);

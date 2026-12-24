@@ -8,6 +8,7 @@
 typedef enum sh_sig_id {
     SH_SIG_AddCommand,
     SH_SIG_AddDialogWrapper,
+    SH_SIG_AddTemplatesForNewObjects,
     SH_SIG_AddToSelection,
     SH_SIG_AiAimFocusSite,
     SH_SIG_AiAlert,
@@ -929,6 +930,7 @@ typedef enum sh_sig_id {
 
 /* The byte count each hook overwrites, for a signature with one fixed detour window (its "detours" entry). */
 #define SH_SIG_STEAL_AddCommand 15
+#define SH_SIG_STEAL_AddTemplatesForNewObjects 14
 #define SH_SIG_STEAL_AiSpawn 19
 #define SH_SIG_STEAL_AmmoItemGetMaxCount 14
 #define SH_SIG_STEAL_AnimAddSyncLeaf 15
@@ -1134,6 +1136,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_VfArcadeInit 19
 #define SH_SIG_STEAL_VfAudioLogCleanup 15
 #define SH_SIG_STEAL_VfClipShutdown 18
+#define SH_SIG_STEAL_VfCmdExecToken 18
 #define SH_SIG_STEAL_VfEndLevelDestroy 15
 #define SH_SIG_STEAL_VfEndLevelInit 19
 #define SH_SIG_STEAL_VfFileView 15

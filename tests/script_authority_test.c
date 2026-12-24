@@ -14,6 +14,7 @@ static const struct { const char *bus, *name; int realm; } hooks[] = {
 #include "script_client_hooks.inc"
 };
 
+static int seen_binding[sizeof reviewed / sizeof reviewed[0]], seen_hook[sizeof hooks / sizeof hooks[0]];
 static int checked, exposed, errors, exposed_hooks;
 
 static void check_hooks(const char *bus, const sh_api_hook_info *rows, size_t count)
@@ -21,8 +22,10 @@ static void check_hooks(const char *bus, const sh_api_hook_info *rows, size_t co
     for (size_t i = 0; i < count; i++) {
         int realm = SH_API_REALM_SERVER;
         for (size_t j = 0; j < sizeof hooks / sizeof hooks[0]; j++) {
-            if (!strcmp(bus, hooks[j].bus) && !strcmp(rows[i].name, hooks[j].name))
+            if (!strcmp(bus, hooks[j].bus) && !strcmp(rows[i].name, hooks[j].name)) {
+                if (seen_hook[j]++) errors++;
                 realm = hooks[j].realm;
+            }
         }
         if (rows[i].realm != SH_API_REALM_SERVER) exposed_hooks++;
         if (rows[i].realm != realm) {
@@ -35,7 +38,7 @@ static void check_hooks(const char *bus, const sh_api_hook_info *rows, size_t co
 static int approved(const char *key)
 {
     for (size_t i = 0; i < sizeof reviewed / sizeof reviewed[0]; i++)
-        if (strcmp(key, reviewed[i]) == 0) return 1;
+        if (strcmp(key, reviewed[i]) == 0) return !seen_binding[i]++;
     return 0;
 }
 
@@ -99,6 +102,10 @@ int main(int argc, char **argv)
     walk(argv[1]);
     check_hooks("entity", SH_API_ENTITY_HOOKS, SH_API_EHOOK_COUNT);
     check_hooks("engine", SH_SCRIPT_HOOKS, SH_SCRIPT_HOOK_COUNT);
+    for (size_t i = 0; i < sizeof reviewed / sizeof reviewed[0]; i++)
+        if (seen_binding[i] != 1) errors++;
+    for (size_t j = 0; j < sizeof hooks / sizeof hooks[0]; j++)
+        if (seen_hook[j] != 1) errors++;
     /* A part can contain only hooks. Check completeness against the expanded
      * function index, which counts each root of a universal method. */
     if (checked != SH_API_ROW_COUNT || exposed != sizeof reviewed / sizeof reviewed[0] ||

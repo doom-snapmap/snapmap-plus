@@ -580,7 +580,7 @@ static int l_pursue(lua_State *L)
         sh_script_refuse(L, "\"pursue\" needs true or false for stop_at_target");
     ai = self_ai(L, "pursue", &h);
     target = other_entity(L, 2, "pursue");
-    if (!ai || !target || !(r = park(ai, h))) { lua_pushboolean(L, 0); return 1; }
+    if (!sh_script_api_can_reference(ai, target) || !(r = park(ai, h))) { lua_pushboolean(L, 0); return 1; }
     lua_pushboolean(L, issue_move(ai, r, arg_e(target), tol, flags,
                                  lua_toboolean(L, -1) ? SH_AI_ARRIVAL_STOP : SH_AI_ARRIVAL_CONTINUE));
     return 1;
@@ -745,6 +745,7 @@ static int l_aim_at(lua_State *L)
     ai = self_ai(L, "aim_at", &h);
     if (!ai) return action(L, 0);
     if (!lua_isnoneornil(L, 2) && !(ent = other_entity(L, 2, "aim_at"))) return action(L, 0);
+    if (ent && !sh_script_api_can_reference(ai, ent)) return action(L, 0);
     if (!(r = park(ai, h))) return action(L, 0);
     if (ent && !focus_entity_ok(ai, ent)) { focus_refused(L, r, ai, ent, "aim_at"); (void)run(ai, SH_AI_EV_CLEAR_AIM_FOCUS, NULL, 0, NULL); return action(L, 0); }
     if (ent) {   /* the focus guard: focus_entity_ok */
@@ -783,6 +784,7 @@ static int l_set_enemy(lua_State *L)
     ai = self_ai(L, "set_enemy", &h);
     if (!ai) return action(L, 0);
     if (!lua_isnoneornil(L, 2) && !(ent = other_entity(L, 2, "set_enemy"))) return action(L, 0);
+    if (ent && !sh_script_api_can_reference(ai, ent)) return action(L, 0);
     if (!(r = park(ai, h))) return action(L, 0);
     if (clear) {
         if (!g_engine->clear_enemy || !g_engine->clear_enemy(ai)) return action(L, 0);
@@ -1605,6 +1607,7 @@ static int l_focus(lua_State *L)
     ai = self_ai(L, "focus", &h);
     if (!ai) return 0;
     if (kind == 1 && !(ent = other_entity(L, 2, "focus"))) return 0;
+    if (kind == 1 && !sh_script_api_can_reference(ai, ent)) return action(L, 0);
     if (!(r = park(ai, h))) return 0;
     if (kind == 1 && !focus_entity_ok(ai, ent)) {
         focus_refused(L, r, ai, ent, "focus");

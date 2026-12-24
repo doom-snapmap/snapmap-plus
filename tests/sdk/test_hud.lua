@@ -75,16 +75,20 @@ function p:get(path) return path=="playerHealth.components[1].cur" and 25 or 50 
 player={local_player=function() return p end,all=function() return {p} end}
 net={is_client=function() return client end,is_multiplayer=function() return true end}
 function net.on(ch,fn,opts)
-    assert(opts.from=="host" and ch=="test_state")
+    assert(opts.from=="host" and ch=="test_state" and opts.args[2]=="player")
     received=fn
     return {remove=function() received=nil end}
 end
-local fail=true
-function net.send(target,ch,v)
-    assert(target==p and ch=="test_state")
+local fail,t=true,0
+function clock() return t end
+function net.send(target,ch,v,owner)
+    assert(target==p and ch=="test_state" and owner==p)
     if fail then fail=false; return false end
     sends=sends+1
-    received(1,v)
+    local host=player.local_player
+    player.local_player=function() return p end
+    received(1,v,owner)
+    player.local_player=host
     return true
 end
 local extra={nested={kills=1}}
@@ -101,19 +105,35 @@ hooks.hosttick(); hooks.hosttick(); hooks.hosttick()
 assert(sends==1)
 extra.nested.kills=2
 p.node="reloadinto"
+for i=1,9 do t=i/100; hooks.hosttick() end
+assert(sends==1)
+t=.11
 hooks.hosttick(); hooks.hosttick()
 assert(sends==2)
 p.loaded=0
 player.local_player=function() return p end
+local other=setmetatable({}, {__index=p})
+received(1,{},other)
+received(1,{weapon=p.weapon,loaded=99},other)
 hooks.clienthud_paint(h)
 assert(ctx.loaded==3 and ctx.capacity==8 and ctx.reserve==17 and ctx.reloading and ctx.extra.nested.kills==2)
 assert(masks.reticle and masks.weaponinfo)
+player.local_player=function() return other end
+hooks.clienthud_paint(h)
+assert(ctx.loaded==0)
+player.local_player=function() return nil end
+t=1.2
+p.loaded=3
+hooks.hosttick()
+assert(sends==3)
+p.loaded=0
+player.local_player=function() return p end
 p.weapon="stock"
 hooks.clienthud_paint(h)
 assert(not masks.reticle and not masks.weaponinfo)
 player.local_player=function() return nil end
 hooks.hosttick(); hooks.hosttick()
-assert(sends==3 and not remote.remote)
+assert(sends==4 and not remote.remote and not remote.remote_owner)
 player.local_player=function() return p end
 p.weapon="mods/abc/weapon/test"
 hooks.clienthud_paint(h)

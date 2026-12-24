@@ -856,7 +856,10 @@
       "name": "VfCmdExecToken",
       "pattern": "40 55 56 57 41 56 41 57 B8 70 40 00 00 E8 ?? ?? ?? 01 48 2B",
       "rva_vk": "0x2985D0",
-      "rva_gl": "0x298830"
+      "rva_gl": "0x298830",
+      "detours": [
+        { "in": "backend/commands.c", "steal": 18, "relocates": "0xD" }
+      ]
     },
     {
       "name": "VfSwfFileNotFound",

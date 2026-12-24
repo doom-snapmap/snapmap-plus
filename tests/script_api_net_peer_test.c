@@ -481,13 +481,13 @@ static void test_client_numbering(void)
     for (i = 0; i < g_nsent; i++) if (g_sent[i].to_host == 1) to_host++;
     CHECK(g_nsent == 3 && to_host == 3);
     CHECK(!strcmp(g_trace, "F:0:4:false|"));
-    /* The host's connection is the host (-1) to every handler; another connection keeps its index. */
+    /* Only the host's connection can deliver to a client and is exposed as -1. */
     g_trace[0] = 0;
     g_now += 1000;
     deliver(3, from, sizeof from);
     g_now += 1000;
     deliver(5, from, sizeof from);
-    CHECK(!strcmp(g_trace, "F:-1:9:true|F:5:9:false|"));
+    CHECK(!strcmp(g_trace, "F:-1:9:true|"));
     CHECK(mod_running());
     sh_script_map_end();
     sh_script_set_realm(SH_API_REALM_SERVER);

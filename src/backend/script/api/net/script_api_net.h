@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "../../../signatures.h"
+#include "../../script_handles.h"
 #include "../../weapon_sync.h"
 
 #ifdef __cplusplus
@@ -69,13 +70,15 @@ struct lua_State;
 #define SH_NET_MAX_USERS             32     /* lobby users read at once */
 #define SH_NET_NAME_MAX              64     /* a person's name, bytes */
 
-/* A spawn id is networked when its top byte is 1..0x7F: idGameLocal::UnregisterManagedObject (VK 0x1403BE440 /
- * GL 0x1403BDDA0) counts the others as local objects, and the spawn id serializer (VK 0x140B3BE70 / GL 0x1408D0360)
- * refuses them ("non-networked spawn ID"), writes the low 24 bits and reads them back as low24 | 0x01000000. The
- * low 24 bits are the entity's net id, the same on every machine. */
+/* Only ids that survive the managed-pointer round trip can be exported. */
 #define SH_NET_ID_MASK               0x00FFFFFFu
 #define SH_NET_ID_NETWORKED          0x01000000u
-#define SH_NET_IS_NETWORKED(spawn_id) (((spawn_id) & 0xFF000000u) != 0 && (int32_t)(spawn_id) > 0)
+#define SH_NET_IS_NETWORKED(spawn_id) sh_script_networked(spawn_id)
+
+static inline int sh_net_valid_id(uint32_t low)
+{
+    return low <= SH_NET_ID_MASK && sh_script_networked(low | SH_NET_ID_NETWORKED);
+}
 
 enum sh_net_val_tag {
     SH_NET_TAG_NIL    = 0x00,

@@ -84,7 +84,8 @@ static void check_image(const char *path)
     static const uint8_t prologue[SH_LT_STOLEN] = { 0x40, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57,
                                                     0x48, 0x83, 0xEC, 0x40, 0x48, 0xC7, 0x44, 0x24, 0x20,
                                                     0xFE, 0xFF, 0xFF, 0xFF };
-    sig_result r[2];
+    sig_result r[3];
+    const int ids[] = { SH_SIG_SnapshotTemplateWalk, SH_SIG_SnapshotTemplateReWalk, SH_SIG_AddTemplatesForNewObjects };
     uintptr_t copy, again;
     int i;
     if (!base) { printf("FAIL cannot map %s\n", path); g_fail = 1; return; }
@@ -92,13 +93,22 @@ static void check_image(const char *path)
     identity = sh_host_test_bind_image(base, wide);
     if (!identity) { printf("FAIL %s is not a supported executable\n", path); g_fail = 1; return; }
     printf("image %s: %s\n", path, identity->label);
-    for (i = 0; i < 2; i++) {
-        const sig_entry *s = &SH_SIGNATURES[i ? SH_SIG_SnapshotTemplateReWalk : SH_SIG_SnapshotTemplateWalk];
+    for (i = 0; i < 3; i++) {
+        const sig_entry *s = &SH_SIGNATURES[ids[i]];
         uint32_t rva = identity->vulkan ? s->rva_vk : s->rva_gl;
         CHECK(sig_resolve_one(base, s, &r[i]) == SIG_OK && r[i].rva == rva);
         CHECK(scan(base, s->pattern, hits, 4) == 1 && hits[0] == rva);
         printf("  %-24s rva=0x%X\n", s->name, rva);
     }
+    while (w < SH_LT_ADD_STOLEN) {
+        unsigned flags = 0;
+        size_t len = sh_x64_insn_len(base + r[2].rva + w, 32, &flags);
+        if (!len) break;
+        CHECK(!(flags & (SH_X64_RIP_RELATIVE | SH_X64_BRANCH_REL | SH_X64_LEAVES)));
+        w += (uint32_t)len;
+    }
+    CHECK(w == SH_LT_ADD_STOLEN);
+    w = 0;
     copy = sh_level_templates_call_target(base + r[0].rva + SH_LT_WALK_CALL);
     again = sh_level_templates_call_target(base + r[1].rva + SH_LT_REWALK_CALL);
     CHECK(copy && copy == again);

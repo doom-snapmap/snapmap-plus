@@ -1451,6 +1451,33 @@ static void run_zero_ammo_and_dead_swap_tests(const sh_script_source *src)
     CHECK(sh_script_status("weap_edge") == SH_SCRIPT_RUNNING);
     CHECK(g_ents[0].swap_count == 0);
     sh_script_map_end();
+
+    /* Neither a realm change nor death during bringup may restore old
+     * counts or remove the previous item on a later tick. */
+    for (int client = 0; client <= 1; ++client) {
+        init_fake_world();
+        g_ents[0].defer_noninstant_swap = 1;
+        g_src = k_zero_ammo_swap_script;
+        CHECK(sh_script_map_start(&mod, 1, src, 720 + client, 0.0) == 1);
+        sh_script_tick(1.0, 0.016);
+        CHECK(sh_script_weapon_pending_swaps() == 1);
+        CHECK(sh_script_weapon_queue_take(1, NULL, NULL, "old_variant"));
+        strcpy_s(g_ents[0].weapon, sizeof g_ents[0].weapon, "weapon/player/heavy_cannon_mm");
+        g_ents[0].clip_ammo = 7;
+        g_ents[0].reserve_ammo = 9;
+        if (client) {
+            sh_script_set_realm(SH_API_REALM_CLIENT);
+            CHECK(!sh_script_weapon_queue_take(1, NULL, NULL, "other_variant"));
+        } else {
+            g_ents[0].report_hp = 1;
+            g_ents[0].hp = 0;
+        }
+        sh_script_weapon_tick();
+        CHECK(!sh_script_weapon_pending_swaps() && !sh_script_weapon_pending_takes());
+        CHECK(g_ents[0].clip_ammo == 7 && g_ents[0].reserve_ammo == 9 && !g_ents[0].remove_calls);
+        sh_script_set_realm(SH_API_REALM_SERVER);
+        sh_script_map_end();
+    }
 }
 
 static const char *k_give_opts_script =
@@ -2302,6 +2329,8 @@ static void test_coop_cmd_key_held_and_client_1p_apis(const sh_script_source *sr
     /* 9c. Client realm: set_view_kick & weapon_spin_impulse succeed ONLY on player.local_player() (p2)
      * and refuse/return false on remote Host player (p1)! */
     g_fake_local_ply = &g_ents[2]; /* Client machine: p2 is player.local_player()! */
+    g_ents[2].nmeshes = 1;
+    g_ents[2].meshes[0] = g_ents[0].meshes[1];
     g_ents[0].spin_calls = 0; g_ents[2].spin_calls = 0;
     g_ents[0].kick_active = 0; g_ents[2].kick_active = 0;
     sh_script_set_realm(SH_API_REALM_CLIENT);
@@ -2321,6 +2350,9 @@ static void test_coop_cmd_key_held_and_client_1p_apis(const sh_script_source *sr
         "    assert(vk and math.abs(vk.pitch + 2.5) < 0.01)\n"
         "    assert(p1:weapon_spin_impulse(360, 360) == false)\n"
         "    assert(p2:weapon_spin_impulse(360, 360) == true)\n"
+        "    assert(not p1:hands_play_action('reload') and p2:hands_play_action('reload'))\n"
+        "    assert(not p1:weapon_set_submesh('mod_scope', true))\n"
+        "    assert(p2:weapon_set_submesh('mod_scope', true))\n"
         "    assert(p2:weapon_state() ~= nil)\n"
         "end)\n";
     CHECK(sh_script_map_start(&mod, 1, src, 902, 0.0) == 1);
@@ -2328,7 +2360,9 @@ static void test_coop_cmd_key_held_and_client_1p_apis(const sh_script_source *sr
     CHECK(sh_script_status("coop_kh") == SH_SCRIPT_RUNNING);
     CHECK(g_ents[0].kick_active == 0 && g_ents[2].kick_active == 1);
     CHECK(g_ents[0].spin_calls == 0 && g_ents[2].spin_calls == 1);
+    CHECK(!g_ents[0].meshes[1].visible && g_ents[2].meshes[0].visible);
     sh_script_map_end();
+    CHECK(!g_ents[2].meshes[0].visible);
     sh_script_set_realm(SH_API_REALM_SERVER);
     g_fake_local_ply = &g_ents[0];
 }

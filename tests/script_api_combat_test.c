@@ -1521,9 +1521,20 @@ static void test_credited_hit(void)
 }
 
 /* A script holds its projectiles for as long as it likes. */
+static int remote_count(void) { return 1; }
+
 static void test_projectiles_held(void)
 {
     int i, steered, gone_ok;
+    sh_script_set_remote_peers(remote_count);
+    run("api = 1\n"
+        "on.spawn('ai/brute', function(self)\n"
+        "  assert(not self:fire('rocket', 'muzzle', ent(2)))\n"
+        "  print('local attacker refused')\n"
+        "end)\n");
+    CHECK(sh_script_status(SALT) == SH_SCRIPT_RUNNING && has(log_now(), "local attacker refused"));
+    CHECK(sh_script_combat_launches() == 0);
+    sh_script_set_remote_peers(NULL);
     run("api = 1\n"
         "rockets = {}\n"
         "on.spawn('ai/brute', function(self)\n"

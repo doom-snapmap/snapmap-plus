@@ -495,6 +495,11 @@ Inline `mod.json` requirements still work. Define each console variable and each
 command list in one location. Refresh checks variable names without regard to case.
 Keep generated campaign settings out of both files. Refresh records them in `.build/`.
 
+For co-op, use presentation settings only. Resource and image availability
+requirements generated for campaign assets still apply. Command lists and
+general gameplay settings require a solo session. Use host-side script
+bindings for gameplay changes and local HUD callbacks for presentation.
+
 ### Explicit registrations
 
 Use `gameplay/carriers.json` when a converted pack needs to register files explicitly.
@@ -683,6 +688,26 @@ for AI navigation, an actor placed directly, stock content), needs Snapmap+. Pub
 
 The Mods tab's map window (**Map > Installed Mods**) shows which of the two the open map is, under **Who can play it**,
 with what makes it need Snapmap+ and the description line its publish will carry.
+
+### Testing a map with other players
+
+Start both machines on the same published revision. After a republish, open
+a fresh lobby and check the selected revision if the old room still appears.
+Keep the same room placements, order, collision files and navigation data
+for everyone. Spawn interactive objects once on the host. Use the world kit
+to present the result on each machine.
+
+Try joining after a skin change and during a reload. Equip different weapons
+on the two players, fire each one, release the trigger, then die and respawn.
+Each player should see the other's chosen body and hear the world sound.
+Check hands, crosshair, ammo and timed effects from each local view, including
+with the HUD hidden. Repeat after a round restart.
+
+Use the weapon's declared clips, projectile and damage links. Keep predicted
+damage within its declared maximum. Let the engine account for shots and the
+weapon kit reconcile reloads. Run developer commands and Studio edits in a
+solo session. Shared sessions restrict console changes and editor writes.
+See [co-op authority and replication](engine-api.md#co-op-authority-and-replication).
 
 ## Zero-Lua objects, custom logic nodes, audio and kits
 

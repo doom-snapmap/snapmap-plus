@@ -20,11 +20,16 @@ function net.on(ch,fn,opts)
     delivered=fn
     return {remove=function() delivered=nil end}
 end
-function net.send(p,ch,data)
-    assert(p==ply and ch=="rifle_state")
+local wire_time=0
+function clock() return wire_time end
+function net.send(p,ch,data,owner)
+    assert(p==ply and ch=="rifle_state" and owner==ply)
     if fail then fail=false; return false end
     sends=sends+1
-    delivered(1,data)
+    local host=player.local_player
+    player.local_player=function() return ply end
+    delivered(1,data,owner)
+    player.local_player=host
     return true
 end
 on={}
@@ -188,6 +193,7 @@ fail=true
 host.tick();host.tick();host.tick()
 assert(sends==1 and remote.remote.icon=="mods/publisher/own")
 data.extra.hits=3
+wire_time=.11
 host.tick()
 assert(sends==2 and remote.remote.extra.hits==3)
 player.local_player=function() return ply end

@@ -4,6 +4,7 @@
 #define SH_WEAPON_SYNC_H
 
 #include <stdint.h>
+#include "script_handles.h"
 
 typedef struct sh_mag_state {
     uint32_t player, weapon, ammo;
@@ -36,7 +37,8 @@ static inline int sh_mag_same_item(const sh_mag_state *a, const sh_mag_state *b)
 
 static inline int sh_mag_valid(const sh_mag_message *m, int client, int from_host)
 {
-    if (m->before.mode < 0 || m->before.mode > 1 ||
+    if (!m || !sh_script_networked(m->before.player) || m->before.player == SH_SCRIPT_SPAWN_ID_WORLD ||
+        !m->before.weapon || !m->before.ammo || m->before.mode < 0 || m->before.mode > 1 ||
         m->before.clip < 0 || m->before.reserve < 0) return 0;
     if (!client)
         return !from_host && m->kind == SH_MAG_RELOAD && !m->clip && !m->reserve;
@@ -44,10 +46,20 @@ static inline int sh_mag_valid(const sh_mag_message *m, int client, int from_hos
            m->clip >= 0 && m->reserve >= 0;
 }
 
+/* Resolve only a current player slot. A peer index and a spawn generation
+ * are distinct identities and both must still match at delivery.
+ * The transport authenticates the host peer before client dispatch. */
+static inline int sh_mag_owner(const sh_mag_message *m, uint32_t spawn, int peer, int sender, int client)
+{
+    if (sender < 0 || !sh_mag_valid(m, client, client) || m->before.player != spawn) return 0;
+    if (client) return peer == -1;
+    return sender == peer;
+}
+
 static inline int sh_mag_propose(const sh_mag_state *host, const sh_mag_message *m,
                                  int capacity, int per_reload)
 {
-    if (m->kind != SH_MAG_RELOAD || !sh_mag_same_item(host, &m->before) ||
+    if (!sh_mag_valid(m, 0, 0) || !sh_mag_same_item(host, &m->before) ||
         host->clip != m->before.clip || host->reserve != m->before.reserve) return 0;
     return sh_mag_rounds(host->clip, host->reserve, capacity, per_reload);
 }
@@ -58,7 +70,8 @@ static inline int sh_mag_reconcile(const sh_mag_state *local, const sh_mag_messa
                                    int capacity, int per_reload, int *clip, int *reserve)
 {
     int spent = 0;
-    if (!sh_mag_same_item(local, &m->before) || m->clip > capacity) return 0;
+    if (!sh_mag_valid(m, 1, 1) || !sh_mag_same_item(local, &m->before) ||
+        m->clip > capacity || m->before.clip > capacity || local->clip < 0) return 0;
     if (m->kind == SH_MAG_RESULT) {
         int n = sh_mag_rounds(m->before.clip, m->before.reserve, capacity, per_reload);
         if (local->reserve != m->before.reserve - n) return 0;

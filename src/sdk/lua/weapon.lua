@@ -58,11 +58,13 @@ local function decl_text(v)
     return nil
 end
 
-local function matches_def(actual, wanted)
+local function matches_def(actual, wanted, salt)
     local a = decl_text(actual)
     local w = decl_text(wanted)
     if not a or not w or w == "" then return false end
     if a == w then return true end
+    local owner = a:match("^mods/([^/]+)/")
+    if owner and salt and owner ~= salt then return false end
     local n = #w
     if #a > n and a:sub(#a - n) == "/" .. w then return true end
     return false
@@ -134,13 +136,22 @@ local function draw_default_reticle(h, cfg, ctx)
     end
 end
 
-M.damage_hit = combat.damage_hit
+local function client_realm()
+    return net and net.is_client and net.is_client()
+end
+
+function M.damage_hit(target, opts)
+    if client_realm() then return false end
+    return combat.damage_hit(target, opts)
+end
 
 local function register(def_name, spec, exact)
     assert(type(def_name) == "string" and def_name ~= "", "weapon.register needs a weapon decl name")
     assert(type(spec) == "table", "weapon.register needs a spec table")
 
     local key = "swep:" .. def_name
+    local client_only = client_realm()
+    local salt = ui and ui.hud_material and ui.hud_material("_hud"):match("^mods/([^/]+)/")
 
     local base_cooldown = tonumber(spec.cooldown) or 0
     local base_alt_cooldown = tonumber(spec.alt_cooldown) or base_cooldown
@@ -230,10 +241,10 @@ local function register(def_name, spec, exact)
 
     local function matches_weapon(actual)
         if exact then return decl_text(actual) == def_name end
-        if matches_def(actual, def_name) then return true end
+        if matches_def(actual, def_name, salt) then return true end
         if mods then
             for i = 1, #mods do
-                if mods[i].decl and matches_def(actual, mods[i].decl) then
+                if mods[i].decl and matches_def(actual, mods[i].decl, salt) then
                     return true
                 end
             end
@@ -248,7 +259,7 @@ local function register(def_name, spec, exact)
     end
 
     local function apply_submeshes(ply, map)
-        if not ply or type(map) ~= "table" then return end
+        if not ply or ply~=player.local_player() or type(map) ~= "table" then return end
         for mesh_name, vis in pairs(map) do
             if type(mesh_name) == "string" and mesh_name ~= "" then
                 ply:weapon_set_submesh(mesh_name, vis ~= false)
@@ -340,6 +351,7 @@ local function register(def_name, spec, exact)
     function handle:update_meters(dt, charging, ply) advance_meters(state_of(ply), tonumber(dt) or 0, charging == true) end
     function handle:cooldown_fraction(ply)
         local s = state_of(ply)
+        if client_only and s.remote_cooldown then return s.remote_cooldown end
         local mod = current_mod(s)
         local cd = tonumber((mod and mod.cooldown) or base_cooldown) or 0
         if cd <= 0 then return 1.0 end
@@ -347,7 +359,7 @@ local function register(def_name, spec, exact)
     end
 
     function handle:set_mod(ply, target)
-        if not mods or #mods == 0 then return false end
+        if client_only or not mods or #mods == 0 then return false end
         local idx = nil
         if type(target) == "number" then
             idx = math.floor(target)
@@ -377,7 +389,7 @@ local function register(def_name, spec, exact)
         local swapped_decl = false
         if ply and new_mod.decl and new_mod.decl ~= "" then
             local cur = ply:active_weapon()
-            if not matches_def(cur, new_mod.decl) then
+            if not matches_def(cur, new_mod.decl, salt) then
                 local sopts = {}
                 if type(spec.swap_opts) == "table" then
                     for k, v in pairs(spec.swap_opts) do sopts[k] = v end
@@ -414,7 +426,7 @@ local function register(def_name, spec, exact)
     end
 
     function handle:next_mod(ply)
-        if not mods or #mods == 0 then return nil end
+        if client_only or not mods or #mods == 0 then return nil end
         local s = state_of(ply)
         local nxt = ((s.active_mod_idx or 0) % #mods) + 1
         handle:set_mod(ply, nxt)
@@ -422,6 +434,7 @@ local function register(def_name, spec, exact)
     end
 
     function handle:damage_hit(ply, target, opts)
+        if client_only then return false end
         local mod = current_mod(state_of(ply))
         local merged = {}
         if type(opts) == "table" then
@@ -444,7 +457,7 @@ local function register(def_name, spec, exact)
 
     function handle:hitscan(ply, opts)
         opts = opts or {}
-        if not ply then return nil end
+        if client_only or not ply then return nil end
         local origin, fwd = ply:weapon_muzzle_pos(opts.slot)
         if not origin or not fwd then return nil end
         local to = origin + fwd * (tonumber(opts.range) or 4096)
@@ -463,8 +476,6 @@ local function register(def_name, spec, exact)
         return tr
     end
 
-    local client_only = net.is_client()
-
     -- Hooks: deploy & holster (server-only hooks; skipped in co-op client realm)
     local need_deploy = (not client_only) and ((spec.on_deploy ~= nil) or (mods ~= nil) or want_hide_stock)
     if need_deploy then
@@ -480,7 +491,7 @@ local function register(def_name, spec, exact)
                 -- Sync active mod index if a specific variant decl was deployed directly.
                 if mods then
                     for i = 1, #mods do
-                        if mods[i].decl and matches_def(name, mods[i].decl) then
+                        if mods[i].decl and matches_def(name, mods[i].decl, salt) then
                             s.active_mod_idx = i
                             break
                         end
@@ -619,13 +630,13 @@ local function register(def_name, spec, exact)
     -- A manual publisher takes precedence over derived meters. Hashing the
     -- declaration keeps a SWEP's channel stable across registration orders.
     local telemetry
-    if on.hud_collect and hud_kit.publish_weapon and spec.hud~=false then
+    local sync_view = mods or has_any_reticle or spec.draw_hud
+    if on.hud_collect and hud_kit.publish_weapon and (spec.hud~=false or sync_view) then
         local id = 0
         for i=1,#def_name do id = (id*31+def_name:byte(i)) & 0x7fffffff end
         local opts = type(spec.hud)=="table" and spec.hud or {}
         local function derived(ply,active)
             local s = state_of(ply)
-            tick_meters_from_clock(s,false)
             local mod = current_mod(s) or {}
             local data = {title=opts.title or mod.title or spec.title,icon=opts.icon or mod.icon or spec.icon}
             if mod.heat_per_shot or spec.heat_per_shot or spec.initial_heat then
@@ -647,10 +658,40 @@ local function register(def_name, spec, exact)
             end
             return data
         end
+        -- A remote reticle and its mesh variants use the same owner-scoped
+        -- sample as the weapon card. No firing, swap or overheat callbacks
+        -- run on the receiving machine. Never transmit a game-clock epoch.
+        local function snapshot(ply,active,entry)
+            local s = state_of(ply)
+            tick_meters_from_clock(s,false)
+            local data
+            if spec.hud==false then data={mode="none"}
+            else data=(opts.state or derived)(ply,active,entry) end
+            if not data or not sync_view then return data end
+            local out = {}
+            for k,v in pairs(data) do out[k]=v end
+            out.swep = {mod=s.active_mod_idx,heat=s.heat,overheated=s.overheated,
+                charge=s.charge,cooldown=handle:cooldown_fraction(ply)}
+            return out
+        end
+        local function present(ctx)
+            local view = ctx.packet and ctx.packet.swep
+            if client_only and view then
+                local s = state_of(ctx.player)
+                s.heat,s.charge,s.overheated = view.heat,view.charge,view.overheated
+                s.remote_cooldown = view.cooldown
+                if mods and mods[view.mod] then
+                    s.active_mod_idx = view.mod
+                    apply_submeshes(ctx.player,mods[view.mod].submeshes)
+                end
+            end
+            if opts.viewmodel then opts.viewmodel(ctx) end
+        end
         telemetry = hud_kit.publish_weapon({[def_name]=spec},{
             resolve=function(_,active) if matches_weapon(active) then return spec end end,
-            channel=opts.channel or "sw"..id, state=opts.state or derived, automatic=true,
-            viewmodel=opts.viewmodel, cursor=opts.cursor, exclusive_cursor=opts.exclusive_cursor
+            channel=opts.channel or "sw"..id, state=snapshot, automatic=true,
+            viewmodel=(client_only and sync_view) and present or opts.viewmodel,
+            viewmodel_only=spec.hud==false, cursor=opts.cursor, exclusive_cursor=opts.exclusive_cursor
         })
     end
 
@@ -671,7 +712,7 @@ local function register(def_name, spec, exact)
             sync_stock_reticle(is_eq and sight)
             if not is_eq then return end
 
-            tick_meters_from_clock(s, false)
+            if not client_only then tick_meters_from_clock(s, false) end
 
             local mod = current_mod(s)
             local ctx = {
@@ -764,21 +805,21 @@ function Class:bind(id)
     if spec.reload then
         local held = setmetatable({}, { __mode = "k" })
         on.before_player_input(key, function(ply, cmd)
+            if client and ply ~= player.local_player() then return end
             if ply:active_weapon() ~= name then held[ply] = nil; return end
             local down = ply == player.local_player() and cmd:key_held("R")
             local requested = cmd:pressed("RELOAD") or (down and not held[ply])
             held[ply] = down
             if not requested or cmd.inhibited or cmd:held("MELEE") then return end
+            -- A stale local magazine or hands sample can decline prediction.
+            -- The host still needs the input edge to evaluate its own state.
+            if client then cmd:set_button("RELOAD") end
             local clip, capacity, reserve = ply:weapon_magazine()
-            if not clip or not capacity or not reserve then
-                if client then cmd:set_button("RELOAD") end
-                return
-            end
+            if not clip or not capacity or not reserve then return end
             if clip >= capacity or reserve <= 0 then return end
             local h = ply:hands_state()
             if not h or (h.weapon and h.weapon ~= name) or h.pending_action == "reload" or
                (h.node or ""):match("^reload") or (h.state or ""):match("^reloading") then return end
-            if client then cmd:set_button("RELOAD") end
             if ply:hands_play_action("reload") then
                 cmd:clear_button("SPRINT")
                 cmd:clear_button("PRIMARY")
@@ -836,6 +877,7 @@ local function body_kind(self, e)
 end
 
 function Tractor:find(owner, eye, forward)
+    if client_realm() then return end
     local best, score
     local function consider(e)
         if e == owner or claimed[e] or not e:exists() or e:is_player() then return end
@@ -876,9 +918,9 @@ function Tractor:find(owner, eye, forward)
 end
 
 function Tractor:catch(owner, target, t)
-    if not target or not owner:exists() then return end
+    if client_realm() or not target or not owner:exists() or not owner:alive() then return end
     local e = target.entity
-    if claimed[e] or not e:exists() then return end
+    if not e or e == owner or claimed[e] or not e:exists() or e:is_player() then return end
     if target.round then
         if not e:remove() then return end
         target.half = physics.vec3(self.padding,self.padding,self.padding)
@@ -892,15 +934,20 @@ function Tractor:catch(owner, target, t)
         e:wake_physics()
         e:set_velocity(target.point*0)
     end
-    target.owner, target.time = owner, t
+    target.owner, target.time, target.controller = owner, t, self
     claimed[e] = target
     return target
 end
 
 function Tractor:hold(h, eye, forward, t)
+    if client_realm() or not h or h.controller ~= self then return end
     local e = h.entity
     if claimed[e] ~= h then return end
-    if not h.round and (not e:exists() or (h.kind == "actor" and not e:alive())) then return end
+    if not h.owner:exists() or not h.owner:alive() or
+        (not h.round and (not e:exists() or (h.kind == "actor" and not e:alive()))) then
+        self:release(h)
+        return
+    end
     local opts = {ignore=h.round and h.owner or {h.owner,e}}
     local function limit(a,b)
         local hit = physics.trace_box(a,b,h.half*(-1),h.half,opts)
@@ -922,7 +969,7 @@ function Tractor:hold(h, eye, forward, t)
 end
 
 function Tractor:release(h, direction)
-    if not h or claimed[h.entity] ~= h then return end
+    if client_realm() or not h or h.controller ~= self or claimed[h.entity] ~= h then return end
     local e = h.entity
     claimed[e] = nil
     local fire = direction and h.owner:exists() and h.owner:alive()

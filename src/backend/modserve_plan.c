@@ -2956,6 +2956,13 @@ int sh_modserve_requirements_apply(const sh_modserve_gate_ops *ops, const char *
         ms_held *h = &g_held[i];
         char *now = NULL;
         int set;
+        if (h->needed && ops->allow_requirement && !ops->allow_requirement(h->name, h->want)) {
+            /* Keep r.needed so the bundle fails its gate. A previously held
+             * solo value takes the normal release path, including readback. */
+            ms_log("%s: requirement %s unavailable in a shared session", phase, h->name);
+            h->state = -1;
+            h->needed = 0;
+        }
         if (!h->needed && !h->tracked) continue;
         if (ops->read(ops->context, h->name, &now) != 1) {
             refused[i] = 1;

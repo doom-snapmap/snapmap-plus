@@ -123,6 +123,9 @@ client = true
 spec.reticle = function(_, e, ctx) assert(e == ply and ctx.weapon == name); paints = paints + 1 end
 spec.secondary_fire = function() error("unexpected client fire") end
 local client_gun = weapon.register(name, spec)
+hit = nil
+check("client cannot trace a shot or apply a hit", not client_gun:hitscan(ply, opts)
+      and not client_gun:damage_hit(ply, target, opts) and not weapon.damage_hit(target, opts) and not hit)
 check("client installs only presentation", hooks.hud_paint and not hooks.weapon_fire and not hooks.weapon_deploy
       and not hooks.before_weapon_holster and not hooks.before_player_input)
 hooks.hud_paint({})
@@ -156,10 +159,27 @@ local beam = weapon.tractor_beam({speed=900,round=function(e) return "reflected"
 local eye, aim = vec(0,0,0),vec(1,0,0)
 check("no capture behind user", not beam:find(ply,eye,aim*(-1)))
 local target=beam:find(ply,eye,aim)
+client = true
+check("client cannot acquire or consume a shot", not beam:find(ply,eye,aim)
+      and not beam:catch(ply,target,0) and not ball.gone)
+client = false
+local other = {exists=function() return true end, is_player=function() return true end}
+check("a fabricated claim cannot capture a player", not beam:catch(ply,{entity=other},0))
 local grip=beam:catch(ply,target,0)
 check("single claim consumes original shot", ball.gone and grip and not beam:catch(ply,target,0))
+local other_beam = weapon.tractor_beam()
+check("another beam cannot throw a held shot", not other_beam:release(grip,aim))
+client = true
+check("client cannot move or throw a held shot", not beam:hold(grip,eye,aim,.1) and not beam:release(grip,aim))
+client = false
 check("inertial hold", beam:hold(grip,eye,aim,.1).x < 300)
 check("one return only", beam:release(grip,aim)=="shot" and not beam:release(grip,aim))
+ball.gone = false
+local second = beam:catch(ply,beam:find(ply,eye,aim),0)
+function ply:alive() return false end
+check("losing the owner drops the grip", second and not beam:hold(second,eye,aim,.1))
+function ply:alive() return true end
+check("a later life cannot launch the old shot", not beam:release(second,aim))
 
 -- Incoming chest-aimed projectile (-30z below eye) inside shooter's outer AABB is caught cleanly,
 -- while off-axis props at the same lateral offset stay unselected.

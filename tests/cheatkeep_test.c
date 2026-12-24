@@ -121,8 +121,22 @@ static void test_the_end_of_play_reads_nothing(void)
     assert(sh_cheat_keep_poll(&k, 1, spawns_of) == 0);
 }
 
+static void test_peer_join(void)
+{
+    sh_cheat_keep k = {0};
+    uint8_t flags = 0x21, noclip = 0x0c;
+    sh_cheat_keep_note(&k, &player_a, 1, 0, 0x20, 1);
+    sh_cheat_keep_note(&k, &player_a, 1, 1, 4, 1);
+    sh_cheat_keep_release(&k, &player_a, 1, &flags, &noclip);
+    assert(flags == 1 && noclip == 8 && !sh_cheat_keep_active(&k));
+    sh_cheat_keep_note(&k, &player_a, 1, 0, 1, 1);
+    sh_cheat_keep_release(&k, &player_a, 2, &flags, &noclip);
+    assert(flags == 1 && !sh_cheat_keep_active(&k));
+}
+
 int main(void)
 {
+    test_peer_join();
     test_no_target_flag();
     test_a_spawn_does_not_undo_a_cheat();
     test_engine_writes_between_spawns_stand();

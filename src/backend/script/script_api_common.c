@@ -539,12 +539,44 @@ sh_script_earg sh_script_earg_no_anim(void)
     return a;
 }
 
+int sh_script_api_shared_actor(void *actor)
+{
+    if (!actor || sh_script_realm() == SH_API_REALM_CLIENT) return 0;
+    return sh_script_remote_peers() == 0 || (ENG(spawn_id) && sh_script_networked(g_engine.spawn_id(actor)));
+}
+
+int sh_script_api_can_reference(void *child, void *master)
+{
+    uint32_t id;
+    if (!child || !master || sh_script_realm() == SH_API_REALM_CLIENT) return 0;
+    if (sh_script_remote_peers() == 0) return 1;
+    if (!ENG(spawn_id)) return 0;
+    id = g_engine.spawn_id(child);
+    if (id == SH_SCRIPT_SPAWN_ID_NONE) return 0;
+    return !(id >> 24) || (sh_script_networked(id) && sh_script_networked(g_engine.spawn_id(master)));
+}
+
+/* Check retained entity arguments before both immediate and queued events.
+ * A trace, a damage source or a point sampled from another entity is transient. */
+static int event_refs_ok(void *ent, const char *name, const sh_script_earg *args, int n)
+{
+    if (!n) return 1;
+    if (!args) return 0;
+    if (_strnicmp(name, "bind", 4) && _stricmp(name, "setOwner") &&
+        _stricmp(name, "setEnemy") && _stricmp(name, "setTarget")) return 1;
+    for (int i = 0; i < n; ++i)
+        if ((args[i].type == 'e' || args[i].type == 'E') && args[i].p &&
+            !sh_script_api_can_reference(ent, args[i].p)) return 0;
+    return 1;
+}
+
 int sh_script_api_event(void *ent, const char *name, const sh_script_earg *args, int n, sh_script_earg *ret)
 {
     sh_script_earg r;
     int ok;
     memset(&r, 0, sizeof r);
-    if (!ent || !name || n < 0 || n > SH_SCRIPT_EVENT_ARGS || !ENG(event)) {
+    if (!ent || !name || n < 0 || n > SH_SCRIPT_EVENT_ARGS || !ENG(event) ||
+        !event_refs_ok(ent, name, args, n)) {
         if (ret) *ret = r;
         return 0;
     }
@@ -555,7 +587,8 @@ int sh_script_api_event(void *ent, const char *name, const sh_script_earg *args,
 
 int sh_script_api_post(void *ent, const char *name, const sh_script_earg *args, int n)
 {
-    if (!ent || !name || n < 0 || n > SH_SCRIPT_EVENT_ARGS || !ENG(event)) return 0;
+    if (!ent || !name || n < 0 || n > SH_SCRIPT_EVENT_ARGS || !ENG(event) ||
+        !event_refs_ok(ent, name, args, n)) return 0;
     return g_engine.event(ent, name, args, n, NULL, 1);
 }
 

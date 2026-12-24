@@ -52,7 +52,7 @@ static void reload(sh_mag_state *client, sh_mag_state *host, int per_reload, int
  * combat checks during flight, including a state change in mid-reload. */
 static void airborne_reload(void)
 {
-    sh_mag_state host = { 1, 4, 7, 1, 2, 10 }, guest = host;
+    sh_mag_state host = { 0x01000001u, 4, 7, 1, 2, 10 }, guest = host;
     int noclip = 1, altitude = 0, vertical_velocity = 30;
     for (int frame = 0; frame < 120; ++frame) {
         if (frame == 20) shoot(&guest, &host, 2, 0);
@@ -101,7 +101,7 @@ static void reload(sh_mag_state *client, sh_mag_state *host, int per_reload, int
 
 int main(void)
 {
-    sh_mag_state host = { 1, 2, 3, 0, 6, 30 }, client = host;
+    sh_mag_state host = { 0x01000001u, 2, 3, 0, 6, 30 }, client = host;
     sh_mag_message m = { SH_MAG_RELOAD, host, 0, 0 };
     damage splash = { 100.0f }, chain = { 1.0f, 1 }, other = { 1.0f };
     projectile p = {0};
@@ -110,6 +110,27 @@ int main(void)
     int clip, reserve;
 
     airborne_reload();
+    CHECK(sh_mag_owner(&m, host.player, 2, 2, 0));
+    CHECK(!sh_mag_owner(&m, host.player, 1, 2, 0));
+    CHECK(!sh_mag_owner(&m, host.player, -1, -1, 0));
+    CHECK(!sh_mag_owner(&m, host.player + 0x1000, 2, 2, 0));
+    CHECK(!sh_mag_owner(&m, host.player, -1, 2, 1));
+    m.before.player = 1;
+    CHECK(!sh_mag_valid(&m, 0, 0));
+    m.before.player = SH_SCRIPT_SPAWN_ID_NONE;
+    CHECK(!sh_mag_valid(&m, 0, 0));
+    m.before.player = SH_SCRIPT_SPAWN_ID_WORLD;
+    CHECK(!sh_mag_valid(&m, 0, 0));
+    m.before = host;
+    m.before.weapon = 0;
+    CHECK(!sh_mag_valid(&m, 0, 0));
+    m.before = host;
+    m.before.ammo = 0;
+    CHECK(!sh_mag_valid(&m, 0, 0));
+    m.before = host;
+    m.before.clip = -1;
+    CHECK(!sh_mag_valid(&m, 0, 0));
+    m.before = host;
     CHECK(!ammo_debt(-2, 30, 0.1f, 0) && ammo_debt(-3, 30, 0.1f, 0));
     CHECK(ammo_debt(-1, 1, 0.0f, 0) && !ammo_debt(-300, 1, 0.0f, 1));
     shoot(&client, &host, 1000, 1);
@@ -135,6 +156,9 @@ int main(void)
     m.clip = 6;
     CHECK(!sh_mag_valid(&m, 0, 0));
     m.kind = SH_MAG_SET;
+    CHECK(sh_mag_owner(&m, host.player, -1, 2, 1));
+    CHECK(!sh_mag_owner(&m, host.player, 1, 2, 1));
+    CHECK(!sh_mag_owner(&m, host.player, -1, -1, 1));
     CHECK(sh_mag_reconcile(&client, &m, 6, -1, &clip, &reserve) && clip == 6 && !reserve);
     m.before.player++;
     CHECK(!sh_mag_reconcile(&client, &m, 6, -1, &clip, &reserve));
@@ -143,8 +167,8 @@ int main(void)
     CHECK(!sh_mag_valid(&m, 1, 1));
     /* The previous shell's reply cannot undo the next shell. A correction
      * for the latest event preserves a shot taken while it was in flight. */
-    m = (sh_mag_message){ SH_MAG_RESULT, { 1, 2, 3, 0, 2, 4 }, 2, 4 };
-    client = (sh_mag_state){ 1, 2, 3, 0, 4, 2 };
+    m = (sh_mag_message){ SH_MAG_RESULT, { 0x01000001u, 2, 3, 0, 2, 4 }, 2, 4 };
+    client = (sh_mag_state){ 0x01000001u, 2, 3, 0, 4, 2 };
     CHECK(!sh_mag_reconcile(&client, &m, 6, 1, &clip, &reserve));
     client.clip = 2;
     client.reserve = 3;

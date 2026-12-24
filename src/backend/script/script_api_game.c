@@ -876,19 +876,40 @@ static void signals_wanted(void)
 
 static int mod_variable(lua_State *L, const char *name, int setting);
 
+/* Shared access includes unclassified engine controls. In a shared session
+ * only explicitly classified settings have a writer. A bundle requirement
+ * is evaluated on every machine before the Lua realm has been selected. */
+int sh_script_game_requirement_allowed(const char *name, const char *value)
+{
+    if (!sh_script_dev_locked()) return 1;
+    /* Campaign assets require the same resource availability at level load.
+     * These two build requirements never grant a Lua or console write. */
+    if (name && value && !strcmp(value, "0") &&
+        (!_stricmp(name, "g_useResourceBlackList") || !_stricmp(name, "g_useImageBlackList"))) return 1;
+    const sh_api_cvar_policy *p = sh_policy_cvar(name);
+    return p && p->access == SH_API_ACCESS_WRITE_RESTORE && p->realm == SH_API_REALM_CLIENT;
+}
+
+static int restricted_setting(const char *name)
+{
+    const sh_api_cvar_policy *p = sh_policy_cvar(name);
+    if (!p || p->access != SH_API_ACCESS_WRITE_RESTORE) return 1;
+    return p->realm != SH_API_REALM_CLIENT &&
+           !(p->realm == SH_API_REALM_SERVER && sh_script_realm() == SH_API_REALM_SERVER);
+}
+
 static int console_cvar(lua_State *L, int setting)
 {
     const char *call = setting ? "console.set" : "console.get", *why = NULL;
     const char *name = sh_script_api_check_text(L, 1, call, "the cvar's name", SH_SCRIPT_TEXT_ANY);
     unsigned access = sh_policy_cvar_access(name, &why);
-    const sh_api_cvar_policy *policy = sh_policy_cvar(name);
     char *was;
     if (lua_gettop(L) != 1 + setting) return sh_script_refuse(L, "%s takes %s", call, setting ? "a name and a value" : "one name");
     if (mod_variable(L, name, setting)) return 1;
     if (setting && (access != SH_API_ACCESS_WRITE_RESTORE || (OP(cvar_archived) && g_ops.cvar_archived(name) > 0)))
         return sh_script_refuse(L, "console.set cannot change %s: %s", name, why ? why : "the game saves this setting");
-    if (setting && policy && policy->realm == SH_API_REALM_SERVER && sh_script_realm() == SH_API_REALM_CLIENT)
-        return sh_script_refuse(L, "console.set cannot change %s on a client", name);
+    if (setting && sh_script_dev_locked() && restricted_setting(name))
+        return sh_script_refuse(L, "console.set cannot change %s in this shared session", name);
     if (!access || !OP(cvar_get) || !(was = g_ops.cvar_get(name))) {
         if (setting) return sh_script_refuse(L, "console.set found no cvar named %s", name);
         lua_pushnil(L); return 1;
@@ -1033,7 +1054,7 @@ void sh_script_command_dispatch(int argc, const char *const *argv)
     mod_command *cmd = argc > 0 && argv && argv[0] ? command_find(argv[0]) : NULL;
     command_job *j;
     int i;
-    if (!cmd) return;
+    if (!cmd || sh_script_dev_locked()) return;
     if (!cmd->L) {
         if (OP(print)) {
             size_t n = strlen(cmd->name) + 64;
@@ -1094,12 +1115,15 @@ static int command_call(lua_State *L)
 }
 static void command_tick(void)
 {
+    int locked = sh_script_dev_locked();
+    if (locked)
+        sh_map_cvars_end_if(SH_CVAR_SCRIPT, g_ops.cvar_get, set_script_cvar, NULL, restricted_setting);
     command_job *batch = g_first;
     g_first = g_last = NULL;
     while (batch) {
         command_job *j = batch;
         batch = j->next;
-        if (j->cmd->L) sh_script_call_on_state(j->cmd->L, command_call, j);
+        if (!locked && j->cmd->L) sh_script_call_on_state(j->cmd->L, command_call, j);
         free_job(j);
     }
 }
@@ -1202,10 +1226,10 @@ static int l_console_run(lua_State *L)
             dispatch = lua_pushfstring(L, "%s_%s", sh_script_salt(L), text);
         }
     }
-    /* The engine command policy includes gameplay mutations. A client can
-     * invoke its own VM's commands, never a native command on the host. */
+    /* Buffered commands may execute after a change of role. */
     if (!cmd && sh_script_realm() == SH_API_REALM_CLIENT)
         return sh_script_refuse(L, "console.run cannot run an engine command on a client");
+    if (sh_script_dev_locked()) return sh_script_refuse(L, "console.run is unavailable in a shared session");
     if (!identifier(name) || (cmd ? cmd->L != shs_mod_of(L)->L : !sh_policy_command_runs(name, &why)))
         return sh_script_refuse(L, "console.run cannot run %s: %s", name, why ? why : "use a command registered by this mod");
     lua_pushboolean(L, OP(run_command) && g_ops.run_command(lua_pushfstring(L, "%s\n", dispatch)));

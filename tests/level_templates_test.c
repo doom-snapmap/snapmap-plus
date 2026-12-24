@@ -23,6 +23,10 @@ int main(void)
     int hidden;
     const char *first = NULL;
 
+    CHECK(sh_level_templates_use_local(0, 1));
+    CHECK(sh_level_templates_use_local(1, 0));
+    CHECK(!sh_level_templates_use_local(1, 1));
+
     /* Hidden entries are cleared in place; the list keeps its count (the walk compares it with the manager's). */
     items[0] = &stock; items[1] = &mod1; items[2] = NULL; items[3] = &own; items[4] = &mod2; items[5] = &unnamed;
     hidden = sh_level_templates_filter(items, 6, name_of, hides, &first);

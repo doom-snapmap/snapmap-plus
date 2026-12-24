@@ -25,6 +25,8 @@
 typedef void (*copy_fn)(void *manager, void *list, char sort);
 
 static copy_fn g_copy;           /* the trampoline */
+typedef void (*add_templates_fn)(void *base, void *next, uintptr_t mask, void *session);
+static add_templates_fn g_add_templates;
 static void *g_tramp;
 static const void *g_walk_ret, *g_rewalk_ret;   /* return addresses of the walk's two calls */
 
@@ -73,11 +75,43 @@ static void copy_detour(void *manager, void *list, char sort)
     else if (ret == g_rewalk_ret) lt_filter(list, 1);
 }
 
+/* The sender has already copied the peer's acknowledged snapshot. Leave
+ * missing objects missing in that copy. SubmitObjectJob then sends template
+ * id zero and the full object, including the original 32-bit spawn id.
+ * This also covers stock entities whose template depends on a modded load. */
+static void add_templates_detour(void *base, void *next, uintptr_t mask, void *session)
+{
+    int play = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_PLAY;
+    if (sh_level_templates_use_local(play, play && sh_modserve_scope_hashes(NULL, 0) > 0))
+        g_add_templates(base, next, mask, session);
+}
+
+static int install_sender(const uint8_t *base)
+{
+    sig_result site = {0};
+    void *tramp;
+    if (g_add_templates) return 1;
+    if (sh_sig_resolve_id(base, SH_SIG_AddTemplatesForNewObjects, &site) != SIG_OK || !site.addr)
+        return 0;
+    tramp = hook_prepare((void *)site.addr, (void *)add_templates_detour, SH_LT_ADD_STOLEN);
+    if (!tramp) return 0;
+    g_add_templates = (add_templates_fn)tramp;
+    if (hook_commit(tramp) != B2_PATCH_OK) {
+        (void)hook_unpatch(tramp);
+        g_add_templates = NULL;
+        return 0;
+    }
+    lt_log("MODS: co-op: new objects in modded Play use full snapshot state (sender %p)", (void *)site.addr);
+    return 1;
+}
+
 int sh_level_templates_install(const uint8_t *module_base)
 {
-    sig_result walk, rewalk;
+    sig_result walk = {0}, rewalk = {0};
     uintptr_t copy, again;
-    if (g_tramp) return 1;
+    int sender = install_sender(module_base);
+    if (!sender) lt_log("MODS: co-op: snapshot sender hook unavailable; engine templates are still in use");
+    if (g_tramp) return sender;
     if (sh_sig_resolve_id(module_base, SH_SIG_SnapshotTemplateWalk, &walk) != SIG_OK || !walk.addr ||
         sh_sig_resolve_id(module_base, SH_SIG_SnapshotTemplateReWalk, &rewalk) != SIG_OK || !rewalk.addr) {
         lt_log("MODS: scope: level templates: unavailable: the template walk was not found in this executable (%s, "
@@ -110,5 +144,5 @@ int sh_level_templates_install(const uint8_t *module_base)
     lt_log("MODS: scope: level templates: a level load builds entity templates only for the mods its map declares "
            "(list copy detoured; walk calls at %p and %p)", (void *)(walk.addr + SH_LT_WALK_CALL),
            (void *)(rewalk.addr + SH_LT_REWALK_CALL));
-    return 1;
+    return sender;
 }

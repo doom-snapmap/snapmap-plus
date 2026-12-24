@@ -156,6 +156,23 @@ int main(void)
     running();
     sh_script_map_end();
     CHECK(enabled && !expiry); /* Never restore a timer through a removed player. */
+    present = second_player = 1;
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    start("api=1\nlocal p=assert(player.local_player()); local r=assert(player.all()[2])\n"
+          "assert(r~=p and not r:set_view_kick({pitch=7}) and r:view_kick()==nil)\n"
+          "assert(p:set_view_kick({pitch=3}) and p:view_kick().pitch==3)\n"
+          "assert(not pcall(function() p:set_skin('blue') end))\n"
+          "assert(not pcall(function() r:reset_skin() end))\n"
+          "assert(not pcall(function() p:set_invulnerable(true) end))\n"
+          "assert(not pcall(function() r:add_impulse({1,2,3}) end))\n"
+          "after(.5,function() assert(p:view_kick()==nil and not p:set_view_kick({pitch=9})) end)", &e);
+    e.local_player = NULL;
+    sh_script_api_set_engine(&e);
+    sh_script_tick(2.6,.016);
+    running();
+    CHECK(kick==3 && !selected);
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
     CHECK(!sh_script_bytes_in_use());
     return failures != 0;
 }

@@ -192,6 +192,10 @@ int main(void)
 
     CHECK(sh_script_map_start(&mod, 1, &src, 42, 0.0) == 1);
     CHECK(sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_DAMAGE) == 1);
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    CHECK(!sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_DAMAGE));
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    CHECK(sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_DAMAGE));
 
     h_parent = sh_script_handles_add_named(0, 101, "mods/testmod1/parent", NULL);
     h_child  = sh_script_handles_add_named(0, 102, "mods/testmod1/child", NULL);

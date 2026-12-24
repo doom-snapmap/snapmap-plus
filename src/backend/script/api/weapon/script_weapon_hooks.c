@@ -717,7 +717,7 @@ void sh_weapon_reload_for_mode(void *weapon, int mode, void *inventory, sh_weapo
         }
         /* The remote owner's event is the sole request for a supplemental
          * transfer. A later third-person event must not credit a second shell. */
-        if (sh_script_net_player_peer((uint8_t *)inventory - SH_PLAYER_INVENTORY_OFF) >= 0) return;
+        if ((uint8_t *)inventory - SH_PLAYER_INVENTORY_OFF != sh_entity_local_player()) return;
 #endif
         transfer_rounds(&after, rounds);
     } __except (av_only(GetExceptionCode())) { /* A native item became unavailable. */ }
@@ -2956,7 +2956,8 @@ static int mag_identity(void *player, void *weapon, const weapon_magazine_items 
     state->weapon = magazine_id(base);
     state->ammo = magazine_id(items->ammo);
     state->mode = *(int *)((uint8_t *)weapon + SH_WEAPON_FIRE_MODE_OFF);
-    return state->player != SH_SCRIPT_SPAWN_ID_NONE && state->weapon && state->ammo;
+    return sh_script_networked(state->player) && state->player != SH_SCRIPT_SPAWN_ID_WORLD &&
+           state->weapon && state->ammo;
 }
 
 static void predict_reload(void *weapon, int mode, void *inventory, const reload_snapshot *before)
@@ -3023,19 +3024,28 @@ static void *magazine_target(void *player, const sh_mag_message *m)
 void sh_weapon_receive_magazine(int sender, const sh_mag_message *m)
 {
     const sh_script_engine *e = sh_script_api_engine();
-    void *player, *weapon;
+    int client = sh_script_realm() == SH_API_REALM_CLIENT;
+    void *player = NULL, *weapon;
     weapon_magazine_items items;
     sh_mag_state state;
     int limit, clip, reserve;
     float health, maximum;
-    if (!sh_script_on_owner_thread() || !e || !e->resolve || !g_fn_reload_amount) return;
+    if (!sh_script_on_owner_thread() || !e || !e->spawn_id || !g_fn_reload_amount ||
+        (unsigned)sender >= SH_NET_MAX_PEERS || !sh_mag_valid(m, client, client)) return;
     __try {
-        player = e->resolve(m->before.player);
+        /* Never resolve a sender-supplied entity. Match a current slot,
+         * its full generation and the connection which owns it. */
+        for (int i = 0; i < SH_NET_MAX_PLAYERS; ++i) {
+            void *p = sh_script_net_slot_player(i);
+            if (!p || e->spawn_id(p) != m->before.player) continue;
+            if (client && p != sh_entity_local_player()) return;
+            if (!sh_mag_owner(m, e->spawn_id(p), client ? -1 : sh_script_net_player_peer(p),
+                              sender, client)) return;
+            player = p;
+            break;
+        }
         if (!player || sh_script_api_kind(player) != SH_SCRIPT_KIND_PLAYER ||
             (sh_script_api_health(player, &health, &maximum) && health <= 0)) return;
-        if (m->kind == SH_MAG_RELOAD) {
-            if (sh_script_net_player_peer(player) != sender) return;
-        } else if (player != sh_entity_local_player()) return;
         weapon = magazine_target(player, m);
         if (!weapon || !mag_read(player, weapon, &items, &state) || !sh_mag_same_item(&state, &m->before)) return;
         limit = g_fn_reload_amount(weapon);
@@ -3323,7 +3333,7 @@ static void detour_player_hud_update_info(void *hud, uint8_t *hud_info)
         if ((*(const uint32_t *)((const uint8_t *)hud + SH_PLAYER_HUD_FLAGS_OFF) & 0x8000u) == 0u) return;
         if (hud_info[SH_HUD_WEAPON_SEL_SHOW_OFF] == 0) return;
         player = *(void *const *)((const uint8_t *)hud + SH_PLAYER_HUD_OWNER_OFF);
-        if (!player) return;
+        if (!player || player != sh_entity_local_player()) return;
         inv = player_inventory(player);
         if (!inv) return;
         count = *(const int *)((const uint8_t *)inv + 8u);
@@ -3401,7 +3411,7 @@ static uint8_t detour_weapon_select_quick_flip(void *menu, const float *stick)
             if (!handler) handler = g_qf_get_handler(*(void *const *)((const uint8_t *)menu + 0x20u));
             if (!handler) return 0;
             player = g_qf_get_player(handler);
-            if (!player) return 0;
+            if (!player || player != sh_entity_local_player()) return 0;
             wedge1 = g_qf_get_wedge(menu, stick[0], stick[1], *g_qf_deadzone);
             if (wedge1 < 1 || wedge1 > 8) return 0;
             hud_info = (const uint8_t *)player + SH_PLAYER_HUD_INFO_OFF;

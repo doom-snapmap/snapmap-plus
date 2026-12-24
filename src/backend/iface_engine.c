@@ -1,5 +1,6 @@
 /* Editor operations behind the shared UI interface. Field offsets are build-dependent; SEH contains access
  * faults, but a readable incompatible layout can still produce incorrect engine state. */
+#include "script/script_runtime.h"
 #include "safe_read.h"
 #include "../common/profile_dir.h"
 #include <windows.h>
@@ -155,7 +156,7 @@ const uint8_t *sh_iface_engine_editor_base(void)
  * This pointer can persist in the HUB; it is not a visibility/readiness gate. */
 static const uint8_t *editor_session(void)
 {
-    if (!g_editor) return NULL;
+    if (!g_editor || sh_script_dev_locked()) return NULL;
     void *mapObj = NULL;
     if (!sh_read_ptr(g_editor + ED_MAP_OBJ_OFF, &mapObj) || mapObj == NULL) return NULL;
     return g_editor;
@@ -167,7 +168,7 @@ static const uint8_t *editor_session(void)
 static int slot_editor_ready(sh_iface *self)
 {
     (void)self;
-    if (!g_editor) return 0;
+    if (!g_editor || sh_script_dev_locked()) return 0;
     void *screen = NULL;
     if (!sh_read_ptr(g_editor + ED_SCREEN_OFF, &screen)) return 0;
     return screen != NULL ? 1 : 0;

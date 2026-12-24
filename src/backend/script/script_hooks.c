@@ -399,7 +399,7 @@ static int           g_resolved;
 static int           g_open;             /* states this map opened */
 static int           g_started;          /* the runtime had a tick this map */
 static int           g_in_tick;
-static int           g_hud_started;      /* a built-in HUD can run without a script VM */
+static int           g_player_started;   /* player selections can run without a script VM */
 static int           g_close_pending;    /* CancelMapChange during the tick: close after it */
 static int           g_close_pending_handlers;
 static uint32_t      g_frame;
@@ -561,7 +561,11 @@ static void client_warning(void)
 static void map_close(int run_end_handlers)
 {
     g_script_warning = NULL;
-    g_hud_started = 0;
+    g_player_started = 0;
+    /* A map with built-in relays and no Lua states still owns reliable
+     * queues. There is no VM closer to release those at this gate. */
+    if (!g_open && (sh_skin_running() || sh_player_hud_running())) sh_script_net_reset();
+    sh_skin_map_end();
     if (!g_open) {
         sh_player_hud_map_end();
         g_close_pending = 0;
@@ -621,7 +625,8 @@ static void run_tick(void)
     if (on_main() != 1) return;
     memset(&s, 0, sizeof s);
     s.open = g_open;
-    if (!s.open && !g_script_warning && !sh_player_hud_running()) return;
+    int selections = sh_player_hud_running() || sh_skin_running();
+    if (!s.open && !g_script_warning && !selections) return;
     s.in_tick = g_in_tick;
     s.on_main = 1;
     s.is_client = sh_script_hooks_tick_client(is_client());
@@ -629,14 +634,18 @@ static void run_tick(void)
     s.in_play = editor_inactive();
     if (g_script_warning && !s.in_tick && s.is_client == 1 && s.loading == 0 && s.in_play == 1)
         client_warning();
-    if (!s.open && g_hud_started && !s.in_tick && (s.loading == 1 || s.in_play == 0)) {
+    if (!s.open && g_player_started && !s.in_tick && (s.loading == 1 || s.in_play == 0)) {
         map_close(0);
         return;
     }
-    if (sh_player_hud_running() && !s.in_tick && s.loading == 0 && s.in_play == 1 && s.is_client >= 0) {
-        g_in_tick = g_hud_started = 1;
-        sh_player_hud_frame();
-        if (!s.open && !g_close_pending) sh_script_hud_tick();
+    if (selections && !s.in_tick && s.loading == 0 && s.in_play == 1 && s.is_client >= 0) {
+        g_in_tick = g_player_started = 1;
+        if (!s.open) sh_script_net_drain();
+        sh_skin_frame();
+        if (!g_close_pending && sh_player_hud_running()) {
+            sh_player_hud_frame();
+            if (!s.open && !g_close_pending) sh_script_hud_tick();
+        }
         g_in_tick = 0;
         if (g_close_pending) { map_close(g_close_pending_handlers); return; }
     }
@@ -743,9 +752,9 @@ static int commit_tick(const char *phase)
     return 1;
 }
 
-int sh_player_hud_start_tick(void)
+int sh_script_player_start_tick(void)
 {
-    return g_resolved && commit_tick("Player HUD");
+    return g_resolved && commit_tick("Player selections");
 }
 
 void sh_script_hooks_gate(int gate)
@@ -754,7 +763,6 @@ void sh_script_hooks_gate(int gate)
     if (!g_resolved) return;
     if (on_main() != 1) return;   /* both gates are main-thread gates; another caller is ignored */
     if (g_in_tick) return;        /* a gate cannot run inside the frame; never close under the runtime */
-    sh_skin_map_end();
     map_close(0);                 /* the departed map's entities are gone at a map gate */
     InterlockedExchange(&g_full_logged, 0);
     free(g_log_last);
@@ -884,7 +892,6 @@ void sh_script_hooks_after_spawn(void *entity, const char *const *names, int cou
 
 void sh_script_hooks_map_cancel(int aborting)
 {
-    sh_skin_map_end();
     g_script_warning = NULL;
     if (g_in_tick) {
         g_close_pending = 1;

@@ -17,6 +17,15 @@
 
 /* The list copy's detoured prologue: 22 bytes with no relative operand. */
 #define SH_LT_STOLEN 22
+#define SH_LT_ADD_STOLEN 14
+
+/* A local template is not a shared baseline when the two machines can
+ * have different declaration lists. Previously acknowledged objects
+ * already have a common baseline and still use normal delta compression. */
+static inline int sh_level_templates_use_local(int play, int declared)
+{
+    return !play || !declared;
+}
 
 /* The target of the E8 rel32 call at `call` (0 when the byte is not E8). */
 uintptr_t sh_level_templates_call_target(const uint8_t *call);

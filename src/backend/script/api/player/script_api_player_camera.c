@@ -27,10 +27,15 @@ static struct {
     uint32_t saved, touched;
 } g_view;
 
+static int local_viewer(void *ply)
+{
+    return ply && g_ce_cam && ply == sh_script_api_local_player();
+}
+
 static void restore_view(void)
 {
     void *ply = g_view.owner ? sh_script_handle_entity(g_view.owner) : NULL;
-    if (ply && g_ce_cam) {
+    if (local_viewer(ply)) {
         void *cam = g_view.camera ? sh_script_handle_entity(g_view.camera) : NULL;
         if (cam && g_ce_cam->release_camera) g_ce_cam->release_camera(ply, cam);
         if (g_view.touched && g_ce_cam->set_fp_hands) {
@@ -107,13 +112,6 @@ static int l_third_person_body(lua_State *L)
     if (!h) h = sh_script_handles_ref(sid);
     sh_script_push_entity(L, h);
     return 1;
-}
-
-static int local_viewer(void *ply)
-{
-    int supported = 0;
-    void *local = sh_script_api_local_player_ex(&supported);
-    return ply && g_ce_cam && (!supported || local == ply);
 }
 
 static int view_owner(void *ply)
@@ -682,7 +680,7 @@ static void restore_hands_axis(void)
     if (g_hands_owner) {
         uint8_t *p = sh_script_handle_entity(g_hands_owner);
         g_hands_owner = 0;
-        if (p) {
+        if (local_viewer(p)) {
             __try {
                 void *axis = p + g_hands_axis_offset;
                 if (!memcmp(axis, g_hands_applied, sizeof g_hands_applied))
@@ -693,7 +691,7 @@ static void restore_hands_axis(void)
     if (g_hands_trans_owner) {
         uint8_t *p = sh_script_handle_entity(g_hands_trans_owner);
         g_hands_trans_owner = 0;
-        if (p) {
+        if (local_viewer(p)) {
             __try {
                 void *trans = p + g_hands_trans_offset;
                 if (!memcmp(trans, g_hands_trans_applied, sizeof g_hands_trans_applied))
@@ -769,8 +767,9 @@ static void *detour_calc_rv(void *player)
         if (player && rv) capture_render_view(player, rv);
         return rv;
     }
+    if (!local_viewer(player)) return rv;
     restore_hands_axis();
-    if (!rv || !player) return rv;
+    if (!rv) return rv;
     if (!sh_script_hook_active(SH_SCRIPT_HOOK_CAMERA)) {
         if (g_drawviewer_player == player) g_drawviewer_player = NULL;
         capture_render_view(player, rv);
@@ -824,7 +823,7 @@ static void *detour_calc_rv(void *player)
 static void detour_present_3p(void *player)
 {
     ((present_3p_fn)g_tramp_present_3p)(player);
-    if (sh_script_on_owner_thread() && player && g_drawviewer_player == player && g_fn_anim_present) {
+    if (sh_script_on_owner_thread() && g_drawviewer_player == player && g_fn_anim_present && local_viewer(player)) {
         void *body = ce_third_person_body(player);
         if (body) {
             __try { g_fn_anim_present(body); }

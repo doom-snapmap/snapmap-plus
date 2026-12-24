@@ -237,6 +237,9 @@ void *sh_script_decl_find(const char *type, const char *name);
  * sh_script_remote_peers) a decl that create_decl made is refused: it exists on this machine only. The decl route
  * names its decls through sh_script_api_set_decl_created. */
 const char *sh_script_api_spawn_refusal(const void *def_decl);
+/* A serialized child must be able to name its master on every machine. */
+int sh_script_api_can_reference(void *child, void *master);
+int sh_script_api_shared_actor(void *actor);
 void sh_script_api_set_decl_created(int (*created)(const void *decl));
 
 /* Add the calls of script_api_entity.c and script_api_physics_world.c to every state opened afterwards. Idempotent. */

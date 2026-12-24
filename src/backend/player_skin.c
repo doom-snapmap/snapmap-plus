@@ -163,7 +163,7 @@ typedef struct skin_slot {
     uint32_t id;
     int index, mp_hands, mp_body;
     void *stock_model, *sync, *observer;
-    int refresh, spawn_output;
+    int refresh, spawn_output, retry, requested_snapshot;
 #ifdef SH_DIAG
     LARGE_INTEGER requested;
 #endif
@@ -171,8 +171,10 @@ typedef struct skin_slot {
 
 static skin_slot slots[SH_SKIN_SLOTS];
 
-/* Network callbacks never resolve entities. The native model update consumes
- * a host decision only for the same networked spawn, including late joins. */
+int sh_skin_running(void) { return playing != 0; }
+
+/* Network callbacks never resolve entities. Only the corresponding live
+ * networked spawn may consume a host decision, including on a late join. */
 static SRWLOCK wire_lock = SRWLOCK_INIT;
 static struct {
     uint32_t id;
@@ -186,7 +188,7 @@ void sh_skin_receive(int peer, unsigned slot, uint32_t id, const char *key)
     AcquireSRWLockExclusive(&wire_lock);
     if (!playing) { ReleaseSRWLockExclusive(&wire_lock); return; }
     if (!key) {
-        if ((unsigned)peer < 16) InterlockedOr(&requests, 1L << peer);
+        if ((unsigned)peer < SH_NET_MAX_PEERS) InterlockedOr(&requests, 1L << peer);
     } else if (slot < SH_SKIN_SLOTS && strlen(key) < SH_SKIN_KEY_CAP) {
         pending[slot].id = id;
         strcpy_s(pending[slot].key, SH_SKIN_KEY_CAP, key);
@@ -232,22 +234,26 @@ static int choose(void *p, int slot, int index)
     next.id = sh_script_api_engine()->spawn_id(p);
     const skin_slot *old = current(p, slot);
     next.stock_model = old ? old->stock_model : NULL;
+    next.requested_snapshot = old && old->requested_snapshot;
     next.refresh = 1;
     next.index = index;
     next.mp_hands = !skin->hands && !skin->fallback;
     next.mp_body = !skin->body && !skin->fallback;
-    if (skin->hands) next.normal = next.classic = sh_modserve_engine_decl("md6Def", skin->hands);
-    else {
-        static const int fp[] = { 0xb4a8, 0xb4b0, 0xb4c8 };
-        static const int d1[] = { 0xb4b8, 0xb4c0, 0xb4d0 };
-        next.normal = PTR(p, fp[skin->fallback]);
-        next.classic = PTR(p, d1[skin->fallback]);
+    int local = p == sh_script_api_local_player();
+    if (local) {
+        if (skin->hands) next.normal = next.classic = sh_modserve_engine_decl("md6Def", skin->hands);
+        else {
+            static const int fp[] = { 0xb4a8, 0xb4b0, 0xb4c8 };
+            static const int d1[] = { 0xb4b8, 0xb4c0, 0xb4d0 };
+            next.normal = PTR(p, fp[skin->fallback]);
+            next.classic = PTR(p, d1[skin->fallback]);
+        }
     }
     if (skin->body) next.body = skin->mesh ? sh_modserve_body_model(skin->body) :
                                             sh_modserve_engine_decl("entityDef", skin->body);
     else if (skin->fallback == 1) next.body = sh_modserve_body_model("snapmapplus/bare_hands.md6");
     else next.body = PTR(p, skin->fallback == 2 ? 0xb398 : 0xb388);
-    if (!next.normal || !next.classic || !next.body) {
+    if ((local && (!next.normal || !next.classic)) || !next.body) {
 #ifdef SH_DIAG
         char line[420];
         snprintf(line, sizeof line, "Player Skin: %s missing normal=%d centered=%d body=%d",
@@ -257,7 +263,7 @@ static int choose(void *p, int slot, int index)
         return 0;
     }
     slots[slot] = next;
-    BYTE_AT(p, 0xb512) = 1;
+    if (local) BYTE_AT(p, 0xb512) = 1;
     BYTE_AT(p, 0xb513) = 1;
     return 1;
 }
@@ -266,18 +272,21 @@ int sh_skin_apply(void *player, const char *key, const char *salt)
 {
     if (!playing || !ready || !sh_script_hooks_on_game_thread() || sh_skin_client()) return 0;
     int slot = slot_of(player), index = sh_skin_find(&available, key, salt);
-    if (!choose(player, slot, index)) return 0;
-    sh_skin_send(-1, slot, slots[slot].id, available.items[index].key);
+    if (slot < 0 || sh_script_net_slot_player(slot) != player || !choose(player, slot, index)) return 0;
+    slots[slot].retry = !sh_skin_send(-1, slot, slots[slot].id, available.items[index].key);
     return 1;
 }
 
 static int apply_node(void *p, const char *key)
 {
     if (sh_skin_apply(p, key, NULL)) return 1;
+    /* The slot can precede its stock declarations during SetupPlayer.
+     * Report a fallback only when it actually succeeded. */
+    if (!sh_skin_apply(p, "default", NULL)) return 0;
     char line[420];
     snprintf(line, sizeof line, "Player Skin: %.255s is unavailable. Using Default Armor.", key ? key : "");
     backend_log(line);
-    return sh_skin_apply(p, "default", NULL);
+    return 1;
 }
 
 int sh_skin_input(int pin, void *activator, const char *key)
@@ -300,7 +309,7 @@ void sh_skin_spawn(void *p)
     int slot = slot_of(p);
     if (slot < 0) return;
     if (sh_skin_client()) {
-        if (sh_script_api_local_player() == p) sh_skin_send(-1, 0, 0, NULL);
+        slots[slot].requested_snapshot = 0;
     } else if (spawn_key[0] && apply_node(p, spawn_key) && spawn_uid >= 0)
         slots[slot].spawn_output = 1;
 }
@@ -331,12 +340,13 @@ static void skin_visibility(void *anim, int camera)
 
 static void skin_layers(void *p, const skin_slot *s)
 {
-    void *hands = PTR(p, 0x17330), *body = PTR(p, 0xd180);
+    int local = p == sh_script_api_local_player();
+    void *hands = local ? PTR(p, 0x17330) : NULL, *body = PTR(p, 0xd180);
     if (!s->mp_hands && hands &&
         (PTR(hands, 0xe90) == s->normal || PTR(hands, 0xe90) == s->classic))
         skin_visibility(hands, 0);
     if (!s->mp_body && body && PTR(body, 0x6d0) == s->body)
-        skin_visibility(PTR(body, 0x3db0), p == sh_script_api_local_player());
+        skin_visibility(PTR(body, 0x3db0), local);
 }
 
 /* PlayerSetModel replaces the movement animator and rebuilds the entity
@@ -367,7 +377,8 @@ static void locomotion(void *p, skin_slot *s)
 {
     void *body = PTR(p, 0xd180), *model = PTR(p, 0x3db0);
     if (!body || !model || PTR(body, 0x6d0) != s->body || !PTR(body, 0x3db0) ||
-        !PTR(p, 0x44c48) || BYTE_AT(p, 0xb513) || BYTE_AT(p, 0xb512)) return;
+        !PTR(p, 0x44c48) || BYTE_AT(p, 0xb513) ||
+        (BYTE_AT(p, 0xb512) && p == sh_script_api_local_player())) return;
     void *active = PTR(model, 0xe90);
     if (!active) return;
     if (!s->stock_model) s->stock_model = active;
@@ -393,14 +404,14 @@ static void locomotion(void *p, skin_slot *s)
     if (!s->mp_body) {
         if (count) clear_attachments(armor);
         if (s->refresh || count) skin_visibility(model, 0);
-    } else if (s->refresh && *common_slot && PTR(p, 0xb3a0)) {
+    } else if (s->refresh && common_slot && *common_slot && PTR(p, 0xb3a0)) {
         void *common = *common_slot;
         void *world = ((void *(*)(void *))PTR(PTR(common, 0), 0x280))(common);
         if (!world) return;
         /* UpdateCustomization skips unchanged revisions. Rebuild the local
          * attachments directly without publishing a customization change. */
         customize(armor, world, model, *(int *)((uint8_t *)p + 8), 1, 0,
-                  s->mp_hands ? PTR(p, 0x17330) : NULL);
+                  s->mp_hands && p == sh_script_api_local_player() ? PTR(p, 0x17330) : NULL);
     }
     s->refresh = 0;
 }
@@ -409,7 +420,7 @@ static void customization_hook(void *p)
 {
     int slot = playing && sh_script_hooks_on_game_thread() ? slot_of(p) : -1;
     skin_slot *s = current(p, slot);
-    if (!s || !s->normal || (s->mp_body && s->mp_hands)) {
+    if (!s || !s->body || (s->mp_body && s->mp_hands)) {
         if (slot < 0) update_customization(p);
         else rebuild_player_model(p, update_customization);
         return;
@@ -420,55 +431,89 @@ static void customization_hook(void *p)
      * time. Reconcile both sides before returning to the caller. */
     unsigned char selector = BYTE_AT(p, 0x45eb5);
     __try {
-        if (!s->mp_body && !s->mp_hands) BYTE_AT(p, 0x45eb5) = 1;
+        if (!s->mp_body && !s->mp_hands && p == sh_script_api_local_player()) BYTE_AT(p, 0x45eb5) = 1;
         rebuild_player_model(p, update_customization);
     } __finally {
         BYTE_AT(p, 0x45eb5) = selector;
     }
     s = current(p, slot);
-    if (!s || !s->normal) return;
+    if (!s || !s->body) return;
     s->refresh = 1;
     skin_layers(p, s);
     if (!inside_models) locomotion(p, s);
+}
+
+static skin_slot *track(void *p, int slot)
+{
+    skin_slot *s = current(p, slot);
+    if (inside_models) return s;
+    if (!s) {
+        slots[slot] = (skin_slot){p, NULL, NULL, NULL, sh_script_api_engine()->spawn_id(p), 0};
+        s = slots + slot;
+    }
+    /* A slot can become visible before its actor resolves. In that case
+     * keep the spawn choice pending through SetupPlayer. */
+    if (!s->body && spawn_key[0] && !sh_skin_client() && sh_script_net_slot_player(slot) == p)
+        sh_skin_spawn(p);
+    if ((dirty & (1L << slot)) && sh_skin_client() && SH_NET_IS_NETWORKED(s->id)) {
+        char key[SH_SKIN_KEY_CAP] = "";
+        AcquireSRWLockExclusive(&wire_lock);
+        if (pending[slot].id == (s->id & SH_NET_ID_MASK)) {
+            strcpy_s(key, sizeof key, pending[slot].key);
+        }
+        ReleaseSRWLockExclusive(&wire_lock);
+        if (*key) {
+            int index = sh_skin_find(&available, key, NULL);
+            if (index < 0) index = 0;
+            /* The wire may beat SetupPlayer. Retain the latest choice until
+             * its declarations are ready. Never clear a newer callback. */
+            if ((s->body && s->index == index) || choose(p, slot, index)) {
+                AcquireSRWLockExclusive(&wire_lock);
+                if (pending[slot].id == (s->id & SH_NET_ID_MASK) && !strcmp(pending[slot].key, key))
+                    InterlockedAnd(&dirty, ~(1L << slot));
+                ReleaseSRWLockExclusive(&wire_lock);
+            }
+        }
+    }
+    /* The player can enter the slot table before local control is known. */
+    if (s->body && !s->normal && p == sh_script_api_local_player()) {
+        int pulse = s->spawn_output, retry = s->retry;
+        if (choose(p, slot, s->index)) {
+            s->spawn_output = pulse;
+            s->retry = retry;
+        }
+    }
+    return s;
+}
+
+static void spawn_output(void *p, skin_slot *s)
+{
+    if (s->spawn_output && !s->refresh) {
+        s->spawn_output = 0;
+        sh_skin_spawn_output(spawn_uid, p);
+    }
 }
 
 static void models(void *p, model_fn original, int phase)
 {
     int slot = playing && sh_script_hooks_on_game_thread() ? slot_of(p) : -1;
     if (slot < 0) { original(p); return; }
-    skin_slot *s = current(p, slot);
-    if (!s && !inside_models) {
-        slots[slot] = (skin_slot){p, NULL, NULL, NULL, sh_script_api_engine()->spawn_id(p), 0};
-        sh_skin_spawn(p);
+    skin_slot *s = track(p, slot);
+    int local = p == sh_script_api_local_player();
+    if (!s || !s->body || (local ? !s->normal : phase != 2)) {
+        rebuild_player_model(p, original);
+        return;
     }
-    if (requests && !inside_models) {
-        LONG mask = InterlockedExchange(&requests, 0);
-        for (int peer = 0; peer < 16; peer++) if (mask & (1L << peer))
-            for (int i = 0; i < SH_SKIN_SLOTS; i++) {
-                skin_slot *live = current(sh_script_net_slot_player(i), i);
-                if (live && live->normal) sh_skin_send(peer, i, live->id, available.items[live->index].key);
-            }
-    }
-    if (!inside_models && (dirty & (1L << slot))) {
-        char key[SH_SKIN_KEY_CAP] = "";
-        AcquireSRWLockExclusive(&wire_lock);
-        if (pending[slot].id == (slots[slot].id & SH_NET_ID_MASK)) {
-            strcpy_s(key, sizeof key, pending[slot].key);
-            InterlockedAnd(&dirty, ~(1L << slot));
-        }
-        ReleaseSRWLockExclusive(&wire_lock);
-        if (*key && !choose(p, slot, sh_skin_find(&available, key, NULL))) choose(p, slot, 0);
-    }
-    s = current(p, slot);
-    if (!s || !s->normal) { rebuild_player_model(p, original); return; }
     /* Use the stock Doom-hands branch only during selection. The map's
      * useSPModels byte is also consulted by respawn and must not leak. */
     void *fp = PTR(p, 0xb4c8), *d1 = PTR(p, 0xb4d0), *tp = PTR(p, 0xb398);
     unsigned char selector = BYTE_AT(p, 0x45eb5);
     inside_models++;
     __try {
-        PTR(p, 0xb4c8) = s->normal;
-        PTR(p, 0xb4d0) = s->classic;
+        if (local) {
+            PTR(p, 0xb4c8) = s->normal;
+            PTR(p, 0xb4d0) = s->classic;
+        }
         PTR(p, 0xb398) = s->body;
         BYTE_AT(p, 0x45eb5) = 1;
         rebuild_player_model(p, original);
@@ -502,23 +547,69 @@ static void models(void *p, model_fn original, int phase)
         }
     } __finally {
         BYTE_AT(p, 0x45eb5) = selector;
-        PTR(p, 0xb4c8) = fp;
-        PTR(p, 0xb4d0) = d1;
+        if (local) {
+            PTR(p, 0xb4c8) = fp;
+            PTR(p, 0xb4d0) = d1;
+        }
         PTR(p, 0xb398) = tp;
         inside_models--;
     }
     /* SetupPlayer constructs hands before the SnapMap action queue. Send
      * the spawn pulse once the outer update has settled the model and
      * restored the selector. A downstream action may reenter this hook. */
-    if (!phase && !inside_models && s->spawn_output && !s->refresh) {
-        s->spawn_output = 0;
-        sh_skin_spawn_output(spawn_uid, p);
-    }
+    if (!phase && !inside_models) spawn_output(p, s);
 }
 
 static void select_hook(void *p) { models(p, select_hands, 1); }
 static void rebuild_hook(void *p) { models(p, rebuild_body, 2); }
 static void update_hook(void *p) { models(p, update_models, 0); }
+
+/* UpdateWeapon only runs for the locally controlled player. Observers
+ * need the aligned entity (sync) and the movement model (ordinary play),
+ * without running another player's hands or weapon state machine. Honor
+ * the same aligned-body lock as PlayerUpdateModels. */
+static void observer_frame(void *p, skin_slot *s)
+{
+    void *body = PTR(p, 0xd180);
+    if (!body || !PTR(p, 0x3db0) || !PTR(p, 0x44c48) ||
+        *(uint32_t *)((uint8_t *)p + 0xd178) != *(uint32_t *)((uint8_t *)p + 0xd17c)) return;
+    if (PTR(body, 0x6d0) != s->body) {
+        if (BYTE_AT(body, 0x6f0) & 4) return;
+        rebuild_hook(p);
+        body = PTR(p, 0xd180);
+        if (!body || PTR(body, 0x6d0) != s->body) return;
+        s->refresh = 1;
+    }
+    BYTE_AT(p, 0xb513) = 0;
+    if (s->refresh) skin_layers(p, s);
+    locomotion(p, s);
+    spawn_output(p, s);
+}
+
+void sh_skin_frame(void)
+{
+    if (!playing || inside_models) return;
+    int client = sh_skin_client();
+    LONG peers = InterlockedExchange(&requests, 0);
+    for (int i = 0; playing && i < SH_SKIN_SLOTS; i++) {
+        void *p = sh_script_net_slot_player(i);
+        if (!p) { slots[i] = (skin_slot){0}; continue; }
+        skin_slot *s = track(p, i);
+        if (!s) continue;
+        void *viewer = sh_script_api_local_player();
+        int local = p == viewer;
+        if (client && local && !s->requested_snapshot && SH_NET_IS_NETWORKED(s->id))
+            s->requested_snapshot = sh_skin_send(-1, 0, 0, NULL);
+        if (!s->body) continue;
+        if (!client) {
+            const char *key = available.items[s->index].key;
+            if (s->retry) s->retry = !sh_skin_send(-1, i, s->id, key);
+            else for (int j = 0; j < SH_NET_MAX_PEERS; j++)
+                if ((peers & (1L << j)) && !sh_skin_send(j, i, s->id, key)) s->retry = 1;
+        }
+        if (viewer && !local) observer_frame(p, s);
+    }
+}
 
 #ifndef SH_SKIN_PURE
 int sh_skin_install(const uint8_t *base)
@@ -600,6 +691,7 @@ int sh_skin_play(const char *json, size_t len)
     if (playing) {
         sh_modserve_skin_register();
         sh_script_net_ensure_recv();
+        if (!sh_script_player_start_tick()) backend_log("Player Skin: frame hook unavailable.");
         if (spawn_key[0] && !sh_skin_watch_respawn()) backend_log("Player Skin: respawn hook unavailable.");
     }
     return placed;

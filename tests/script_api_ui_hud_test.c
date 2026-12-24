@@ -148,6 +148,7 @@ static int g_hud_available = 1;
 static int f_hud_text(void *ent, const char *name, int slot, const char *text, const float rgba[4])
 {
     char line[256];
+    CHECK(ent == local);
     if (ent != &g_own || !g_hud_available) return 0;
     if (text[0]) sprintf_s(line, sizeof line, "show %s %d '%s' %g,%g,%g,%g;", name, slot, text,
                            rgba[0], rgba[1], rgba[2], rgba[3]);
@@ -187,6 +188,16 @@ static void test_hud_text(void)
     refused("api = 1\nui.show_text(ent(1), 'bottom', 'Hello')\n", "needs a player as its first value");
     g_engine_fake.kind = f_kind;
     sh_script_api_set_engine(&g_engine_fake);
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    run("api=1\nassert(not ui.show_text(ent(1),'bottom','remote'))\n"
+        "assert(ui.show_text(ent(0),'bottom','brief',nil,1))");
+    CHECK(sh_script_status(SALT) != SH_SCRIPT_STOPPED);
+    local = g_other;
+    sh_script_tick(7.0, .016);
+    CHECK(!strstr(g_events, "hide "));
+    local = g_own;
+    sh_script_map_end();
+    sh_script_set_realm(SH_API_REALM_SERVER);
 }
 
 
@@ -590,6 +601,10 @@ static void test_hit_and_ring(void)
     UI_FIELD(g_own,0x27658,float)=1;
     UI_FIELD(g_own,0x43bd4,float)=100;
     UI_FIELD(g_own,0x43c20,float)=10;
+    UI_FIELD(g_other,0x43bd4,float)=95;
+    sh_hud_hit_begin(&block,g_other,g_own,NULL);
+    UI_FIELD(g_other,0x43bd4,float)=85;
+    sh_hud_hit_end(&block,g_other,1);
     sh_hud_hit_begin(&first,g_own,g_other,NULL);
     sh_hud_hit_begin(&child,g_own,g_own,NULL);
     UI_FIELD(g_own,0x43bd4,float)=95;

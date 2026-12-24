@@ -1,6 +1,7 @@
 /* Entity reflection, decl commits, and prefab staging for the shared interface. Deferred work runs through
  * clone_bss_apply on the engine command drain; apply_sync marshals off-main callers and refuses a missing transport.
  * Engine-owned strings and prefab arrays need process-heap lifetime across Play and map teardown. */
+#include "script/script_runtime.h"
 #include "image_view.h"
 #include "safe_read.h"
 #include <windows.h>
@@ -156,7 +157,7 @@
 #define SER_TREE_KIND          7            /* the out parse-tree is built with parse-node kind 7 */
 #define SER_TAG_KIND           7            /* the {tag} arg5 node is also kind 7 */
 
-#define CLONE_BSS_CMD          "clone_bss_apply"
+#define CLONE_BSS_CMD          SH_APPLY_DRAIN_COMMAND
 
 /* Engine call signatures. */
 typedef void  (*entity_clone_fn)(void *cloneBase, void *tmpDef, int one);
@@ -500,7 +501,7 @@ const char *sh_apply_engine_block_heap_name(const void *p)
 
 static const uint8_t *ae_editor_session(void)
 {
-    if (!g_editor) return NULL;
+    if (!g_editor || sh_script_dev_locked()) return NULL;
     void *mapObj = NULL;
     if (!sh_read_ptr(g_editor + ED_MAP_OBJ_OFF, &mapObj) || mapObj == NULL) return NULL;
     return g_editor;
@@ -1584,6 +1585,7 @@ static int (*g_apply_test_executor)(int, int, const char *);
 #endif
 static int ae_run_item(int kind, int id, const char *text)
 {
+    if (sh_script_dev_locked()) return 0;
     int prepared = kind == SH_APPLY_PREPARED_ASSET;
     if (kind == SH_APPLY_PLACE_IN_MAP || prepared) {
         if (!id || id != sh_editor_frame_map_context()) {

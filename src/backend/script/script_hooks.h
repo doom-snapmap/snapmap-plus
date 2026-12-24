@@ -1,14 +1,14 @@
 /* script_hooks.h -- where mod scripts meet the engine: the tick, the map lifecycle, spawned entities, and the
  * queues every other hook writes to. */
 /* Threads (build 13954591): the tick is ScriptTick (script_sigs.c), called only from idGameLocal::RunFrame
- * (VK 0x1403AE730, GL 0x1403ADE50) on the main thread, clients included, so it refuses to run on a client. RunFrame
+ * (VK 0x1403AE730, GL 0x1403ADE50) on the main thread, clients included. RunFrame
  * is reached from idCommonLocal::Frame (VK 0x14159D930, GL 0x14159E9A0) through the host game-frame loop (VK
  * 0x1415A1BF0, GL 0x1415A2C60) and the client loops (VK 0x1415A1490, 0x1415A0FF0). Spawns, CancelMapChange and
  * the map gates run on the main thread; damage, death and animation notify hooks may run on job threads and only
  * enqueue (script_queue.h). */
 /* Lifecycle: the map-load and Play gates end the previous map's scripts, and the Play gate prepares the served
- * mods that carry scripts (sh_script_map_open) and records their spawns. Each host game frame of that Play the
- * tick calls sh_script_tick once, never re-entrantly, during a loading screen or on a client, after
+ * mods that carry scripts (sh_script_map_open) and records their spawns. Each active game frame of that Play the
+ * tick calls sh_script_tick once in the appropriate realm, never re-entrantly or during a loading screen, after
  * sh_script_hooks_walk_live records entities the spawn chain missed. The map ends at the next gate, an editor
  * return (end handlers run), a loading screen after start (none run), or CancelMapChange (run unless a load
  * was in progress). */
@@ -156,6 +156,8 @@ void sh_script_hooks_map_cancel(int aborting);
 sh_script_handle sh_script_hooks_handle_of(void *entity, int *mod);
 /* 1 on DOOM's main thread, the only thread scripts run on. */
 int sh_script_hooks_on_game_thread(void);
+/* Built-in player selections also need a frame on maps with no Lua VM. */
+int sh_script_player_start_tick(void);
 /* 1 during any SnapMap Play (the editor's active flag is clear), 0 while the editor is active, -1 unknown.
  * Any thread; reads one byte. */
 int sh_script_hooks_in_play(void);

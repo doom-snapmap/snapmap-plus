@@ -52,7 +52,6 @@ typedef struct player_kick_slot {
     int      in_use;
     int      active;
     uint32_t spawn_id;
-    void    *last_player;
     float    pitch;
     float    yaw;
     float    roll;
@@ -540,26 +539,19 @@ static void recompute_kick_active(void)
 static player_kick_slot *find_kick_slot(void *player, int create)
 {
     uint32_t sid = spawn_id_of_player(player);
+    const sh_script_engine *e = sh_script_api_engine();
     int i, free_idx = -1;
-    if (!player) return NULL;
+    if (sid == SH_SCRIPT_SPAWN_ID_NONE) return NULL;
     for (i = 0; i < SH_PLAYER_3P_MAX_SLOTS; i++) {
-        if (g_kick_slots[i].in_use) {
-            if (sid != SH_SCRIPT_SPAWN_ID_NONE && g_kick_slots[i].spawn_id == sid) {
-                g_kick_slots[i].last_player = player;
-                return &g_kick_slots[i];
-            }
-            if (sid == SH_SCRIPT_SPAWN_ID_NONE && g_kick_slots[i].last_player == player) {
-                return &g_kick_slots[i];
-            }
-        } else if (free_idx < 0) {
+        player_kick_slot *slot = &g_kick_slots[i];
+        if (slot->in_use && slot->spawn_id == sid) return slot;
+        if (create && free_idx < 0 && (!slot->active || (e && e->resolve && !e->resolve(slot->spawn_id))))
             free_idx = i;
-        }
     }
     if (!create || free_idx < 0) return NULL;
     memset(&g_kick_slots[free_idx], 0, sizeof g_kick_slots[free_idx]);
     g_kick_slots[free_idx].in_use = 1;
     g_kick_slots[free_idx].spawn_id = sid;
-    g_kick_slots[free_idx].last_player = player;
     return &g_kick_slots[free_idx];
 }
 
@@ -570,11 +562,16 @@ static float clamp_f(double v, float lo, float hi)
     return (float)v;
 }
 
+static int kick_owner(void *ply)
+{
+    return ply && (sh_script_realm() != SH_API_REALM_CLIENT || ply == sh_script_api_local_player());
+}
+
 static int l_view_kick(lua_State *L)
 {
     void *ply = check_player(L, 1, "view_kick");
     float k[4] = { 0, 0, 0, 0 };
-    if (!ply || !g_pe || !g_pe->get_view_kick || !g_pe->get_view_kick(ply, k)) {
+    if (!kick_owner(ply) || !g_pe || !g_pe->get_view_kick || !g_pe->get_view_kick(ply, k)) {
         lua_pushnil(L);
         return 1;
     }
@@ -610,17 +607,9 @@ static int l_set_view_kick(lua_State *L)
     } else {
         return sh_script_refuse(L, "set_view_kick needs an options table or nil");
     }
-    if (!ply || !g_pe || !g_pe->set_view_kick) {
+    if (!kick_owner(ply) || !g_pe || !g_pe->set_view_kick) {
         lua_pushboolean(L, 0);
         return 1;
-    }
-    if (sh_script_realm() == SH_API_REALM_CLIENT) {
-        int has_lp = 0;
-        void *lp = sh_script_api_local_player_ex(&has_lp);
-        if (has_lp && (!lp || ply != lp)) {
-            lua_pushboolean(L, 0);
-            return 1;
-        }
     }
     {
         float fp = clamp_f(p, -89.0f, 89.0f);
@@ -628,6 +617,10 @@ static int l_set_view_kick(lua_State *L)
         float fr = clamp_f(r, -89.0f, 89.0f);
         float ff = clamp_f(fov, -60.0f, 60.0f);
         player_kick_slot *slot = find_kick_slot(ply, active);
+        if ((active && !slot) || !g_pe->set_view_kick(ply, active, fp, fy, fr, ff)) {
+            lua_pushboolean(L, 0);
+            return 1;
+        }
         if (slot) {
             slot->active = active;
             slot->pitch  = active ? fp : 0.0f;
@@ -636,7 +629,7 @@ static int l_set_view_kick(lua_State *L)
             slot->fov    = active ? ff : 0.0f;
             recompute_kick_active();
         }
-        lua_pushboolean(L, g_pe->set_view_kick(ply, active, fp, fy, fr, ff));
+        lua_pushboolean(L, 1);
     }
     return 1;
 }
@@ -1521,7 +1514,7 @@ static void detour_update_weapon_kick(void *player)
 {
     update_kick_fn orig = (update_kick_fn)g_tramp_update_kick;
     if (orig) orig(player);
-    if (!player || !g_kick_active_count) return;
+    if (!g_kick_active_count || !kick_owner(player)) return;
     {
         player_kick_slot *s = find_kick_slot(player, 0);
         if (!s || !s->active) return;

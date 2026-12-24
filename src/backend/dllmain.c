@@ -120,7 +120,6 @@
 #include "iface_engine.h"
 #include "editor_undo.h"
 #include "apply_engine.h"
-#include "cvar_unlock.h"
 #include "backend_log.h"
 #include "host_image.h"
 #include "engine_globals.h"
@@ -866,8 +865,6 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
         /* Don't do engine work in DllMain (loader lock). Spin the bootstrap onto its own thread. */
         HANDLE h = CreateThread(NULL, 0, bootstrap_thread, NULL, 0, NULL);
         if (h) CloseHandle(h);
-        /* The independent unlock worker can run before backend resolution completes. */
-        sh_cvar_unlock_start();
     }
     else if (reason == DLL_PROCESS_DETACH) {
 #ifdef SH_DIAG

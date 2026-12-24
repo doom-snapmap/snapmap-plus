@@ -3,6 +3,8 @@
 #ifndef B2_APPLY_ENGINE_H
 #define B2_APPLY_ENGINE_H
 
+#define SH_APPLY_DRAIN_COMMAND "clone_bss_apply"
+
 #include <stdint.h>
 #include "signatures.h"
 #include "snapmap_plus_iface.h"

@@ -128,6 +128,21 @@ int main(void)
     running();
     CHECK(!active && sh_script_camera_snapshot(&snap) && snap.camera_id == SH_SCRIPT_SPAWN_ID_NONE);
     sh_script_map_end();
+    second_player = 1;
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    mask = 0;
+    start("api=1\nlocal p=assert(player.local_player()); local r=assert(player.all()[2])\n"
+          "assert(r~=p and not r:set_fp_hands(false) and r:fp_hands()==nil)\n"
+          "assert(not r:set_camera(nil) and not r:fade_letterbox(.5,1,2))\n"
+          "assert(p:set_fp_hands(false))\n"
+          "after(.5,function() assert(not p:set_fp_hands(true) and p:fp_hands()==nil) end)\n", &e);
+    CHECK(mask == 4);
+    local_index = 2;
+    sh_script_tick(2.6,.016);
+    running();
+    sh_script_map_end();
+    CHECK(mask == 4);
+    sh_script_set_realm(SH_API_REALM_SERVER);
     CHECK(!sh_script_bytes_in_use());
     return failures != 0;
 }

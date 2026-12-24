@@ -149,7 +149,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\script\\api\\ui\\script_api_ui_movie.c", 1 },
     { "backend\\script\\api\\ui\\script_hud_events.c", 4 },
     { "backend\\ai_gore.c", 4 }, { "backend\\script\\api\\weapon\\script_weapon_hooks.c", 21 },
-    { "backend\\algo.c", 1 }, { "backend\\apply_engine.c", 1 }, { "backend\\commands.c", 2 },
+    { "backend\\algo.c", 1 }, { "backend\\apply_engine.c", 1 }, { "backend\\commands.c", 3 },
     { "backend\\actor_cleanup.c", 3 },
     { "backend\\editor_frame.c", 2 }, { "backend\\engine_dialog.c", 1 },
     { "backend\\grid_room_editor.c", 5 }, { "backend\\grid_room_native.c", 4 },
@@ -181,7 +181,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "fault_shield\\load_screen_stop.c", 1 }, { "fault_shield\\saved_map_guard.c", 1 },
     { "backend\\parmslots.c", 1 }, { "backend\\clip_events.c", 1 },
     { "backend\\attach_tags.c", 1 }, { "backend\\sync_clock.c", 1 }, { "backend\\phase_sync.c", 1 },
-    { "backend\\pose_driver.c", 3 }, { "backend\\level_templates.c", 1 }, { "backend\\kill_score.c", 2 },
+    { "backend\\pose_driver.c", 3 }, { "backend\\level_templates.c", 2 }, { "backend\\kill_score.c", 2 },
     { "backend\\player_skin.c", 4 },
     { "backend\\weapon_family.c", 3 }, { "backend\\encounter_spawn.c", 2 },
     { "backend\\campaign_boss_compat.c", 1 }, /* one preparation per entry in the component tables */

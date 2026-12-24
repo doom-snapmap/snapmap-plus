@@ -563,6 +563,18 @@ static int             g_pending_take_count;
 static sh_pending_swap g_pending_swaps[SH_WEAP_MAX_PENDING_TAKES];
 static int             g_pending_swap_count;
 
+/* The host drives authoritative reload actions for every player. Presentation
+ * controls and client-predicted hands belong to this machine's viewpoint. */
+static int local_weapon_view(void *ply)
+{
+    return ply && ply == sh_script_api_local_player();
+}
+
+static int may_drive_hands(void *ply)
+{
+    return ply && (sh_script_realm() != SH_API_REALM_CLIENT || local_weapon_view(ply));
+}
+
 static int apply_tracked_submesh(void *ply, uint32_t sid, int slot, const char *mesh_name, int visible);
 static int apply_tracked_hands_action(void *ply, uint32_t sid, const sh_hands_action_req *req);
 
@@ -585,7 +597,7 @@ static void recompute_pending_takes(void)
 int sh_script_weapon_queue_take(uint32_t spawn_id, void *old_wep, void *old_decl, const char *old_name)
 {
     int i, free_idx = -1;
-    if (spawn_id == SH_SCRIPT_SPAWN_ID_NONE) return 0;
+    if (sh_script_realm() != SH_API_REALM_SERVER || spawn_id == SH_SCRIPT_SPAWN_ID_NONE) return 0;
     if (!old_decl && (!old_name || !old_name[0])) return 0;
     for (i = 0; i < SH_WEAP_MAX_PENDING_TAKES; i++) {
         if (g_pending_takes[i].in_use) {
@@ -755,6 +767,16 @@ int sh_script_weapon_pending_swaps(void)
     return g_pending_swap_count;
 }
 
+/* A deferred variant change carries counts and may remove an inventory
+ * item. Recheck the realm and live owner at the point of mutation. */
+static int pending_inventory_owner(void *ply, uint32_t sid)
+{
+    float health, maximum;
+    return sh_script_realm() == SH_API_REALM_SERVER && ply &&
+           sh_script_api_kind(ply) == SH_SCRIPT_KIND_PLAYER && sh_weap_player_spawn_id(ply) == sid &&
+           (!sh_script_api_health(ply, &health, &maximum) || health > 0);
+}
+
 void sh_script_weapon_tick(void)
 {
     const sh_script_engine *e;
@@ -768,7 +790,7 @@ void sh_script_weapon_tick(void)
         int switched = 0;
         if (!pt->in_use) continue;
         ply = e->resolve(pt->spawn_id);
-        if (!ply || sh_script_api_kind(ply) != SH_SCRIPT_KIND_PLAYER) {
+        if (!pending_inventory_owner(ply, pt->spawn_id)) {
             pt->in_use = 0;
             continue;
         }
@@ -802,7 +824,7 @@ void sh_script_weapon_tick(void)
         int equipped = 0;
         if (!ps->in_use) continue;
         ply = e->resolve(ps->spawn_id);
-        if (!ply || sh_script_api_kind(ply) != SH_SCRIPT_KIND_PLAYER) {
+        if (!pending_inventory_owner(ply, ps->spawn_id)) {
             ps->in_use = 0;
             continue;
         }
@@ -867,7 +889,7 @@ void sh_script_weapon_tick(void)
         sh_hands_state_info hs;
         if (!ir->in_use) continue;
         ply = e->resolve(ir->spawn_id);
-        if (!ply || sh_script_api_kind(ply) != SH_SCRIPT_KIND_PLAYER) {
+        if (!may_drive_hands(ply) || sh_script_api_kind(ply) != SH_SCRIPT_KIND_PLAYER) {
             ir->in_use = 0;
             continue;
         }
@@ -958,7 +980,7 @@ static void track_hands_dirty(uint32_t sid)
 static int apply_tracked_submesh(void *ply, uint32_t sid, int slot, const char *mesh_name, int visible)
 {
     int prev = visible ? 0 : 1;
-    if (!ply || !g_we || !g_we->weapon_set_submesh || !mesh_name || !mesh_name[0]) return 0;
+    if (!local_weapon_view(ply) || !g_we || !g_we->weapon_set_submesh || !mesh_name || !mesh_name[0]) return 0;
     if (!g_we->weapon_set_submesh(ply, slot, mesh_name, visible ? 1 : 0, &prev)) return 0;
     track_submesh_override(sid, slot, mesh_name, prev);
     return 1;
@@ -966,7 +988,7 @@ static int apply_tracked_submesh(void *ply, uint32_t sid, int slot, const char *
 
 static int apply_tracked_hands_action(void *ply, uint32_t sid, const sh_hands_action_req *req)
 {
-    if (!ply || !g_we || !req) return 0;
+    if (!may_drive_hands(ply) || !g_we || !req) return 0;
     if (req->kind == SH_HANDS_REQ_CLEAR) {
         if (g_we->hands_clear_action) return g_we->hands_clear_action(ply);
         if (g_we->hands_play_action)  return g_we->hands_play_action(ply, req);
@@ -1002,7 +1024,7 @@ void sh_script_weapon_reset(void)
         if (g_we->weapon_set_submesh) {
             for (i = g_submesh_override_count - 1; i >= 0; i--) {
                 void *ply = e->resolve(g_submesh_overrides[i].spawn_id);
-                if (ply && sh_script_api_kind(ply) == SH_SCRIPT_KIND_PLAYER) {
+                if (local_weapon_view(ply) && sh_script_api_kind(ply) == SH_SCRIPT_KIND_PLAYER) {
                     (void)g_we->weapon_set_submesh(ply, g_submesh_overrides[i].slot,
                                                    g_submesh_overrides[i].mesh_name,
                                                    g_submesh_overrides[i].orig_visible, NULL);
@@ -1012,7 +1034,7 @@ void sh_script_weapon_reset(void)
         if (g_we->hands_clear_action) {
             for (i = 0; i < g_hands_dirty_count; i++) {
                 void *ply = e->resolve(g_hands_dirty_sids[i]);
-                if (ply && sh_script_api_kind(ply) == SH_SCRIPT_KIND_PLAYER) {
+                if (may_drive_hands(ply) && sh_script_api_kind(ply) == SH_SCRIPT_KIND_PLAYER) {
                     (void)g_we->hands_clear_action(ply);
                 }
             }
@@ -1659,7 +1681,7 @@ static int l_retime_weapon_zoom(lua_State *L)
     lua_Integer exit_ms = luaL_checkinteger(L, 3);
     luaL_argcheck(L, enter_ms >= 0 && enter_ms <= INT_MAX, 2, "expected nonnegative milliseconds");
     luaL_argcheck(L, exit_ms >= 0 && exit_ms <= INT_MAX, 3, "expected nonnegative milliseconds");
-    lua_pushboolean(L, ply && g_we && g_we->retime_weapon_zoom &&
+    lua_pushboolean(L, may_drive_hands(ply) && g_we && g_we->retime_weapon_zoom &&
                          g_we->retime_weapon_zoom(ply, (int)enter_ms, (int)exit_ms));
     return 1;
 }
@@ -1822,15 +1844,7 @@ static int l_weapon_spin_impulse(lua_State *L)
     float dps = (float)luaL_checknumber(L, 2);
     float target_delta = (lua_gettop(L) >= 3 && !lua_isnil(L, 3)) ? (float)luaL_checknumber(L, 3) : 0.0f;
     int ok = 0;
-    if (sh_script_realm() == SH_API_REALM_CLIENT && ply) {
-        int has_lp = 0;
-        void *lp = sh_script_api_local_player_ex(&has_lp);
-        if (has_lp && (!lp || ply != lp)) {
-            lua_pushboolean(L, 0);
-            return 1;
-        }
-    }
-    if (ply && g_we && g_we->weapon_spin_impulse && isfinite(dps) && isfinite(target_delta)) {
+    if (may_drive_hands(ply) && g_we && g_we->weapon_spin_impulse && isfinite(dps) && isfinite(target_delta)) {
         ok = g_we->weapon_spin_impulse(ply, dps, target_delta);
     }
     lua_pushboolean(L, ok);
@@ -1868,7 +1882,7 @@ static int l_weapon_set_render_parm(lua_State *L)
     for (int i = 0; i < 4; ++i)
         if (!isfinite(v[i])) return sh_script_refuse(L, "weapon_set_render_parm needs finite components");
 
-    if (ply && parm && parm[0] && g_we && g_we->weapon_set_render_parm) {
+    if (local_weapon_view(ply) && parm && parm[0] && g_we && g_we->weapon_set_render_parm) {
         ok = g_we->weapon_set_render_parm(ply, slot, parm, v);
     }
     lua_pushboolean(L, ok);

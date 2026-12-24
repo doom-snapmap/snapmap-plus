@@ -15,6 +15,8 @@ char *sh_ws_take_notices(void) { return NULL; }
 void sh_modpublished_notice(const char *text) { (void)text; }
 int sh_modscope_game_busy(void) { return 0; }
 void sh_modlobby_poll(void) {}
+static int shared_session;
+int sh_script_dev_locked(void) { return shared_session; }
 void sh_script_game_cvar_recover_poll(void) {}
 void sh_rawmap_poll_main(void) {}
 void sh_modscope_prefab_finished(void) {}
@@ -932,6 +934,14 @@ int main(void)
         assert(executions == 2 && !g_pending_items);
         item.text = "original";
     }
+    assert(slot_schedule_apply(NULL, &item, 1, "test") == 1);
+    shared_session = 1;
+    ae_clone_bss_apply_cmd();
+    assert(executions == 2 && !g_pending_items);
+    assert(!ae_editor_session());
+    assert(!slot_apply_sync(NULL, &item, 1, "test"));
+    assert(!slot_schedule_apply(NULL, &item, 1, "test"));
+    shared_session = 0;
     append_fails = 1;
     assert(slot_schedule_apply(NULL, &item, 1, "test") == 0 && !g_pending_items);
     append_fails = 0;

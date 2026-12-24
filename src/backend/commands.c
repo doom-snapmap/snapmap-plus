@@ -38,6 +38,8 @@
 #include "prefab_mods.h"
 #include "snapstack.h"
 #include "script/script_console.h"
+#include "script/script_runtime.h"
+#include "cvar_unlock.h"
 #include "particlemotion.h"
 #include "ribbonmotion.h"
 #include "../fault_shield/static_model_guard.h"
@@ -1727,6 +1729,7 @@ static void hook_add_command(void *cmdsys, const char *name, void *handler, cons
                              void *argComp, unsigned int flags)
 {
     if (!g_addcmd_tramp) return;
+    sh_cmd_note_flags(name, flags);
     /* The exposure flags make the engine append the command to the developer list too; they are added only while
      * that list has room, so the append never grows it inside a frame (cmd_lists.h). */
     if (sh_cmd_lists_room((const uint8_t *)cmdsys, 1)) flags |= SH_CMD_BOTH_FLAGS;
@@ -1755,6 +1758,41 @@ static int register_cmd(const cmd_entry *e)
     }
 }
 
+/* Both the console and buffered text reach this tokenized dispatcher.
+ * Sample the current session here, even for work queued while solo. */
+typedef void (*execute_command_fn)(void *, idCmdArgs *);
+static execute_command_fn g_execute;
+
+static void execute_checked(void *sys, idCmdArgs *a)
+{
+    if (sh_script_dev_locked()) {
+        const char *name = cmd_argv(a, 0);
+        int product = 0;
+        for (int i = 0; name && i < CMD_COUNT; ++i) {
+            if (!_stricmp(name, CMD_TABLE[i].name)) { product = 1; break; }
+        }
+        /* Still drain jobs queued in solo. ae_run_item rechecks authority
+         * and refuses the mutation while releasing the waiting caller. */
+        int drain = name && cmd_argc(a) == 1 &&
+                    (!_stricmp(name, SH_APPLY_DRAIN_COMMAND) || !_stricmp(name, "sh_cheatkeep"));
+        if (!drain && !sh_cmd_online_allowed((const uint8_t *)sys, name, cmd_argc(a), product)) {
+            sh_printf("This console action is unavailable in a shared session.\n");
+            return;
+        }
+    }
+    g_execute(sys, a);
+}
+
+static int install_command_guard(const uint8_t *base)
+{
+    sig_result r = {0};
+    if (sh_sig_resolve_id(base, SH_SIG_VfCmdExecToken, &r) != SIG_OK || !r.addr) return 0;
+    g_execute = (execute_command_fn)hook_prepare_relative_call((void *)r.addr, (void *)execute_checked, 18, 13);
+    if (!g_execute) return 0;
+    if (hook_commit((void *)g_execute) != B2_PATCH_OK && hook_unpatch((void *)g_execute)) g_execute = NULL;
+    return g_execute && hook_is_installed((void *)g_execute);
+}
+
 int sh_commands_install(void *add_command, void *cmdsys, void *printf_disp, void *get_decls,
                         const uint8_t *module_base)
 {
@@ -1769,6 +1807,11 @@ int sh_commands_install(void *add_command, void *cmdsys, void *printf_disp, void
     g_get_decls   = get_decls;
     g_module_base = module_base;
     g_idlist_grow = (idlist_grow_fn)sh_decode_idlist_grow(add_command, module_base);
+    if (!install_command_guard(module_base)) {
+        backend_log("commands: session guard unavailable, leaving console permissions unchanged");
+        return 0;
+    }
+    sh_cvar_unlock_start();
     if (!command_unlock_detour(add_command))
         backend_log("commands: the AddCommand detour did not install; later engine commands keep their flags");
     InterlockedExchange(&g_register_pending, 1);

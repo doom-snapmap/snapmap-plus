@@ -160,6 +160,8 @@ int main(void)
         full, discharge, add_effect, refresh_effect, burning};
     init_fake_world();
     owner.player = g_ents[0];
+    g_fake_local_ply = &owner;
+    eng.local_player = f_local_player;
     *(void ***)(owner.bytes + 0x28a40) = slots;
     *(int *)(owner.bytes + 0x28a48) = 10;
     *(void ***)(gun) = gun_vt;

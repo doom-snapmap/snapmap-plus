@@ -52,6 +52,7 @@ int sh_script_game_cvar_recover(const char *journal);
  * a quit or crash left, then forget it. */
 void sh_script_game_cvar_recover_poll(void);
 #endif
+int sh_script_game_requirement_allowed(const char *name, const char *value);
 
 /* The SnapMap event number of `key` (lower case, without snap_event_), -1 when the game has none, -2 when SnapMap's
  * events cannot be reached. */

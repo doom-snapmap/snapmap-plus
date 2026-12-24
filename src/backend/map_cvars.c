@@ -103,10 +103,16 @@ void sh_map_cvar_release(enum sh_cvar_owner owner, const char *name)
 
 void sh_map_cvars_end(enum sh_cvar_owner owner, char *(*read)(const char *), sh_cvar_setter set, void *context)
 {
+    sh_map_cvars_end_if(owner, read, set, context, NULL);
+}
+
+void sh_map_cvars_end_if(enum sh_cvar_owner owner, char *(*read)(const char *), sh_cvar_setter set,
+                         void *context, int (*release)(const char *name))
+{
     cvar_entry *e = entries;
     while (e) {
         cvar_entry *next = e->next;
-        if (e->value[owner]) {
+        if (e->value[owner] && (!release || release(e->name))) {
             char *now = read ? read(e->name) : NULL;
             if (!now) sh_map_cvar_release(owner, e->name);
             else if (!sh_map_cvar_same(now, e->value[e->top])) discard(find(e->name));

@@ -34,6 +34,5 @@ void sh_player_hud_spawn(void *player);
 void sh_player_hud_output(int uid, void *player);
 const sh_player_hud_config *sh_player_hud_local(void);
 sh_custom_font *sh_player_hud_font(const char *key);
-void sh_player_hud_send(int peer, unsigned slot, uint32_t id, const sh_hud_keys *keys);
-int sh_player_hud_start_tick(void);
+int sh_player_hud_send(int peer, unsigned slot, uint32_t id, const sh_hud_keys *keys);
 #endif

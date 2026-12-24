@@ -23,7 +23,7 @@
 #include "../../../engine_globals.h"
 #include "../../../entity.h"
 #include "../../../hook.h"
-#include "../../../modserve.h"
+#include "../../script_hooks.h"
 #include "../../../nav_preview.h"
 #include "../../../safe_read.h"
 #include "../../../../fault_shield/recovery.h"
@@ -160,7 +160,9 @@ static int hud_world_live(void)
     uint8_t *game;
     void *spawn_info = NULL;
     int game_state = 0, spawn_mode = 0;
-    if (!hud_error || sh_modserve_engine_in_play() != 1) return 0;
+    /* A published or My Maps launch never deactivates the editor for
+     * Save and Play. Use the same Play signal as the script frame. */
+    if (!hud_error || sh_script_hooks_in_play() != 1) return 0;
     game = (hud_game && *hud_game) ? *hud_game : (uint8_t *)sh_entity_gamemgr();
     if (!game || !sh_read_i32(game + 0x29A1CCu, &game_state)) return 0;
     if (!playable(*hud_error, game_state, recovery_redirected_this_frame())) return 0;
@@ -1977,8 +1979,11 @@ typedef struct {
 static void hud_remove(hud_text *h)
 {
     const sh_script_engine *e = sh_script_api_engine();
-    if (h->active && e->resolve && e->hud_text)
-        e->hud_text(e->resolve(h->player), h->name, h->slot, "", NULL);
+    if (h->active && e->resolve && e->hud_text) {
+        void *player = e->resolve(h->player);
+        if (player && player == sh_script_api_local_player())
+            e->hud_text(player, h->name, h->slot, "", NULL);
+    }
     h->active = 0;
 }
 
@@ -2020,7 +2025,8 @@ static int l_show_text(lua_State *L)
         !(seconds >= 0 && seconds <= 1e9)) return sh_script_refuse(L, "\"%s\" needs a time of 0 to 1000000000 seconds", call);
     if (player && sh_script_api_kind(player) != SH_SCRIPT_KIND_PLAYER)
         return sh_script_refuse(L, "\"%s\" needs a player as its first value", call);
-    if (!player || !e->spawn_id || (id = e->spawn_id(player)) == SH_SCRIPT_SPAWN_ID_NONE) {
+    if (!player || player != sh_script_api_local_player() || !e->spawn_id ||
+        (id = e->spawn_id(player)) == SH_SCRIPT_SPAWN_ID_NONE) {
         lua_pushboolean(L, 0);
         return 1;
     }
