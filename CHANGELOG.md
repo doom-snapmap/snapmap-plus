@@ -3,6 +3,26 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.23 -- 2026-12-23 (beta)
+
+**Faster mod placement, per-mod toggles, and cleaner mods**
+
+Placing modded objects and starting Play pause much less because Snapmap+ now loads and prepares audio only for the mod items your map uses. You can also turn individual mod packs on or off in the Mods tab without restarting DOOM, and Workshop updates preserve your live listing edits and screenshots.
+
+### New
+- You can enable or disable individual mod packs in the Mods tab without restarting DOOM.
+- Mod authors can define player choices, weapon rigs, and single-demon encounters in their own folder files instead of listing them in mod.json.
+
+### Improved
+- Placing modded items and entering Play finish much faster by activating content and sound banks only for the mod items your map uses.
+- Placing or selecting modded items includes them in your map automatically, while Apply to map handles packs that have nothing to place.
+- Publishing a Workshop update preserves your live listing edits and screenshots and waits cleanly while asset thumbnails finish loading.
+
+### Fixed
+- Local maps open cleanly with a stand-in weapon when a loadout uses a disabled or missing mod, and missing room prompts name the exact mod to restore.
+
+_Plus 3 smaller fixes and internal changes._
+
 ## v1.0.0-beta.22 -- 2026-12-22 (beta)
 
 **Custom Blueprint modules and full HUD themes**
