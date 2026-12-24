@@ -76,7 +76,7 @@ int  sh_modpublish_save_tag(const char *local_id, void *model);
 /* The cloud save's read of a map's slot (ReadLocalSavedMapText, while it uploads a publish): the slot's text with the
  * publish's pinned rows (the published copy, HeapFree), or NULL to upload the slot as it is. The slot itself keeps the
  * map's own rows. Main thread. */
-int sh_modpublish_cloud_changed(const void *edit, int native_changed);
+int sh_modpublish_cloud_checksum(const void *edit, unsigned *sum);
 char *sh_modpublish_cloud_text(const char *local_id, const char *text, size_t length, size_t *out_length);
 
 /* PublishAfterSave(editorLocal): 1 to call the original now, 0 when the
@@ -195,6 +195,7 @@ typedef struct sh_modpublish_ops {
     void (*finish_done)(void *c, void *editor);   /* the frame's success event, as it follows PublishStart there */
     /* 1 when the cloud save's read of the slot reaches sh_modpublish_cloud_text, so the published copy can carry the
      * pinned rows. NULL: it does (tests). */
+    unsigned (*decl_hash)(const char *text, long long length);
     int  (*cloud_ready)(void *c);
     void (*finish_clear)(void *c, void *editor);  /* a screens' result left while the publish was held is forgotten */
     void (*sweep)(void);   /* schedule local collection after dropping a published copy */

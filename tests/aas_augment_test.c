@@ -1063,7 +1063,12 @@ static void test_a_bake_at_the_platform_cap_completes(void)
     CHECK_MSG(sh_aas_augment(a, p, 200, 0, &rep) == 1,
               "candidate storage grows beyond the old 2048-entry ceiling");
     CHECK(!rep.links_truncated);
-    CHECK(sh_aas_count(a, SH_AAS_L_REACHABILITIES) > 2048);
+    /* Count candidates before the two per-area budgets shed samples. */
+    CHECK(sh_aas_count(a, SH_AAS_L_REACHABILITIES) + rep.anchors_reduced + rep.routes_dropped > 2048);
+    unsigned incoming = 0;
+    for (unsigned j = 0; j < sh_aas_count(a, SH_AAS_L_REACHABILITIES); j++)
+        if (sh_aas_get_u16(sh_aas_rec_const(a, SH_AAS_L_REACHABILITIES, j), 8) == 1) incoming++;
+    CHECK(incoming == SH_AAS_MAX_AREA_REACHABILITIES);
     for (i = 0; i < rep.platform_count; i++) if (rep.platforms[i].emitted) emitted++;
     CHECK_MSG(emitted > 100, "most of them should land");
     CHECK_MSG(rep.depth_exceeded == 0, "and the tree stays inside the loader limit");
@@ -2016,6 +2021,7 @@ static void test_required_routes_over_native_limit_drop_the_box_routes(void)
     CHECK(rep.dropped_count == 1 && rep.dropped[0].source == 0 && rep.dropped[0].area == 1);
     CHECK(rep.dropped[0].routes == rep.routes_dropped);
     CHECK(out_degree(a, 1) == 256);
+    CHECK(!reach_exists(a, rep.platforms[0].area, 1));
     CHECK(rep.platform_count == 1 && rep.platforms[0].emitted);
     CHECK(payload_validates(a));
     sh_aug_report_free(&rep);

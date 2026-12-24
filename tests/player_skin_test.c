@@ -2,6 +2,7 @@
 #define SH_SKIN_PURE
 #include "../src/backend/player_skin.c"
 #include "attach_tags.h"
+#include "player_skin_groups.h"
 
 #define BLUE "mods/skins123/player_skins/blue"
 #define GREEN "mods/skins123/player_skins/green"
@@ -221,7 +222,10 @@ static void remote_rebuild(void *p)
 {
     CHECK(p == other && BYTE_AT(p, 0x45eb5) == 1);
     CHECK(!PTR(p, 0xb4c8) && !PTR(p, 0xb4d0));
-    PTR(aligned, 0x6d0) = PTR(p, 0xb398);
+    if (BYTE_AT(p, 0xb511) && !slots[1-local].mp_body) {
+        CHECK(PTR(p, 0xb390) == PTR(p, 0xb398) && PTR(p, 0xb388) == PTR(p, 0xb398));
+        PTR(aligned, 0x6d0) = PTR(p, 0xb390);
+    } else PTR(aligned, 0x6d0) = PTR(p, 0xb398);
     PTR(aligned, 0xe90) = mock_def;
     rebuilt++;
 }
@@ -248,6 +252,8 @@ static void test_peers(const char *map)
         memset(other, 0, sizeof players[0]);
         PTR(mine, 0xb4b0) = &stock[2];
         PTR(mine, 0xb4c0) = &stock[3];
+        BYTE_AT(other, 0xb511) = 1;
+        PTR(other, 0xb390) = &stock[3];
         PTR(other, 0xb388) = &stock[6];
         PTR(other, 0xb398) = &stock[7];
         PTR(other, 0xd180) = aligned;
@@ -291,6 +297,15 @@ static void test_peers(const char *map)
         CHECK(rebuilt == 1 && changed == 1 && !slots[remote].refresh);
         CHECK(PTR(observer, 0xe90) == mock_def && PTR(aligned, 0x6d0) == &custom[0]);
         CHECK(PTR(other, 0xb398) == &stock[7]);
+        CHECK(PTR(other, 0xb390) == &stock[3] && PTR(other, 0xb388) == &stock[6]);
+        unsigned char reaction[64], enabled = 0;
+        void *layer = reaction + 0x38;
+        PTR(other, 0x17338 + 0x2988) = &layer;
+        PTR(other, 0x17338 + 0x29a0) = &enabled;
+        *(int *)((char *)other + 0x17338 + 0x2990) = 1;
+        CHECK(!reaction_enabled(other, reaction));
+        enabled = 2;
+        CHECK(reaction_enabled(other, reaction));
         CHECK(BYTE_AT(other, 0xb512) && VISIBLE(remote_hands) == 4);
         CHECK(!BYTE_AT(other, 0x45eb5) && !PTR(other, 0xb4c8));
         if (client) {
@@ -324,6 +339,12 @@ static void test_peers(const char *map)
 
 int main(void)
 {
+    static const unsigned char rig[] = "init { } jointGroups { damageGroup \"Hips\" { hips } } events { }";
+    int length;
+    const char *groups = sh_skin_groups(rig, sizeof rig - 1, &length);
+    CHECK(length == (int)strlen("jointGroups { damageGroup \"Hips\" { hips } }"));
+    CHECK(!memcmp(groups, "jointGroups { damageGroup \"Hips\" { hips } }", length));
+    CHECK(!strcmp(sh_skin_groups(rig, sizeof rig - 14, &length), "jointGroups { }"));
     static const char map[] = "{\"entities\":[{\"uniqueId\":81,\"entityDef\":{\"inherit\":\"custom/player_skin\","
         "\"state\":{\"edit\":{\"sh_props\":{\"sh_player_skin\":\"bare_hands\",\"sh_apply_on_spawn\":true}}}}}]}";
     sh_skin_list list = {0};

@@ -1272,13 +1272,15 @@ static void warm_cache_joiner(void)
     parse(SH_MODPUB_PARSE_OTHER, VANILLA, MAP);
     g_cold_reads = 0;
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 0 && g_cold_reads == 1);
-    /* An ungated parse of identical bytes cannot vouch for a warm join. */
+    /* A preview of identical rows does not displace a completed revision. */
     parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
-    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1"));
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1"));
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
     g_cold_reads = g_scope_plays = 0;
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1") == 1);
     CHECK(g_cold_reads == 0 && g_scope_plays == 1);
+    parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_MAP, MAP);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1"));
     /* Another revision of the item is a different map, never seen: read cold. */
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev2") == 0 && g_cold_reads == 1);
     /* Same build hash, changed manifest. */
@@ -1287,7 +1289,7 @@ static void warm_cache_joiner(void)
     g_revision = "rev2";
     parse(SH_MODPUB_PARSE_PUBLISHED_ONLINE, PINNED_TWO, MAP);
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_READY, MANAGER, METADATA, MAP, NULL, NULL, NULL));
-    CHECK(!sh_modpub_lobby_map_modded(METADATA, "rev1"));
+    CHECK(sh_modpub_lobby_map_modded(METADATA, "rev1"));
     CHECK(sh_modpub_lobby_map_modded(METADATA, "rev2"));
     CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev2"));
     g_revision = "rev3";
@@ -2708,7 +2710,7 @@ static void disbanded_party_and_cold_read_spinner_cleanup(void)
     CHECK(!F.progress_up && F.progress_hides == 1);
 
     /* 2. Party disbands + BecomeHost promotes joiner while untracked cold read is in flight (HOLD_IDLE):
-     * joiner_lobby_state answers GONE while general lobby_state stays SAME; next poll clears spinner + scope. */
+     * joiner_lobby_state answers GONE while general lobby_state stays SAME; next poll clears only the spinner. */
     reset();
     use_lobby();
     g_lobby.has_joiner_place = 1;
@@ -2718,7 +2720,12 @@ static void disbanded_party_and_cold_read_spinner_cleanup(void)
     F.progress_up = 1;
     g_lobby.joiner_place = SH_MODPUB_LOBBY_GONE;   /* host dropped; BecomeHost promoted client */
     tick(1);
-    CHECK(!F.progress_up && F.progress_hides == 1 && F.launch_refused == 1);
+    CHECK(!F.progress_up && F.progress_hides == 1 && !F.launch_refused);
+    CHECK(sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1"));
+    CHECK(g_cold_reads == 1 && !g_leaves);
+    g_lobby.joiner_place = SH_MODPUB_LOBBY_SAME;
+    CHECK(!sh_modpub_decide(SH_MODPUB_CACHE_LOBBY, MANAGER, NULL, NULL, NULL, METADATA, "rev1"));
+    CHECK(g_cold_reads == 2);
 
     /* 3. sh_modpub_lobby_migrated() clears native DeferredReadMap spinner on BecomeHost before SetupMapInfo's
      * cached-history ApplyCachedMapInfo early exit, and unwinds an active joiner download hold without kicking self. */

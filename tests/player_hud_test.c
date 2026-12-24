@@ -12,7 +12,7 @@
 #define CROSS "mods/visual01/crosshairs/ring"
 static int failures, client, pulses, sends, asks, snapshots, local;
 static uint32_t ids[] = {0x01000000,0x01000001,0x01000002,0x01000003};
-static int reject;
+static int reject, late_host;
 static sh_net_hud_fn receiver;
 void sh_script_net_set_hud_receiver(sh_net_hud_fn fn) { receiver = fn; }
 int sh_skin_client(void) { return client; }
@@ -25,7 +25,7 @@ void backend_log(const char *msg) { printf("%s\n",msg); failures++; }
 sh_custom_font *sh_font_load(const mpj *row, const char *salt) { (void)row; (void)salt; return NULL; }
 void sh_font_release(sh_custom_font *f) { CHECK(!f); }
 void *sh_script_api_local_player(void) { return ids+local; }
-void *sh_script_net_slot_player(int i) { return ids+i; }
+void *sh_script_net_slot_player(int i) { return late_host && !i ? NULL : ids+i; }
 int sh_script_net_slot_of(void *p)
 {
     for (int i = 0; i < 4; i++) if (p == ids+i) return i;
@@ -105,6 +105,9 @@ int main(void)
     for (int i=0;i<4;i++) expect(i,"default","default","default");
     CHECK(sh_player_hud_input(2,ids,keys));
     expect(3,"minimal","dot","default");
+    expect(0,"minimal","dot","default");
+    int steady = sends;
+    CHECK(sh_player_hud_input(2,ids,keys) && sends == steady);
     sh_player_hud_spawn(ids+1);
     sh_player_hud_frame();
     expect(1,THEME,CROSS,"tt_supermolot_bold");
@@ -118,6 +121,19 @@ int main(void)
     reject = 0;
     sh_player_hud_frame(); sh_player_hud_frame();
     CHECK(sends == before + 1);
+    /* Match start precedes host materialization. A later single-player
+     * reset wins over the all-player default on the first frame. */
+    const char *late = "{\"entities\":[{\"entityDef\":{\"inherit\":\"custom/player_hud\"}}]}";
+    CHECK(sh_player_hud_play(late,strlen(late)));
+    late_host=1;
+    CHECK(sh_player_hud_input(2,NULL,keys));
+    CHECK(sh_player_hud_input(3,ids+1,NULL));
+    late_host=0;
+    sh_player_hud_frame();
+    expect(0,"minimal","dot","default");
+    expect(1,"default","default","default");
+    expect(2,"minimal","dot","default");
+    local=1;
     client=1;
     CHECK(sh_player_hud_play(map,strlen(map)));
     reject=1;

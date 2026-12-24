@@ -232,24 +232,13 @@ static void pub_record_clear(pub_record *r)
     memset(r, 0, sizeof(*r));
 }
 
-/* A warm lobby answer never parses. Only the last successful completion can vouch
- * for it, and only until another parse or the end of that map. */
-
+/* Completed selections are immutable by item and revision. A menu preview
+ * is not a completion, and cannot evict a lobby's selection. */
+#define PUB_SEEN_MAX 16
 typedef struct pub_seen {
-    char *id, *revision;                 /* malloc'd */
+    char *id, *revision;
     sh_modmanifest_list rows;
-    LONG sequence;
-    unsigned session;
 } pub_seen;
-
-static unsigned pub_session(void)
-{
-#ifdef SH_MODPUBLISHED_PURE
-    return 0;
-#else
-    return sh_modscope_map_session();
-#endif
-}
 
 static void pub_seen_clear(pub_seen *slot)
 {
@@ -259,7 +248,8 @@ static void pub_seen_clear(pub_seen *slot)
     memset(slot, 0, sizeof(*slot));
 }
 
-static pub_seen g_seen;
+static pub_seen g_seen[PUB_SEEN_MAX];
+static unsigned g_next_seen;
 
 static int pub_list_copy(sh_modmanifest_list *dst, const sh_modmanifest_list *src)
 {
@@ -272,15 +262,25 @@ static int pub_list_copy(sh_modmanifest_list *dst, const sh_modmanifest_list *sr
 
 static pub_seen *pub_seen_find(const char *id, const char *revision)
 {
-    if (!id || !id[0] || !revision || !revision[0] || !g_seen.id ||
-        strcmp(g_seen.id, id) || strcmp(g_seen.revision, revision)) return NULL;
-    return &g_seen;
+    if (!id || !id[0] || !revision || !revision[0]) return NULL;
+    for (unsigned i = 0; i < PUB_SEEN_MAX; i++) {
+        pub_seen *s = &g_seen[i];
+        if (s->id && !strcmp(s->id, id) && !strcmp(s->revision, revision)) return s;
+    }
+    return NULL;
 }
 
 static void pub_seen_note(const char *id, const char *revision, const sh_modmanifest_list *rows)
 {
-    pub_seen *slot = &g_seen;
-    if (!id || !id[0] || !revision || !revision[0]) { pub_seen_clear(slot); return; }
+    pub_seen *slot = pub_seen_find(id, revision);
+    if (!id || !*id || !revision || !*revision) return;
+    if (!slot) {
+        for (unsigned i = 0; i < PUB_SEEN_MAX; i++) {
+            slot = &g_seen[g_next_seen++ % PUB_SEEN_MAX];
+            if (!slot->id || !g_ops.lobby_state ||
+                g_ops.lobby_state(g_ops.context, slot->id, slot->revision) != SH_MODPUB_LOBBY_SAME) break;
+        }
+    }
     pub_seen_clear(slot);
     slot->id = sh_text(id);
     slot->revision = sh_text(revision);
@@ -288,8 +288,6 @@ static void pub_seen_note(const char *id, const char *revision, const sh_modmani
         pub_seen_clear(slot);
         return;
     }
-    slot->session = pub_session();
-    slot->sequence = InterlockedCompareExchange(&g_parse_sequence, 0, 0);
 }
 
 /* ------------------------------------------------------------ the fetch job */
@@ -999,12 +997,12 @@ int sh_modpub_decide(int hook, void *owner, const void *metadata, void *map, voi
     if (!pub_on_main()) return 1;
 
     if (hook == SH_MODPUB_CACHE_LOBBY) {
+        if (pub_joiner_place(id, revision) != SH_MODPUB_LOBBY_SAME) return 1;
         pub_seen *seen = pub_seen_find(id, revision);
         /* A warm answer no gate of this process saw, or a seen map whose rows are not the ones last listed and
          * activated (including switching from a modded map back to a cached vanilla map): the cold read runs
          * instead, and its CacheReady gate checks and activates the mods. */
-        if (!seen || seen->session != pub_session() || g_hold.state != HOLD_IDLE ||
-            seen->sequence != InterlockedCompareExchange(&g_parse_sequence, 0, 0) || !pub_current_is(&seen->rows)) {
+        if (!seen || g_hold.state != HOLD_IDLE || !pub_current_is(&seen->rows)) {
             if (g_ops.cold_read && g_ops.cold_read(g_ops.context, owner, pub_s(id), pub_s(revision))) {
                 sh_modpub_note_cold_read(owner, id, revision);
                 pub_logf("MODS: lobby map '%s' revision '%s' is cached; %s, so it is read again and gated", pub_s(id),
@@ -1037,8 +1035,6 @@ int sh_modpub_decide(int hook, void *owner, const void *metadata, void *map, voi
         }
         return 0;
     }
-
-    if (hook == SH_MODPUB_CACHE_READY) pub_cold_clear(0);
 
     /* The record must be this call's parse: valid, the same map object and the same frame; anything else is a launch
      * this gate did not see parse. The return-address classification is not required, since another detour on the
@@ -1074,6 +1070,7 @@ int sh_modpub_decide(int hook, void *owner, const void *metadata, void *map, voi
         passed = 1;
         goto out;
     }
+    if (hook == SH_MODPUB_CACHE_READY) pub_cold_clear(0);
     if (record->repeat && g_hold.state != HOLD_IDLE) {
         if (g_hold.hook == hook && g_hold.owner == owner && item && *item && rev && *rev &&
             !strcmp(g_hold.id, item) && !strcmp(g_hold.revision, rev)) {
@@ -1999,9 +1996,14 @@ int sh_modpub_lobby_map_modded(const char *item, const char *revision)
 
 int sh_modpub_lobby_replay(void)
 {
-    return g_seen.id && g_seen.rows.count && g_seen.session == pub_session() &&
-           g_seen.sequence == InterlockedCompareExchange(&g_parse_sequence, 0, 0) &&
-           g_ops.lobby_state && g_ops.lobby_state(g_ops.context, g_seen.id, g_seen.revision) == SH_MODPUB_LOBBY_SAME;
+    if (!g_ops.lobby_state) return 0;
+    for (unsigned i = 0; i < PUB_SEEN_MAX; i++) {
+        pub_seen *s = &g_seen[i];
+        if (s->id && s->rows.count &&
+            g_ops.lobby_state(g_ops.context, s->id, s->revision) == SH_MODPUB_LOBBY_SAME &&
+            pub_current_is(&s->rows)) return 1;
+    }
+    return 0;
 }
 
 int sh_modpub_standin_shared(int cause)
@@ -2113,7 +2115,7 @@ static void pub_cold_poll(void)
     pub_logf("MODS: lobby map '%s' read wait cleared: %s", g_cold.id[0] ? g_cold.id : "?",
              where == SH_MODPUB_LOBBY_GONE ? "no longer a peer in the lobby" : "the lobby selected another map");
     pub_cold_clear(1);
-    if (where == SH_MODPUB_LOBBY_GONE) pub_launch_refused(SH_MODPUB_CACHE_LOBBY);
+    /* A read owns its spinner only. Promotion can already have opened a host scope. */
 }
 
 static void pub_apply_lobby_migrated(void)
@@ -2228,7 +2230,8 @@ void sh_modpub_test_reset(void)
         pub_job_free(job);
     }
     pub_record_clear(&g_record);
-    pub_seen_clear(&g_seen);
+    for (unsigned i = 0; i < PUB_SEEN_MAX; i++) pub_seen_clear(&g_seen[i]);
+    g_next_seen = 0;
     memset(&g_cold, 0, sizeof g_cold);
     InterlockedExchange(&g_migrated_due, 0);
     pub_notice_clear(); g_notice_ticket = 0; g_notice_waited = 0;
@@ -2998,15 +3001,15 @@ static unsigned char eng_lobby_detour(void *manager, const void *id, const void 
     eng_cache_lobby_fn original = (eng_cache_lobby_fn)g_eng.original[ENG_LOBBY];
     if (!InterlockedCompareExchange(&g_eng.ready, 0, 0) || InterlockedCompareExchange(&g_resuming, 0, 0))
         return original(manager, id, revision);
-    warm = eng_cache_warm(id, revision);
-    if ((warm != 0 && warm != 1) || !(item = eng_string(id)) || !(rev = eng_string(revision)) ||
-        !item[0] || !rev[0]) {
+    if (!eng_on_main(NULL) || !(item = eng_string(id)) || !(rev = eng_string(revision)) ||
+        !item[0] || !rev[0] || eng_joiner_lobby_state(NULL, item, rev) != SH_MODPUB_LOBBY_SAME ||
+        (warm = eng_cache_warm(id, revision)) < 0) {
         free(item);
         free(rev);
         return original(manager, id, revision);
     }
     if (warm == 0) {
-        int started = eng_on_main(NULL) && eng_cold_read_op(NULL, manager, item, rev);
+        int started = eng_cold_read_op(NULL, manager, item, rev);
         if (started) {
             __try { sh_modpub_note_cold_read(manager, item, rev); }
             __except (EXCEPTION_EXECUTE_HANDLER) {}

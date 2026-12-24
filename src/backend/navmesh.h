@@ -11,7 +11,8 @@
 #include "map_carrier.h"
 #include <stddef.h>
 
-/* The native router packs an outgoing reachability ordinal into eight bits. */
+/* The outgoing ordinal is a byte. The initial reverse search starts with
+ * 0x200 bytes of 16-bit travel times, one per incoming reachability. */
 #define SH_AAS_MAX_AREA_REACHABILITIES 256u
 
 /* Wire format. */

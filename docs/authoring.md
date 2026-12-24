@@ -1262,6 +1262,10 @@ for a game material when publishing.
 `hud` table with a `state` function to customize it, or use `hud=false` to
 opt out. An explicit publisher takes priority. A publisher's optional
 `viewmodel(ctx)` runs locally while held, including with the HUD hidden.
+The viewer can read its own magazine between host messages. Clip and reserve
+changes go out immediately. Unchanged samples generate no traffic.
+When the theme or weapon replaces the reticle, the kit draws the local hit
+confirmation. A theme can paint it through `slots.hit_confirm(c,s,state)`.
 The context includes `player`, `decl`, `entry`, `packet` and `snapshot`.
 An explicit Player HUD crosshair takes priority over the weapon's
 `cursor(ctx, c, tokens)`. Use `exclusive_cursor=true` or a function of

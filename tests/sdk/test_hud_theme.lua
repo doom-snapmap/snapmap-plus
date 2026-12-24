@@ -201,6 +201,23 @@ client,cfg.theme=true,"default"
 before=host_reads
 paint()
 assert(host_reads==before and text_drawn("2") and ops[5][6].name=="mods/publisher/own")
+local clip,reserve=1,192
+function ply:weapon_magazine() return clip,30,reserve end
+local visor
+ui.set_native_weapon_hud=function(spec) visor=spec; return true end
+state.vitals.hit_confirm={active=true,critical=true,alpha=.75}
+paint()
+assert(visor.primary_text=="1" and visor.title:find("/ 192") and not masks.weaponinfo)
+assert(#ops==4 and ops[1][1]=="line" and ops[1][7][4]==.75)
+clip=0
+paint()
+assert(visor.primary_text=="0" and visor.empty and remote.remote.clip==2)
+state.vitals.hit_confirm=nil
+ui.set_native_weapon_hud=nil
+clip,reserve=30,162
+paint()
+assert(text_drawn("30") and text_drawn("/ 162") and host_reads==before)
+ply.weapon_magazine=nil
 player.local_player=function() return nil end
 client,data=false,nil
 host.tick();host.tick()

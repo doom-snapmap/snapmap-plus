@@ -647,10 +647,12 @@ local function register(def_name, spec, exact)
                 data.progress,data.ready = s.charge,s.charge>=1
             else
                 local clip,size,reserve = ply:weapon_magazine()
-                if clip and size and size>0 then
+                if clip~=nil and size and size>0 then
                     data.mode,data.clip,data.clip_size,data.reserve = "magazine",clip,size,reserve or 0
                     local hands = ply:hands_state() or {}
                     data.reloading = hands.pending_action=="reload" or (hands.node or ""):find("^reload")~=nil
+                        or (hands.state or ""):find("^reloading")~=nil
+                    data.empty = clip == 0
                 else
                     data.count,data.max = ply:weapon_ammo()
                     data.mode = data.count and "pool" or "none"

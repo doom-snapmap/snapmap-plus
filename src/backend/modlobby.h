@@ -31,7 +31,7 @@ extern "C" {
 #define SH_MODLOBBY_CODE_STANDS_IN 0xF2  /* some of the content no player can get (removed, never uploaded, another
                                           * DOOM revision): the joiner plays the stand-ins every player composes */
 #define SH_MODLOBBY_CODE_PROTOCOL 0x40   /* + n (0..63): the joiner's co-op protocol, sent ahead of each state code */
-#define SH_MODLOBBY_PROTOCOL      1      /* this build's co-op protocol number */
+#define SH_MODLOBBY_PROTOCOL      2      /* this build's co-op protocol number */
 
 #define SH_MODLOBBY_KICK_GRACE_MS  5000ull   /* a kicked peer still connected after this is dropped */
 #define SH_MODLOBBY_REPLY_HOLD_MS  10000ull  /* how long a new host waits for a carried-over peer's answer */
@@ -124,7 +124,7 @@ enum sh_modlobby_migration_action {
 };
 int  sh_modlobby_migration_action(int game_lobby, int modded, int in_match);
 
-/* 1 when `session_state` (idSession::GetState, >= 4 for GAME_LOBBY..INGAME), `lobby_type` (1 game, 2 dedicated) and
+/* 1 when `session_state` (idSession::GetState, 4+ or a connected peer in state 2), `lobby_type` (1 game, 2 dedicated) and
  * the lobby's host/peer flags describe a live game lobby (`peer_only`: only while connected to a remote host as peer,
  * so a disbanded party whose game lobby migrated to this machine via BecomeHost answers 0 for joiner holds/waits). */
 int  sh_modlobby_active_place(int session_state, int lobby_type, int is_host, int is_peer, int peer_only);

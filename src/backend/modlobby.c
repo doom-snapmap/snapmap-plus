@@ -245,7 +245,10 @@ int sh_modlobby_migration_action(int game_lobby, int modded, int in_match)
 
 int sh_modlobby_active_place(int session_state, int lobby_type, int is_host, int is_peer, int peer_only)
 {
-    if (session_state < 4 || (lobby_type != 1 && lobby_type != 2)) return 0;
+    if (lobby_type != 1 && lobby_type != 2) return 0;
+    /* Verify can complete during CONNECTING. IsPeer already requires a
+     * connected host record. Party, idle and a promoted host do not qualify. */
+    if (session_state < 4 && !(session_state == 2 && !is_host && is_peer)) return 0;
     return peer_only ? (!is_host && is_peer != 0) : (is_host != 0 || is_peer != 0);
 }
 
@@ -1135,6 +1138,13 @@ static void lb_joiner_tick(void *lobby)
     }
     if (InterlockedExchange(&g_lb.reply_due, 0)) {
         LONG code = InterlockedCompareExchange(&g_lb.last_code, 0, 0);
+        /* A HELLO can arrive after the native Verify or a role change
+         * cleared last_code. Only replay a fully gated matching selection. */
+        if (code <= 2 && g_lb.join_item[0] && sh_modpub_lobby_replay()) {
+            int status = sh_modpub_lobby_host_content(g_lb.join_item, g_lb.join_rev, NULL, 0);
+            if (status == SH_MODPUB_HOST_WHOLE) code = SH_MODLOBBY_CODE_HOLDS;
+            if (status == SH_MODPUB_HOST_SHARED) code = SH_MODLOBBY_CODE_STANDS_IN;
+        }
         if (code > 2) sh_modlobby_send((unsigned)code);
     }
 }

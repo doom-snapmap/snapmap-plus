@@ -308,17 +308,24 @@ static int nav_walk_reach_chains(const sh_aas_layout *a, char *err, size_t err_c
         return 0;
     }
     degrees = (unsigned *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY,
-                                    (size_t)num_areas * sizeof *degrees);
+                                    (size_t)num_areas * 2 * sizeof *degrees);
     if (!degrees) {
-        nav_verr(err, err_cap, "out of memory validating outgoing reachabilities");
+        nav_verr(err, err_cap, "out of memory validating reachabilities");
         goto done;
     }
     /* Load rebuilds these lists from the records, so an omitted list head must not hide an overflow. */
     for (area = 0; area < num_reach; area++) {
         unsigned from = sh_aas_get_u16(NAV_REC(a, SH_AAS_L_REACHABILITIES, area), 6);
+        unsigned to = sh_aas_get_u16(NAV_REC(a, SH_AAS_L_REACHABILITIES, area), 8);
         if (++degrees[from] > SH_AAS_MAX_AREA_REACHABILITIES) {
             nav_verr(err, err_cap, "area %u has more than %u outgoing reachabilities",
                      from, SH_AAS_MAX_AREA_REACHABILITIES);
+            HeapFree(GetProcessHeap(), 0, degrees);
+            goto done;
+        }
+        if (++degrees[num_areas + to] > SH_AAS_MAX_AREA_REACHABILITIES) {
+            nav_verr(err, err_cap, "area %u has more than %u incoming reachabilities",
+                     to, SH_AAS_MAX_AREA_REACHABILITIES);
             HeapFree(GetProcessHeap(), 0, degrees);
             goto done;
         }
@@ -334,10 +341,10 @@ static int nav_walk_reach_chains(const sh_aas_layout *a, char *err, size_t err_c
             int32_t at = sh_aas_get_i32(NAV_REC(a, SH_AAS_L_AREAS, area), head_off);
             while (at != -1) {
                 uint32_t idx;
-                if (list == 0 && ++degree > SH_AAS_MAX_AREA_REACHABILITIES) {
+                if (++degree > SH_AAS_MAX_AREA_REACHABILITIES) {
                     nav_verr(err, err_cap,
-                             "area %u has more than %u outgoing reachabilities",
-                             area, SH_AAS_MAX_AREA_REACHABILITIES);
+                             "area %u has more than %u %s reachabilities",
+                             area, SH_AAS_MAX_AREA_REACHABILITIES, list ? "incoming" : "outgoing");
                     goto done;
                 }
                 if (at < 0 || (uint32_t)at >= num_reach) {

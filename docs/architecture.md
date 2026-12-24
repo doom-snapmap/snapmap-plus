@@ -709,8 +709,11 @@ Its separate expanded blocker registration feeds flight navigation. Keep both
 native registrations intact for ordinary walls; a vertical wall does not need
 a custom walkable shell. Traversals connect valid approach and landing surfaces.
 
-Native route preparation allows 256 outgoing reachabilities per area. A custom
-bake refusal concerns that area's route complexity, not the map's entity count.
+Native route preparation packs outgoing ordinals into a byte. The reverse
+search seeds its first area with 256 two-byte travel times. The baker and
+validator limit both directions to 256 links per area, including links the
+loader reconstructs from endpoint records. The baker keeps shipped routes
+and budgets generated links at both endpoints.
 It must remain distinguishable from a stale preview or a failed local obstacle
 query, either of which can occur while the underlying AAS remains loaded.
 
@@ -5737,11 +5740,10 @@ None of these completions reads its request argument except the feed's, which
 reads only its action int (1 details, 2 author, 3 play) and frees it. A held or
 refused feed play still runs the completion with the action set to 0, which
 clears the feed's wait state, frees the int and launches nothing. The
-warm-cache branch never parses. It can reuse only the last successful
-completion for the same item and revision in the same map session. A new
-parse, different manifest, pending hold or missing content sends the lobby
-through the cold read and CacheReady gate. Matching text alone cannot merge
-two outstanding requests for different revisions.
+warm-cache branch never parses. Hosts keep the native cache path. A connected
+joiner can reuse one of 16 completed item and revision pairs only when the
+current manifest agrees and the content is ready. Preview parses cannot
+discard this evidence. Changed rows still go through CacheReady.
 
 The native palette doubles as the map validator. Active pins may supply its
 rows, but Add Object requires an installed authoring build. Both paths check
@@ -6412,11 +6414,10 @@ The request then reads the slot's metadata (`ReadLocalSaveMeta`, at
 (model +0xB8) is the game's hash of the map text (VK 0x1402D6A90 / GL
 0x1402D68F0; the local save and `CreateLocalSavedMapInternal` compute it), so
 that read is relayed and the published copy's checksum is set to the same hash
-of the pinned text. Before the slot read, the native cloud comparison
-(`CloudSaveChanged`, VK 0x1411F43B0 / GL 0x1411F35D0) compares the local
-edit with cloud metadata. The local checksum cannot represent the prepared
-pins. Only the pending upload for that edit requires a read even on equality.
-The later comparison against the published item still uses the pinned checksum.
+of the pinned text. For an armed publish, CloudSaveChanged compares a
+temporary copy of the edit with this pinned checksum. Native equality
+skips the upload when all nine fields match. The local slot and the edit
+keep their original checksums. The overwrite comparison remains native.
 
 The bound and the claim count the same text (`sh_modpublish_save_seen`). The
 description limit is 128 UTF-8 bytes including any existing notice. The UI

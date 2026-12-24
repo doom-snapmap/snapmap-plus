@@ -23,6 +23,7 @@
 #include "nav_bake.h"           /* navigation baked from the map's own marked volumes */
 #include "player_skin_tile.h"
 #include "player_skin_observer.h"
+#include "player_skin_groups.h"
 #include "overrides_baked.h"        /* the built-in "*Custom"-tab default decls (Timeline tile, Unknown, Lift, Blocking) */
 #include "engine_build.h"
 #include "modserve.h"             /* installed mod bundles, after every product source */
@@ -548,12 +549,22 @@ static ov_stream *skin_stream(const char *name)
         size_t n = strlen(walk);
         if (n <= 9 || n > 980 || !sh_path_eq(walk+n-9, ".md6.decl") || strstr(walk, "..") ||
             strspn(walk, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./") != n) return NULL;
-        char *text = HeapAlloc(GetProcessHeap(), 0, n + 512);
-        if (!text) return NULL;
-        int len = snprintf(text, n+512, "{\n init {\n inherit \"zion/characters/humans/mp_male/mp_uac_striker.md6\"\n"
-            " mesh \"md6/snapmapplus/observer/%.*s.md6mesh\"\n }\n userProps { }\n jointGroups { }\n events { }\n"
+        size_t bytes = 0;
+        int count;
+        unsigned char *stock = sh_overrides_read_engine_resource(
+            "generated/decls/md6def/zion/characters/humans/mp_male/mp_uac_striker.md6.decl", &bytes);
+        const char *groups = sh_skin_groups(stock, bytes, &count);
+        size_t cap = n + 512 + count;
+        char *text = HeapAlloc(GetProcessHeap(), 0, cap);
+        int len = text ? snprintf(text, cap, "{\n init {\n inherit \"zion/characters/humans/mp_male/mp_uac_striker.md6\"\n"
+            " mesh \"md6/snapmapplus/observer/%.*s.md6mesh\"\n }\n userProps { }\n %.*s\n events { }\n"
             " aliases { }\n props { }\n eyeInfoCollection 0 { }\n userChannelWeightGroupOverride {\n"
-            " \"MD6_WEIGHTGROUP_ALL\"\n }\n}", (int)n-9, walk);
+            " \"MD6_WEIGHTGROUP_ALL\"\n }\n}", (int)n-9, walk, count, groups) : -1;
+        if (stock) HeapFree(GetProcessHeap(), 0, stock);
+        if (len < 0 || (size_t)len >= cap) {
+            if (text) HeapFree(GetProcessHeap(), 0, text);
+            return NULL;
+        }
         ov_stream *s = make_mem_stream((const unsigned char *)text, len, name, 1);
         if (!s) HeapFree(GetProcessHeap(), 0, text);
         return s;

@@ -269,10 +269,13 @@ local function replicate(key, spec, controller, packet)
     local channel = (spec.channel or key) .. "_state"
     if net.is_client() then
         local listener = net.on(channel, function(_, data, owner)
-            if not owner or owner ~= player.local_player() then return end
+            -- Older publishers sent just the sample to the target connection.
+            -- A supplied owner must still match the viewer's current life.
+            local viewer = player.local_player()
+            if not viewer or (owner and owner ~= viewer) then return end
             controller.remote = data.weapon and data or nil
-            controller.remote_owner = controller.remote and owner
-        end, {from="host", args={"table","player"}})
+            controller.remote_owner = controller.remote and viewer
+        end, {from="host", args={"table","player?"}})
         return function() listener:remove() end
     end
     local sent, times = {}, {}
@@ -289,14 +292,15 @@ local function replicate(key, spec, controller, packet)
                     if packet then data = packet(p, active, recipe)
                     else data = sample(p, active, spec, recipe) end
                 end
-                -- Coalesce continuously changing gauges. Send weapon changes
-                -- and clears immediately, and refresh an active sample for a
-                -- receiver whose player or listener was late coming up.
+                -- A shot, pickup or reload is discrete. Only continuous
+                -- gauges share the 100 ms cadence. No idle heartbeat.
                 local last = times[p]
                 local age = last and t - last
                 local transition = not data or not old or old.weapon ~= data.weapon
-                if (data and age and age >= 1) or
-                    ((transition or not age or age >= 0.1) and not same(old, data)) then
+                    or data.mode ~= old.mode or data.clip ~= old.clip or data.loaded ~= old.loaded
+                    or data.reserve ~= old.reserve or data.count ~= old.count
+                    or data.clip_size ~= old.clip_size or data.capacity ~= old.capacity
+                if (transition or not age or age < 0 or age >= 0.1) and not same(old, data) then
                     if net.send(p, channel, data or {}, p) then
                         old, last = copy(data, 4), t
                     end
@@ -1042,6 +1046,24 @@ local function sample_shot(pub,p,active)
     return shot.time
 end
 
+-- A local magazine can be ahead of the last host packet. Never call the
+-- publisher's simulation callback on a client or mutate its saved packet.
+local function viewer_sample(pub,p,active,recipe)
+    local d = pub.remote_owner==p and pub.remote or nil
+    if d and d.weapon~=active then d=nil end
+    if not p or not p.weapon_magazine or (d and d.mode and d.mode~="magazine") then return d end
+    local clip,size,reserve = p:weapon_magazine()
+    if clip==nil or not size or size<=0 then return d end
+    if d and d.clip==clip and d.clip_size==size and d.reserve==reserve then return d end
+    local out = d and copy(d,4) or {weapon=active}
+    if not d and type(recipe)=="table" then
+        out.title,out.icon = recipe.title,material(recipe.hud_icon or recipe.icon)
+    end
+    out.mode,out.clip,out.clip_size,out.reserve = "magazine",clip,size,reserve or out.reserve or 0
+    out.empty,out.low,out.ready = clip==0,clip<=size*.25,nil
+    return out
+end
+
 local function collect_weapons(salt,s,row,player_local)
     local active = s and s.stock_weapon.decl
     -- The HUD can trail a weapon switch or be absent during hydration.
@@ -1060,7 +1082,7 @@ local function collect_weapons(salt,s,row,player_local)
         elseif spec.viewmodel or not row.weapon or row.automatic then
             local d
             if client then
-                if pub.remote_owner==player_local and pub.remote and pub.remote.weapon==active then d=pub.remote end
+                d = viewer_sample(pub,player_local,active,recipe)
             else
                 d = packet(spec,player_local,active,recipe)
             end
@@ -1133,7 +1155,10 @@ local function drive_native_visor(s)
     end
     local primary, pct, uses = "", 0, true
     if mode == "magazine" then
-        primary = tostring(w.clip or 0) .. " / " .. (w.infinite and "INF" or tostring(w.reserve or 0))
+        -- Keep the short ammo field numeric. Both copies of the title
+        -- have room for the reserve even with a three-digit magazine.
+        primary = tostring(w.clip or 0)
+        header = "/ " .. (w.infinite and "INF" or tostring(w.reserve or 0)) .. "  " .. header
         local frac = w.reloading and w.reload_frac or ((w.clip or 0) / math.max(1, w.clip_size or 1))
         pct = math.floor(clamp(frac) * 100 + 0.5)
     elseif mode == "pool" then
@@ -1244,6 +1269,18 @@ local function paint(h)
             if custom.salt==h.salt and local_cursor then local_cursor.draw(local_cursor.ctx,c,tokens) end
         elseif slots.crosshair then slots.crosshair(c,s,t.state) end
         if not small then overlay("reticle") end
+    end
+    -- The stock reticle mask also owns hit_x. Forward only accepted local
+    -- flashes, once per viewer even when the weapon owns the cursor.
+    local hit = s.vitals and s.vitals.hit_confirm
+    if draw and hit and hit.active and cfg.crosshair~="hidden" and (forced or cursor or slots.crosshair) then
+        if slots.hit_confirm then return slots.hit_confirm(c,s,t.state) end
+        local x,y = c.width/2,c.height/2
+        local tint = (hit.critical or hit.headshot) and {1,.72,.18,hit.alpha or 1}
+                     or {1,1,1,hit.alpha or 1}
+        for dx=-1,1,2 do for dy=-1,1,2 do
+            c:line(x+6*dx,y+6*dy,x+11*dx,y+11*dy,1.6,tint)
+        end end
     end
 end
 local function install()

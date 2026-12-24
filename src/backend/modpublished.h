@@ -248,7 +248,7 @@ enum sh_modpub_lobby_place {
  * is a modded map's lobby, whose start the host holds for its members (modlobby.h). */
 int sh_modpub_lobby_map_modded(const char *item, const char *revision);
 
-/* The current lobby still selects the last completed modded map of this map session. Main thread. */
+/* The current lobby still selects a completed modded map whose rows are current. Main thread. */
 int sh_modpub_lobby_replay(void);
 
 /* The host's own content for that map. Every published play is a co-op lobby the player hosts, so this decides a solo

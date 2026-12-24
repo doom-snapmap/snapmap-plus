@@ -574,22 +574,44 @@ static int tx_hold(int target, int stock, int msg_id, const uint8_t *data, uint3
     return 1;
 }
 
+/* Batch only adjacent data messages. Stock sends keep their wire type and
+ * order. Leave one large or solitary frame in its original representation. */
 static void tx_drain_locked(void)
 {
     if (!g_ne || !g_ne->peer_unacked) return;
     for (int t = 0; t < NET_TX_TARGETS; t++) {
         while (g_tx[t].head) {
-            net_tx_node *n = g_tx[t].head;
+            net_tx_node *first = g_tx[t].head, *stop = first->next;
             int unacked = tx_unacked(t);
-            if (unacked >= 0 && (uint32_t)unacked + n->len + 1u > SH_NET_UNACKED_LIMIT) break;
-            /* Sent, or dropped with a peer that left (a refused send is not retried). */
-            if (unacked >= 0)
-                (void)tx_wire(n->stock, n->msg_id, n->data, n->len, 0, t == NET_TX_HOST,
-                              t == NET_TX_HOST ? 0 : (uint16_t)(1u << (unsigned)t));
-            g_tx[t].head = n->next;
-            if (!g_tx[t].head) g_tx[t].tail = NULL;
-            g_tx[t].bytes -= n->len;
-            free(n);
+            if (unacked < 0) { tx_clear_locked(t); break; }
+            uint32_t room = (uint32_t)unacked < SH_NET_UNACKED_LIMIT ?
+                            SH_NET_UNACKED_LIMIT - (uint32_t)unacked - 1u : 0;
+            if (first->len > room) break;
+            const uint8_t *data = first->data;
+            uint32_t len = first->len;
+            uint8_t batch[SH_NET_CUSTOM_MAX_PACKET] = {
+                SH_NET_CUSTOM_MAGIC_0, SH_NET_CUSTOM_MAGIC_1, SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_BATCH, 0
+            };
+            if (g_ne->batch_custom && !first->stock && stop && !stop->stock) {
+                uint32_t pos = 5;
+                for (net_tx_node *n = first; n && !n->stock; n = n->next) {
+                    if (pos + 2 + n->len > sizeof batch || pos + 2 + n->len > room) break;
+                    batch[pos++] = (uint8_t)n->len;
+                    batch[pos++] = (uint8_t)(n->len >> 8);
+                    memcpy(batch + pos, n->data, n->len);
+                    pos += n->len;
+                    if (n != first) { data = batch; len = pos; stop = n->next; }
+                }
+            }
+            if (!tx_wire(first->stock, first->msg_id, data, len, 0, t == NET_TX_HOST,
+                         t == NET_TX_HOST ? 0 : (uint16_t)(1u << (unsigned)t))) break;
+            while (g_tx[t].head != stop) {
+                net_tx_node *n = g_tx[t].head;
+                g_tx[t].head = n->next;
+                g_tx[t].bytes -= n->len;
+                free(n);
+            }
+            if (!stop) g_tx[t].tail = NULL;
         }
     }
 }
@@ -614,7 +636,7 @@ uint32_t sh_script_net_queued_bytes(int target)
 int sh_script_net_effective_unacked(int queued_bytes, int queued_count, int queue_cap)
 {
     if (queued_bytes < 0) queued_bytes = 0;
-    if (queue_cap > 0 && queued_count >= queue_cap / 2)
+    if (queued_count >= SH_NET_PACKET_LIMIT || (queue_cap > 0 && queued_count >= queue_cap / 2))
         return queued_bytes < (int)SH_NET_UNACKED_LIMIT ? (int)SH_NET_UNACKED_LIMIT : queued_bytes;
     return queued_bytes;
 }
@@ -629,6 +651,16 @@ static int net_submit(int stock, int msg_id, const uint8_t *data, size_t len, in
     if (!g_ne || (stock ? !g_ne->send_reliable : !g_ne->send_custom)) return 0;
     if (!g_ne->peer_unacked) return tx_wire(stock, msg_id, data, (uint32_t)len, also_local, to_host, mask);
     AcquireSRWLockExclusive(&g_net_lock);
+    if (!stock && g_ne->batch_custom) {
+        if (to_host) {
+            ok = tx_unacked(NET_TX_HOST) >= 0 && tx_hold(NET_TX_HOST, 0, 0, data, (uint32_t)len);
+        } else {
+            for (int p = 0; p < SH_NET_MAX_PEERS; p++)
+                if ((mask & (1u << p)) && tx_unacked(p) >= 0 && !tx_hold(p, 0, 0, data, (uint32_t)len)) ok = 0;
+        }
+        ReleaseSRWLockExclusive(&g_net_lock);
+        return ok;
+    }
     tx_drain_locked();
     if (to_host) {
         if (tx_fits(NET_TX_HOST, (uint32_t)len)) {
@@ -2482,7 +2514,7 @@ static int net_values_end(net_buf_r *r, int n)
     return !r->err && r->pos == r->len;
 }
 
-int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
+static int receive_data(int sender_peer, const uint8_t *pkt, size_t len)
 {
     sh_net_custom_hdr hdr;
     net_buf_r r;
@@ -2492,6 +2524,14 @@ int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
     /* A client has exactly one upstream. In particular a non-host must
      * never be presented to Lua as peer -1, even for ordinary messages. */
     if (net_is_client_now() != from_host) return 0;
+    if (len == 6 && pkt[0] == SH_NET_CUSTOM_MAGIC_0 && pkt[1] == SH_NET_CUSTOM_MAGIC_1 &&
+        pkt[2] == SH_NET_CUSTOM_VERSION && pkt[3] == SH_NET_SUBOP_INPUT_MODS && !pkt[4]) {
+        if (from_host) return 0;
+        AcquireSRWLockExclusive(&g_net_lock);
+        g_peer_input_mods[sender_peer] = (uint8_t)(pkt[5] & SH_NET_MOD_ALL);
+        ReleaseSRWLockExclusive(&g_net_lock);
+        return 1;
+    }
     if (len >= 6 && pkt[0] == SH_NET_CUSTOM_MAGIC_0 && pkt[1] == SH_NET_CUSTOM_MAGIC_1 &&
         pkt[2] == SH_NET_CUSTOM_VERSION && pkt[3] == SH_NET_SUBOP_SKIN && !pkt[4]) {
         if (!g_skin_fn || (unsigned)sender_peer >= SH_NET_MAX_PEERS) return 0;
@@ -2617,6 +2657,34 @@ enqueue:
     return 1;
 }
 
+int sh_script_net_receive_raw(int sender_peer, const uint8_t *pkt, size_t len)
+{
+    if (!pkt || len < 6 || len > SH_NET_CUSTOM_MAX_PACKET) return 0;
+    if (pkt[3] != SH_NET_SUBOP_BATCH) return receive_data(sender_peer, pkt, len);
+    if (pkt[0] != SH_NET_CUSTOM_MAGIC_0 || pkt[1] != SH_NET_CUSTOM_MAGIC_1 ||
+        pkt[2] != SH_NET_CUSTOM_VERSION || pkt[4]) return 0;
+    /* Validate the entire envelope before dispatch. Each leaf still goes
+     * through its ordinary direction, scope, identity and payload checks. */
+    int accepted = 1;
+    for (int pass = 0; pass < 2; pass++) {
+        unsigned leaves = 0;
+        for (size_t pos = 5; pos < len;) {
+            if (len - pos < 2) return 0;
+            size_t n = pkt[pos] | ((size_t)pkt[pos + 1] << 8);
+            pos += 2;
+            if (n < 6 || n > len - pos || pkt[pos] != SH_NET_CUSTOM_MAGIC_0 ||
+                pkt[pos + 1] != SH_NET_CUSTOM_MAGIC_1 || pkt[pos + 2] != SH_NET_CUSTOM_VERSION ||
+                pkt[pos + 3] == SH_NET_SUBOP_BATCH || pkt[pos + 3] == SH_NET_SUBOP_PRODUCT) return 0;
+            /* A stale leaf must not swallow a later inventory or HUD update. */
+            if (pass && !receive_data(sender_peer, pkt + pos, n)) accepted = 0;
+            leaves++;
+            pos += n;
+        }
+        if (leaves < 2) return 0;
+    }
+    return accepted;
+}
+
 int sh_script_net_handle_reliable_msg(int sender_peer, sh_net_bitmsg *msg)
 {
     const uint8_t *raw;
@@ -2641,15 +2709,6 @@ int sh_script_net_handle_reliable_msg(int sender_peer, sh_net_bitmsg *msg)
             if (fn) fn(sender_peer, body, body_len);
             return 1;
         }
-    }
-    if (rem == 6u && raw[2] == SH_NET_CUSTOM_VERSION &&
-        raw[3] == SH_NET_SUBOP_INPUT_MODS && raw[4] == 0) {
-        if (sender_peer >= 0 && sender_peer < SH_NET_MAX_PEERS && !net_is_client_now()) {
-            AcquireSRWLockExclusive(&g_net_lock);
-            g_peer_input_mods[sender_peer] = (uint8_t)(raw[5] & SH_NET_MOD_ALL);
-            ReleaseSRWLockExclusive(&g_net_lock);
-        }
-        return 1;
     }
     (void)sh_script_net_receive_raw(sender_peer, raw, rem);
     return 1;
@@ -4324,7 +4383,7 @@ static const sh_script_net_engine k_net_engine = {
     sh_net_native_groups,
     sh_net_native_say,
     sh_net_native_print,
-    sh_script_camera_local
+    sh_script_camera_local, 1
 };
 
 static void **decode_rip_slot(const uint8_t *site)

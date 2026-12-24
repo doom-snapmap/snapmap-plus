@@ -799,11 +799,11 @@ static void test_backpressure_and_reset(void)
     /* Without the engine's counter (no peer_unacked), sends go straight out as before. */
     /* Message-count backpressure: idReliableQueue::Append also drops on count == capacity (63), so reaching half
      * capacity clamps the effective unacked load to SH_NET_UNACKED_LIMIT even when byte count is tiny. */
-    CHECK(sh_script_net_effective_unacked(200, 30, 63) == 200);
-    CHECK(sh_script_net_effective_unacked(200, 31, 63) == (int)SH_NET_UNACKED_LIMIT);
+    CHECK(sh_script_net_effective_unacked(200, 7, 63) == 200);
+    CHECK(sh_script_net_effective_unacked(200, 8, 63) == (int)SH_NET_UNACKED_LIMIT);
     CHECK(sh_script_net_effective_unacked(4500, 31, 63) == 4500);
     CHECK(sh_script_net_effective_unacked(-5, 0, 63) == 0);
-    CHECK(sh_script_net_effective_unacked(500, 100, 0) == 500);
+    CHECK(sh_script_net_effective_unacked(500, 100, 0) == (int)SH_NET_UNACKED_LIMIT);
 
     g_fake_track = 0;
     g_fake_connected = 0xFFFFu;
@@ -2360,8 +2360,43 @@ static void test_chat(void)
     sh_script_net_set_engine(&g_fake_net_eng);
 }
 
+static void test_frame_batch(void)
+{
+    sh_script_net_engine eng = g_fake_net_eng;
+    eng.batch_custom = 1;
+    setup_fake_env();
+    sh_script_net_reset();
+    sh_script_net_set_engine(&eng);
+    g_fake_is_host = 0;
+    g_fake_is_mp = 1;
+    g_fake_host_peer = 0;
+    g_fake_connected = 1;
+    g_fake_unacked[0] = 0;
+    sh_script_set_realm(SH_API_REALM_CLIENT);
+    clear_sends();
+    CHECK(sh_script_net_send_input_mods(1));
+    CHECK(sh_script_net_send_input_mods(2));
+    CHECK(!g_ncustoms);
+    sh_script_net_drain();
+    CHECK(g_ncustoms == 1 && g_customs[0].len == 21);
+    sh_script_set_realm(SH_API_REALM_SERVER);
+    g_fake_is_host = 1;
+    uint8_t *pkt = g_customs[0].pkt;
+    CHECK(pkt[3] == SH_NET_SUBOP_BATCH);
+    CHECK(!sh_script_net_receive_raw(0, pkt, 13));
+    CHECK(!sh_script_net_receive_raw(0, pkt, 20));
+    CHECK(!sh_script_net_peer_input_mods(0));
+    CHECK(sh_script_net_receive_raw(0, pkt, 21));
+    CHECK(sh_script_net_peer_input_mods(0) == 2);
+    pkt[10] = SH_NET_SUBOP_BATCH;
+    CHECK(!sh_script_net_receive_raw(0, pkt, 21));
+    sh_script_net_set_engine(&g_fake_net_eng);
+    sh_script_net_reset();
+}
+
 int main(void)
 {
+    test_frame_batch();
     test_bitmsg_layout();
     test_wire_encoders();
     test_bounds_and_truncation();

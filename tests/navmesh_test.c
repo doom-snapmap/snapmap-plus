@@ -946,14 +946,23 @@ static void test_native_reachability_limit(void)
     CHECK(!sh_navmesh_validate_aas(b.p, b.len, err, sizeof err));
     CHECK(strstr(err, "256 outgoing reachabilities") != NULL);
     put32(b.p + b.off[A_AREAS] + 44 + 0x14, 0);
-    /* 256 outgoing and 257 incoming is legal: only the outgoing ordinal is
-     * packed into eight bits. The extra route originates in area 0. */
+    /* Keep outgoing legal. The destination still exceeds the initial
+     * travel-time row, even if the shipped list head is blank. */
     r = b.p + b.off[A_REACH] + 255 * 40;
     put32(r + 0x20, 0xffffffffu);
     r += 40;
     put16(r + 6, 0);
     area = b.p + b.off[A_AREAS];
     put32(area + 0x14, 256);
+    CHECK(!sh_navmesh_validate_aas(b.p, b.len, err, sizeof err));
+    CHECK(strstr(err, "256 incoming reachabilities") != NULL);
+    put32(area + 44 + 0x18, 0xffffffffu);
+    CHECK(!sh_navmesh_validate_aas(b.p, b.len, err, sizeof err));
+    CHECK(strstr(err, "256 incoming reachabilities") != NULL);
+    put16(r + 8, 0);
+    put32(r - 40 + 0x24, 0xffffffffu);
+    put32(area + 44 + 0x18, 0);
+    put32(area + 0x18, 256);
     CHECK(sh_navmesh_validate_aas(b.p, b.len, err, sizeof err));
     free_aas(&b);
 }

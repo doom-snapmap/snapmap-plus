@@ -272,7 +272,13 @@ int sh_skin_apply(void *player, const char *key, const char *salt)
 {
     if (!playing || !ready || !sh_script_hooks_on_game_thread() || sh_skin_client()) return 0;
     int slot = slot_of(player), index = sh_skin_find(&available, key, salt);
-    if (slot < 0 || sh_script_net_slot_player(slot) != player || !choose(player, slot, index)) return 0;
+    if (slot < 0 || sh_script_net_slot_player(slot) != player) return 0;
+    skin_slot *prior = current(player, slot);
+    if (prior && prior->body && prior->index == index) {
+        prior->refresh = 1;
+        return 1;
+    }
+    if (!choose(player, slot, index)) return 0;
     slots[slot].retry = !sh_skin_send(-1, slot, slots[slot].id, available.items[index].key);
     return 1;
 }
@@ -403,7 +409,8 @@ static void locomotion(void *p, skin_slot *s)
     int count = *(int *)(armor + 0x98);
     if (!s->mp_body) {
         if (count) clear_attachments(armor);
-        if (s->refresh || count) skin_visibility(model, 0);
+        /* A profile update can change just the mask, without adding a piece. */
+        skin_visibility(model, 0);
     } else if (s->refresh && common_slot && *common_slot && PTR(p, 0xb3a0)) {
         void *common = *common_slot;
         void *world = ((void *(*)(void *))PTR(PTR(common, 0), 0x280))(common);
@@ -431,7 +438,7 @@ static void customization_hook(void *p)
      * time. Reconcile both sides before returning to the caller. */
     unsigned char selector = BYTE_AT(p, 0x45eb5);
     __try {
-        if (!s->mp_body && !s->mp_hands && p == sh_script_api_local_player()) BYTE_AT(p, 0x45eb5) = 1;
+        if (!s->mp_body && (!s->mp_hands || p != sh_script_api_local_player())) BYTE_AT(p, 0x45eb5) = 1;
         rebuild_player_model(p, update_customization);
     } __finally {
         BYTE_AT(p, 0x45eb5) = selector;
@@ -507,6 +514,7 @@ static void models(void *p, model_fn original, int phase)
     /* Use the stock Doom-hands branch only during selection. The map's
      * useSPModels byte is also consulted by respawn and must not leak. */
     void *fp = PTR(p, 0xb4c8), *d1 = PTR(p, 0xb4d0), *tp = PTR(p, 0xb398);
+    void *mp = PTR(p, 0xb388), *suit = PTR(p, 0xb390);
     unsigned char selector = BYTE_AT(p, 0x45eb5);
     inside_models++;
     __try {
@@ -514,6 +522,9 @@ static void models(void *p, model_fn original, int phase)
             PTR(p, 0xb4c8) = s->normal;
             PTR(p, 0xb4d0) = s->classic;
         }
+        /* In MP the selector can bypass useSPModels and choose either
+         * profile slot via +b511. Scope both to this rebuild only. */
+        if (!s->mp_body) PTR(p, 0xb388) = PTR(p, 0xb390) = s->body;
         PTR(p, 0xb398) = s->body;
         BYTE_AT(p, 0x45eb5) = 1;
         rebuild_player_model(p, original);
@@ -551,6 +562,8 @@ static void models(void *p, model_fn original, int phase)
             PTR(p, 0xb4c8) = fp;
             PTR(p, 0xb4d0) = d1;
         }
+        PTR(p, 0xb388) = mp;
+        PTR(p, 0xb390) = suit;
         PTR(p, 0xb398) = tp;
         inside_models--;
     }
@@ -581,7 +594,7 @@ static void observer_frame(void *p, skin_slot *s)
         s->refresh = 1;
     }
     BYTE_AT(p, 0xb513) = 0;
-    if (s->refresh) skin_layers(p, s);
+    if (!s->mp_body || s->refresh) skin_layers(p, s);
     locomotion(p, s);
     spawn_output(p, s);
 }
@@ -611,12 +624,39 @@ void sh_skin_frame(void)
     }
 }
 
+/* The hands graph registers reaction +0x38 in the animator list. Match
+ * the native layer check before starting a reaction it cannot play. */
+static int reaction_enabled(void *p, void *reaction)
+{
+    uint8_t *graph = (uint8_t *)p + 0x17338;
+    void **layers = PTR(graph, 0x2988);
+    unsigned char *flags = PTR(graph, 0x29a0);
+    int count = *(int *)(graph + 0x2990);
+    if (layers && flags)
+        for (int i = 0; i < count; i++)
+            if (layers[i] == (uint8_t *)reaction + 0x38) return (flags[i] & 2) != 0;
+    return 0;
+}
+
 #ifndef SH_SKIN_PURE
+typedef void (*reaction_fn)(void *, void *, int, void *);
+static reaction_fn play_reaction;
+static void reaction_hook(void *reaction, void *entry, int state, void *direction)
+{
+    if (playing && entry && sh_script_hooks_on_game_thread()) {
+        void *p = PTR(reaction, 0x30);
+        skin_slot *s = current(p, slot_of(p));
+        if (s && s->body && !s->mp_hands && !reaction_enabled(p, reaction)) return;
+    }
+    play_reaction(reaction, entry, state, direction);
+}
+
 int sh_skin_install(const uint8_t *base)
 {
-    sig_result a, b, c, d, model, armor, clear, update;
+    sig_result a, b, c, d, model, armor, clear, update, reaction;
     common_slot = (void **)glb_resolve(base, "validator_manager", NULL);
     if (!common_slot ||
+        sh_sig_resolve_id(base, SH_SIG_HandsPlayReaction, &reaction) != SIG_OK ||
         sh_sig_resolve_id(base, SH_SIG_PlayerSetModel, &model) != SIG_OK ||
         sh_sig_resolve_id(base, SH_SIG_PlayerApplyCustomization, &armor) != SIG_OK ||
         sh_sig_resolve_id(base, SH_SIG_PlayerClearAttachments, &clear) != SIG_OK ||
@@ -634,7 +674,9 @@ int sh_skin_install(const uint8_t *base)
     customize = (customize_fn)armor.addr;
     update_customization = (model_fn)hook_prepare((void *)update.addr, customization_hook,
                                                   SH_SIG_STEAL_PlayerUpdateCustomization);
-    ready = select_hands && rebuild_body && update_models && update_customization &&
+    play_reaction = (reaction_fn)hook_prepare((void *)reaction.addr, reaction_hook, SH_SIG_STEAL_HandsPlayReaction);
+    ready = select_hands && rebuild_body && update_models && update_customization && play_reaction &&
+            hook_commit(play_reaction) == B2_PATCH_OK &&
             hook_commit(update_customization) == B2_PATCH_OK &&
             hook_commit(select_hands) == B2_PATCH_OK && hook_commit(rebuild_body) == B2_PATCH_OK &&
             hook_commit(update_models) == B2_PATCH_OK;

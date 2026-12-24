@@ -198,7 +198,8 @@ static int mp_units_add(char (**units)[MODNET_HASH_HEX + 1], size_t *n, size_t *
  * next publish or the context's end, with no timer, since a republish fetches the cloud save before it reads the slot.
  * `sequence` is the save it was armed for; `served` says the read got it. */
 static struct {
-    int armed, served;
+    int armed, served, has_sum;
+    unsigned prepared_sum;
     const void *edit;
     unsigned long sequence;
     ULONGLONG at;
@@ -285,17 +286,16 @@ void sh_modpublish_cloud_sum_note(const char *local_id, unsigned sum)
     ReleaseSRWLockExclusive(&g_upload_lock);
 }
 
-/* TryCloudSave compares the author's local model before it ever reads the pinned
- * text. Equality there says nothing about this publish's units. Only the edit
- * whose FINISH save armed this copy needs the native upload path. */
-int sh_modpublish_cloud_changed(const void *edit, int native_changed)
+/* Compare the prepared bytes without changing either native model. All
+ * other fields are compared by TryCloudSave itself. */
+int sh_modpublish_cloud_checksum(const void *edit, unsigned *sum)
 {
-    int changed;
-    if (native_changed || !edit) return native_changed;
+    int ready;
     AcquireSRWLockShared(&g_upload_lock);
-    changed = g_upload.armed && g_upload.edit == edit;
+    ready = edit && g_upload.armed && g_upload.edit == edit && g_upload.has_sum;
+    if (ready) *sum = g_upload.prepared_sum;
     ReleaseSRWLockShared(&g_upload_lock);
-    return changed;
+    return ready;
 }
 
 static int mp_cloud_required(const char *id)
@@ -334,9 +334,13 @@ void sh_modpublish_save_seen(const char *text, size_t length)
         /* only the save whose pin step armed it: a later plain save is the slot's own and clears any stale upload */
         AcquireSRWLockExclusive(&g_upload_lock);
         if (mp_upload_live_locked()) {
-            if (g_upload.sequence == sequence)
+            if (g_upload.sequence == sequence) {
                 upload = mp_upload_text_locked(text, length, &upload_length);
-            else if (sequence > g_upload.sequence) {
+                if (upload && g_ops.decl_hash) {
+                    g_upload.prepared_sum = g_ops.decl_hash(upload, (long long)upload_length);
+                    g_upload.has_sum = 1;
+                }
+            } else if (sequence > g_upload.sequence) {
                 sh_modmanifest_list_free(&g_upload.rows);
                 memset(&g_upload, 0, sizeof g_upload);
                 memset(&g_cloud_sum, 0, sizeof g_cloud_sum);
@@ -3581,6 +3585,11 @@ static void eng_cloud_read(const char *id, void *text, const void *caller)
     HeapFree(GetProcessHeap(), 0, out);
 }
 
+static unsigned eng_decl_hash(const char *text, long long length)
+{
+    return g_eng.decl_hash ? g_eng.decl_hash(text, length) : 0;
+}
+
 static int eng_cloud_ready(void *c)
 {
     (void)c;
@@ -3649,7 +3658,7 @@ static const sh_modpublish_ops ENG_OPS = {
     .window_open = eng_window_open,
     .finish_can_ask = eng_finish_can_ask, .finish_ask = eng_finish_ask, .finish_poll = eng_finish_poll,
     .finish_close = eng_finish_close, .finish_clear = eng_finish_clear, .finish_done = eng_finish_done,
-    .cloud_ready = eng_cloud_ready, .sweep = sh_cache_sweep_async
+    .decl_hash = eng_decl_hash, .cloud_ready = eng_cloud_ready, .sweep = sh_cache_sweep_async
 };
 
 static int eng_live(void)
@@ -3660,8 +3669,20 @@ static int eng_live(void)
 static unsigned char eng_cloud_changed_detour(void *edit, const void *cloud)
 {
     typedef unsigned char (*changed_fn)(void *, const void *);
-    unsigned char changed = ((changed_fn)g_eng.original[ENG_CLOUD_CHANGED])(edit, cloud);
-    return eng_live() ? (unsigned char)sh_modpublish_cloud_changed(edit, changed) : changed;
+    changed_fn compare = (changed_fn)g_eng.original[ENG_CLOUD_CHANGED];
+    unsigned sum;
+    __declspec(align(16)) uint8_t snapshot[ENG_EDIT_CLOUD_ID];
+    if (!eng_live() || !cloud || !sh_modpublish_cloud_checksum(edit, &sum)) return compare(edit, cloud);
+    memcpy(snapshot, edit, sizeof snapshot);
+    memcpy(snapshot + ENG_EDIT_LOCAL_ID + ENG_MODEL_DECL_CHECKSUM, &sum, sizeof sum);
+    unsigned char changed = compare(snapshot, cloud);
+    if (!changed) {
+        /* The cloud already holds this pinned copy. No slot read follows. */
+        AcquireSRWLockExclusive(&g_upload_lock);
+        if (g_upload.edit == edit && g_upload.has_sum && g_upload.prepared_sum == sum) g_upload.served = 1;
+        ReleaseSRWLockExclusive(&g_upload_lock);
+    }
+    return changed;
 }
 
 static void eng_after_save_detour(void *editor)

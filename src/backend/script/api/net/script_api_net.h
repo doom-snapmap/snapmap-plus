@@ -44,6 +44,7 @@ struct lua_State;
 #define SH_NET_SUBOP_INPUT_MODS      0x11u  /* scope 0 client -> host physical modifier key bitmask (6 bytes) */
 #define SH_NET_SUBOP_MAGAZINE        0x12u  /* scope 0 reload event or host inventory result */
 #define SH_NET_SUBOP_HUD             0x14u  /* scope 0 host HUD or join snapshot request */
+#define SH_NET_SUBOP_BATCH           0x15u  /* scope 0: little-endian u16 length + complete frame, repeated */
 #define SH_NET_SUBOP_SKIN            0x13u  /* scope 0 host skin or join snapshot request */
 
 #define SH_NET_MOD_LSHIFT            0x01u
@@ -136,6 +137,7 @@ typedef struct sh_net_user {
  * reliable queue cannot take a message: idReliableQueue::Append refuses when queued bytes + 1 + length reach 8000.
  * A send waits in a local queue while the peer's queued (unacknowledged) bytes plus its own wire cost exceed half of
  * that, and leaves as acknowledgements free the engine's queue. */
+#define SH_NET_PACKET_LIMIT          8      /* keep slots for native traffic before its 15-message warning */
 #define SH_NET_UNACKED_LIMIT         4000u
 #define SH_NET_TX_QUEUE_BYTES        16384u /* most bytes held locally per target; a send past it is refused */
 /* The engine's counters, identical on both renderers: peer record +0x240 is the peer's reliable channel; channel
@@ -255,6 +257,7 @@ typedef struct sh_script_net_engine {
     int       (*say)(const char *text, unsigned groups);
     int       (*print_chat)(const char *text, const char *speaker);
     int       (*local_camera)(uint32_t spawn_id, int activate);
+    int batch_custom; /* defer data frames to the per-peer pump */
 } sh_script_net_engine;
 
 /* Sets the engine seam, and tells the runtime how many other machines the session has (sh_script_set_remote_peers:
@@ -327,7 +330,7 @@ int  sh_script_net_sync_pending(int peer);
 void sh_script_net_drain(void);
 /* Bytes the local queue holds for a peer (0..15), or for the host (SH_NET_MAX_PEERS). */
 uint32_t sh_script_net_queued_bytes(int target);
-/* Effective unacknowledged byte load: queued_bytes, or SH_NET_UNACKED_LIMIT once queued_count reaches half of
+/* Effective unacknowledged byte load: queued_bytes, or SH_NET_UNACKED_LIMIT at the packet limit or half of
  * queue_cap (idReliableQueue::Append drops on count == capacity as well as on bytes + 1 + len >= 8000). */
 int  sh_script_net_effective_unacked(int queued_bytes, int queued_count, int queue_cap);
 /* The receive cap: 1 when `len` more bytes from `peer` fit its window (and are charged), else 0. */

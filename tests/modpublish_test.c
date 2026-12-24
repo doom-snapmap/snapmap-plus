@@ -171,6 +171,12 @@ static struct {
 } FF;
 static void f_finish_done(void *c, void *editor) { (void)c; if (editor == EDITOR) { FF.dones++; FF.starts_at_done = F.starts; } }
 static int g_cloud_unhooked;   /* the cloud save's read of the slot is not hooked on this build */
+static unsigned f_decl_hash(const char *text, long long size)
+{
+    unsigned h = 0;
+    for (long long i = 0; i < size; i++) h = h * 33u + (unsigned char)text[i];
+    return h;
+}
 static int f_cloud_ready(void *c) { (void)c; return !g_cloud_unhooked; }
 static int f_finish_can_ask(void *c, void *editor) { (void)c; return editor == EDITOR && !(FF.busy_blocks && F.busy_on); }
 static int f_finish_ask(void *c, void *editor, const char *title, const char *text, int yes_no)
@@ -202,6 +208,7 @@ static void set_ops(void)
     ops.finish_can_ask = f_finish_can_ask; ops.finish_ask = f_finish_ask; ops.finish_poll = f_finish_poll;
     ops.finish_close = f_finish_close; ops.finish_clear = f_finish_clear; ops.finish_done = f_finish_done;
     ops.cloud_ready = f_cloud_ready;
+    ops.decl_hash = f_decl_hash;
     sh_modpublish_test_set_ops(&ops);
 }
 
@@ -336,8 +343,10 @@ static int engine_save(void)
     g_slot[0] = g_uploaded[0] = 0;
     if (text && len < sizeof g_slot) { memcpy(g_slot, text, len); g_slot[len] = 0; }
     /* the cloud save reads the slot back to upload it: the published copy */
-    CHECK(!sh_modpublish_cloud_changed(EDITOR, 0) && sh_modpublish_cloud_changed(EDITOR, 1));
-    up = pass && text && !g_cloud_skip && sh_modpublish_cloud_changed((void *)(uintptr_t)F.token, 0) ? sh_modpublish_cloud_text(LOCAL_ID, text, len, &ul) : NULL;
+    unsigned sum = 0;
+    CHECK(!sh_modpublish_cloud_checksum(EDITOR, &sum));
+    up = pass && text && !g_cloud_skip && sh_modpublish_cloud_checksum((void *)(uintptr_t)F.token, &sum) ? sh_modpublish_cloud_text(LOCAL_ID, text, len, &ul) : NULL;
+    if (up) CHECK(sum == f_decl_hash(up, (long long)ul));
     if (up && ul < sizeof g_uploaded) { memcpy(g_uploaded, up, ul); g_uploaded[ul] = 0; }
     else if (!up && text && len < sizeof g_uploaded) { memcpy(g_uploaded, text, len); g_uploaded[len] = 0; }
     if (up) HeapFree(GetProcessHeap(), 0, up);
@@ -567,7 +576,7 @@ int main(int argc, char **argv)
                 CHECK(F.tags_present == feature && !strcmp(g_slot, g_uploaded));
                 CHECK(!!strstr(g_description, SH_MODPUBLISH_NOTICE_LINE) == feature);
                 CHECK(!!strstr(g_slot, "module-sizes") == feature && !strstr(g_slot, "\"units\""));
-                CHECK(!sh_modpublish_cloud_changed(edit, 0) && sh_modpublish_cloud_changed(edit, 1));
+                CHECK(!sh_modpublish_cloud_checksum(edit, &sum));
                 sh_modpublish_cloud_sum_note(LOCAL_ID, 456);
                 char *copy = sh_modpublish_cloud_text(LOCAL_ID, g_slot, strlen(g_slot), &length);
                 CHECK(!copy && !length && !sh_modpublish_cloud_sum_take(LOCAL_ID, &sum));
@@ -1559,6 +1568,7 @@ int main(int argc, char **argv)
         ops.finish_can_ask = f_finish_can_ask; ops.finish_ask = f_finish_ask; ops.finish_poll = f_finish_poll;
         ops.finish_close = f_finish_close; ops.finish_clear = f_finish_clear; ops.finish_done = f_finish_done;
         ops.cloud_ready = f_cloud_ready;
+    ops.decl_hash = f_decl_hash;
         ops.sweep = schedule_sweep;
         sh_modpublish_test_set_ops(&ops);
         g_fc.nprov = 0;

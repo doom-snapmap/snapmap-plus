@@ -331,6 +331,7 @@ typedef enum sh_sig_id {
     SH_SIG_HandsItemGetMuzzlePos,
     SH_SIG_HandsPerformMelee,
     SH_SIG_HandsPlayCustomAnim,
+    SH_SIG_HandsPlayReaction,
     SH_SIG_HandsQueueReload,
     SH_SIG_HandsSelectWeapon,
     SH_SIG_HandsSelectWeaponInstantly,
@@ -981,6 +982,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_GridQuantizeOrigin 15
 #define SH_SIG_STEAL_HandsCanZoom 16
 #define SH_SIG_STEAL_HandsPerformMelee 17
+#define SH_SIG_STEAL_HandsPlayReaction 18
 #define SH_SIG_STEAL_HandsThrowItem 18
 #define SH_SIG_STEAL_HudCallout 21
 #define SH_SIG_STEAL_HudCodex 21

@@ -380,10 +380,12 @@ static void user_key_masking(void)
 static void disband_and_lobby_place(void)
 {
     printf("-- disbanded party / BecomeHost: active_place distinguishes host replay from joiner peer holds\n");
-    /* Session states 0..3 (IDLE, PRESS_START, CONNECTING, PARTY_LOBBY) are never a game lobby. */
+    /* A connected game peer can Verify before the session leaves CONNECTING. */
     for (int s = 0; s < 4; s++) {
         CHECK(!sh_modlobby_active_place(s, 1, 1, 0, 0));
-        CHECK(!sh_modlobby_active_place(s, 1, 0, 1, 1));
+        CHECK(sh_modlobby_active_place(s, 1, 0, 1, 1) == (s == 2));
+        CHECK(!sh_modlobby_active_place(s, 1, 0, 0, 1));
+        CHECK(!sh_modlobby_active_place(s, 1, 1, 1, 1));
     }
     /* partyLobby (type 0) is never a game lobby even at state 4. */
     CHECK(!sh_modlobby_active_place(4, 0, 1, 0, 0));

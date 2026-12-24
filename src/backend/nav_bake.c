@@ -890,14 +890,14 @@ static void bake_log_refusal(const char *name, const bake_outcome *o,
 
     if (!rep->reach_limit_exceeded) return;
     _snprintf_s(line, sizeof line, _TRUNCATE,
-                "NAV:   area %d already carries %u routes out of it in the module's own data",
+                "NAV:   area %d exceeds the limit of %u routes in one direction in the module's own data",
                 rep->reach_limit_area, SH_AAS_MAX_AREA_REACHABILITIES);
     backend_log(line);
     for (i = 0; i < rep->blamed_count; i++) {
         int src = rep->blamed[i];
         if (src < 0 || src >= plat_count) continue;
         _snprintf_s(line, sizeof line, _TRUNCATE,
-                    "NAV:   %s contributes routes from area %d",
+                    "NAV:   %s contributes routes connected to area %d",
                     plats[src].name, rep->reach_limit_area);
         backend_log(line);
     }
@@ -1108,8 +1108,7 @@ static void bake_run(const char *name, const sh_aug_platform *in_plats, int in_c
         if (!o->reason[0]) {
             if (rep.reach_limit_exceeded) {
                 _snprintf_s(o->reason, sizeof o->reason, _TRUNCATE,
-                            "the module's own navigation already has %u routes out of area "
-                            "%d, the engine's limit, so nothing generated can join it there",
+                            "the module's own navigation exceeds %u incoming or outgoing routes at area %d",
                             SH_AAS_MAX_AREA_REACHABILITIES, rep.reach_limit_area);
                 strcpy_s(o->brief, sizeof o->brief,
                          "this module's own navigation is already full near the red boxes; move them");

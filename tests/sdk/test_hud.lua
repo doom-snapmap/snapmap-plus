@@ -75,7 +75,7 @@ function p:get(path) return path=="playerHealth.components[1].cur" and 25 or 50 
 player={local_player=function() return p end,all=function() return {p} end}
 net={is_client=function() return client end,is_multiplayer=function() return true end}
 function net.on(ch,fn,opts)
-    assert(opts.from=="host" and ch=="test_state" and opts.args[2]=="player")
+    assert(opts.from=="host" and ch=="test_state" and opts.args[2]=="player?")
     received=fn
     return {remove=function() received=nil end}
 end
@@ -125,7 +125,13 @@ player.local_player=function() return nil end
 t=1.2
 p.loaded=3
 hooks.hosttick()
-assert(sends==3)
+assert(sends==2)
+p.loaded=2
+hooks.hosttick()
+assert(sends==3 and remote.remote.loaded==2)
+player.local_player=function() return p end
+received(1,{weapon=p.weapon,loaded=1})
+assert(remote.remote_owner==p and remote.remote.loaded==1)
 p.loaded=0
 player.local_player=function() return p end
 p.weapon="stock"

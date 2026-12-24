@@ -2817,7 +2817,7 @@ static int aug_span_longest_first(const void *x, const void *y)
     return a->k > b->k ? -1 : a->k < b->k;   /* ties: newest first */
 }
 
-/* Fits generated routes into the engine's 256 outgoing reachabilities per area without removing shipped
+/* Fits generated routes into the engine's 256 reachabilities per direction without removing shipped
  * links; walk and fall samples share the budget so a long floor edge cannot crowd out climbs. An over-limit
  * area makes the box contributing most routes give up just enough (traversals before walks, latest first),
  * then the next box. Refuses the bake only when shipped data already fills an area or a route names no
@@ -2832,6 +2832,7 @@ static int aug_budget_traversals(aug_ctx *c, aug_trav_spec *specs, int n,
     int sources = out->source_count > 0 ? out->source_count : 0;
     aug_trav_spec *choices = (aug_trav_spec *)calloc(total, sizeof *choices);
     unsigned *degree = (unsigned *)calloc(na + 1, sizeof *degree);
+    unsigned *incoming = (unsigned *)calloc(na + 1, sizeof *incoming);
     unsigned *need = (unsigned *)calloc(na + 1, sizeof *need);
     int *area_src = (int *)malloc((na + 1) * sizeof *area_src);
     int *rank = (int *)calloc(total, sizeof *rank);
@@ -2851,7 +2852,7 @@ static int aug_budget_traversals(aug_ctx *c, aug_trav_spec *specs, int n,
     last = (unsigned *)calloc(slots, sizeof *last);
     first_from = (unsigned *)calloc(na + 1, sizeof *first_from);
     next_from = (unsigned *)calloc(total, sizeof *next_from);
-    if (!choices || !degree || !need || !area_src || !rank || !root || !per_source ||
+    if (!choices || !degree || !incoming || !need || !area_src || !rank || !root || !per_source ||
         !from_list || !keep || !drop || !required || !lim || !last || !first_from || !next_from) {
         c->failed = 1; goto done;
     }
@@ -2874,8 +2875,13 @@ static int aug_budget_traversals(aug_ctx *c, aug_trav_spec *specs, int n,
     for (i = 0; i < original; i++) {
         const unsigned char *r = sh_aas_rec_const(c->a, SH_AAS_L_REACHABILITIES, i);
         unsigned from = sh_aas_get_u16(r, RE_FROM_AREA);
+        unsigned to = sh_aas_get_u16(r, RE_TO_AREA);
         if (from >= na || ++degree[from] > SH_AAS_MAX_AREA_REACHABILITIES) {
             full = (int)from;
+            goto overflow;
+        }
+        if (to >= na || ++incoming[to] > SH_AAS_MAX_AREA_REACHABILITIES) {
+            full = (int)to;
             goto overflow;
         }
     }
@@ -2886,8 +2892,11 @@ static int aug_budget_traversals(aug_ctx *c, aug_trav_spec *specs, int n,
         if (choices[k].travel_flags != REACH_WALK || from >= c->floor_end || to >= c->floor_end) continue;
         if (from >= na) { full = (int)from; goto overflow; }
         /* A floor at the limit lets its remaining walks compete like any route instead of refusing the class. */
-        if (degree[from] >= SH_AAS_MAX_AREA_REACHABILITIES) continue;
+        if (to >= na) { full = (int)to; goto overflow; }
+        if (degree[from] >= SH_AAS_MAX_AREA_REACHABILITIES ||
+            incoming[to] >= SH_AAS_MAX_AREA_REACHABILITIES) continue;
         degree[from]++;
+        incoming[to]++;
         required[k] = 1;
     }
     /* Each area's ceiling is the engine's 256 or a lower payload budget, never below its shipped routes. */
@@ -2900,6 +2909,7 @@ static int aug_budget_traversals(aug_ctx *c, aug_trav_spec *specs, int n,
             full = choices[k].from_area;
             goto overflow;
         }
+        if ((unsigned)s->to_area >= na) { full = s->to_area; goto overflow; }
         if (required[k]) { root[k] = k; continue; }
         hash = (hash ^ (unsigned)s->from_area) * 16777619u;
         hash = (hash ^ (unsigned)s->to_area) * 16777619u;
@@ -3009,16 +3019,46 @@ static int aug_budget_traversals(aug_ctx *c, aug_trav_spec *specs, int n,
         }
         if (excess > 0) { full = (int)i; goto overflow; }
     }
+    /* Reuse need as a set of areas where either direction loses routes. */
+    for (i = 0; i < na; i++) need[i] = degree[i] + need[i] > lim[i];
     for (k = 0; k < n; k++) {
         if (required[k]) { keep[k] = 1; continue; }
         if (drop[root[k]]) { if (rank[k]) dropped_alts++; continue; }
-        if (!rank[k]) { degree[choices[k].from_area]++; keep[k] = 1; }
+        if (!rank[k]) {
+            unsigned to = (unsigned)choices[k].to_area;
+            if (incoming[to] >= SH_AAS_MAX_AREA_REACHABILITIES) {
+                drop[k] = 1;
+                out->routes_dropped++;
+                if (!need[to]) { need[to] = 1; out->route_areas++; }
+                int src = area_src[choices[k].from_area];
+                if (src < 0 || src >= sources) src = -1;
+                int j = 0;
+                while (j < out->dropped_count &&
+                       (out->dropped[j].area != (int)to || out->dropped[j].source != src)) j++;
+                if (j < SH_AUG_MAX_DROPPED) {
+                    if (j == out->dropped_count) {
+                        out->dropped_count++;
+                        out->dropped[j].area = (int)to;
+                        out->dropped[j].source = src;
+                        out->dropped[j].routes = 0;
+                    }
+                    out->dropped[j].routes++;
+                }
+                continue;
+            }
+            incoming[to]++;
+            degree[choices[k].from_area]++;
+            keep[k] = 1;
+        }
     }
     /* Spare slots go round-robin across routes, in input order when nothing is reduced; the collector
      * tries midpoint anchors first. */
     for (round = 1; round <= max_rank && round < SH_AAS_MAX_AREA_REACHABILITIES; round++) for (k = 0; k < n; k++) {
         unsigned from = (unsigned)choices[k].from_area;
-        if (!required[k] && rank[k] == round && !drop[root[k]] && degree[from] < lim[from]) {
+        unsigned to = (unsigned)choices[k].to_area;
+        if (!required[k] && rank[k] == round && !drop[root[k]] && degree[from] < lim[from] &&
+            incoming[to] < SH_AAS_MAX_AREA_REACHABILITIES) {
+            incoming[to]++;
             degree[from]++;
             keep[k] = 1;
         }
@@ -3040,11 +3080,11 @@ static int aug_budget_traversals(aug_ctx *c, aug_trav_spec *specs, int n,
 overflow:
     out->reach_limit_exceeded = 1;
     out->reach_limit_area = full;
-    /* Only routes leaving this area consume its budget, so only they identify a cause. */
+    /* Both endpoints have a budget. */
     for (k = 0; k < n && out->blamed_count < SH_AUG_MAX_BLAMED; k++) {
         int j, side;
-        if (choices[k].from_area != full) continue;
-        side = choices[k].to_area;
+        if (choices[k].from_area != full && choices[k].to_area != full) continue;
+        side = choices[k].from_area == full ? choices[k].to_area : choices[k].from_area;
         for (j = 0; j < out->platform_count; j++) {
             int src = out->platforms[j].source, seen, b;
             if (!out->platforms[j].emitted) continue;
@@ -3059,7 +3099,7 @@ overflow:
     c->failed = 1;
 done:
     free(choices); free(keep); free(drop); free(required); free(lim); free(rank); free(root); free(degree);
-    free(need); free(area_src); free(per_source); free(from_list); free(last);
+    free(incoming); free(need); free(area_src); free(per_source); free(from_list); free(last);
     free(first_from); free(next_from);
     return c->failed ? 0 : written;
 }

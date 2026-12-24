@@ -102,7 +102,7 @@ typedef struct sh_aug_report {
     unsigned depth_before, depth_after;
     int      depth_exceeded;
     int      links_truncated;           /* traversal allocation failed; candidate refused */
-    int      reach_limit_exceeded;      /* shipped routes over 256 from one area, or a missing area; refused */
+    int      reach_limit_exceeded;      /* shipped routes over 256 in either direction or a missing area */
     int      reach_limit_area;
     /* Requested volumes routing into the full area, which a mapper can move or delete to fit; empty when
      * the area is shipped floor whose own links already fill it. */

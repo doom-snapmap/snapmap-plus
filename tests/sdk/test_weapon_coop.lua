@@ -28,7 +28,7 @@ player = {local_player=function() return realm.viewer end, all=function() return
 local wire, receive
 net = {is_client=function() return realm.client==true end,is_multiplayer=function() return true end}
 function net.on(ch,fn,opts)
-    assert(realm==guest and opts.from=="host" and opts.args[2]=="player")
+    assert(realm==guest and opts.from=="host" and opts.args[1]=="table" and opts.args[2]=="player?")
     receive=fn
     return {remove=function() receive=nil end}
 end
@@ -83,6 +83,11 @@ assert(not guest.weapon_fire and not guest.weapon_deploy and not guest.gun:set_m
 assert(not frame().weapon and not guest.lit)
 receive(1,wire,a)
 assert(not frame().weapon and not b.scope)
+-- Pinned publishers targeted the viewer and supplied only the sample.
+receive(1,wire)
+assert(frame().weapon.swep.mod==2 and b.scope and not guest.lit)
+receive(1,{})
+assert(not frame().weapon)
 receive(1,wire,b)
 assert(frame().weapon.swep.mod==2 and b.scope and not guest.lit)
 assert(guest.gun:heat()==.25 and guest.gun:charge()==.75 and guest.gun:cooldown_fraction()==.5)

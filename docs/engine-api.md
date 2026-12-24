@@ -172,8 +172,9 @@ the host even when the initiating player is remote.
   host. Derive the player from the sending peer and validate the intended
   operation on the host. Receiving a player argument grants no permission.
 * Keep each custom packet within 1,024 bytes. The sender waits above 4,000
-  unacknowledged bytes per connection and holds at most 16,384 bytes locally
-  per target. Coalesce changing values and retry refused state updates.
+  unacknowledged bytes per connection or at eight queued reliable messages.
+  It groups adjacent custom frames for each peer and holds at most 16,384
+  bytes locally per target. Coalesce changing values and retry refused state updates.
   A successful send means accepted for delivery. Reset transient effects
   and listeners on map end.
 

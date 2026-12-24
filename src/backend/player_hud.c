@@ -148,11 +148,14 @@ typedef struct hud_slot {
     uint32_t id;
     int valid, spawn;
     sh_player_hud_config cfg;
-    int retry;
+    int retry, assigned;
 } hud_slot;
 static hud_rule *rules;
 static int nrules;
 static hud_slot slots[SH_HUD_SLOTS];
+/* An all-players input can precede the host slot or a joining peer. */
+static sh_player_hud_config everyone;
+static int have_everyone;
 static volatile LONG running;
 static SRWLOCK wire_lock = SRWLOCK_INIT;
 static struct { uint32_t id; sh_hud_keys keys; } pending[SH_HUD_SLOTS];
@@ -224,6 +227,8 @@ static hud_slot *track(unsigned slot, void *player)
 
 static void assign(unsigned slot, hud_slot *s, const sh_player_hud_config *cfg)
 {
+    s->assigned = 1;
+    if (!memcmp(&s->cfg.keys, &cfg->keys, sizeof cfg->keys)) return;
     s->cfg = *cfg;
     s->retry = !sh_player_hud_send(-1,slot,s->id,&s->cfg.keys);
 }
@@ -234,6 +239,11 @@ int sh_player_hud_input(int pin, void *activator, const char *keys[HUD_KINDS])
     sh_player_hud_config cfg = pin == 3 ? defaults : selection(keys);
     int single = pin != 2 && activator && sh_script_api_kind(activator) == SH_SCRIPT_KIND_PLAYER;
     int applied = 0;
+    if (!single) {
+        everyone = cfg;
+        have_everyone = 1;
+        applied = 1;
+    }
     for (int i = 0; i < SH_HUD_SLOTS; i++) {
         void *p = sh_script_net_slot_player(i);
         if (!p || (single && p != activator)) continue;
@@ -276,6 +286,8 @@ void sh_player_hud_frame(void)
             s->spawn = 0;
             if (client) {
                 s->spawn = !SH_NET_IS_NETWORKED(s->id) || !sh_player_hud_send(-1,0,0,NULL);
+            } else if (!nrules && have_everyone && !s->assigned) {
+                assign(i,s,&everyone);
             } else for (int j = 0; j < nrules; j++) {
                 assign(i,s,&rules[j].cfg);
                 if (rules[j].uid >= 0) sh_player_hud_output(rules[j].uid,p);
@@ -316,6 +328,7 @@ void sh_player_hud_map_end(void)
         was_running = fonts->count && fonts->items[fonts->count-1].font != NULL;
     }
     if (was_running) sh_script_hud_reset();
+    have_everyone = 0;
     memset(slots,0,sizeof slots);
     free(rules); rules = NULL; nrules = 0;
     sh_player_hud_free(available);
