@@ -2998,7 +2998,8 @@ record:
                 for (i = 0; !read && snapshot.pinfo && i < snapshot.nplaced; i++) read |= snapshot.pinfo[i].known;
                 r->absent = (mc_absent *)calloc(snapshot.nplaced + snapshot.nplaced_modules + 1, sizeof *r->absent);
                 for (i = 0; r->absent && i < snapshot.nplaced; i++) {
-                    if (read && !snapshot.pinfo[i].known) continue;
+                    /* A loadout can name a mod without any entity inheriting from it. */
+                    if (read && (!snapshot.pinfo || !snapshot.pinfo[i].known)) continue;
                     r->absent[r->nabsent].object = mc_object_label(&snapshot, snapshot.placed[i], 0);
                     r->absent[r->nabsent].mod = sh_text(mc_mod_label(snapshot.name, snapshot.salt));
                     r->absent[r->nabsent].cause = local_cause;

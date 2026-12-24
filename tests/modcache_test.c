@@ -1769,6 +1769,25 @@ static void test_local_standins(const char *top)
     free(t);
 
     {
+        /* A missing local weapon appears only as a stock entity's loadout value. The map was read,
+         * but there are no mod entity inherits from which to construct a placement notice. */
+        static const char loadout[] = "{\"entities\":[{\"entityDef\":{\"inherit\":\"snapmaps/player_start\","
+            "\"state\":{\"edit\":{\"weapon\":\"mods/" SALT "/weapons/rifle\"}}},\"uniqueId\":0}],"
+            "\"snapmap-plus\":{\"format\":3,\"mods\":[{\"mod\":\"" SALT "\",\"name\":\"Weapons\","
+            "\"size\":10,\"local\":true,\"roots\":[\"mods/" SALT "/weapons/rifle\"]}]}}";
+        memset(&list, 0, sizeof list);
+        CHECK(sh_modmanifest_read(loadout, sizeof loadout - 1, &list, NULL) == 1 && list.count == 1);
+        sh_modmanifest_set_content(sh_cache_on_load);
+        sh_modmanifest_content_for(loadout, sizeof loadout - 1, &list);
+        sh_modmanifest_set_content(NULL);
+        sh_modmanifest_list_free(&list);
+        CHECK(sh_cache_composed(none, &complete) && !complete);
+        t = read_text(mt_composed(mods, none, "entities\\weapons\\rifle.decl"));
+        CHECK(t && strstr(t, "snapmaps/unknown"));
+        free(t);
+        CHECK(!sh_cache_take_notice());
+    }
+    {
         static const char affected[] = "{\"entities\":[{\"entityDef\":{\"className\":\"idPlaceableSnapAIEncounter\","
             "\"inherit\":\"mods/" SALT "/arachnotron\"},\"uniqueId\":0},{\"entityDef\":{\"className\":\"idPlaceableSnapAIEncounter\","
             "\"inherit\":\"mods/" SALT "/tyrant\"},\"uniqueId\":1}],\"references\":{\"entityEntRefs\":{\"keyValues\":[0,2,2],"
