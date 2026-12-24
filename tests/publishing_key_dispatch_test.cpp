@@ -157,6 +157,16 @@ int main(int argc, char **argv)
     CHECK(clear.defer(SH_MODS_ACT_DISABLE, "a1234567"));
     CHECK(!clear.defer(SH_MODS_ACT_ENABLE, "b1234567"));
     CHECK(clear.take(pending_arg) == SH_MODS_ACT_DISABLE && pending_arg == "a1234567");
+    // Large packs can still be reading tile previews when their listing is ready.
+    const std::string publish = "publish\tfolder\t\t\t@listing\tTitle\tDescription\tprops";
+    clear.started(SH_MODS_ACT_TILE, "tile");
+    CHECK(!clear.defer(SH_MODS_ACT_WORKSHOP, "unsubscribe\ta1234567"));
+    CHECK(!clear.defer(SH_MODS_ACT_WORKSHOP, "publishOther\tfolder"));
+    CHECK(clear.defer(SH_MODS_ACT_WORKSHOP, publish));
+    CHECK(!clear.defer(SH_MODS_ACT_WORKSHOP, publish));
+    CHECK(clear.take(pending_arg) == SH_MODS_ACT_WORKSHOP && pending_arg == publish);
+    clear.started(SH_MODS_ACT_WORKSHOP, publish);
+    CHECK(!clear.defer(SH_MODS_ACT_WORKSHOP, publish) && !clear.take(pending_arg));
     clear.started(SH_MODS_ACT_DISABLE, "a1234567");
     CHECK(!clear.defer(SH_MODS_ACT_ENABLE, "a1234567"));
     clear.started(0, "");

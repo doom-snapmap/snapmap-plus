@@ -20,7 +20,7 @@ inline bool queueable_read(int action, const std::string &arg)
 }
 
 /* Settings and Mods can be reading status or thumbnails when a player
- * clicks a switch. Accept one explicit request behind a read only. The
+ * clicks a switch or publishes. Accept one explicit request behind a read only. The
  * worker still checks the current map and dependencies when it executes. */
 struct PendingWrite {
     bool reading = false;
@@ -35,7 +35,8 @@ struct PendingWrite {
     bool defer(int action, const std::string &arg)
     {
         if (!reading || pending) return false;
-        if (!(action == SH_MODS_ACT_CONTENT && arg == "removePlayed") &&
+        if (!(action == SH_MODS_ACT_WORKSHOP && arg.compare(0, 8, "publish\t") == 0) &&
+            !(action == SH_MODS_ACT_CONTENT && arg == "removePlayed") &&
             action != SH_MODS_ACT_ENABLE && action != SH_MODS_ACT_DISABLE) return false;
         pending = action;
         value = arg;

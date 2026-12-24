@@ -632,6 +632,16 @@ int sh_modpub_editor_substitute(const sh_modmanifest_row *row, char *hash_out, s
      * no root folder holds. Nothing substitutes for it. */
     if (why) {
         const char *title = pub_title(row);
+        /* A local save can name a room without the bounds and portals needed to rebuild it. */
+        if (placed && (!row->modules || !strcmp(row->modules, "[]"))) {
+            char prefix[SH_MODMANIFEST_SALT_CAP + 32];
+            _snprintf_s(prefix, sizeof prefix, _TRUNCATE, "maps/modules/mods/%s/", row->salt);
+            for (size_t i = 0; i < row->name_count; ++i) {
+                if (_strnicmp(row->names[i], prefix, strlen(prefix))) continue;
+                *why = sh_textf("This map needs a room from %s. Install or enable the mod, then open the map again.", title);
+                return 0;
+            }
+        }
         /* The store was not asked, so the note says only what this computer knows; the gate's cause words are said at
          * Play. A map whose placed entities use the mod is refused by the engine's validator, so that sentence is also
          * the notice. */

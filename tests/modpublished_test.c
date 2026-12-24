@@ -2254,6 +2254,10 @@ static void editor_open_missing_placed_mod(void)
         "{\"entities\":[{\"entityDef\":{\"inherit\":\"mods/" SALT_A "/imp\"}}],\"instances\":[],"
         "\"variables\":{\"allocCount\":[0,0,0,0,1],\"string\":[" VAR("door_label", "Open") "]}"
         MEMBER(ROW(SALT_A, "alex.pink-imp")) "}";
+    static const char ROOM[] =
+        "{\"entities\":[],\"instances\":[{\"moduleName\":\"maps/modules/mods/" SALT_B "/hall.decl\"}]"
+        MEMBER("{\"mod\":\"" SALT_B "\",\"name\":\"Builder Rooms\",\"local\":true,\"size\":42,"
+               "\"roots\":[\"maps/modules/mods/" SALT_B "/hall.decl\"]}") "}";
     printf("-- the editor cannot open a map whose placed mod has no stand-ins here: one plain notice, not \"damaged\"\n");
     reset();
     use_editor_notice();
@@ -2286,6 +2290,15 @@ static void editor_open_missing_placed_mod(void)
     sh_modmanifest_set_editor_load(0);
     CHECK(sh_modpub_decide(SH_MODPUB_BROWSER_PLAY, MANAGER, METADATA, MAP, NULL, NULL, NULL) == 0);
     CHECK(!sh_modmanifest_load_refusal(NULL));
+    reset();
+    /* A local save with no room dimensions cannot supply a stand-in, even on an empty disk. */
+    g_refused_loads = 0;
+    sh_modmanifest_set_editor_load(1);
+    parse(SH_MODPUB_PARSE_OTHER, ROOM, MAP);
+    sh_modmanifest_set_editor_load(0);
+    tick(3);
+    CHECK(g_refused_loads == 1 && F.asks == 1 && F.ask_buttons == 0);
+    CHECK(!strcmp(F.last_ask, "This map needs a room from Builder Rooms. Install or enable the mod, then open the map again."));
     reset();
 }
 
