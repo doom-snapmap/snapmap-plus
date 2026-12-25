@@ -1134,6 +1134,19 @@ static void test_cold_boot_defers_weapon_inspector_until_editor_rows(void)
     CHECK(fe_gun_registered == 1);
     CHECK(insp->loads == 1);
     CHECK(fe_inspector_saw_unregistered_gun == 0);
+
+    /* The listing is already current when Play runs. The editor-only
+     * inspector still has to return to the game's bytes before spawning. */
+    sh_modserve_scope_set(NULL, 0, 1);
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY);
+    sh_modserve_diff diff;
+    sh_modserve_last_diff(&diff);
+    CHECK(diff.pending > 0);
+    log_clear();
+    sh_modserve_play_begin();
+    sh_modserve_last_diff(&diff);
+    CHECK(!diff.pending && !log_has("activated") && insp->loads == 2);
+    sh_modserve_scope_set(NULL, 0, 0);
     sh_mb_set_stock_ops(NULL);
     sh_modserve_scope_enable(0);
     fe_stock_inspectors_on = 0;

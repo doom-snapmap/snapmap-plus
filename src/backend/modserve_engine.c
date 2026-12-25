@@ -1591,6 +1591,14 @@ void sh_modserve_play_begin(void)
         changed = sh_modserve_scope_source(SH_MODSERVE_AT_PLAY);
         if (changed > 0 || g_placement_partial || sh_modserve_scope_activation_owed())
             (void)sh_modserve_scope_activate("play");
+        else if (me_can_activate()) {
+            /* Switching from the editor catalog back to placed units can
+             * change the conductor and encounters before the final listing
+             * comparison. Apply those bytes even on a repeat Play. */
+            sh_modserve_diff diff;
+            sh_modserve_last_diff(&diff);
+            if (diff.pending) (void)sh_modserve_scope_apply("play");
+        }
         g_play_entry = 0;
     }
     /* Mod scripts: the mods this Play declares (the listing just set) are
