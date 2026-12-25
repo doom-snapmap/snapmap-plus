@@ -1066,8 +1066,8 @@ Only detail, publish and unsubscribe have action footers. The window serializes 
   missing artwork from the listing when the Workshop is idle. Update downloads the new release. More offers the applicable local actions
   and Unsubscribe. Arrows, Home and End move through the menu. Escape returns to More and Tab
   continues to the next control. A separate section names published maps that predate an update.
-- **Browse** supports category filters, Enter, Search and inline Clear. Each result has a 112x63 cover or placeholder,
-  a title followed by the author and subscriber count, a two-line summary and up to three plain colored tags. The disabled Subscribed button uses a green check and muted text in the Subscribe column. The cover and title open detail with all tags, a 16:9 stage and,
+- **Browse** matches the website catalog controls with a multi-select category Filter menu (count badge, All tags reset, keyboard arrows/Home/End/Escape), Sort selector (Best match when searching, Recently updated, Most rated, Most subscribed, Most discussed, Newest), Enter, Search, inline Clear and a filtered result count bar with Clear filters. Each result has a 112x63 cover or placeholder,
+  a title followed by the author and subscriber count, a two-line summary and up to three clickable tag pills with a `+N` overflow count. The disabled Subscribed button uses a green check and muted text in the Subscribe column. The cover and title open detail with all tags, a 16:9 stage and,
   for multiple images, arrow keys, a counter and a 56x32 filmstrip. Back restores the originating row.
   Unsubscribe previews affected maps and objects before confirmation.
 - **This PC** offers account linking, including code and link copy actions and a new code on expiry.

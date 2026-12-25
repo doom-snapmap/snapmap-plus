@@ -13,24 +13,41 @@ async function check(page, theme, width) {
   const button = page.locator('#prefabLoadBtn');
   await rows.first().click();
   await page.waitForFunction(() => !document.getElementById('prefabLoadBtn').disabled);
-  const enabled = await button.evaluate(el => getComputedStyle(el).backgroundColor);
+  const enabled = await button.evaluate(el => {
+    const s = getComputedStyle(el);
+    return {color: s.color, border: s.borderColor, background: s.backgroundColor};
+  });
   await rows.nth(1).click({modifiers: ['Control']});
   assert.equal(await button.isDisabled(), true);
   assert.equal(await page.locator('.pf-item.selected').count(), 2);
   const style = await button.evaluate(el => {
     const probe = document.createElement('span');
-    probe.style.color = 'var(--muted)';
+    probe.style.color = 'color-mix(in srgb, var(--accentStrongText) 48%, var(--panel2))';
+    probe.style.borderColor = 'color-mix(in srgb, var(--accent) 28%, var(--border))';
     probe.style.backgroundColor = 'var(--panel2)';
+    probe.style.borderStyle = 'solid';
+    probe.style.borderWidth = '1px';
     el.parentElement.appendChild(probe);
     const expected = getComputedStyle(probe), actual = getComputedStyle(el);
-    const values = {muted: expected.color, panel: expected.backgroundColor,
-      color: actual.color, background: actual.backgroundColor, cursor: actual.cursor};
+    const mutedProbe = document.createElement('span');
+    mutedProbe.style.color = 'var(--muted)';
+    el.parentElement.appendChild(mutedProbe);
+    const mutedColor = getComputedStyle(mutedProbe).color;
+    const values = {
+      fadedText: expected.color, fadedBorder: expected.borderColor, panel: expected.backgroundColor,
+      muted: mutedColor,
+      color: actual.color, border: actual.borderColor, background: actual.backgroundColor, cursor: actual.cursor
+    };
     probe.remove();
+    mutedProbe.remove();
     return values;
   });
-  assert.equal(style.color, style.muted);
+  assert.equal(style.color, style.fadedText);
+  assert.equal(style.border, style.fadedBorder);
   assert.equal(style.background, style.panel);
-  assert.notEqual(style.background, enabled);
+  assert.notEqual(style.color, enabled.color);
+  assert.notEqual(style.border, enabled.border);
+  assert.notEqual(style.color, style.muted);
   assert.equal(style.cursor, 'default');
   if (process.argv[2]) await page.screenshot({path: path.join(process.argv[2], theme + '-' + width + '.png')});
   console.log(theme, width, style.color, style.background);

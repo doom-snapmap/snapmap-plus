@@ -1064,4 +1064,98 @@ test('external unsubscribe from Mods tab opens direct confirmation and closes ba
   assert.deepEqual(t.toasts.at(-1), ['Unsubscribed.', 'ok']);
 });
 
+test('Browse website parity: multi-select Filter dropdown, Sort selector, relevance page cursor, tag pills, and Clear filters', () => {
+  const t = make();
+  answer(t, true, '', LIST);
+  t.ui.open('browse');
+  answer(t, true, '', LIST);
+  assert.equal(t.posts.at(-1).arg, 'browse\t');
+  answer(t, true, '', {browse: {mods: [
+    {id: 'newmod01', name: 'Doors Pack', tags: ['demons', 'weapons', 'props', 'fx'], summary: 'Doors.', head_seq: 1, subscribers: 5}
+  ], cursor: null}});
+
+  /* Top-level Browse toolbar uses Filter dropdown + Sort select, not a flat tag-pill row. */
+  assert.equal(cls(t, 'mods-ws-choices').length, 0, 'no top-level tag pills row in Browse');
+  const filterBtn = t.host.all(c => c.id === 'modsWorkshopFilterBtn')[0];
+  const filterMenu = t.host.all(c => c.id === 'modsWorkshopFilterMenu')[0];
+  const filterBadge = t.host.all(c => c.id === 'modsWorkshopFilterCount')[0];
+  const sortSelect = t.host.all(c => c.id === 'modsWorkshopSort')[0];
+  const queryInput = t.host.all(c => c.id === 'modsWorkshopQuery')[0];
+  assert.ok(filterBtn && filterMenu && sortSelect && queryInput);
+  assert.equal(queryInput.placeholder, 'Search mods, tags, authors');
+  assert.equal(filterMenu.hidden, true);
+  assert.equal(filterBadge.hidden, true);
+  assert.deepEqual(sortSelect.children.map(o => o.textContent),
+    ['Recently updated', 'Most rated', 'Most subscribed', 'Most discussed', 'Newest']);
+
+  /* Overflow tag count renders as +1 without polluting .mods-ws-tag list. */
+  assert.equal(cls(t, 'mods-ws-tag-more')[0].textContent, '+1');
+
+  /* Opening Filter dropdown and checking multiple tags sends comma-joined tags while keeping menu open. */
+  filterBtn.click();
+  assert.equal(t.ui.state().filterOpen, true);
+  assert.equal(t.host.all(c => c.id === 'modsWorkshopFilterMenu')[0].hidden, false);
+  const demonsItem = t.host.all(c => c.getAttribute('data-tag') === 'demons')[0];
+  demonsItem.click();
+  assert.equal(t.posts.at(-1).arg, 'browse\t\t\tdemons');
+  assert.equal(t.ui.state().filterOpen, true, 'Filter dropdown stays open for multi-select');
+  /* Rapid second tag selection while first browse is in flight queues latest filter without error. */
+  t.host.all(c => c.getAttribute('data-tag') === 'weapons')[0].click();
+  assert.equal(t.ui.state().tone, '');
+  answer(t, true, '', {browse: {mods: [], cursor: ''}});
+  assert.equal(t.posts.at(-1).arg, 'browse\t\t\tdemons,weapons');
+  answer(t, true, '', {browse: {mods: [
+    {id: 'newmod01', name: 'Doors Pack', tags: ['demons', 'weapons'], summary: 'Doors.', head_seq: 1, subscribers: 5}
+  ], cursor: null, total: 1}});
+  assert.deepEqual(t.ui.state().tags, ['demons', 'weapons']);
+  assert.equal(t.host.all(c => c.id === 'modsWorkshopFilterCount')[0].textContent, '2');
+  assert.match(t.host.all(c => c.id === 'modsWorkshopFilterBtn')[0].className, /\bis-active\b/);
+
+  /* Escape closes open Filter dropdown first without closing the Workshop modal. */
+  t.p.nodes.modsWorkshopModal.dispatch('keydown', {key: 'Escape'});
+  assert.equal(t.ui.state().filterOpen, false);
+  assert.equal(t.ui.state().open, true);
+
+  /* Text search switches default Sort option to Best match and supports page-based relevance pagination. */
+  const q = t.host.all(c => c.id === 'modsWorkshopQuery')[0];
+  q.value = 'doom 3';
+  q.dispatch('keydown', {key: 'Enter'});
+  assert.equal(t.posts.at(-1).arg, 'browse\tdoom 3\t\tdemons,weapons');
+  answer(t, true, '', {browse: {mods: [
+    {id: 'newmod01', name: 'Doors Pack', tags: ['demons', 'weapons'], summary: 'Doors.', head_seq: 1, subscribers: 5}
+  ], cursor: null, total: 30, page: 1, per_page: 24, total_pages: 2}});
+  const sortWithQuery = t.host.all(c => c.id === 'modsWorkshopSort')[0];
+  assert.equal(sortWithQuery.children[0].textContent, 'Best match');
+  assert.equal(sortWithQuery.value, '');
+  assert.ok(t.host.textContent.includes('30 mods'));
+  assert.ok(t.host.button('Load more'), 'page < total_pages synthesizes page:2 Load more cursor');
+  t.host.button('Load more').click();
+  assert.equal(t.posts.at(-1).arg, 'browse\tdoom 3\tpage:2\tdemons,weapons');
+  answer(t, true, '', {browse: {mods: [
+    {id: 'page2mod', name: 'Page Two', tags: ['demons'], summary: 'More.', head_seq: 1, subscribers: 2}
+  ], cursor: null, total: 30, page: 2, per_page: 24, total_pages: 2}});
+  assert.equal(cls(t, 'mods-ws-mod').length, 2);
+  assert.equal(t.host.button('Load more'), null);
+
+  /* Explicit Sort selection sends 4th browse field. */
+  const sortSel2 = t.host.all(c => c.id === 'modsWorkshopSort')[0];
+  sortSel2.value = 'rated';
+  sortSel2.dispatch('change');
+  assert.equal(t.posts.at(-1).arg, 'browse\tdoom 3\t\tdemons,weapons\trated');
+  answer(t, true, '', {browse: {mods: [
+    {id: 'newmod01', name: 'Doors Pack', tags: ['custom-tag'], summary: 'Doors.', head_seq: 1, subscribers: 5}
+  ], cursor: null, total: 1}});
+
+  /* Clicking a result row tag pill filters by that tag; Clear filters resets query and tags. */
+  cls(t, 'mods-ws-tag-link')[0].click();
+  assert.equal(t.posts.at(-1).arg, 'browse\tdoom 3\t\tcustom-tag\trated');
+  answer(t, true, '', {browse: {mods: [], cursor: null, total: 0}});
+  assert.ok(t.host.textContent.includes('No mods match these filters'));
+  t.host.button('Clear filters').click();
+  assert.equal(t.posts.at(-1).arg, 'browse\t\t\t\trated');
+  answer(t, true, '', {browse: {mods: [], cursor: null}});
+  assert.deepEqual(t.ui.state().tags, []);
+  assert.equal(t.ui.state().query, '');
+});
+
 console.log('mods_workshop_test: ' + passed + ' tests passed');

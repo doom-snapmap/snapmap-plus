@@ -137,7 +137,9 @@ int main(int argc, char **argv)
           ".btn:active:not(:disabled) { border-color: var(--accent); }") != NULL);
     CHECK(strstr(html, "transform: translateY(1px)") == NULL);
     CHECK(strstr(html,
-          ".btn.primary:hover:not(:disabled) { filter: brightness(1.16); }") != NULL);
+          ".btn.primary { background: var(--panel2); border-color: color-mix(in srgb, var(--accent) 45%, var(--border2)); color: var(--accentStrongText); }") != NULL);
+    CHECK(find_text_eol_agnostic(html,
+          ".btn.primary:hover:not(:disabled), .btn.primary:active:not(:disabled) {\n    background: var(--accentBg); border-color: var(--accentStrongText); color: var(--accentStrongText);\n  }") != NULL);
     CHECK(strstr(html, "id=\"icon-circle-help\"") != NULL);
     CHECK(strstr(html,
           "class=\"icon-button\" id=\"reportBtn\"") != NULL);

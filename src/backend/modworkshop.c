@@ -1561,17 +1561,46 @@ int sh_ws_detail(const char *id, char **json, const modnet_io *io)
     return modnet_json("GET", route, NULL, 0, NULL, 15000, json, NULL, io, &r);
 }
 
-static int ws_browse(const char *query, const char *cursor, const char *tag, char **json, const modnet_io *io)
+static int ws_has_tokens(const char *s)
+{
+    for (; s && *s; s++) {
+        unsigned char c = (unsigned char)*s;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c >= 0x80)
+            return 1;
+    }
+    return 0;
+}
+
+static int ws_valid_sort(const char *sort)
+{
+    return sort && (!strcmp(sort, "relevance") || !strcmp(sort, "updated") || !strcmp(sort, "rated") ||
+                    !strcmp(sort, "subscribers") || !strcmp(sort, "comments") || !strcmp(sort, "newest"));
+}
+
+static int ws_browse(const char *query, const char *cursor, const char *tag, const char *sort,
+                     char **json, const modnet_io *io)
 {
     sh_text_buf b = { NULL, 0, 0, 0 };
     modnet_result r;
+    const char *eff_sort;
+    int has_tok = ws_has_tokens(query);
     int rc;
     *json = NULL;
+    if (ws_valid_sort(sort)) eff_sort = (!strcmp(sort, "relevance") && !has_tok) ? "updated" : sort;
+    else eff_sort = has_tok ? "relevance" : "updated";
     ws_put(&b, "/workshop/mods?sort=");
-    ws_put(&b, query && query[0] ? "updated" : "subscribers");
-    if (query && query[0]) { ws_put(&b, "&q="); ws_put_query(&b, query); }
+    ws_put(&b, eff_sort);
+    if (has_tok) { ws_put(&b, "&q="); ws_put_query(&b, query); }
     if (tag && tag[0]) { ws_put(&b, "&tag="); ws_put_query(&b, tag); }
-    if (cursor && cursor[0]) { ws_put(&b, "&cursor="); ws_put_query(&b, cursor); }
+    if (cursor && cursor[0]) {
+        if (!strncmp(cursor, "page:", 5) && cursor[5] >= '1' && cursor[5] <= '9') {
+            ws_put(&b, "&page=");
+            ws_put_query(&b, cursor + 5);
+        } else if (strcmp(eff_sort, "relevance") != 0) {
+            ws_put(&b, "&cursor=");
+            ws_put_query(&b, cursor);
+        }
+    }
     if (b.oom) { free(b.p); return MODNET_E_NOMEM; }
     rc = modnet_json("GET", b.p, NULL, 0, NULL, 15000, json, NULL, io, &r);
     free(b.p);
@@ -1580,7 +1609,7 @@ static int ws_browse(const char *query, const char *cursor, const char *tag, cha
 
 int sh_ws_browse(const char *query, const char *cursor, char **json, const modnet_io *io)
 {
-    return ws_browse(query, cursor, NULL, json, io);
+    return ws_browse(query, cursor, NULL, NULL, json, io);
 }
 
 /* ------------------------------------------------------------------ sync */
@@ -3449,7 +3478,7 @@ int sh_ws_ui(int kind, const char *arg, char **message, char **members, int *cha
         ok = 1;
     } else if (kind == SH_WS_UI_READ && !strcmp(verb, "browse")) {
         char *json = NULL;
-        r = ws_browse(id, nf > 2 ? f[2] : NULL, nf > 3 ? f[3] : NULL, &json, NULL);
+        r = ws_browse(id, nf > 2 ? f[2] : NULL, nf > 3 ? f[3] : NULL, nf > 4 ? f[4] : NULL, &json, NULL);
         if (r == MODNET_OK && json && json[0] == '{') {
             char *base = modnet_base_url();
             if (base && base[0]) { ws_put(&b, ",\"store\":"); ws_put_str(&b, base); }

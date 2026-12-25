@@ -1360,6 +1360,24 @@ static void test_media_and_detail(void)
     free(msg); msg = NULL;
     free(members); members = NULL;
 
+    /* browse query, sort defaults, multi-tag filters, and relevance page pagination */
+    g_browse_gets = 0;
+    CHECK(ui(SH_WS_UI_READ, "browse", &msg, &members, NULL) == 1 && members && strstr(members, "\"browse\":{"));
+    CHECK(g_browse_gets == 1 && !strcmp(g_browse_path, "/workshop/mods?sort=updated"));
+    free(msg); free(members); msg = members = NULL;
+    CHECK(ui(SH_WS_UI_READ, "browse\tdoom 3", &msg, &members, NULL) == 1);
+    CHECK(g_browse_gets == 2 && !strcmp(g_browse_path, "/workshop/mods?sort=relevance&q=doom%203"));
+    free(msg); free(members); msg = members = NULL;
+    CHECK(ui(SH_WS_UI_READ, "browse\tdoom 3\tpage:2\tdemons,weapons", &msg, &members, NULL) == 1);
+    CHECK(g_browse_gets == 3 && !strcmp(g_browse_path, "/workshop/mods?sort=relevance&q=doom%203&tag=demons%2Cweapons&page=2"));
+    free(msg); free(members); msg = members = NULL;
+    CHECK(ui(SH_WS_UI_READ, "browse\t\tnextcur\tdemons\trated", &msg, &members, NULL) == 1);
+    CHECK(g_browse_gets == 4 && !strcmp(g_browse_path, "/workshop/mods?sort=rated&tag=demons&cursor=nextcur"));
+    free(msg); free(members); msg = members = NULL;
+    CHECK(ui(SH_WS_UI_READ, "browse\t   \t\t\tbogus", &msg, &members, NULL) == 1);
+    CHECK(g_browse_gets == 5 && !strcmp(g_browse_path, "/workshop/mods?sort=updated"));
+    free(msg); free(members); msg = members = NULL;
+
     /* publish with 1 valid + 1 invalid image: release succeeds, 1 image uploaded, warning reported */
     g_media_posts = 0;
     _snprintf_s(arg, sizeof arg, _TRUNCATE, "publish\tMine\tV2\tNotes\t%s\t%s", png, bad);
