@@ -149,7 +149,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\script\\api\\ui\\script_api_ui_movie.c", 1 },
     { "backend\\script\\api\\ui\\script_hud_events.c", 4 },
     { "backend\\ai_gore.c", 4 }, { "backend\\script\\api\\weapon\\script_weapon_hooks.c", 21 },
-    { "backend\\algo.c", 1 }, { "backend\\apply_engine.c", 1 }, { "backend\\commands.c", 3 },
+    { "backend\\algo.c", 1 }, { "backend\\apply_engine.c", 1 }, { "backend\\commands.c", 4 },
     { "backend\\actor_cleanup.c", 3 },
     { "backend\\editor_frame.c", 2 }, { "backend\\engine_dialog.c", 1 },
     { "backend\\grid_room_editor.c", 5 }, { "backend\\grid_room_native.c", 4 },

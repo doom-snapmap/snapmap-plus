@@ -2793,7 +2793,7 @@ typedef struct wm_entry {
     const char *where;
 } wm_entry;
 
-static wm_entry g_wm_entries[32];
+static wm_entry g_wm_entries[64];
 static size_t g_wm_count;
 static unsigned g_wm_container_queries;
 
@@ -3524,7 +3524,7 @@ static void test_reflected_campaign_closure_and_sound_banks(const char *tmp)
                splash_mat, sizeof splash_mat - 1);
         rp_put(comp_dir, "native/generated/image/textures/effects/particles/snow_flake.bimage",
                stub_bin, sizeof stub_bin - 1);
-        CHECK(sh_mb_build_module_composition(comp_dir, "zzstock0", NULL, &cb, NULL));
+        CHECK(sh_mb_build_module_composition(comp_dir, "zzstock0", &rc_resolver, &cb, NULL));
         if (cb.errors) fprintf(stderr, "  zzstock0 gpu_snow2 composition refused: %s\n", sh_mb_first_cause(&cb));
         CHECK(cb.errors == 0 && cb.validated);
         sh_mb_free(&cb);

@@ -10297,17 +10297,23 @@ static void test_startup_snapshots(void)
     /* Unprepared zzstock0 composition never claims an earlier version is missing,
      * even when another zzstock0 composition is currently mounted in the index. */
     {
-        static const fx_file stock_f[] = {
-            { "generated/decls/material/textures/effects/particles/gpu_snow2.decl", "{}", -1,
-              "material", "textures/effects/particles/gpu_snow2", NULL, 's' },
-        };
-        char comp_hash[65], other_hash[65], comp_dir[MAX_PATH], *cause = NULL;
+        char comp_hash[65], other_hash[65], comp_sub[MAX_PATH], mf[MAX_PATH], mj[512], *cause = NULL;
         sh_modmanifest_row stock_row = {0};
         hash64('7', comp_hash);
         hash64('8', other_hash);
-        _snprintf_s(comp_dir, sizeof comp_dir, _TRUNCATE, "%s\\content\\served", mt_cache_dir(root));
-        mkdirs(comp_dir);
-        make_bundle(comp_dir, comp_hash, "zzstock0", '7', NULL, stock_f, 1, "DOOM campaign content");
+        _snprintf_s(comp_sub, sizeof comp_sub, _TRUNCATE, "%s\\zzstock_mounted", root);
+        mkdirs(comp_sub);
+        _snprintf_s(mf, sizeof mf, _TRUNCATE, "%s\\mod.json", comp_sub);
+        _snprintf_s(mj, sizeof mj, _TRUNCATE,
+                    "{\"name\":\"DOOM campaign content\",\"snapmap-plus\":{\"format\":2,\"salt\":\"zzstock0\"}}");
+        write_file(mf, mj, strlen(mj));
+        _snprintf_s(mf, sizeof mf, _TRUNCATE, "%s\\" SH_MB_BUILD_MANIFEST, comp_sub);
+        _snprintf_s(mj, sizeof mj, _TRUNCATE,
+                    "{\"format\":2,\"salt\":\"zzstock0\",\"build\":\"%s\",\"stock\":["
+                    "{\"path\":\"native/generated/image/stock/0.bimage\","
+                    "\"source\":\"generated/image/stock/0.bimage\",\"sha256\":\"%s\"}]}",
+                    comp_hash, comp_hash);
+        write_file(mf, mj, strlen(mj));
         CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), NULL) == 3);
         strcpy_s(stock_row.salt, sizeof stock_row.salt, "zzstock0");
         strcpy_s(stock_row.build, sizeof stock_row.build, other_hash);
@@ -10318,7 +10324,7 @@ static void test_startup_snapshots(void)
               !strstr(cause, "earlier version") && !strstr(cause, "not installed"));
         free(cause);
         free(stock_row.name);
-        remove_tree(comp_dir);
+        remove_tree(comp_sub);
         CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), NULL) == 2);
     }
     /* A matching manifest in the previous index cannot vouch for a
