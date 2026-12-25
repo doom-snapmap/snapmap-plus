@@ -2836,7 +2836,15 @@ static int me_refresh_ready_for_apply(void)
            sh_modserve_scope_map_open();
 }
 
-static void me_refresh_editor(const char *phase, sh_modserve_refresh *r)
+static int me_build_palette(int extend);
+
+static int me_can_extend(const sh_modserve_diff *d)
+{
+    return d->added_rows > 0 && !d->changed_rows && !d->gone_rows &&
+           (unsigned)InterlockedCompareExchange(&g_palette_revision, 0, 0) + 1 == (unsigned)sh_modserve_row_revision();
+}
+
+static void me_refresh_editor(const char *phase, sh_modserve_refresh *r, const sh_modserve_diff *diff)
 {
     sh_modserve_plan plan;
     int ready;
@@ -2858,7 +2866,9 @@ static void me_refresh_editor(const char *phase, sh_modserve_refresh *r)
     /* Rebuild the palette (or register its rows first inside sh_modserve_palette_before_build) before any changed
      * picker shadow such as weapon_inspector.decl is re-parsed; re-parsing weapon_inspector before new weapon decls
      * are registered creates permanent MakeDefault idDeclInventory stubs that shadow idDeclWeapon for the session. */
-    if (modserve_palette_rebuild_requested()) {
+    /* A single addition-only publication can use the placement path.
+     * It checks every old binding and falls back to the native builder. */
+    if (me_build_palette(me_can_extend(diff))) {
         r->palette = 1;
         me_rlog("refresh: editor rows changed; palette rebuilt at the %s (see the palette line above)", phase);
     } else {
@@ -2910,7 +2920,7 @@ static int me_refresh_main(void *context)
     sh_modserve_last_diff(&d);
     rows = d.added_rows + d.changed_rows + d.gone_rows;
     memset(&r, 0, sizeof r);
-    me_refresh_editor("return to the editor", &r);
+    me_refresh_editor("return to the editor", &r, &d);
     sh_modserve_last_diff(&d);
     if (r.palette >= 0 && d.pending) {
         me_refresh_apply("return to the editor", 0, &r);
@@ -3036,7 +3046,7 @@ static int me_apply_rescan(sh_modserve_refresh *out, int deferred)
     else if (play == 1) why = "Play is running";
     else if (!me_refresh_ready_for_apply()) why = "waiting for the first editor entry or map load";
     if (!why) {
-        me_refresh_editor("rescan", &r);
+        me_refresh_editor("rescan", &r, &d);
         me_refresh_diff(&d, deferred);
         if (r.palette >= 0 && d.pending) {
             me_refresh_apply("rescan", 0, &r);
@@ -3754,7 +3764,9 @@ void sh_modserve_palette_after_build(void *palette)
     if (mods > 0) sh_modtypeinfo_after_palette(palette);
 }
 
-int modserve_palette_rebuild_requested(void)
+int modserve_palette_rebuild_requested(void) { return me_build_palette(0); }
+
+static int me_build_palette(int extend)
 {
     int before = -1, after = -1, r, main = me_on_main();
     double t0;
@@ -3765,7 +3777,7 @@ int modserve_palette_rebuild_requested(void)
     /* The module palette (editor+0x206c0, FUN_141213220) is built against the entity palette and is not re-run
      * here; whether it keeps entity-row pointers across this rebuild is not established. */
     t0 = me_now_ms();
-    r = sh_timeline_tile_rebuild_palette(&before, &after);
+    r = extend ? sh_timeline_tile_sync_palette(&before, &after) : sh_timeline_tile_rebuild_palette(&before, &after);
     switch (r) {
     case SH_TL_REBUILD_OK:
         me_log("palette rebuilt in %.1f ms: %d rows before, %d after", me_now_ms() - t0, before, after);

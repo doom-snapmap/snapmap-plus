@@ -1237,6 +1237,17 @@ static void test_reparse_of_palette_referenced_entitydef_rebuilds_palette(void)
     *(void **)(fe_palette_rows + PAL_STRIDE) = fe_new_sedef;
     *(const char **)(fe_new_sedef + SEDEF_NAME_OFF) = "mods/abcdefgh/placed";
     *(void **)(fe_new_sedef + SEDEF_ENTITYDEF_OFF) = ent;
+    /* Append only when every intervening change is accounted for. */
+    sh_modserve_diff rows = { .added_rows = 20 };
+    InterlockedExchange(&g_palette_revision, sh_modserve_row_revision() - 2);
+    CHECK(!me_can_extend(&rows));
+    InterlockedExchange(&g_palette_revision, sh_modserve_row_revision() - 1);
+    CHECK(me_can_extend(&rows));
+    rows.changed_rows = 1;
+    CHECK(!me_can_extend(&rows));
+    rows.changed_rows = 0;
+    rows.gone_rows = 1;
+    CHECK(!me_can_extend(&rows));
     InterlockedExchange(&g_palette_revision, sh_modserve_row_revision());
     InterlockedExchange(&g_palette_wanted, 0);
     InterlockedExchange(&g_palette_reparse_dirty, 0);

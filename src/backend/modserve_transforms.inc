@@ -8,12 +8,6 @@ typedef struct ms_component_query {
     struct ms_component_query *next;
 } ms_component_query;
 
-typedef struct ms_prepared_bundle {
-    ms_prepared_file *files;
-    ms_component_query *components;
-    int ready, reused;
-} ms_prepared_bundle;
-
 /* Bare component names are resolved against the installed game too.
  * An unavailable reader gives the same conservative answer as a stock hit.
  * Recheck just those queries when considering the bundle for reuse. */
@@ -48,7 +42,7 @@ static int ms_input_equal(const char *a, const char *b)
 /* A switch can import a validated file list from an identical local manifest.
  * Rebuild provider links and SDK rows in the new index. Copy only parser
  * inputs, never pointers, resolution results or engine state from the old one. */
-static int ms_copy_authored(ms_index *x, const ms_bundle *b, const ms_index *old, const ms_bundle *o)
+static int ms_copy_authored(ms_index *x, const ms_bundle *b, const ms_index *old, const ms_bundle *o, int mounted)
 {
     if (!ms_grow((void **)&x->files, &x->cfiles, x->nfiles + o->authored_files, sizeof(ms_file))) return 0;
     for (int i = 0; i < o->authored_files; ++i) {
@@ -66,6 +60,8 @@ static int ms_copy_authored(ms_index *x, const ms_bundle *b, const ms_index *old
             (r->blob && !(f->blob = ms_strdup(x, r->blob))) ||
             (src->stock && !(f->stock = ms_strdup(x, src->stock)))) return 0;
         f->size = r->size;
+        if (mounted && src->author_text)
+            f->author_text = ms_keep_text(x, src->author_text, (size_t)f->size);
         f->source_time = src->source_time;
         f->is_decl = src->is_decl;
         if (f->is_decl) f->reg = f->request + sizeof("generated/decls/") - 1;
@@ -89,21 +85,34 @@ static int ms_copy_authored(ms_index *x, const ms_bundle *b, const ms_index *old
     return 1;
 }
 
-int ms_published_inputs(ms_index *x, ms_bundle *b)
+static const ms_bundle *ms_matching_inputs(const ms_index *old, const ms_bundle *b)
 {
-    int matched = 0, first = x->nfiles, needs = x->nneeds;
-    sh_modserve_read_begin();
-    const ms_index *old = g_index;
     for (int k = 0; old && k < old->nbundles; ++k) {
         const ms_bundle *o = &old->bundles[k];
         if (!o->admitted || !o->prepared || !o->prepared->ready || !o->authored_files ||
             strcmp(b->manifest_digest, o->manifest_digest) ||
             !ms_input_equal(b->dir, o->dir) || !ms_input_equal(b->id, o->id) ||
             !ms_input_equal(b->hash, o->hash) || !ms_input_equal(b->extra, o->extra)) continue;
-        matched = ms_copy_authored(x, b, old, o);
-        if (!matched) { x->nfiles = first; x->nneeds = needs; }
-        break;
+        return o;
     }
+    return NULL;
+}
+
+int ms_published_inputs(ms_index *x, ms_bundle *b, int *mounted)
+{
+    int first = x->nfiles, needs = x->nneeds;
+    sh_modserve_read_begin();
+    const ms_index *old = g_index;
+    const ms_bundle *o = ms_matching_inputs(old, b);
+    *mounted = o != NULL;
+    /* The previous index stays pinned too. A re-enabled pack may reuse
+     * its parsed manifest, but its files still need a fresh size check. */
+    if (!o && old) {
+        old = old->prev;
+        o = ms_matching_inputs(old, b);
+    }
+    int matched = o && ms_copy_authored(x, b, old, o, *mounted);
+    if (!matched) { x->nfiles = first; x->nneeds = needs; *mounted = 0; }
     sh_modserve_read_end();
     return matched;
 }
@@ -195,6 +204,8 @@ static int ms_reuse_bundle(ms_index *x, ms_bundle *b, const ms_bundle *o, ms_cap
             if (!f->request) return 0;
             if (!f->is_decl) f->pname = f->request;
         }
+        if (x->switching && r->picker_text)
+            b->prepared->files[i].picker_text = ms_keep_text(x, r->picker_text, (size_t)f->size);
         if (r->parent) {
             f->disk_parent = r->parent[0] ? _strdup(r->parent) : ms_no_parent;
             if (!f->disk_parent) return 0;

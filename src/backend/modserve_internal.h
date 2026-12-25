@@ -65,6 +65,7 @@ typedef struct ms_file {
     uint64_t source_time;                 /* original payload write time at the size check */
     uint64_t vt_origin;                   /* carried only for an unchanged local texture member */
     const char *ptype, *pname, *reg;
+    const char *author_text;              /* original SDK or caption input, before rewriting */
     char *volatile disk_parent;           /* NULL until read, an empty string for no parent */
     int is_decl, is_shadow, is_sedef, rank;
     int module_check;                     /* private candidate validation of a model or collision payload */
@@ -160,10 +161,17 @@ typedef struct ms_req_cvar { const char *name, *value; } ms_req_cvar;   /* canon
 
 typedef struct ms_prepared_file {
     const char *request, *disk, *blob, *pname;
+    const char *picker_text;              /* transformed bytes used during picker discovery */
     uint64_t size;
     const char *out_request, *out_disk, *out_blob, *parent;
     uint64_t out_size, out_time;
 } ms_prepared_file;
+
+typedef struct ms_prepared_bundle {
+    ms_prepared_file *files;
+    struct ms_component_query *components;
+    int ready, reused;
+} ms_prepared_bundle;
 
 /* One mod folder, identified by its salt (`id`, the builder block's "salt"). It sits at the store root (place
  * NULL, one build per salt) or in the content cache's compositions (place SH_MODSERVE_CONTENT, one per pinned map row). */
@@ -280,6 +288,7 @@ typedef struct ms_boot_file {
 typedef struct ms_index {
     int startup, restore_missing;
     size_t snapshot_bytes;                /* transient input tables during private preparation */
+    size_t retained_text;                 /* bounded, local to this index */
     ms_boot_file *boot;
     int boot_count;
     volatile LONG boot_next, boot_done, boot_hits, boot_bytes;
@@ -408,10 +417,17 @@ void ms_snapshot_begin(ms_index *x, ms_bundle *b, const char *manifest, size_t l
 void ms_snapshot_free(ms_bundle *b);
 uint64_t ms_output_time(const char *path, uint64_t size);
 int ms_outputs_current(const ms_prepared_file *files, int count);
-unsigned char *ms_source_raw(const ms_index *x, const ms_file *f, size_t *len);
+const char *ms_keep_text(ms_index *x, const void *bytes, size_t len);
+unsigned char *ms_text_copy(const void *bytes, size_t len);
+unsigned char *ms_source_raw(ms_index *x, ms_file *f, size_t *len);
 void ms_boot_drop(ms_index *x);
 int ms_surface(const ms_file *f);
-__inline char ms_fold(char c);
+static inline char ms_fold(char c)
+{
+    if (c == '\\') return '/';
+    if (c >= 'A' && c <= 'Z') return (char)(c + 32);
+    return c;
+}
 void ms_lower(char *s);
 uint64_t ms_hash_folded(const char *s, size_t *out_len);
 int ms_sanitize(const char *in, char *out);
@@ -444,7 +460,7 @@ int ms_build_tables(ms_index *x);
 int ms_provider(const ms_index *x, const char *type, const char *name);
 void ms_resolve_needs(ms_index *x);
 void ms_mark_editor_closure(ms_index *x);
-int ms_published_inputs(ms_index *x, ms_bundle *b);
+int ms_published_inputs(ms_index *x, ms_bundle *b, int *mounted);
 
 /* Private immutable Blueprint descriptions. No engine calls. */
 int ms_prepare_modules(ms_index *x, const ms_index *old);
@@ -462,6 +478,7 @@ int ms_kind(const ms_file *f);
 const ms_bundle *ms_gate_of(const ms_index *x, const ms_file *f);
 int ms_live(const ms_index *x, const ms_file *f);
 char *ms_reg_text(const ms_file *f, size_t *len);
+int ms_conductor_actor(const ms_index *x, int file);
 int ms_scope_compute(ms_index *x, int mark);
 int ms_write_served(const char *path, const unsigned char *bytes, size_t len);
 int ms_serve_rewritten(ms_index *x, ms_file *f, const unsigned char *bytes, size_t len, const char *bank_stem);

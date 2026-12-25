@@ -793,6 +793,9 @@ static int ms_placement_catalog_edge(const ms_index *x, const ms_file *f, int pr
     if (!f->edit || strcmp(f->request, SH_MB_REGISTRY_CONDUCTOR)) return 0;
     const ms_file *actor = &x->files[provider];
     if (actor->bundle != f->bundle || actor->is_shadow || !ms_is_type(actor->ptype, "entityDef")) return 0;
+    /* Summoned actors may have no tile. Defer only the catalog edge.
+     * A real dependency from the selected unit still reaches the actor. */
+    if (ms_conductor_actor(x, provider)) return 1;
     for (int e = actor->consumers; e; e = x->needs[e - 1].next_consumer) {
         const ms_file *row = &x->files[x->needs[e - 1].consumer];
         if (row->is_sedef && row->bundle == f->bundle && !row->is_shadow) return 1;

@@ -178,7 +178,8 @@ typedef void (*sh_modsound_bank_cb_fn)(uint32_t bank_id, const void *in_memory, 
 typedef int32_t (*sh_modsound_loadbank_fn)(const char *name, sh_modsound_bank_cb_fn callback, void *cookie, int32_t pool,
                                            uint32_t *bank_id);
 void sh_modsound_test_manager(void **slot);
-const void *sh_modsound_test_prepare(int index);
+void sh_modsound_test_prepare(int count);
+const void *sh_modsound_test_staged(int index);
 void sh_modsound_test_select(const char *salt);
 void sh_modsound_test_bind_stock(sh_modsound_opnew_fn op_new, sh_modsound_cookie_ctor_fn ctor,
                                  sh_modsound_loadbank_fn load_bank, sh_modsound_bank_cb_fn engine_callback,

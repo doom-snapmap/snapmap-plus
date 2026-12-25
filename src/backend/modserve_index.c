@@ -160,13 +160,6 @@ void ms_index_free(ms_index *x)
 /* A surface supplies a stock resource at its own path (modbundle.h sh_mb_stock_restore). */
 int ms_surface(const ms_file *f) { return f->is_restore && !f->layout; }
 
-__inline char ms_fold(char c)
-{
-    if (c == '\\') return '/';
-    if (c >= 'A' && c <= 'Z') return (char)(c + 32);
-    return c;
-}
-
 void ms_lower(char *s) { for (; *s; ++s) *s = ms_fold(*s); }
 
 uint64_t ms_hash_folded(const char *s, size_t *out_len)
@@ -198,7 +191,7 @@ int ms_sanitize(const char *in, char *out)
     int changed = 0;
     for (i = 0; in[i]; ++i) {
         char c = in[i];
-        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '$' || c == '.' || c == '/')) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '$' || c == '.' || c == '/' || c == '_')) {
             c = '_';
             changed = 1;
         }
@@ -326,16 +319,21 @@ unsigned char *ms_read_handle(HANDLE h, size_t max, size_t *len)
 }
 
 /* File size, or -1 when the path is not a regular file. */
-static long long ms_file_size(const char *path, uint64_t *write_time)
+static long long ms_wfile_size(const wchar_t *wide, uint64_t *write_time)
 {
     WIN32_FILE_ATTRIBUTE_DATA a;
-    wchar_t *wide = sh_mb_wpath(path);
-    int got = wide && GetFileAttributesExW(wide, GetFileExInfoStandard, &a);
-    free(wide);
-    if (!got) return -1;
+    if (!wide || !GetFileAttributesExW(wide, GetFileExInfoStandard, &a)) return -1;
     if (a.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return -1;
     if (write_time) *write_time = ((uint64_t)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime;
     return ((long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
+}
+
+static long long ms_file_size(const char *path, uint64_t *write_time)
+{
+    wchar_t *wide = sh_mb_wpath(path);
+    long long size = ms_wfile_size(wide, write_time);
+    free(wide);
+    return size;
 }
 
 uint64_t ms_output_time(const char *path, uint64_t size)
@@ -350,6 +348,8 @@ uint64_t ms_output_time(const char *path, uint64_t size)
 typedef struct ms_sizes {
     ms_file *files;
     long long *size;
+    const wchar_t *root;
+    char **paths;
     int count;
     volatile LONG next;
     const ms_prepared_file *outputs;
@@ -370,7 +370,12 @@ static VOID CALLBACK ms_stat_files(PTP_CALLBACK_INSTANCE instance, void *context
             continue;
         }
         ms_file *f = s->files + i;
-        if (!f->stock) s->size[i] = ms_file_size(f->disk, &f->source_time);
+        /* Resolve author aliases and compiled files on the same worker
+         * that checks them. The parser owns the arena until we join. */
+        wchar_t *path = sh_mb_payload_wpath(s->root, f->path);
+        s->paths[i] = sh_mb_utf8(path);
+        if (!f->stock) s->size[i] = ms_wfile_size(path, &f->source_time);
+        free(path);
     }
 }
 
@@ -390,15 +395,6 @@ int ms_outputs_current(const ms_prepared_file *files, int count)
     ms_sizes s = { .count = count, .outputs = files };
     ms_check_sizes(&s);
     return !s.stale;
-}
-
-static long long *ms_folder_sizes(ms_file *files, int count)
-{
-    if (count < 64) return NULL;
-    ms_sizes s = { files, calloc(count, sizeof(long long)), count, 0 };
-    if (!s.size) return NULL;
-    ms_check_sizes(&s);
-    return s.size;
 }
 
 /* ------------------------------------------------------------------ bundle parse */
@@ -438,6 +434,28 @@ static void ms_fail(ms_bundle *b, const char *fmt, ...)
     b->cause = sh_vtextf(fmt, ap);
     va_end(ap);
     if (!b->cause) b->cause = _strdup("out of memory");
+}
+
+static long long *ms_folder_sizes(ms_index *x, ms_bundle *b)
+{
+    int count = b->file_count;
+    wchar_t *root = sh_mb_wpath(b->dir);
+    ms_sizes s = { .files = x->files + b->first_file, .count = count, .root = root };
+    s.size = calloc(count, sizeof *s.size);
+    s.paths = calloc(count, sizeof *s.paths);
+    if (!root || !s.size || !s.paths) ms_fail(b, "out of memory");
+    else {
+        ms_check_sizes(&s);
+        for (int i = 0; i < count; ++i) {
+            char *disk = s.paths[i];
+            for (char *p = disk; p && *p; ++p) if (*p == '/') *p = '\\';
+            if (!b->cause && (!disk || !(s.files[i].disk = ms_strdup(x, disk)))) ms_fail(b, "out of memory");
+            free(disk);
+        }
+    }
+    free(s.paths);
+    free(root);
+    return s.size;
 }
 
 /* A bundle whose content waits for its requirements: it sets cvars, or an earlier bundle holds one at another
@@ -632,29 +650,23 @@ static void ms_parse_file(ms_index *x, ms_bundle *b, mpj_cursor *c, char **shado
             return;
         }
     }
-    {
-        char *disk, *p;
-        if (b->view) {
-            char *cache = sh_composition_view_file(b->dir, blob);
-            if (!cache) { ms_fail(b, MS_DAMAGED, path); return; }
-            f->view_file = !stock;
-            disk = f->view_file && g_blob_source ? g_blob_source(blob, f->size) : NULL;
-            if (disk) {
-                f->external = _stricmp(disk, cache) != 0;
-                free(cache);
-            } else disk = cache;   /* keep the usual missing-file diagnostic */
-        } else {
-            disk = sh_mb_payload_path(b->dir, path);
-            /* A subscription can advance while the old table is still
-             * visible. Its canonical path is replaceable, just like a
-             * local source for a pinned view. Verify the expected hash
-             * and allow the same digest fallback to the content cache. */
-            if (b->workshop && !stock) f->view_file = f->external = 1;
-        }
-        for (p = disk; p && *p; ++p) if (*p == '/') *p = '\\';
-        f->disk = disk ? ms_strdup(x, disk) : NULL;
+    if (b->view) {
+        char *cache = sh_composition_view_file(b->dir, blob);
+        if (!cache) { ms_fail(b, MS_DAMAGED, path); return; }
+        f->view_file = !stock;
+        char *disk = f->view_file && g_blob_source ? g_blob_source(blob, f->size) : NULL;
+        if (disk) {
+            f->external = _stricmp(disk, cache) != 0;
+            free(cache);
+        } else disk = cache;   /* keep the usual missing-file diagnostic */
+        for (char *p = disk; *p; ++p) if (*p == '/') *p = '\\';
+        f->disk = ms_strdup(x, disk);
         free(disk);
         if (!f->disk) { ms_fail(b, "out of memory"); return; }
+    } else if (b->workshop && !stock) {
+        /* A subscription can advance while the old table is still visible.
+         * Check its hash and allow the content cache fallback. */
+        f->view_file = f->external = 1;
     }
     x->nfiles++;
 }
@@ -804,7 +816,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     const char *editor_member = NULL, *editor_end = NULL;
     char **shadows = NULL, *salt = NULL, *name = NULL, *state_cause = NULL;
     int nshadows = 0, cshadows = 0, i, k, members = 0, block_object = 0, script_node = 0;
-    int campaign_plan = -1, mounted = 0;
+    int campaign_plan = -1, mounted = 0, parsed = 0;
     double format = -1, manifest_format = -1, built = 0;
     ms_text extra = { NULL, 0, 0, 0 };
     if (!(path = sh_textf("%s\\mod.json", b->dir))) { ms_fail(b, "out of memory"); return; }
@@ -1010,9 +1022,9 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     if (!b->cause && !files_v && !stock_v) ms_fail(b, "The mod's build lists no files. Press Refresh to build it again.");
     if (manifest && !b->cause && !b->place && !b->workshop) {
         sh_mb_sha256_hex(manifest, manifest_len, b->manifest_digest);
-        if (x->switching) mounted = ms_published_inputs(x, b);
+        if (x->switching) parsed = ms_published_inputs(x, b, &mounted);
     }
-    if (!mounted && shadows_v && !b->cause) {
+    if (!parsed && shadows_v && !b->cause) {
         mpj_cursor a = { shadows_v, shadows_e };
         if (mpj_enter(&a, '[')) while (mpj_next(&a, ']')) {
             const char *sv = a.p, *se = mpj_skip_value(a.p, a.e);
@@ -1034,7 +1046,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     if (nshadows > 1) qsort(shadows, (size_t)nshadows, sizeof(char *), ms_str_cmp);
     if (!b->cause) {
         int pass;
-        for (pass = 0; !mounted && pass < 2 && !b->cause; ++pass) {
+        for (pass = 0; !parsed && pass < 2 && !b->cause; ++pass) {
             mpj_cursor a;
             a.p = pass ? stock_v : files_v;
             a.e = pass ? stock_e : files_e;
@@ -1067,7 +1079,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     free(text);
     /* Sizes only; hashes were verified at the build and install. */
     long long *sizes = !mounted && !b->cause && b->file_count && !b->place ?
-        ms_folder_sizes(x->files + b->first_file, b->file_count) : NULL;
+        ms_folder_sizes(x, b) : NULL;
     for (i = b->first_file; !mounted && !b->cause && i < b->first_file + b->file_count; ++i) {
         ms_file *f = &x->files[i];
         long long got;
@@ -1085,22 +1097,19 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
                      (unsigned long long)f->size);
     }
     free(sizes);
-    if ((x->startup || x->restore_missing) && (!mounted || g_entity_rows_provider) &&
+    if ((x->startup || x->restore_missing) && !mounted &&
         !b->cause && manifest && !b->place && !b->workshop && b->file_count)
         ms_snapshot_begin(x, b, manifest, manifest_len);
     free(manifest);
     if (script_node && !b->cause) ms_script_node_row(x, b);
     if (!b->cause) ms_sdk_entity_rows(x, b);
-    /* A mounted build only needed the snapshot's original texts for SDK
-     * discovery. Reuse its already published transforms from memory. */
-    if (mounted) ms_snapshot_free(b);
 }
 
 /* ------------------------------------------------------------------ the Script node row */
 
 /* The "categoryNameTag" of the first Toybox row the bundle adds, into out
  * ("" when it adds none): the mod's Script node joins the mod's own category. */
-static void ms_row_category(const ms_index *x, const ms_bundle *b, char *out, size_t cap)
+static void ms_row_category(ms_index *x, const ms_bundle *b, char *out, size_t cap)
 {
     int i;
     out[0] = 0;
@@ -1110,7 +1119,7 @@ static void ms_row_category(const ms_index *x, const ms_bundle *b, char *out, si
         size_t len = 0;
         const char *p, *q;
         if (!f->is_sedef || f->is_shadow || f->stock) continue;
-        text = ms_source_raw(x, f, &len);
+        text = ms_source_raw(x, &x->files[i], &len);
         if (!text) continue;
         p = strstr((const char *)text, "categoryNameTag");
         if (p) p = strchr(p, '"');
@@ -2798,9 +2807,15 @@ int ms_build_tables(ms_index *x)
 
 int ms_provider(const ms_index *x, const char *type, const char *name)
 {
-    char *buf = sh_textf("%s\x01%s", type, name);
-    int at = buf ? ms_find(x->pslots, x->pmask, buf) : -1;
-    free(buf);
+    char key[640];
+    size_t tl = strlen(type), nl = strlen(name);
+    char *buf = tl + nl + 2 <= sizeof key ? key : malloc(tl + nl + 2);
+    if (!buf) return -1;
+    memcpy(buf, type, tl);
+    buf[tl] = '\x01';
+    memcpy(buf + tl + 1, name, nl + 1);
+    int at = ms_find(x->pslots, x->pmask, buf);
+    if (buf != key) free(buf);
     return at;
 }
 

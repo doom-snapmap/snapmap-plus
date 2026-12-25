@@ -659,14 +659,20 @@ static void ms_unload_unused(sh_modsound_table *t)
     }
 }
 
-/* Stage at most one bank for the selected unit. Only the main thread owns
- * g_stage. The reader's reference keeps a cancelled job and its source
- * alive until the worker finishes. Never wait for it during placement. */
-typedef struct ms_bank_stage {
-    sh_modsound_table *table;
+/* A selected unit can use several shared banks. One worker prepares the
+ * largest first within a fixed budget. Never wait for it during placement. */
+enum { MS_STAGE_BANKS = 32, MS_STAGE_BYTES = 96u << 20 };
+typedef struct ms_stage_entry {
     const sh_modsound_bank *bank;
     sh_sound_view view;
-    volatile LONG refs, ready;
+    volatile LONG ready;
+} ms_stage_entry;
+
+typedef struct ms_bank_stage {
+    sh_modsound_table *table;
+    volatile LONG refs;
+    int count;
+    ms_stage_entry entries[MS_STAGE_BANKS];
 } ms_bank_stage;
 
 static ms_bank_stage *g_stage;
@@ -675,7 +681,7 @@ static volatile LONG g_staging;
 static void ms_stage_release(ms_bank_stage *s)
 {
     if (s && !InterlockedDecrement(&s->refs)) {
-        sh_sound_view_close(&s->view);
+        for (int i = 0; i < s->count; ++i) sh_sound_view_close(&s->entries[i].view);
         ms_table_release(s->table);
         free(s);
     }
@@ -684,56 +690,92 @@ static void ms_stage_release(ms_bank_stage *s)
 static DWORD WINAPI ms_stage_read(void *arg)
 {
     ms_bank_stage *s = arg;
-    if (sh_sound_view_open(s->bank->disk_path, s->bank->size, &s->view))
-        InterlockedExchange(&s->ready, 1);
+    size_t left = MS_STAGE_BYTES;
+    for (int i = 0; i < s->count; ++i) {
+        ms_stage_entry *e = &s->entries[i];
+        if (InterlockedCompareExchange(&s->refs, 0, 0) == 1) break;
+        if (e->bank->size + 15 > left) continue; /* possible media alignment */
+        if (sh_sound_view_open(e->bank->disk_path, e->bank->size, &e->view)) {
+            left -= e->view.size;
+            InterlockedExchange(&e->ready, 1);
+        }
+    }
     ms_stage_release(s);
     InterlockedExchange(&g_staging, 0);
     return 0;
 }
 
-static void ms_stage_bank(sh_modsound_table *t, const sh_modsound_bank *bank)
+static void ms_stage_add(ms_bank_stage *s, const sh_modsound_bank *bank)
+{
+    if (bank->size > (64u << 20)) return;
+    int pos = 0;
+    while (pos < s->count && s->entries[pos].bank->size >= bank->size) {
+        if (s->entries[pos].bank == bank) return;
+        ++pos;
+    }
+    if (pos == MS_STAGE_BANKS) return;
+    if (s->count < MS_STAGE_BANKS) ++s->count;
+    for (int i = s->count - 1; i > pos; --i) s->entries[i].bank = s->entries[i-1].bank;
+    s->entries[pos].bank = bank;
+}
+
+/* The main thread owns g_stage. The worker's reference pins the source
+ * table through cancellation, including when a Refresh replaces it. */
+static void ms_stage_start(ms_bank_stage *s)
 {
     ms_stage_release(g_stage);
     g_stage = NULL;
-    if (!bank || InterlockedCompareExchange(&g_staging, 1, 0)) return;
-    ms_bank_stage *s = calloc(1, sizeof *s);
-    if (s) {
-        InterlockedIncrement(&t->references);
-        s->table = t;
-        s->bank = bank;
-        s->refs = 2;
-        if (QueueUserWorkItem(ms_stage_read, s, WT_EXECUTEDEFAULT)) { g_stage = s; return; }
-        s->refs = 1;
-        ms_stage_release(s);
-    }
+    if (!s) return;
+    if (!s->count || InterlockedCompareExchange(&g_staging, 1, 0)) { free(s); return; }
+    InterlockedIncrement(&s->table->references);
+    s->refs = 2;
+    if (QueueUserWorkItem(ms_stage_read, s, WT_EXECUTEDEFAULT)) { g_stage = s; return; }
+    s->refs = 1;
+    ms_stage_release(s);
     InterlockedExchange(&g_staging, 0);
+}
+
+static int ms_stage_take(const sh_modsound_bank *bank, sh_sound_view *out)
+{
+    for (int i = 0; g_stage && i < g_stage->count; ++i) {
+        ms_stage_entry *e = &g_stage->entries[i];
+        if (e->bank != bank || !InterlockedExchange(&e->ready, 0)) continue;
+        *out = e->view;
+        memset(&e->view, 0, sizeof e->view);
+        return 1;
+    }
+    return 0;
 }
 
 #ifndef SH_MODSOUND_PURE
 typedef struct ms_stage_choice {
-    sh_modsound_table *table;
+    ms_bank_stage *stage;
     const char *build;
-    const sh_modsound_bank *largest;
 } ms_stage_choice;
 
 static void ms_stage_candidate(void *context, const char *path)
 {
     ms_stage_choice *c = context;
-    for (int i = 0; i < c->table->count; ++i) {
-        const sh_modsound_bank *b = &c->table->banks[i];
-        if (b->submitted_gen != g_gen && b->size <= 64u * 1024 * 1024 &&
-            (!c->largest || b->size > c->largest->size) && b->author_path &&
-            !strcmp(b->build, c->build) && !strcmp(b->author_path, path)) c->largest = b;
+    sh_modsound_table *t = c->stage->table;
+    for (int i = 0; i < t->count; ++i) {
+        const sh_modsound_bank *b = &t->banks[i];
+        if (b->submitted_gen != g_gen && b->author_path &&
+            !strcmp(b->build, c->build) && !strcmp(b->author_path, path)) ms_stage_add(c->stage, b);
     }
 }
 
 void sh_modsound_prepare_unit(const char *build, const char *root)
 {
     if (!g_live || ms_on_main() != 1) return;
-    ms_stage_choice c = { build && root ? ms_table_acquire() : NULL, build, NULL };
-    if (c.table) sh_modpin_preview_banks(build, root, ms_stage_candidate, &c);
-    ms_stage_bank(c.table, c.largest);
-    ms_table_release(c.table);
+    sh_modsound_table *t = build && root ? ms_table_acquire() : NULL;
+    ms_bank_stage *stage = t ? calloc(1, sizeof *stage) : NULL;
+    if (stage) {
+        ms_stage_choice c = { stage, build };
+        stage->table = t;
+        sh_modpin_preview_banks(build, root, ms_stage_candidate, &c);
+    }
+    ms_stage_start(stage);
+    ms_table_release(t);
 }
 #endif
 
@@ -776,10 +818,7 @@ static int ms_submit_view(sh_modsound_table *t, sh_modsound_bank *b, LONG gen, i
     if (!v) {
         v = calloc(1, sizeof *v);
         if (!v) return 0;
-        if (g_stage && g_stage->bank == b && InterlockedCompareExchange(&g_stage->ready, 0, 0)) {
-            v->view = g_stage->view;
-            memset(&g_stage->view, 0, sizeof g_stage->view);
-            ms_stage_bank(NULL, NULL);
+        if (ms_stage_take(b, &v->view)) {
 #ifdef SH_DIAG
             ms_log("using %u bytes prepared for the Toybox selection (%s)", v->view.size, b->leaf);
 #endif
@@ -1082,7 +1121,7 @@ static int ms_pass_table(sh_modsound_table *t, const char *phase)
 #ifndef SH_MODSOUND_PURE
     if (!sh_modserve_scope_map_open() || sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_PLAY) {
         ms_clear_preview();
-        ms_stage_bank(NULL, NULL);
+        ms_stage_start(NULL);
     }
     if (t) sh_modsound_select_banks(t);
 #endif
@@ -1236,12 +1275,24 @@ static int ms_publish(sh_modsound_table *nt)
 sh_modsound_table *sh_modsound_test_acquire(void) { return ms_table_acquire(); }
 void sh_modsound_test_release(sh_modsound_table *t) { ms_table_release(t); }
 void sh_modsound_test_manager(void **slot) { g_bank_manager = slot; }
-const void *sh_modsound_test_prepare(int index)
+void sh_modsound_test_prepare(int count)
 {
-    ms_stage_bank(g_table, index >= 0 ? &g_table->banks[index] : NULL);
+    ms_bank_stage *s = count ? calloc(1, sizeof *s) : NULL;
+    if (s) {
+        s->table = g_table;
+        for (int i = 0; i < count && i < g_table->count; ++i) ms_stage_add(s, &g_table->banks[i]);
+    }
+    ms_stage_start(s);
     ULONGLONG until = GetTickCount64() + 3000;
     while (g_staging && GetTickCount64() < until) Sleep(1);
-    return g_stage && g_stage->ready ? g_stage->view.bytes : NULL;
+}
+const void *sh_modsound_test_staged(int index)
+{
+    for (int i = 0; g_stage && i < g_stage->count; ++i) {
+        ms_stage_entry *e = &g_stage->entries[i];
+        if (e->bank == &g_table->banks[index] && e->ready) return e->view.bytes;
+    }
+    return NULL;
 }
 void sh_modsound_test_select(const char *salt)
 {

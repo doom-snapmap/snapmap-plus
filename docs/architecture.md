@@ -563,6 +563,13 @@ rewrites, bank stems and event IDs. At startup and when a folder returns,
 from `cache/served/<salt>.idx`. The worker checks the schema, product version,
 manifest, editor metadata, generated rows, stock component queries and file
 stamps before binding the outputs. A miss rebuilds that folder normally.
+Switching can reuse parsed local file lists from the current or preceding
+index if the manifest and metadata match. Returning folders still undergo
+file checks. For mounted folders each index retains up to 4 MiB total of
+source and transformed text used for SDK discovery, captions and pickers.
+Refresh rereads those inputs. Each new index owns its copies. The file
+workers resolve the folder root once per bundle and check each resolved
+payload's size and write time. The index retains paths in manifest order.
 The enabled set, captions, provider choices and pinned views are resolved
 again. Unchanged inventories can bypass global resolution. Ambiguous cases
 run the full resolver and compare its output privately.
@@ -581,14 +588,26 @@ handler. The worker checks current map use, changes the enabled set, prepares
 the replacement index and asks the game thread to publish it. A refusal
 restores the confirmed state. The result reaches the WebView before the
 follow-up inventory read. A pending list read cannot clear a switch request.
+Local thumbnails borrow the current folder catalog while reading the actual
+image. Without a current catalog they inspect only the requested folder.
+If a single publication only adds Toybox rows, the editor can insert up
+to 32 after checking the existing rows and their dependencies. Changed,
+removed or ambiguous rows still require a native rebuild.
 Removing a provider retires its rows and stops serving its files. DOOM can
 retain registered names until restart. Script changes take effect at Play.
 
 The editor registers catalog sources before parsing rows, inspectors and
 icons. Private rig sources can load when the game asks for them. An active
 Toybox preview or a local map can also start bounded reads of meshes and
-images on a worker. A placement uses the selected dependencies and shared
-edits. Play completes deferred work before conversion. The save still writes
+images on a worker. One worker can prepare the selected unit's local sound
+banks, largest first, up to 32 banks and 96 MiB total with a 64 MiB per-bank
+limit. Placement takes ready views from the same bank table and uses the
+normal load path for misses. Selection alone never submits a bank to Wwise.
+A placement uses the selected dependencies and shared edits. The conductor
+can list actors that have no Toybox tile, such as a summoned creature.
+Listing one does not load it during placement. A dependency from the
+placed unit still loads it. Play completes deferred work before conversion.
+The save still writes
 the map's current roots synchronously. Repeated requests to reconstruct the
 editor listing, including undo history, share the next editor poll.
 

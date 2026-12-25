@@ -2,7 +2,7 @@
  * input and checks its actual size and write time. Folder selection, pinned
  * views, SDK callbacks, captions and conflict resolution run afresh. Each
  * enabled salt has one replaceable snapshot, never one per build or map. */
-#include "sha256.h"
+#include "file_digest.h"
 
 #ifndef SNAPMAP_PLUS_VERSION
 #define SNAPMAP_PLUS_VERSION "dev"
@@ -67,6 +67,32 @@ static void ms_snap_key_text(sh_sha256 *key, const char *s)
     sh_sha256_update(key, s ? s : "", s ? strlen(s) + 1 : 1);
 }
 
+/* Keep the snapshot format byte-for-byte compatible. The manifest can
+ * be tens of MiB, so stream the same fields through the file hasher. */
+static int ms_snapshot_inputs(const ms_index *x, const ms_bundle *b, const char *manifest,
+                              size_t length, char out[65])
+{
+    if (length > MAXDWORD) return 0;
+    sh_file_digest key;
+    sh_file_digest_init(&key, length);
+    const char *fields[] = { "serving-1/" SNAPMAP_PLUS_VERSION, b->dir, b->name, b->extra };
+    int ok = 1;
+    for (int i = 0; ok && i < _countof(fields); ++i) {
+        const char *v = fields[i] ? fields[i] : "";
+        ok = sh_file_digest_update(&key, v, (DWORD)strlen(v) + 1);
+    }
+    if (ok) ok = sh_file_digest_update(&key, manifest, (DWORD)length);
+    for (int i = 0; ok && i < b->file_count; ++i) {
+        const ms_file *f = x->files + b->first_file + i;
+        const char *path = f->disk ? f->disk : "";
+        ok = sh_file_digest_update(&key, path, (DWORD)strlen(path) + 1) &&
+             sh_file_digest_update(&key, &f->source_time, sizeof f->source_time);
+    }
+    if (ok) return sh_file_digest_final(&key, out);
+    sh_file_digest_drop(&key);
+    return 0;
+}
+
 void ms_snapshot_begin(ms_index *x, ms_bundle *b, const char *manifest, size_t length)
 {
     if (!x->startup && !x->switching) {
@@ -87,21 +113,11 @@ void ms_snapshot_begin(ms_index *x, ms_bundle *b, const char *manifest, size_t l
     if (!s) return;
     b->snapshot = s;
     s->path = sh_textf("%s\\served\\%s.idx", x->cache, b->id);
-    if (!s->path) { ms_snapshot_free(b); return; }
-    s->authored = (unsigned)b->file_count;
-    sh_sha256 key;
-    sh_sha256_init(&key);
-    ms_snap_key_text(&key, "serving-1/" SNAPMAP_PLUS_VERSION);
-    ms_snap_key_text(&key, b->dir);
-    ms_snap_key_text(&key, b->name);
-    ms_snap_key_text(&key, b->extra);
-    sh_sha256_update(&key, manifest, length);
-    for (int i = 0; i < b->file_count; ++i) {
-        const ms_file *f = x->files + b->first_file + i;
-        ms_snap_key_text(&key, f->disk);
-        sh_sha256_update(&key, &f->source_time, sizeof f->source_time);
+    if (!s->path || !ms_snapshot_inputs(x, b, manifest, length, s->inputs)) {
+        ms_snapshot_free(b);
+        return;
     }
-    sh_sha256_hex(&key, s->inputs, 64);
+    s->authored = (unsigned)b->file_count;
     /* Snapshots stay live only until the SDK callbacks and the caption
      * pass have both used the original texts. Bound the entire set. */
     s->data = ms_read_whole(s->path, MS_SNAPSHOT_MAX - x->snapshot_bytes, &s->length);
@@ -115,27 +131,49 @@ void ms_snapshot_begin(ms_index *x, ms_bundle *b, const char *manifest, size_t l
     } else x->snapshot_bytes += s->length;
 }
 
-/* The SDK and Toybox captions consume original text. Give them the same
- * temporary heap copy and NUL terminator as a disk read. */
-unsigned char *ms_source_raw(const ms_index *x, const ms_file *f, size_t *len)
+/* Retain only text used by editor discovery, never the whole snapshot.
+ * Switches copy it into their own arena. Refresh always reads fresh inputs. */
+const char *ms_keep_text(ms_index *x, const void *bytes, size_t len)
+{
+    if (!bytes || !len || len >= (4u << 20) - x->retained_text) return NULL;
+    char *copy = ms_strndup(x, bytes, len);
+    if (copy) x->retained_text += len + 1;
+    return copy;
+}
+
+unsigned char *ms_text_copy(const void *bytes, size_t len)
+{
+    unsigned char *copy = HeapAlloc(GetProcessHeap(), 0, len + 1);
+    if (copy) {
+        memcpy(copy, bytes, len);
+        copy[len] = 0;
+    }
+    return copy;
+}
+
+/* SDK callbacks and captions always receive original text. */
+unsigned char *ms_source_raw(ms_index *x, ms_file *f, size_t *len)
 {
     const ms_bundle *b = &x->bundles[f->bundle];
     const ms_snapshot *s = b->snapshot;
     unsigned i = (unsigned)(f - x->files - b->first_file);
+    unsigned char *raw = NULL;
+    if (f->author_text) {
+        *len = (size_t)f->size;
+        return ms_text_copy(f->author_text, *len);
+    }
     if (s && s->data && i < s->authored) {
         const ms_snapshot_row *rows = (const ms_snapshot_row *)(s->data + sizeof(ms_snapshot_header));
         unsigned at = rows[i].source;
         if (at && at < s->length && f->size <= s->length - at) {
-            unsigned char *copy = HeapAlloc(GetProcessHeap(), 0, (size_t)f->size + 1);
-            if (copy) {
-                memcpy(copy, s->data + at, (size_t)f->size);
-                *len = (size_t)f->size;
-                copy[*len] = 0;
-                return copy;
-            }
+            *len = (size_t)f->size;
+            raw = ms_text_copy(s->data + at, *len);
         }
     }
-    return ms_file_raw(f, len);
+    if (!raw) raw = ms_file_raw(f, len);
+    if (raw && *len == f->size && i < (unsigned)b->authored_files && !f->stock && !b->place && !b->workshop)
+        f->author_text = ms_keep_text(x, raw, *len);
+    return raw;
 }
 
 static ms_snapshot_row *ms_snap_rows(ms_text *out)

@@ -339,7 +339,7 @@ int sh_tl_rows_apply(sh_tl_rows *rows, void *palette, const sh_tl_row_ops *ops, 
 /* The picker can partition the rows, so neither their order nor the visible
  * end is a declaration index. Match the whole roster by identity. Consume
  * each old slot once and reject any withdrawal, substitution or shared key. */
-#define TL_BATCH_MAX 16
+#define TL_BATCH_MAX 32
 static int tl_additions(sh_tl_rows *rows, void *const *decls, int count,
                         unsigned char (*admit)(void *), const unsigned char **add)
 {

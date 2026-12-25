@@ -1701,6 +1701,20 @@ static uint32_t ms_hold_hash(const char *name)
     return hash ^ (hash >> 16);
 }
 
+/* Holds are searched by type range and name hash. Within each type only
+ * equal names need adjacent ranks. Avoid walking common path prefixes
+ * at every comparison, and still check the full name on a collision. */
+static int ms_need_order(const void *pa, const void *pb)
+{
+    const ms_hold *a = pa, *b = pb;
+    if (strcmp(a->type, b->type)) {
+        int c = _stricmp(a->type, b->type);
+        if (c) return c;
+    }
+    if (a->hash != b->hash) return a->hash < b->hash ? -1 : 1;
+    return ms_hold_name_cmp(a->name, b->name);
+}
+
 /* Reuse the sorted rows as the bucket array. Equivalent spellings select the same provider as the sorted lookup. */
 static void ms_hold_index(ms_hold *set, size_t n, int duplicates)
 {
@@ -1746,11 +1760,12 @@ int ms_prepare_holds(ms_index *x)
         if (!nd->type || !nd->name) continue;
         needs[count].type = nd->type;
         needs[count].name = nd->name;
+        needs[count].hash = ms_hold_hash(nd->name);
         needs[count++].file = i;
     }
-    qsort(needs, count, sizeof *needs, ms_hold_cmp);
+    qsort(needs, count, sizeof *needs, ms_need_order);
     for (size_t i = 0; i < count; ++i) {
-        if (i && ms_hold_cmp(&needs[i - 1], &needs[i])) ++rank;
+        if (i && ms_need_order(&needs[i - 1], &needs[i])) ++rank;
         x->needs[needs[i].file].hold_rank = rank;
     }
     free(needs);

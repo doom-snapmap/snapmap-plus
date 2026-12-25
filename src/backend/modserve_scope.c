@@ -703,12 +703,21 @@ typedef struct ms_reg_memo {
     unsigned standin[32];                 /* per spawn-type bit assigned to a ported demon: the stock bits it stands in for */
     int nsingles;
     sh_mr_single *singles;
+    int *actors, nactors;                 /* private entityDefs listed in this conductor */
     sh_mr_weapon_filter *weapon_filters;
     int nweapon_filters;
     int npins;                            /* the types it gave, to pin on a save (sh_modserve_spawn_pins) */
     const char **pin_salt, **pin_slot;
     struct ms_reg_memo *next;
 } ms_reg_memo;
+
+int ms_conductor_actor(const ms_index *x, int file)
+{
+    const ms_reg_memo *m = InterlockedCompareExchangePointer((PVOID volatile *)&x->reg_cur, NULL, NULL);
+    for (int i = 0; m && i < m->nactors; ++i)
+        if (m->actors[i] == file) return 1;
+    return 0;
+}
 
 /* Stand-ins belong to the published registry. A private build never changes them. */
 unsigned sh_modserve_spawn_type_standin(unsigned type)
@@ -881,20 +890,24 @@ static void ms_mark_edits(ms_index *x)
 /* A later refresh must retry failed reads before deciding the inventory is equivalent. */
 static char *ms_inventory_text(ms_index *x, const ms_file *f, size_t *len)
 {
+    const ms_bundle *b = x->bundles + f->bundle;
+    ms_prepared_file *input = b->prepared && !f->stock && b->prepared->ready ?
+        b->prepared->files + (f - x->files - b->first_file) : NULL;
+    if (input && input->picker_text) {
+        *len = (size_t)f->size;
+        return (char *)ms_text_copy(input->picker_text, *len);
+    }
+    char *text = NULL;
     if (x->boot && f - x->files < x->boot_count) {
         const ms_boot_file *slot = &x->boot[f - x->files];
         if (slot->bytes && slot->disk == f->disk) {
-            char *copy = HeapAlloc(GetProcessHeap(), 0, (size_t)f->size + 1);
-            if (copy) {
-                memcpy(copy, slot->bytes, (size_t)f->size);
-                *len = (size_t)f->size;
-                copy[*len] = 0;
-                return copy;
-            }
+            *len = (size_t)f->size;
+            text = (char *)ms_text_copy(slot->bytes, *len);
         }
     }
-    char *text = ms_reg_text(f, len);
+    if (!text) text = ms_reg_text(f, len);
     if (!text) x->inventory_incomplete = 1;
+    else if (input && *len == f->size) input->picker_text = ms_keep_text(x, text, *len);
     return text;
 }
 
@@ -1474,7 +1487,13 @@ static ms_reg_memo *ms_registry_generate(ms_index *x, const ms_registry_inputs *
         }
         m->nweapon_filters = r.nweapon_filters;
     }
+    if (r.nentries) m->actors = ms_alloc(x, (size_t)r.nentries * sizeof *m->actors);
     for (i = 0; i < r.nentries; ++i) {
+        if (m->actors && r.entries[i].def && !strncmp(r.entries[i].def, "mods/", 5)) {
+            int actor = ms_provider(x, "entityDef", r.entries[i].def);
+            if (actor >= 0 && &x->bundles[x->files[actor].bundle] == set[r.entries[i].source])
+                m->actors[m->nactors++] = actor;
+        }
         unsigned bit = r.entries[i].bit;
         int b;
         for (b = 19; b < 32; ++b) if (bit == (1u << b) && !m->standin[b]) m->standin[b] = r.entries[i].standin;

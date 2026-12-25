@@ -9868,6 +9868,8 @@ static void test_placement_module(void)
 
 static void test_placement_registries(void)
 {
+    static const char conductor[] = CONDUCTOR_HEAD "\t\t\tnum = 3;\r\n" CONDUCTOR_STOCK_ITEMS
+        ITEM(2, "524288", "mods/placer00/summon") CONDUCTOR_TAIL;
     static const fx_file files[] = {
         { "generated/decls/entitydef/mods/placer00/a.decl", "entityDef a {}", -1,
           "entityDef", "mods/placer00/a", "[{\"type\":\"weapon\",\"name\":\"mods/placer00/gun\"}]", '1' },
@@ -9875,18 +9877,20 @@ static void test_placement_registries(void)
           "snapEditorEntityDef", "mods/placer00/tile", "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/a\"}]", '2' },
         { "generated/decls/weapon/mods/placer00/gun.decl", "{}", -1, "weapon", "mods/placer00/gun", NULL, '3' },
         { "generated/decls/weapon/mods/placer00/other.decl", "{}", -1, "weapon", "mods/placer00/other", NULL, '4' },
-        { CONDUCTOR, CONDUCTOR_CYBER, -1, "entityDef", "ai/conductor/coop/snapmap_default",
+        { CONDUCTOR, conductor, -1, "entityDef", "ai/conductor/coop/snapmap_default",
           "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/shared\"},"
+          "{\"type\":\"entityDef\",\"name\":\"mods/placer00/summon\"},"
           "{\"type\":\"entityDef\",\"name\":\"mods/placer00/actor\"}]", '5' },
         { "generated/decls/entitydef/mods/placer00/shared.decl", "entityDef shared {}", -1,
           "entityDef", "mods/placer00/shared", NULL, '6' },
         { "generated/decls/entitydef/mods/placer00/actor.decl", "entityDef actor {}", -1,
-          "entityDef", "mods/placer00/actor", NULL, '7' },
+          "entityDef", "mods/placer00/actor", "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/summon\"}]", '7' },
         { "generated/decls/snapeditorentitydef/mods/placer00/demon.decl", "{}", -1,
           "snapEditorEntityDef", "mods/placer00/demon", "[{\"type\":\"entityDef\",\"name\":\"mods/placer00/actor\"}]", '8' },
         { "generated/decls/md6def/mods/placer00/hands.md6.decl", "{}", -1, "md6Def", "mods/placer00/hands.md6", NULL, '9' },
         { "generated/decls/entitydef/mods/placer00/suit.decl", "{}", -1, "entityDef", "mods/placer00/suit", NULL, 'a' },
         { "generated/decls/material/mods/placer00/reticle.decl", "{}", -1, "material", "mods/placer00/reticle", NULL, 'b' },
+        { "generated/decls/entitydef/mods/placer00/summon.decl", "{}", -1, "entityDef", "mods/placer00/summon", NULL, 'c' },
     };
     char top[MAX_PATH], root[MAX_PATH], hash[65], *slash, cause[200], edits[4096];
     const char *list[] = { hash }, *names[] = { "mods/placer00/tile", "mods/placer00/a", "mods/placer00/other",
@@ -9898,8 +9902,8 @@ static void test_placement_registries(void)
     if (slash) *slash = 0;
     _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\placingregs\\mods", top);
     mkdirs(root);
-    char *one = sh_dt_diff(CONDUCTOR, CONDUCTOR_BASE, strlen(CONDUCTOR_BASE), CONDUCTOR_CYBER,
-                           strlen(CONDUCTOR_CYBER), NULL, cause, sizeof cause);
+    char *one = sh_dt_diff(CONDUCTOR, CONDUCTOR_BASE, strlen(CONDUCTOR_BASE), conductor,
+                           strlen(conductor), NULL, cause, sizeof cause);
     CHECK(one != NULL);
     _snprintf_s(edits, sizeof edits, _TRUNCATE, "[%s]", one ? one : "");
     free(one);
@@ -9908,7 +9912,7 @@ static void test_placement_registries(void)
                      "\"crosshairs\":[{\"id\":\"ring\",\"name\":\"Ring\",\"material\":\"materials/reticle\"}],"
                      "\"player_skins\":[{\"id\":\"blue\",\"name\":\"Blue\",\"first_person\":\"meshes/hands.md6\","
                      "\"third_person\":\"entities/suit\"}],";
-    make_bundle(root, "placer00", "placer00", 'f', "\"" CONDUCTOR "\"", files, 11, NULL);
+    make_bundle(root, "placer00", "placer00", 'f', "\"" CONDUCTOR "\"", files, 12, NULL);
     sh_mb_stock_ops ops = {0};
     ops.identify = cs_identify;
     ops.read = cs_read;
@@ -9925,22 +9929,24 @@ static void test_placement_registries(void)
         CHECK(sh_modserve_placement_active());
         CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
         /* An unplaced actor listed by the conductor stays out until its own tile is selected. */
-        CHECK(sh_modserve_placement_prune(&plan) == 3 + (n < 3) + (n < 4));
-        int shared = 0, gun = 0, other = 0, actor = 0;
+        CHECK(sh_modserve_placement_prune(&plan) == 3 + (n < 3) + 2 * (n < 4));
+        int shared = 0, gun = 0, other = 0, actor = 0, summon = 0;
         for (int i = 0; i < plan.count; ++i) {
             shared |= !strcmp(plan.steps[i].name, "mods/placer00/shared");
             gun |= !strcmp(plan.steps[i].name, "mods/placer00/gun");
             other |= !strcmp(plan.steps[i].name, "mods/placer00/other");
             actor |= !strcmp(plan.steps[i].name, "mods/placer00/actor");
+            summon |= !strcmp(plan.steps[i].name, "mods/placer00/summon");
         }
         CHECK(shared && gun && other == (n >= 3) && actor == (n == 4));
+        CHECK(summon == (n == 4));
         sh_modserve_plan_free(&plan);
         sh_modserve_placement_end();
     }
     const char *choices[] = { "mods/placer00/player_skins/blue", "mods/placer00/crosshairs/ring" };
     CHECK(sh_modserve_placement_begin(choices, 2) && sh_modserve_placement_active());
     CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
-    CHECK(sh_modserve_placement_prune(&plan) == 4);
+    CHECK(sh_modserve_placement_prune(&plan) == 5);
     int hands = 0, suit = 0, reticle = 0;
     for (int i = 0; i < plan.count; ++i) {
         hands |= !strcmp(plan.steps[i].name, "mods/placer00/hands.md6");
@@ -10256,8 +10262,21 @@ static void test_startup_snapshots(void)
     CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), NULL) == 2);
     CHECK(sh_modserve_lookup(B_THING, NULL));
     CHECK(open_text(A_ENT, text, sizeof text) == 1 && strstr(text, "mods/alexpink/teal"));
+    char *title = NULL;
+    sh_modserve_placed_labels(&entity, 1, &title);
+    CHECK(title && !strcmp(title, "New"));
+    free(title);
     int changed = 1;
     CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 2 && !changed);
+    /* A matching manifest in the previous index cannot vouch for a
+     * disabled pack's files. A truncated input must block reactivation. */
+    CHECK(sh_ms_set_disabled("alexpink", 1));
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), NULL) == 1);
+    _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\rows\\entities\\imp.decl", root);
+    write_file(src, "bad", 3);
+    CHECK(sh_ms_set_disabled("alexpink", 0));
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), NULL) == 1);
+    CHECK(!sh_modserve_lookup(A_ENT, NULL) && sh_modserve_lookup(B_THING, NULL));
     CHECK(sh_ms_set_root(previous));
     sh_modserve_scope_enable(scoped);
 }

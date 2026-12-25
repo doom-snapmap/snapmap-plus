@@ -961,17 +961,26 @@ static void mu_catalog_invalidate(void)
     mu_catalog_release(old);
 }
 
-static mu_catalog *mu_catalog_acquire(void)
+/* An individual tile may borrow an existing list. A miss must never
+ * trigger a scan of the entire library just to draw one image. */
+static mu_catalog *mu_catalog_current_acquire(unsigned *epoch)
 {
-    mu_catalog *m, *old = NULL;
-    unsigned epoch;
+    mu_catalog *m;
     AcquireSRWLockShared(&g_catalog_lock);
-    epoch = g_catalog_epoch;
+    if (epoch) *epoch = g_catalog_epoch;
     m = g_catalog;
     if (m) InterlockedIncrement(&m->refs);
     ReleaseSRWLockShared(&g_catalog_lock);
     if (mu_catalog_current(m)) return m;
     mu_catalog_release(m);
+    return NULL;
+}
+
+static mu_catalog *mu_catalog_acquire(void)
+{
+    unsigned epoch;
+    mu_catalog *m = mu_catalog_current_acquire(&epoch), *old = NULL;
+    if (m) return m;
     for (int attempt = 0; ; attempt++) {
         m = (mu_catalog *)calloc(1, sizeof *m);
         if (!m) return NULL;
@@ -5481,7 +5490,6 @@ static int mu_tile_picture(const char *arg)
     char *uri = NULL;
 #ifndef SH_MODUI_PURE
     const char *tab = arg ? strchr(arg, '\t') : NULL;
-    sh_ms_list list;
     if (tab && tab[1]) {
         char *key = sh_textn(arg, tab - arg);
         char ws_id[SH_WS_ID_LEN + 1];
@@ -5494,9 +5502,13 @@ static int mu_tile_picture(const char *arg)
                 uri = sh_asset_tile_picture(tab + 1, mu_tile_read, &ws_entry);
             sh_mb_free(&ws_entry.bundle);
             free(dir);
-        } else if (key && sh_ms_inspect(key, 1, &list)) {
-            const sh_ms_entry *entry = mu_entry_named(&list, key);
+        } else if (key) {
+            sh_ms_list list = {0};
+            mu_catalog *catalog = mu_catalog_current_acquire(NULL);
+            const sh_ms_entry *entry = catalog ? mu_entry_named(&catalog->list, key) : NULL;
+            if (!entry && sh_ms_inspect(key, 1, &list)) entry = mu_entry_named(&list, key);
             if (entry && entry->loaded) uri = sh_asset_tile_picture(tab + 1, mu_tile_read, (void *)entry);
+            mu_catalog_release(catalog);
             sh_ms_list_free(&list);
         }
         free(key);
