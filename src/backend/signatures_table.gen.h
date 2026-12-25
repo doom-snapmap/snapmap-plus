@@ -3305,6 +3305,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 48 89 7C 24 20 41 54 41 56 41 57 48 83 EC 20 33 FF "
       "4D 8B E0 4C 8B FA 4C 8B F1 8B EF 39 79 08 7E 29",
       0x16CE1E0u, 0x16CEE90u },
+    /* idTarget_Command::Activate: map-authored console command node. */
+    { "TargetCommandActivate",
+      "48 8B 91 98 0C 00 00 48 8B 0D ?? ?? ?? ?? 48 8B 01",
+      0xA54020u, 0xA534E0u },
     { "TimelineGetElapsedTime",
       "40 53 48 83 EC 20 83 79 48 FF",
       0x6CE310u, 0x6CD6A0u },
@@ -4060,14 +4064,14 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     9, 9, 9, 9, 9, 9, 9, 9, 29, 9, 9, 9, 9, 9, 9, 9, 11, 29, 29, 29, 9, 9, 9, 9,
     12, 12, 9, 9, 2, 2, 9, 2, 9, 6, 6, 6, 6, 9, 9, 9, 9, 6, 9, 6, 6, 6, 6, 6,
     6, 9, 9, 9, 9, 9, 9, 9, 25, 9, 9, 31, 31, 31, 31, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 4, 29, 29, 29, 29, 9, 9, 9, 9, 9, 9, 9, 22, 30,
+    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 4, 9, 29, 29, 29, 29, 9, 9, 9, 9, 9, 9, 9, 22,
     30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
-    26, 31, 31, 31, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
+    30, 26, 31, 31, 31, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
     20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
     20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20,
-    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 31, 31, 31, 31, 31, 31, 9, 9, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31,
-    9, 9, 9, 24, 24, 24, 24,
+    20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 9, 9, 9, 9, 9, 9,
+    9, 9, 9, 9, 9, 9, 9, 31, 31, 31, 31, 31, 31, 9, 9, 31, 31, 31, 31, 31, 31, 31, 31, 31,
+    31, 9, 9, 9, 24, 24, 24, 24,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[24] = {
@@ -4098,7 +4102,7 @@ const sh_sig_check SH_SIGNATURE_CHECKS[24] = {
 };
 const size_t SH_SIGNATURE_CHECK_COUNT = 24;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[255] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[256] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AddTemplatesForNewObjects, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/level_templates.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
@@ -4305,6 +4309,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[255] = {
     { SH_SIG_StridsSortBody, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/strids.c" },
     { SH_SIG_SwfTextOnKeyCall, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/swf_textedit.c" },
     { SH_SIG_TagInfoLookup, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/attach_tags.c" },
+    { SH_SIG_TargetCommandActivate, 0x0u, -1, 14, SH_SIG_RELOCATES, 0x7u, "backend/commands.c" },
     { SH_SIG_UiNotify, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/script/api/ui/script_hud_events.c" },
     { SH_SIG_UpdatePlayerWeaponSpread, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/script/api/weapon/script_weapon_hooks.c" },
     { SH_SIG_VfAmbientRead, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
@@ -4355,4 +4360,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[255] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 255;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 256;

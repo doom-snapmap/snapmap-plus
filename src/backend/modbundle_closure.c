@@ -417,7 +417,7 @@ void mb_check_renderprogs(sh_mb_bundle *b, const wchar_t *root)
 
     for (i = 0; i < b->file_count; i++) {
         const sh_mb_file *f = &b->files[i];
-        if (!f->ptype || !f->pname) continue;
+        if (!f->ptype || !f->pname || f->stock) continue;
         if ((f->is_decl || sh_mb_is_map_material_decl(f->request)) &&
             (!strcmp(f->ptype, "material") || !strcmp(f->ptype, "material2")))
             mb_rp_check_material(rp, f);

@@ -1763,22 +1763,62 @@ static int register_cmd(const cmd_entry *e)
 typedef void (*execute_command_fn)(void *, idCmdArgs *);
 static execute_command_fn g_execute;
 
+typedef void (*target_cmd_activate_fn)(void *, void *);
+static target_cmd_activate_fn g_target_cmd_tramp;
+#define TARGET_CMD_TEXT_OFF 0xC98u
+
+static void target_command_detour(void *self, void *activator)
+{
+    if (sh_script_dev_locked() && sh_script_realm() != SH_API_REALM_CLIENT && self) {
+        const char *text = NULL;
+        __try { text = *(const char *const *)((const uint8_t *)self + TARGET_CMD_TEXT_OFF); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { text = NULL; }
+        if (text && text[0]) sh_cmd_map_target_queue(text);
+    } else if (!sh_script_dev_locked()) {
+        sh_cmd_map_target_clear();
+    }
+    if (g_target_cmd_tramp) g_target_cmd_tramp(self, activator);
+}
+
+static int install_target_command_guard(const uint8_t *base)
+{
+    sig_result r = {0};
+    if (sh_sig_resolve_id(base, SH_SIG_TargetCommandActivate, &r) != SIG_OK || !r.addr) return 0;
+    g_target_cmd_tramp = (target_cmd_activate_fn)hook_prepare_rip_load((void *)r.addr,
+                                                                       (void *)target_command_detour, 14, 7);
+    if (!g_target_cmd_tramp) return 0;
+    if (hook_commit((void *)g_target_cmd_tramp) != B2_PATCH_OK && hook_unpatch((void *)g_target_cmd_tramp))
+        g_target_cmd_tramp = NULL;
+    return g_target_cmd_tramp && hook_is_installed((void *)g_target_cmd_tramp);
+}
+
 static void execute_checked(void *sys, idCmdArgs *a)
 {
+    int argc = cmd_argc(a);
+    if (argc <= 0) {
+        g_execute(sys, a);
+        return;
+    }
     if (sh_script_dev_locked()) {
         const char *name = cmd_argv(a, 0);
         int product = 0;
         for (int i = 0; name && i < CMD_COUNT; ++i) {
             if (!_stricmp(name, CMD_TABLE[i].name)) { product = 1; break; }
         }
+        int from_map = sh_script_realm() != SH_API_REALM_CLIENT && sh_cmd_map_target_consume(name);
         /* Still drain jobs queued in solo. ae_run_item rechecks authority
          * and refuses the mutation while releasing the waiting caller. */
-        int drain = name && cmd_argc(a) == 1 &&
+        int drain = name && argc == 1 &&
                     (!_stricmp(name, SH_APPLY_DRAIN_COMMAND) || !_stricmp(name, "sh_cheatkeep"));
-        if (!drain && !sh_cmd_online_allowed((const uint8_t *)sys, name, cmd_argc(a), product)) {
+        int allowed = drain ||
+                      (from_map ? sh_cmd_map_target_allowed(name, argc, product)
+                                : sh_cmd_online_allowed((const uint8_t *)sys, name, argc, product));
+        if (!allowed) {
             sh_printf("This console action is unavailable in a shared session.\n");
             return;
         }
+    } else {
+        sh_cmd_map_target_clear();
     }
     g_execute(sys, a);
 }
@@ -1811,6 +1851,8 @@ int sh_commands_install(void *add_command, void *cmdsys, void *printf_disp, void
         backend_log("commands: session guard unavailable, leaving console permissions unchanged");
         return 0;
     }
+    if (!install_target_command_guard(module_base))
+        backend_log("commands: idTarget_Command detour unavailable; map commands share console permissions");
     sh_cvar_unlock_start();
     if (!command_unlock_detour(add_command))
         backend_log("commands: the AddCommand detour did not install; later engine commands keep their flags");

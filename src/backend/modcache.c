@@ -5259,20 +5259,31 @@ int sh_cache_stock_lookup(const char *name, char unit[SH_MODMANIFEST_HASH_CAP])
     return mc_stock_unit(name, unit, 0);
 }
 
-int sh_cache_stock_compose(const sh_modmanifest_list *rows)
+int sh_cache_stock_compose_why(const sh_modmanifest_list *rows, char **why_out)
 {
     size_t i;
-    int made = 0;
+    int made = 0, failed = 0;
+    if (why_out) *why_out = NULL;
     if (!rows) return 0;
     sh_cache_note_rows(rows, NULL, 0);
     for (i = 0; i < rows->count; i++) {
         char *why = NULL;
         int built = 0;
         if (!rows->rows[i].pinned) continue;
-        if (mc_compose(rows->rows[i].build, NULL, SH_CACHE_ABSENT_OFFLINE, &why, &built, MC_LOAD) && built) made = 1;
+        if (mc_compose(rows->rows[i].build, NULL, SH_CACHE_ABSENT_OFFLINE, &why, &built, MC_LOAD)) {
+            if (built) made = 1;
+        } else {
+            failed = 1;
+            if (why_out && !*why_out && why) { *why_out = why; why = NULL; }
+        }
         free(why);
     }
-    return made;
+    return failed ? -1 : made;
+}
+
+int sh_cache_stock_compose(const sh_modmanifest_list *rows)
+{
+    return sh_cache_stock_compose_why(rows, NULL) > 0 ? 1 : 0;
 }
 
 void sh_cache_stock_ready(const sh_modmanifest_list *rows)

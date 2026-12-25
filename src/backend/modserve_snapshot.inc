@@ -357,3 +357,102 @@ static void ms_snapshot_finish(ms_index *x, int ok)
     }
     if (loaded || saved) ms_log("serving snapshots: %d restored, %d saved", loaded, saved);
 }
+
+static int ms_keep_tok_push(char (**arr)[17], size_t *n, size_t *cap, const char *tok16)
+{
+    if (*n == *cap) {
+        size_t next = *cap ? *cap * 2 : 64;
+        char (*grown)[17] = realloc(*arr, next * sizeof *grown);
+        if (!grown) return 0;
+        *arr = grown;
+        *cap = next;
+    }
+    memcpy((*arr)[*n], tok16, 16);
+    (*arr)[*n][16] = '\0';
+    (*n)++;
+    return 1;
+}
+
+static int ms_keep_tok_order(const void *a, const void *b)
+{
+    return _stricmp((const char *)a, (const char *)b);
+}
+
+/* Prunes orphan <salt>.idx snapshots whose mod folder was uninstalled and
+ * collects the served file/bank digests still referenced by valid snapshots
+ * of installed-but-disabled (or boot-pending) mod folders. */
+static int ms_prune_served_snapshots(const ms_index *x, char (**keep_files)[17], size_t *nkeep_files,
+                                     char (**keep_banks)[17], size_t *nkeep_banks, int *abort_prune)
+{
+    char *dir = sh_textf("%s\\served", x->cache), *pattern = dir ? sh_textf("%s\\*.idx", dir) : NULL;
+    wchar_t *wide = pattern ? sh_mb_wpath(pattern) : NULL;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = wide ? FindFirstFileW(wide, &fd) : INVALID_HANDLE_VALUE;
+    size_t cfiles = 0, cbanks = 0;
+    int removed = 0;
+    *keep_files = NULL; *nkeep_files = 0;
+    *keep_banks = NULL; *nkeep_banks = 0;
+    *abort_prune = 0;
+    free(pattern);
+    free(wide);
+    while (h != INVALID_HANDLE_VALUE) {
+        char *name = fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? NULL : sh_mb_utf8(fd.cFileName);
+        size_t nl = name ? strlen(name) : 0;
+        if (name && nl > 4 && !_stricmp(name + nl - 4, ".idx")) {
+            char *stem = sh_textn(name, nl - 4);
+            char *path = stem ? sh_textf("%s\\%s", dir, name) : NULL;
+            if (stem && path) {
+                int active = 0, held = 0;
+                ms_lower(stem);
+                for (int i = 0; i < x->nbundles; ++i)
+                    if (x->bundles[i].id && !strcmp(x->bundles[i].id, stem)) { active = 1; break; }
+                for (int i = 0; !active && i < x->nheld_salts; ++i)
+                    if (!strcmp(x->held_salts[i], stem)) { held = 1; break; }
+                if (!active && held) {
+                    size_t len = 0;
+                    unsigned char *data = ms_read_whole(path, MS_SNAPSHOT_MAX, &len);
+                    if (data) {
+                        const ms_snapshot_header *hdr = (const ms_snapshot_header *)data;
+                        if (len >= sizeof *hdr &&
+                            hdr->files <= (len - sizeof *hdr) / sizeof(ms_snapshot_row) &&
+                            hdr->checksum == sh_text_hash((const char *)data + sizeof hdr->checksum,
+                                                          len - sizeof hdr->checksum)) {
+                            const ms_snapshot_row *rows = (const ms_snapshot_row *)(hdr + 1);
+                            ms_snapshot snap = {0};
+                            snap.data = data;
+                            snap.length = len;
+                            for (unsigned r = 0; r < hdr->files && !*abort_prune; ++r) {
+                                if (!rows[r].blob) continue;
+                                const char *blob = ms_snap_string(&snap, rows[r].blob);
+                                if (!blob || strlen(blob) != SH_MB_HASH_HEX) continue;
+                                if (rows[r].bank) {
+                                    const char *suf = ms_snap_string(&snap, rows[r].bank);
+                                    if (suf && strlen(suf) == 16 &&
+                                        !ms_keep_tok_push(keep_banks, nkeep_banks, &cbanks, suf))
+                                        *abort_prune = 1;
+                                } else if (!ms_keep_tok_push(keep_files, nkeep_files, &cfiles, blob)) {
+                                    *abort_prune = 1;
+                                }
+                            }
+                        }
+                        HeapFree(GetProcessHeap(), 0, data);
+                    }
+                } else if (!active && !held && !x->held_unknown && sh_salt_valid(stem, strlen(stem))) {
+                    wchar_t *wpath = sh_mb_wpath(path);
+                    if (wpath) {
+                        if (DeleteFileW(wpath)) removed++;
+                        free(wpath);
+                    }
+                }
+            }
+            free(path);
+            free(stem);
+        }
+        free(name);
+        if (!FindNextFileW(h, &fd)) { FindClose(h); h = INVALID_HANDLE_VALUE; }
+    }
+    free(dir);
+    if (*nkeep_files > 1) qsort(*keep_files, *nkeep_files, sizeof **keep_files, ms_keep_tok_order);
+    if (*nkeep_banks > 1) qsort(*keep_banks, *nkeep_banks, sizeof **keep_banks, ms_keep_tok_order);
+    return removed;
+}

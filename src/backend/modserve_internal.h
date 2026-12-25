@@ -325,6 +325,8 @@ typedef struct ms_index {
     struct ms_index *prev;                /* the previous table (sh_modserve_index_retire frees it) */
     ms_unmounted *unmounted; int nunmounted;
     const char **reg_ids; int nreg_ids;   /* salts a registration pass registered a decl of, this session */
+    const char **held_salts; int nheld_salts, cheld_salts; /* disabled or boot-pending folders' salts */
+    int held_unknown;                     /* a disabled or pending folder had no readable salt yet */
     ms_gone *gone; int ngone;             /* refresh: requests no longer served (pending gone shadows carried) */
     sh_modserve_diff diff;                /* refresh: this table against prev */
     volatile LONG expanded;               /* refresh: the inheritance closure is marked */

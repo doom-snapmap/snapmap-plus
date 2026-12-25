@@ -3470,6 +3470,66 @@ static void test_reflected_campaign_closure_and_sound_banks(const char *tmp)
         why = NULL;
     }
 
+    /* 6) Shipped DOOM 2016 stock particle materials using unquoted slash-named stageProgram /
+     *    blendProgram tokens (gpuparticle/add, particle/distortion, particle/liquiddistort)
+     *    compose cleanly inside a zzstock0 stock composition without tripping authored-mod
+     *    bare-program quoting rules. */
+    {
+        static const char snow_mat[] =
+            "{\n"
+            "\tsort postProcess\n"
+            "\t{\n"
+            "\t\tblend add\n"
+            "\t\tstageProgram gpuparticle/add\n"
+            "\t\ttransmap textures/effects/particles/snow_flake.tga\n"
+            "\t}\n"
+            "}\n";
+        static const char splash_mat[] =
+            "{\n"
+            "\t{\n"
+            "\t\tstageprogram particle/liquidblend\n"
+            "\t\tblendprogram particle/liquiddistort\n"
+            "\t}\n"
+            "}\n";
+        static const char gp_prog[] = "{\n\tparms {}\n}\n";
+        char comp_dir[MAX_PATH];
+        sh_mb_bundle cb;
+        wm_add_entry("generated/decls/material/textures/effects/particles/gpu_snow2.decl",
+                     snow_mat, sizeof snow_mat - 1, "gameresources");
+        wm_add_entry("generated/decls/material/textures/effects/particles/liquid/splash.decl",
+                     splash_mat, sizeof splash_mat - 1, "gameresources");
+        wm_add_entry("generated/image/textures/effects/particles/snow_flake.bimage",
+                     stub_bin, sizeof stub_bin - 1, "gameresources");
+        wm_add_entry("generated/decls/renderprog/gpuparticle/add.decl",
+                     gp_prog, sizeof gp_prog - 1, "snap_gameresources");
+        wm_add_entry("generated/decls/renderprog/particle/liquidblend.decl",
+                     gp_prog, sizeof gp_prog - 1, "snap_gameresources");
+        wm_add_entry("generated/decls/renderprog/particle/liquiddistort.decl",
+                     gp_prog, sizeof gp_prog - 1, "snap_gameresources");
+
+        CHECK(sh_mb_stock_closure("textures/effects/particles/gpu_snow2", &ptrs, &pcount, &why));
+        if (why) fprintf(stderr, "  gpu_snow2 stock closure failed: %s\n", why);
+        CHECK(stock_ptrs_have(ptrs, pcount, "generated/decls/material/textures/effects/particles/gpu_snow2.decl"));
+        sh_mb_stock_ptrs_free(ptrs, pcount);
+        free(why);
+        why = NULL;
+
+        _snprintf_s(comp_dir, sizeof comp_dir, _TRUNCATE, "%s\\stock-gpu-snow", tmp);
+        CreateDirectoryA(comp_dir, NULL);
+        mt_write(comp_dir, "mod.json",
+                 "{\"name\":\"DOOM campaign content\",\"snapmap-plus\":{\"format\":2,\"salt\":\"zzstock0\"}}");
+        rp_put(comp_dir, "native/generated/decls/material/textures/effects/particles/gpu_snow2.decl",
+               snow_mat, sizeof snow_mat - 1);
+        rp_put(comp_dir, "native/generated/decls/material/textures/effects/particles/liquid/splash.decl",
+               splash_mat, sizeof splash_mat - 1);
+        rp_put(comp_dir, "native/generated/image/textures/effects/particles/snow_flake.bimage",
+               stub_bin, sizeof stub_bin - 1);
+        CHECK(sh_mb_build_module_composition(comp_dir, "zzstock0", NULL, &cb, NULL));
+        if (cb.errors) fprintf(stderr, "  zzstock0 gpu_snow2 composition refused: %s\n", sh_mb_first_cause(&cb));
+        CHECK(cb.errors == 0 && cb.validated);
+        sh_mb_free(&cb);
+    }
+
     sh_mb_set_bank_need(NULL);
     sh_mb_set_stock_ops(NULL);
     g_wm_count = 0;

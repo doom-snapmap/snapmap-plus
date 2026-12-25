@@ -3155,8 +3155,31 @@ static int ms_served_path_order(const void *a, const void *b)
     return _stricmp(*(const char *const *)a, *(const char *const *)b);
 }
 
+static int ms_keep_tok_order(const void *a, const void *b);
+static int ms_prune_served_snapshots(const ms_index *x, char (**keep_files)[17], size_t *nkeep_files,
+                                     char (**keep_banks)[17], size_t *nkeep_banks, int *abort_prune);
+
+static int ms_held_snapshot_claims(const char *name, int is_banks,
+                                   const char (*held)[17], size_t nheld)
+{
+    char key[17];
+    size_t nl;
+    if (!name || !held || !nheld) return 0;
+    nl = strlen(name);
+    if (is_banks) {
+        if (nl <= 21 || _stricmp(name + nl - 4, ".bnk") || name[nl - 21] != '.') return 0;
+        memcpy(key, name + nl - 20, 16);
+    } else {
+        if (nl < 16 || (name[16] != '.' && name[16] != '\0')) return 0;
+        memcpy(key, name, 16);
+    }
+    key[16] = '\0';
+    return bsearch(key, held, nheld, sizeof *held, ms_keep_tok_order) != NULL;
+}
+
 /* Both directories share the same sorted list of live paths. */
-static int ms_prune_served_dir(const ms_index *x, const char *sub, const char **live, size_t count)
+static int ms_prune_served_dir(const ms_index *x, const char *sub, const char **live, size_t count,
+                               const char (*held)[17], size_t nheld, int is_banks)
 {
     char *dir = sh_textf("%s\\served\\%s", x->cache, sub), *pattern = dir ? sh_textf("%s\\*", dir) : NULL;
     wchar_t *wide = pattern ? sh_mb_wpath(pattern) : NULL;
@@ -3169,7 +3192,9 @@ static int ms_prune_served_dir(const ms_index *x, const char *sub, const char **
         char *name = fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY ? NULL : sh_mb_utf8(fd.cFileName);
         char *path = name ? sh_textf("%s\\%s", dir, name) : NULL;
         if (path) {
-            if (!bsearch(&path, live, count, sizeof *live, ms_served_path_order) && (wide = sh_mb_wpath(path)) != NULL) {
+            if (!bsearch(&path, live, count, sizeof *live, ms_served_path_order) &&
+                !ms_held_snapshot_claims(name, is_banks, held, nheld) &&
+                (wide = sh_mb_wpath(path)) != NULL) {
                 if (DeleteFileW(wide)) removed++;
                 free(wide);
             }
@@ -3212,11 +3237,19 @@ int sh_modserve_served_prune(void)
     else if (x && !InterlockedCompareExchange(&g_preparing, 0, 0)) {
         const char **live = malloc(((size_t)x->nfiles + 1) * sizeof *live);
         if (live) {
-            size_t n = 0;
+            char (*keep_files)[17] = NULL, (*keep_banks)[17] = NULL;
+            size_t n = 0, nkeep_files = 0, nkeep_banks = 0;
+            int abort_prune = 0;
             for (int i = 0; i < x->nfiles; ++i)
                 if (x->files[i].disk) live[n++] = x->files[i].disk;
             qsort(live, n, sizeof *live, ms_served_path_order);
-            removed = ms_prune_served_dir(x, "banks", live, n) + ms_prune_served_dir(x, "files", live, n);
+            removed += ms_prune_served_snapshots(x, &keep_files, &nkeep_files, &keep_banks, &nkeep_banks, &abort_prune);
+            if (!abort_prune) {
+                removed += ms_prune_served_dir(x, "banks", live, n, (const char (*)[17])keep_banks, nkeep_banks, 1);
+                removed += ms_prune_served_dir(x, "files", live, n, (const char (*)[17])keep_files, nkeep_files, 0);
+            }
+            free(keep_files);
+            free(keep_banks);
             free(live);
         }
     }

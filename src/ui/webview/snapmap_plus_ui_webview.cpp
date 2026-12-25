@@ -877,7 +877,7 @@ static void ui_exec_save_timeline(int eid, const std::string &json_utf8)
  * pumping while its worker composes the stock unit and indexes it. Only
  * the UI poll submits a paste, after rechecking the target and selection. */
 struct UiAssetPlacement {
-    std::string json, label;
+    std::string json, label, reason;
     int context = 0;
     HANDLE thread = nullptr;
     volatile LONG cancelled = 0;
@@ -902,7 +902,12 @@ static DWORD WINAPI ui_prepare_asset(void *arg)
     call.editor_context = job.context;
     call.text = job.json.c_str();
     call.text_len = job.json.size();
-    return ui_module_prefab_call(&call) == 1 ? 1 : 0;
+    int r = ui_module_prefab_call(&call);
+    if (call.out) {
+        if (call.out[0]) job.reason = call.out;
+        ui_free_text(call.out);
+    }
+    return r == 1 ? 1 : 0;
 }
 
 static void ui_new_entity_reply(const std::string &label, int result, const char *reason = nullptr)
@@ -945,6 +950,7 @@ static void ui_exec_new_entity(const std::string &json_utf8, const std::string &
                     auto &job = g_asset_placement;
                     job.json = json_utf8;
                     job.label = label;
+                    job.reason.clear();
                     job.context = st.editor_context;
                     InterlockedExchange(&job.cancelled, 0);
                     job.progress_at = GetTickCount64() + 250;
@@ -995,7 +1001,7 @@ static void ui_poll_new_entity_outcome()
         if (job.cancelled) ui_new_entity_reply(job.label, -6);
         else if (ui_module_prefab_call(&st) != 1 || !st.map_open || st.editor_context != job.context)
             ui_new_entity_reply(job.label, -7);
-        else if (result != 1) ui_new_entity_reply(job.label, -1);
+        else if (result != 1) ui_new_entity_reply(job.label, -1, job.reason.empty() ? nullptr : job.reason.c_str());
         else ui_exec_new_entity(job.json, job.label, true, job.context, true);
         job = {};
     }

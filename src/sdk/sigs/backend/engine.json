@@ -3889,6 +3889,16 @@
       "detours": [
         { "in": "backend/modpublish.c", "steal": 16 }
       ]
+    },
+    {
+      "name": "TargetCommandActivate",
+      "doc": "idTarget_Command::Activate: map-authored console command node.",
+      "pattern": "48 8B 91 98 0C 00 00 48 8B 0D ?? ?? ?? ?? 48 8B 01",
+      "rva_vk": "0xA54020",
+      "rva_gl": "0xA534E0",
+      "detours": [
+        { "in": "backend/commands.c", "steal": 14, "relocates": "0x7" }
+      ]
     }
   ]
 }

@@ -148,6 +148,135 @@ int sh_cmd_online_allowed(const uint8_t *cmdsys, const char *name, int argc, int
     return 0;
 }
 
+#define MAP_TARGET_QUEUE_CAP 256u
+static char g_map_target_tokens[MAP_TARGET_QUEUE_CAP][128];
+static size_t g_map_target_head;
+static size_t g_map_target_count;
+static SRWLOCK g_map_target_lock = SRWLOCK_INIT;
+
+void sh_cmd_map_target_clear(void)
+{
+    AcquireSRWLockExclusive(&g_map_target_lock);
+    g_map_target_head = 0;
+    g_map_target_count = 0;
+    ReleaseSRWLockExclusive(&g_map_target_lock);
+}
+
+static void map_target_push_one(const char *tok, size_t len)
+{
+    if (!tok || !len) return;
+    if (len >= sizeof g_map_target_tokens[0]) len = sizeof g_map_target_tokens[0] - 1;
+    AcquireSRWLockExclusive(&g_map_target_lock);
+    if (g_map_target_count == MAP_TARGET_QUEUE_CAP) {
+        g_map_target_head = (g_map_target_head + 1) % MAP_TARGET_QUEUE_CAP;
+        g_map_target_count--;
+    }
+    size_t slot = (g_map_target_head + g_map_target_count) % MAP_TARGET_QUEUE_CAP;
+    memcpy(g_map_target_tokens[slot], tok, len);
+    g_map_target_tokens[slot][len] = '\0';
+    g_map_target_count++;
+    ReleaseSRWLockExclusive(&g_map_target_lock);
+}
+
+/* Splits command_text using DOOM's CmdExecuteBuffer statement rules (quotes,
+ * // line comments, block comments, ';' and CR/LF) and records each non-empty
+ * statement's argv[0] in FIFO order. */
+void sh_cmd_map_target_queue(const char *text)
+{
+    if (!text || !*text) return;
+    size_t pos = 0, len = strlen(text);
+    while (pos < len) {
+        size_t start = pos, end = len;
+        unsigned quotes = 0;
+        int line_comment = 0, block_comment = 0;
+        size_t cut = len;
+        for (size_t i = pos; i < len; ++i) {
+            char c = text[i];
+            if (c == '"') quotes++;
+            if (c == '/' && quotes == 0 && i + 1 < len && !line_comment && !block_comment) {
+                if (text[i + 1] == '/') line_comment = 1;
+                else if (text[i + 1] == '*') block_comment = 1;
+            }
+            if (line_comment) {
+                if (cut == len) cut = i;
+                while (i < len && text[i] != '\n' && text[i] != '\r') ++i;
+                end = i;
+                break;
+            }
+            if (block_comment) {
+                if (cut == len) cut = i;
+                while (i < len) {
+                    if (text[i] == '*' && i + 1 < len && text[i + 1] == '/') { ++i; break; }
+                    ++i;
+                }
+                end = i;
+                break;
+            }
+            if ((quotes & 1u) == 0 && c == ';') { end = i; break; }
+            if (c == '\n' || c == '\r') { end = i; break; }
+        }
+        size_t stmt_end = cut < end ? cut : end;
+        size_t p = start;
+        while (p < stmt_end && (unsigned char)text[p] <= ' ') ++p;
+        while (p < stmt_end) {
+            if (text[p] == '/' && p + 1 < stmt_end && text[p + 1] == '/') { p = stmt_end; break; }
+            if (text[p] == '/' && p + 1 < stmt_end && text[p + 1] == '*') {
+                p += 2;
+                while (p + 1 < stmt_end && !(text[p] == '*' && text[p + 1] == '/')) ++p;
+                p = p + 1 < stmt_end ? p + 2 : stmt_end;
+                while (p < stmt_end && (unsigned char)text[p] <= ' ') ++p;
+                continue;
+            }
+            break;
+        }
+        if (p < stmt_end) {
+            size_t tok_start = p, tok_len = 0;
+            if (text[p] == '"') {
+                tok_start = ++p;
+                while (p < stmt_end && text[p] != '"') ++p;
+                tok_len = p - tok_start;
+            } else {
+                while (p < stmt_end && (unsigned char)text[p] > ' ' && text[p] != '"') {
+                    if (text[p] == '/' && p + 1 < stmt_end && (text[p + 1] == '/' || text[p + 1] == '*')) break;
+                    ++p;
+                }
+                tok_len = p - tok_start;
+            }
+            if (tok_len > 0) map_target_push_one(text + tok_start, tok_len);
+        }
+        pos = end < len ? end + 1 : len;
+    }
+}
+
+int sh_cmd_map_target_consume(const char *name)
+{
+    int matched = 0;
+    if (!name || !*name) return 0;
+    AcquireSRWLockExclusive(&g_map_target_lock);
+    if (g_map_target_count > 0 && !_stricmp(g_map_target_tokens[g_map_target_head], name)) {
+        g_map_target_head = (g_map_target_head + 1) % MAP_TARGET_QUEUE_CAP;
+        g_map_target_count--;
+        matched = 1;
+    }
+    ReleaseSRWLockExclusive(&g_map_target_lock);
+    return matched;
+}
+
+int sh_cmd_map_target_allowed(const char *name, int argc, int product)
+{
+    static const char *const denied[] = {
+        "exec", "verifiedExec", "vstr", "cvar_restart", "cvarRestart",
+        "writeConfig", "quit", "exit", "disconnect", "leaveGame",
+        "map", "devmap", "spmap", "connect", "reconnect"
+    };
+    if (!name || !*name || argc <= 0) return 0;
+    if (product) return !_stricmp(name, "sh_help") || !_stricmp(name, "sh_listres") ||
+                         !_stricmp(name, "sh_spawninfo") || !_stricmp(name, "sh_entlist");
+    for (size_t i = 0; i < sizeof denied / sizeof denied[0]; ++i)
+        if (!_stricmp(name, denied[i])) return 0;
+    return 1;
+}
+
 uint32_t sh_cmd_lists_unlock(uint8_t *cmdsys, uint32_t *left_out)
 {
     void **full, **dev;

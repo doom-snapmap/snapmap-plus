@@ -10244,8 +10244,19 @@ static void test_startup_snapshots(void)
     CHECK(sh_modserve_plan_preview(&plan) == 2);
     CHECK(sh_modserve_plan_run(&plan, &g_fake, "switch") == 2);
     sh_modserve_plan_free(&plan);
+    /* Refresh output path after pass 4/7 rewrites, then prove a disabled pack's
+     * .idx snapshot and transformed served\files output survive a full boot prune. */
+    {
+        sh_modserve_hit cur_hit;
+        if (sh_modserve_lookup(A_ENT, &cur_hit) && cur_hit.disk_path)
+            strcpy_s(output, sizeof output, cur_hit.disk_path);
+    }
     CHECK(sh_ms_set_disabled("alexpink", 1));
     CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), NULL) == 0 && !sh_modserve_lookup(A_ENT, NULL));
+    CHECK(sh_modserve_index_boot() == 0);
+    sh_modserve_boot_reads_done();
+    CHECK(GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES);
+    CHECK(GetFileAttributesA(output) != INVALID_FILE_ATTRIBUTES);
     CHECK(sh_ms_set_disabled("alexpink", 0));
     log_clear();
     CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), NULL) == 1 && log_has("serving snapshots: 1 restored"));
@@ -10268,6 +10279,48 @@ static void test_startup_snapshots(void)
     free(title);
     int changed = 1;
     CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 2 && !changed);
+    /* Uninstalling a mod folder prunes its orphan <salt>.idx snapshot on the next boot prune. */
+    {
+        char bob_idx[MAX_PATH], bob_dir[MAX_PATH];
+        _snprintf_s(bob_idx, sizeof bob_idx, _TRUNCATE, "%s\\served\\bobskins.idx", mt_cache_dir(root));
+        _snprintf_s(bob_dir, sizeof bob_dir, _TRUNCATE, "%s\\another", root);
+        CHECK(sh_modserve_index_boot() == 2);
+        sh_modserve_boot_reads_done();
+        CHECK(GetFileAttributesA(bob_idx) != INVALID_FILE_ATTRIBUTES);
+        remove_tree(bob_dir);
+        CHECK(sh_modserve_index_boot() == 1);
+        sh_modserve_boot_reads_done();
+        CHECK(GetFileAttributesA(bob_idx) == INVALID_FILE_ATTRIBUTES);
+        make_bundle(root, "another", "bobskins", 'b', NULL, other, 1, NULL);
+        CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), NULL) == 2);
+    }
+    /* Unprepared zzstock0 composition never claims an earlier version is missing,
+     * even when another zzstock0 composition is currently mounted in the index. */
+    {
+        static const fx_file stock_f[] = {
+            { "generated/decls/material/textures/effects/particles/gpu_snow2.decl", "{}", -1,
+              "material", "textures/effects/particles/gpu_snow2", NULL, 's' },
+        };
+        char comp_hash[65], other_hash[65], comp_dir[MAX_PATH], *cause = NULL;
+        sh_modmanifest_row stock_row = {0};
+        hash64('7', comp_hash);
+        hash64('8', other_hash);
+        _snprintf_s(comp_dir, sizeof comp_dir, _TRUNCATE, "%s\\content\\served", mt_cache_dir(root));
+        mkdirs(comp_dir);
+        make_bundle(comp_dir, comp_hash, "zzstock0", '7', NULL, stock_f, 1, "DOOM campaign content");
+        CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), NULL) == 3);
+        strcpy_s(stock_row.salt, sizeof stock_row.salt, "zzstock0");
+        strcpy_s(stock_row.build, sizeof stock_row.build, other_hash);
+        stock_row.name = _strdup("DOOM campaign content");
+        stock_row.pinned = 1;
+        CHECK(sh_modserve_row_served(&stock_row, &cause) == SH_MODSERVE_ROW_MISSING);
+        CHECK(cause && strstr(cause, "could not be prepared on this computer") &&
+              !strstr(cause, "earlier version") && !strstr(cause, "not installed"));
+        free(cause);
+        free(stock_row.name);
+        remove_tree(comp_dir);
+        CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), NULL) == 2);
+    }
     /* A matching manifest in the previous index cannot vouch for a
      * disabled pack's files. A truncated input must block reactivation. */
     CHECK(sh_ms_set_disabled("alexpink", 1));

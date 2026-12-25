@@ -42,7 +42,9 @@ function host() {
   return root;
 }
 const sandbox = vm.createContext({
-  window:{addEventListener(){}}, document:doc, EMPTY_ASSETS:'Pick an asset', primaryEid:1, loadedEid:1,
+  window:{addEventListener(){}}, document:doc, EMPTY_ASSETS:'Pick an asset',
+  EDITOR_NOT_ANSWERED:'The editor did not answer. Open a map in the SnapMap editor and try again.',
+  primaryEid:1, loadedEid:1,
   loaded:{classname:'idProp_Physics'}, inheritItems:null, classItems:[], inheritsRequested:true, inheritCombo:null,
   dialogs:{open(el){el.open = true;}, close(el){el.open = false;}, isOpen(el){return !!el.open;}},
   queueSplitConstrain(){}, entityIdString:() => '', acClose(){}, syncModsInterest(){},
@@ -1270,6 +1272,27 @@ assert.equal(sandbox.assetModalOpen(), false);
   publish(6,'15');
   receive(9,custom + '\n');
   assert(sandbox.abNames.pinned.includes(custom));
+}
+
+/* Asset preparation errors surface their backend reason rather than blaming an unresponsive editor. */
+{
+  notices.length = 0;
+  sandbox.onNewEntityResult({
+    kind: 'newEntityResult',
+    result: -1,
+    label: 'gpu_snow2',
+    reason: 'The DOOM campaign content for this map could not be prepared.'
+  });
+  assert.equal(notices[notices.length - 1],
+    'Could not place the asset. The DOOM campaign content for this map could not be prepared.');
+
+  notices.length = 0;
+  sandbox.onNewEntityResult({
+    kind: 'newEntityResult',
+    result: -1,
+    label: 'gpu_snow2'
+  });
+  assert.match(notices[notices.length - 1], /The editor did not answer/);
 }
 
 if (failures) process.exit(1);

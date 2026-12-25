@@ -3703,6 +3703,7 @@
     if (d.result === -6) return 'Placement cancelled.';
     if (d.result === -7) return 'The map changed. Place the asset again in the open map.';
     if (d.result === -8) return 'The editor is busy. Try placing the asset again.';
+    if (d.reason) return d.reason;
     return 'Check the editor and try placement again.';
   }
   function onNewEntityResult(d) {
@@ -3717,7 +3718,7 @@
     if (d.result === -5) { toast(abPlacementProblem(d), 'warn'); return; }
     abPreparingAsset = d.result === 3;
     if (abPreparingAsset) { toast('Preparing the selected asset. Press Esc to cancel placement.', 'info'); return; }
-    if (d.placed === 'failed' && d.reason) { toast('Could not place the asset. ' + d.reason, 'warn'); return; }
+    if ((d.placed === 'failed' || d.result === -1) && d.reason) { toast('Could not place the asset. ' + d.reason, 'warn'); return; }
     if ((d.result <= -2 && d.result >= -8) || d.placed === 'unknown') {
       toast(abPlacementProblem(d), d.result === -6 ? 'info' : 'warn');
       return;

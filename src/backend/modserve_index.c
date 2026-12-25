@@ -151,7 +151,7 @@ void ms_index_free(ms_index *x)
     free(x->cache);
     free(x->bundles); free(x->files); free(x->needs); free(x->slots); free(x->pslots);
     free(x->preview_rslots); free(x->preview_islots); free(x->conflict_list);
-    free(x->gone); free(x->alts); free((void *)x->reg_ids);
+    free(x->gone); free(x->alts); free((void *)x->reg_ids); free((void *)x->held_salts);
     free(x);
 }
 
@@ -1538,6 +1538,40 @@ static void ms_scan_list_folder(const ms_scan_item *at, ms_scan_list *stack)
     }
 }
 
+static void ms_note_held_folder(ms_index *x, const char *dir)
+{
+    char *path = dir ? sh_textf("%s\\mod.json", dir) : NULL;
+    size_t len = 0;
+    unsigned char *raw = path ? ms_read_whole(path, 64u << 20, &len) : NULL;
+    char salt[SH_MODMANIFEST_SALT_CAP] = "";
+    free(path);
+    if (raw) {
+        size_t start = len >= 3 && !memcmp(raw, "\xef\xbb\xbf", 3) ? 3 : 0;
+        mpj *j = mpj_parse_decoded((const char *)raw + start, len - start, 128);
+        const mpj *block = j ? mpj_get(j, SH_MB_BLOCK_KEY) : NULL;
+        const mpj *s = block ? mpj_get(block, "salt") : NULL;
+        if (s && s->type == MPJ_STR && s->text && sh_salt_valid(s->text, strlen(s->text))) {
+            strcpy_s(salt, sizeof salt, s->text);
+            ms_lower(salt);
+        }
+        mpj_free(j);
+        HeapFree(GetProcessHeap(), 0, raw);
+    }
+    if (!salt[0]) {
+        x->held_unknown = 1;
+        return;
+    }
+    for (int i = 0; i < x->nheld_salts; ++i)
+        if (!strcmp(x->held_salts[i], salt)) return;
+    if (!ms_grow((void **)&x->held_salts, &x->cheld_salts, x->nheld_salts + 1, sizeof *x->held_salts)) {
+        x->held_unknown = 1;
+        return;
+    }
+    const char *dup = ms_strdup(x, salt);
+    if (!dup) { x->held_unknown = 1; return; }
+    x->held_salts[x->nheld_salts++] = dup;
+}
+
 /* One child folder: a mod, or an organizing folder. */
 static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
 {
@@ -1578,7 +1612,10 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
 bundle:
     /* Local and subscribed releases obey one preference. Cached compositions
      * are map snapshots, including the stand-ins for missing local content. */
-    if (!at->place && (sh_ms_disabled_folder(x->root, at->dir) || sh_ms_boot_pending_folder(at->dir))) return;
+    if (!at->place && (sh_ms_disabled_folder(x->root, at->dir) || sh_ms_boot_pending_folder(at->dir))) {
+        ms_note_held_folder(x, at->dir);
+        return;
+    }
     if (!ms_grow((void **)&x->bundles, &x->cbundles, x->nbundles + 1, sizeof(ms_bundle))) {
         mpj_free(side);
         sh_composition_view_free(&view);

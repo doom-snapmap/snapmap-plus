@@ -562,7 +562,9 @@ rewrites, bank stems and event IDs. At startup and when a folder returns,
 `modserve_snapshot.inc` can restore these transforms and staged declarations
 from `cache/served/<salt>.idx`. The worker checks the schema, product version,
 manifest, editor metadata, generated rows, stock component queries and file
-stamps before binding the outputs. A miss rebuilds that folder normally.
+stamps before binding the outputs. A miss rebuilds that folder normally. Boot
+pruning preserves valid snapshots and their referenced served outputs for
+installed disabled folders while removing snapshots of uninstalled mods.
 Switching can reuse parsed local file lists from the current or preceding
 index if the manifest and metadata match. Returning folders still undergo
 file checks. For mounted folders each index retains up to 4 MiB total of
@@ -642,7 +644,9 @@ Navigation and staging maintenance run after a successful native engine
 frame on DOOM's verified main thread. Recovery suppresses that pass. The frontend
 queue drain does not schedule native maintenance or display engine dialogs.
 
-Console `sh` handlers run on the engine's command-execution thread. Synchronous
+Console `sh` handlers run on the engine's command-execution thread. Shared
+sessions lock interactive console mutations while permitting authoritative host
+`idTarget_Command` map statements outside file, session and product escapes. Synchronous
 apply runs inline only when that thread is positively identified as DOOM's main
 thread. A known off-main caller copies its batch into the blocking marshal and
 waits for the main-thread command drain. Unknown identity, missing transport and

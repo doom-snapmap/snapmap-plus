@@ -1259,6 +1259,8 @@ static int ae_asset_cancelled(const ae_asset_input *in)
     return in->cancel && InterlockedCompareExchange(in->cancel, 0, 0);
 }
 
+#define AE_ASSET_RETRY (-3)
+
 /* An asynchronous placement must never evict a selection, staged prefab
  * or held object acquired while it was being prepared. Main thread only. */
 static int ae_asset_idle(void)
@@ -1275,18 +1277,35 @@ static int ae_asset_idle(void)
            ae_read_u32_safe((const uint8_t *)sel + SEL_HOVERED_OFF, &hover) && hover == -1;
 }
 
+/* Reading live map names or committing a prepared serving index never mutates
+ * editor selection or cursor hover; native paste checks those right before
+ * instantiating and falls back to clipboard staging when hovered. Retry while
+ * a transient paste drain or game-busy gate is in flight. Main thread only. */
+static int ae_asset_ready(void)
+{
+    const uint8_t *ed = ae_editor_session();
+    int state = 0;
+    if (!ed || !ae_read_u32_safe(ed + ED_ENTITY_MODE_OFF, &state) || (state != 1 && state != 2)) return 0;
+    if (g_paste_finishing || InterlockedCompareExchange(&g_paste_watch, 0, 0) || sh_modscope_game_busy())
+        return AE_ASSET_RETRY;
+    return 1;
+}
+
 static int ae_capture_asset_names(void *ctx)
 {
     ae_asset_input *in = ctx;
-    return !ae_asset_cancelled(in) && in->context && in->context == sh_editor_frame_map_context() &&
-           ae_asset_idle() &&
-           sh_modscope_live_names(&in->names, &in->count) >= 0;
+    if (ae_asset_cancelled(in) || !in->context || in->context != sh_editor_frame_map_context()) return 0;
+    int ready = ae_asset_ready();
+    if (ready != 1) return ready;
+    return sh_modscope_live_names(&in->names, &in->count) >= 0 ? 1 : 0;
 }
 
 static int ae_commit_asset(void *ctx)
 {
     ae_asset_input *in = ctx;
-    if (ae_asset_cancelled(in) || in->context != sh_editor_frame_map_context() || !ae_asset_idle()) return 0;
+    if (ae_asset_cancelled(in) || in->context != sh_editor_frame_map_context()) return 0;
+    int ready = ae_asset_ready();
+    if (ready != 1) return ready;
     sh_modserve_prepared *index = in->index;
     in->index = NULL;
     int changed = 0, r = sh_modserve_index_commit(index, &changed);
@@ -1299,31 +1318,61 @@ static int ae_asset_main(ae_asset_input *in, sh_main_call_fn fn)
     int result;
     ULONGLONG deadline = GetTickCount64() + 3000;
     while (!ae_asset_cancelled(in)) {
-        if (slot_run_on_main(NULL, fn, in, 1000, &result)) return result;
+        if (slot_run_on_main(NULL, fn, in, 1000, &result) && result != AE_ASSET_RETRY) return result;
         if (GetTickCount64() >= deadline) break;
         Sleep(10);
     }
     return 0;
 }
 
-static int ae_asset_stock(ae_asset_input *in, sh_modmanifest_row *row)
+static void ae_asset_err(char *err, size_t err_cap, const char *msg)
+{
+    if (err && err_cap && !err[0] && msg && msg[0])
+        _snprintf_s(err, err_cap, _TRUNCATE, "%s", msg);
+}
+
+static int ae_asset_stock(ae_asset_input *in, sh_modmanifest_row *row, char *err, size_t err_cap)
 {
     sh_modmanifest_list one = {0};
+    char *why = NULL, *serve_cause = NULL;
     one.rows = row;
     one.count = 1;
     if (ae_asset_cancelled(in)) return 0;
-    int built = sh_cache_stock_compose(&one);
+    int built = sh_cache_stock_compose_why(&one, &why);
+    if (built < 0) {
+        char msg[320];
+        _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                    "The DOOM campaign content for this map could not be prepared%s%s.",
+                    why && why[0] ? ": " : "", why && why[0] ? why : "");
+        ae_asset_err(err, err_cap, msg);
+        free(why);
+        return 0;
+    }
+    free(why);
     /* A cancelled attempt can leave a valid composition on disk without
      * having ever published it. A pin requires the exact composition hash. */
-    if (!built && sh_modserve_row_served(row, NULL) == SH_MODSERVE_ROW_SERVED) return 1;
+    if (built == 0 && sh_modserve_row_served(row, NULL) == SH_MODSERVE_ROW_SERVED) return 1;
     for (int i = 0; i < 3 && !ae_asset_cancelled(in); ++i) {
         in->index = sh_modserve_index_prepare();
-        if (!in->index) return 0;
+        if (!in->index) {
+            ae_asset_err(err, err_cap, "The serving index for DOOM campaign content could not be prepared.");
+            return 0;
+        }
         int r = ae_asset_main(in, ae_commit_asset);
         if (in->index) sh_modserve_index_discard(in->index);
         in->index = NULL;
-        if (r != -2) return r == 1 && sh_modserve_row_served(row, NULL) == SH_MODSERVE_ROW_SERVED;
+        if (r != -2) {
+            if (r == 1 && sh_modserve_row_served(row, &serve_cause) == SH_MODSERVE_ROW_SERVED) {
+                free(serve_cause);
+                return 1;
+            }
+            ae_asset_err(err, err_cap, serve_cause && serve_cause[0] ? serve_cause
+                         : "The editor was busy while committing DOOM campaign content. Try again.");
+            free(serve_cause);
+            return 0;
+        }
     }
+    ae_asset_err(err, err_cap, "The serving index changed while preparing DOOM campaign content. Try again.");
     return 0;
 }
 
@@ -1344,30 +1393,41 @@ static int ae_paste_rows(char **live, size_t nl, char **incoming, size_t ni, int
     return n >= 0;
 }
 
-int sh_apply_prepare_asset(int context, const char *text, volatile long *cancel_flag)
+int sh_apply_prepare_asset_ex(int context, const char *text, volatile long *cancel_flag,
+                              char *err, size_t err_cap)
 {
     ae_asset_input in = {0};
     sh_modmanifest_list rows = {0};
     char **names = NULL;
     int failed = 0, ok = 0;
+    if (err && err_cap) err[0] = '\0';
     if (ae_on_main_thread() != 0 || !context || !text || !*text) return 0;
     in.context = context;
     in.cancel = cancel_flag;
     size_t count = sh_modmanifest_placed_names(text, strlen(text), &names, &failed);
+    if (failed) ae_asset_err(err, err_cap, "The selected asset text could not be read.");
     if (!failed && !count) ok = 1;
     if (!failed && count) {
         if (ae_asset_main(&in, ae_capture_asset_names) == 1) {
             sh_modserve_read_begin();
             __try { ok = ae_paste_rows(in.names, in.count, names, count, 2, &rows); }
             __finally { sh_modserve_read_end(); }
+            if (!ok) ae_asset_err(err, err_cap, "The required campaign or mod files for this asset could not be resolved.");
             for (size_t i = 0; ok && i < rows.count; ++i)
-                if (sh_modmanifest_row_is_stock(&rows.rows[i])) ok = ae_asset_stock(&in, &rows.rows[i]);
+                if (sh_modmanifest_row_is_stock(&rows.rows[i])) ok = ae_asset_stock(&in, &rows.rows[i], err, err_cap);
+        } else if (!ae_asset_cancelled(&in)) {
+            ae_asset_err(err, err_cap, "The editor was busy or not in an open map while preparing the asset. Try again.");
         }
     }
     sh_modmanifest_list_free(&rows);
     sh_modmanifest_names_free(in.names, in.count);
     sh_modmanifest_names_free(names, count);
     return ok;
+}
+
+int sh_apply_prepare_asset(int context, const char *text, volatile long *cancel_flag)
+{
+    return sh_apply_prepare_asset_ex(context, text, cancel_flag, NULL, 0);
 }
 
 static int ae_prepare_paste_content(const char *prefab_text, int prepared)

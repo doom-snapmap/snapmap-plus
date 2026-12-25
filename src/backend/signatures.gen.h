@@ -761,6 +761,7 @@ typedef enum sh_sig_id {
     SH_SIG_SwfWidgetChild,
     SH_SIG_SwfWidgetResolve,
     SH_SIG_TagInfoLookup,
+    SH_SIG_TargetCommandActivate,
     SH_SIG_TimelineGetElapsedTime,
     SH_SIG_TimelineReset,
     SH_SIG_TimelineStart,
@@ -1130,6 +1131,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_StridsSortBody 16
 #define SH_SIG_STEAL_SwfTextOnKeyCall 15
 #define SH_SIG_STEAL_TagInfoLookup 15
+#define SH_SIG_STEAL_TargetCommandActivate 14
 #define SH_SIG_STEAL_UiNotify 15
 #define SH_SIG_STEAL_UpdatePlayerWeaponSpread 14
 #define SH_SIG_STEAL_VfAmbientRead 15

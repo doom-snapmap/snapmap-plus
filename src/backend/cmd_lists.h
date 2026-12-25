@@ -29,6 +29,14 @@ int sh_cmd_lists_room(const uint8_t *cmdsys, uint32_t extra);
 void sh_cmd_note_flags(const char *name, uint32_t flags);
 int sh_cmd_online_allowed(const uint8_t *cmdsys, const char *name, int argc, int product);
 
+/* Authoritative host idTarget_Command::Activate queue: map-authored command
+ * statements queued on the host may run gameplay commands and CVar sets in
+ * shared sessions while still refusing product mutations and meta/file escapes. */
+void sh_cmd_map_target_queue(const char *command_text);
+int sh_cmd_map_target_consume(const char *name);
+void sh_cmd_map_target_clear(void);
+int sh_cmd_map_target_allowed(const char *name, int argc, int product);
+
 /* Sets the flags and backfills the developer list without growing it.
  * Returns commands walked and counts those without room in *left_out. */
 uint32_t sh_cmd_lists_unlock(uint8_t *cmdsys, uint32_t *left_out);

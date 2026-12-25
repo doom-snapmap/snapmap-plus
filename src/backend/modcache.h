@@ -124,8 +124,9 @@ int   sh_cache_stock_lookup(const char *name, char unit[65]);
 /* A stock row made outside a load: noted and composed, the composition indexed when it was built. */
 void  sh_cache_stock_ready(const struct sh_modmanifest_list *rows);
 /* Prepare stock bytes without publishing an index. Returns whether any
- * view was built. A cached view can still require publication. */
+ * view was built (1), already existed (0), or failed (-1 with *why when non-NULL). */
 int   sh_cache_stock_compose(const struct sh_modmanifest_list *rows);
+int   sh_cache_stock_compose_why(const struct sh_modmanifest_list *rows, char **why);
 /* 1 when `chash` is a pinned row noted from a map. */
 int   sh_cache_row_known(const char *chash);
 /* 1 when a unit's pointer from `source` (its "game" entry) is checked against this install's bytes before the unit

@@ -24,6 +24,8 @@ int sh_apply_engine_place_watch(int *seq, int *result, const char **reason);
 /* Worker only. Capture the current map's names on main and prepare any
  * additional stock composition before requesting the native paste. */
 int sh_apply_prepare_asset(int context, const char *text, volatile long *cancel_flag);
+int sh_apply_prepare_asset_ex(int context, const char *text, volatile long *cancel_flag,
+                              char *err, size_t err_cap);
 
 /* Maintenance after a successful native Frame, outside recovery. Unknown or
  * off-main callers do nothing. On leaving RUNNING, preserve verified persistent

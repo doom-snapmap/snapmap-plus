@@ -739,7 +739,9 @@ static void ms_prepare_payloads(const ms_index *x, const char *const *names, siz
                 if (!f->withdrawn && !f->refresh && !f->external && !f->is_shadow &&
                     !f->stock && !f->view_file && !f->product && f->disk && f->blob &&
                     f->size >= MS_PREFETCH_MIN && f->size <= left && strlen(f->blob) == SH_MB_HASH_HEX &&
-                    (ms_is_type(f->ptype, "model") || ms_is_type(f->ptype, "baseModel") || ms_is_type(f->ptype, "image"))) {
+                    (ms_is_type(f->ptype, "model") || ms_is_type(f->ptype, "baseModel") ||
+                     ms_is_type(f->ptype, "image") || ms_is_type(f->ptype, "cm") ||
+                     ms_is_type(f->ptype, "aas"))) {
                     ms_mesh_read *item = calloc(1, sizeof *item);
                     if (!item || !(item->path = _strdup(f->disk))) { free(item); break; }
                     item->ticket = ticket;
@@ -2504,7 +2506,9 @@ int sh_modserve_row_served_for(const sh_modmanifest_row *row, const char *subjec
         }
     }
     if (declared < 0) {
-        if (skipped >= 0)
+        if (sh_modmanifest_row_is_stock(row))
+            ms_set_cause(cause, "The DOOM campaign content for this %s could not be prepared on this computer.", what);
+        else if (skipped >= 0)
             ms_set_cause(cause, "This %s uses %s, which is installed but cannot be used: %s.", what, title,
                          x->bundles[skipped].cause ? x->bundles[skipped].cause : "its folder was skipped");
         else if (row->pinned && serving && title[0])

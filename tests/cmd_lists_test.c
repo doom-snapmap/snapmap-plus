@@ -157,6 +157,32 @@ int main(void)
     uint8_t empty[0x40] = {0};
     CHECK(!sh_cmd_online_allowed(empty, "g_gravity", 2, 0));
 
+    /* Authoritative host idTarget_Command queue: map-authored commands and gameplay
+     * CVar sets are consumed in FIFO order across comments, quotes, semicolons and
+     * wait statements, while console input and escape/product commands stay blocked. */
+    sh_cmd_map_target_clear();
+    sh_cmd_map_target_queue(
+        "// map start perks\r\n"
+        "givePlayerPerk \"pop_rocket;tier1\"; /* mid comment */ pm_zeroG_MoveScale 1.5\n"
+        "wait; ai_ScriptCmdEnt boss 1; g_setting_hud_show 0;\r\n");
+    CHECK(!sh_cmd_map_target_consume("god"));
+    CHECK(sh_cmd_map_target_consume("givePlayerPerk") && sh_cmd_map_target_allowed("givePlayerPerk", 2, 0));
+    CHECK(sh_cmd_map_target_consume("pm_zeroG_MoveScale") && sh_cmd_map_target_allowed("pm_zeroG_MoveScale", 2, 0));
+    CHECK(sh_cmd_map_target_consume("wait") && sh_cmd_map_target_allowed("wait", 1, 0));
+    CHECK(sh_cmd_map_target_consume("ai_ScriptCmdEnt") && sh_cmd_map_target_allowed("ai_ScriptCmdEnt", 3, 0));
+    CHECK(sh_cmd_map_target_consume("g_setting_hud_show") && sh_cmd_map_target_allowed("g_setting_hud_show", 2, 0));
+    CHECK(!sh_cmd_map_target_consume("g_setting_hud_show"));
+
+    CHECK(!sh_cmd_map_target_allowed("exec", 2, 0));
+    CHECK(!sh_cmd_map_target_allowed("verifiedExec", 2, 0));
+    CHECK(!sh_cmd_map_target_allowed("vstr", 2, 0));
+    CHECK(!sh_cmd_map_target_allowed("cvar_restart", 1, 0));
+    CHECK(!sh_cmd_map_target_allowed("quit", 1, 0));
+    CHECK(!sh_cmd_map_target_allowed("disconnect", 1, 0));
+    CHECK(!sh_cmd_map_target_allowed("devmap", 2, 0));
+    CHECK(!sh_cmd_map_target_allowed("sh_mods", 2, 1));
+    CHECK(sh_cmd_map_target_allowed("sh_help", 1, 1));
+
     printf("cmd_lists_test: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
 }

@@ -1209,8 +1209,13 @@ int sh_module_prefab_slot(struct sh_iface *self, sh_module_prefab_call *call)
     (void)self;
     if (!call) return 0;
     switch (call->op) {
-    case SH_MODULE_PREFAB_PREPARE_ASSET:
-        return sh_apply_prepare_asset(call->editor_context, call->text, call->cancel_flag);
+    case SH_MODULE_PREFAB_PREPARE_ASSET: {
+        char prep_err[320] = "";
+        int ok = sh_apply_prepare_asset_ex(call->editor_context, call->text, call->cancel_flag,
+                                           prep_err, sizeof prep_err);
+        if (!ok && prep_err[0]) mp_out(call, prep_err);
+        return ok;
+    }
     case SH_MODULE_PREFAB_STATE: {
         unsigned char *ed = mp_editor();
         int state = 0;

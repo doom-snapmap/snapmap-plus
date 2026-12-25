@@ -1567,12 +1567,27 @@ int sh_modserve_engine_set_cvar(const char *cvar, const char *value)
     return gate_set(NULL, cvar, value) == SH_MODSERVE_GATE_SET;
 }
 
+/* Stock snapEdit_logicHangTimeLimitSec (1.0s) aborts Play with "Error in map
+ * logic detected" whenever synchronous frame-1 decl, model, perk or sound loads
+ * exceed one second of wall time. snapEdit_actionActivationFrameLimit (500)
+ * still stops genuine synchronous infinite action loops immediately. */
+static void me_ensure_play_hang_limit(void)
+{
+    char *cur = NULL;
+    if (!gate_read(NULL, "snapEdit_logicHangTimeLimitSec", &cur) || !cur) return;
+    double v = atof(cur);
+    free(cur);
+    if (v >= 0.99 && v <= 1.01)
+        (void)gate_set(NULL, "snapEdit_logicHangTimeLimitSec", "15");
+}
+
 void sh_modserve_play_begin(void)
 {
     int on_main;
     sh_modhud_scene_play_begin();
     sh_modscene_place_play_begin();
     on_main = me_on_main();
+    if (on_main == 1) me_ensure_play_hang_limit();
     /* Companions first: Play precedes every spawn burst of the session
      * and does not parse the map again, so the map gate alone
      * misses a mod installed since the last map load. */
@@ -3459,7 +3474,10 @@ static int me_editor_rows(const char *phase, int first, int *todo, int *complete
 static void me_pass_prelude(const char *phase)
 {
     /* Retired index tables are freed at the start of an outermost pass. */
-    if (me_on_main() == 1 && !g_mark_depth) (void)sh_modserve_index_retire();
+    if (me_on_main() == 1 && !g_mark_depth) {
+        (void)sh_modserve_index_retire();
+        me_ensure_play_hang_limit();
+    }
     sh_modvt_before_pass(phase);
     sh_modsound_before_pass(phase);
     (void)sh_strids_scope_check();   /* string edits follow the open map's declared mods */
