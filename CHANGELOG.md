@@ -3,6 +3,24 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.25 -- 2026-12-25 (beta)
+
+**Faster startup, smoother mod switches, and campaign fixes**
+
+Starting DOOM with large mod libraries, switching mods on or off, and placing modded or campaign items in your map now finish much faster. This release also restores DOOM campaign assets that failed to prepare, prevents false map-logic errors on heavy Play loads, and smooths co-op lobbies, skins, and HUDs.
+
+### Improved
+- Starting DOOM, switching mods on or off, and browsing Toybox thumbnails finish much faster by reusing verified mod records across launches.
+- Toybox previews, sound banks, and textures load on demand for items you select or place, and switches show immediate feedback.
+
+### Fixed
+- Maps using DOOM campaign effects and props prepare their campaign content cleanly and report clear errors if an asset cannot be placed.
+- Heavy on-demand asset loading at the start of Play no longer triggers a false map-logic hang error, and repeat Play spawns updated demon encounters.
+- Map command nodes run on the host in co-op matches while shared sessions keep interactive console cheats locked.
+- Co-op sessions pace network updates, keep late host Player HUD choices, hide Praetor cosmetics on custom skins, and avoid unnecessary publish re-uploads.
+
+_Plus 2 smaller fixes and internal changes._
+
 ## v1.0.0-beta.24 -- 2026-12-23 (beta)
 
 **Co-op skin sync, multiplayer fixes, and Mods tab details**
