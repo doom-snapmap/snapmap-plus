@@ -173,6 +173,17 @@ static int current(const ms_index *x, const ms_module *module, sh_module_row *ou
     return g_index == x;
 }
 
+/* The palette mesh owns the room's material edges. A snapModule file
+ * doesn't explicitly name the mesh the private loader opens for it. */
+int ms_module_model(const ms_index *x, int root)
+{
+    for (int i = 0; i < x->nmodules; ++i) {
+        const ms_module *m = x->modules + i;
+        if (m->file[0] == root && !*m->row.reason) return m->file[2];
+    }
+    return -1;
+}
+
 static int admit(const char *name, sh_module_row *out, char *revision, int native)
 {
     const ms_index *x = NULL;

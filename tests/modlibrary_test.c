@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "modlibrary.h"
+#include "modmanifest.h"
 #include "mod_test_util.h"
 #include "store_lock.h"
 
@@ -20,10 +21,12 @@ static int failures;
 
 static unsigned g_logged;
 static char g_log[64][600];
+static HANDLE waiting_for_index;
 void backend_log(const char *message)
 {
     strncpy_s(g_log[g_logged % 64], sizeof g_log[0], message, _TRUNCATE);
     g_logged++;
+    if (waiting_for_index && strstr(message, "map open is waiting")) SetEvent(waiting_for_index);
 }
 static int log_has(const char *needle)
 {
@@ -1321,6 +1324,91 @@ static void test_boot_release(const char *tmp)
     CloseHandle(g_between_seen);
 }
 
+static DWORD WINAPI wait_for_rows(void *rows)
+{
+    sh_ms_boot_wait_for_rows(rows);
+    return 0;
+}
+
+static void pause_before_last(unsigned built)
+{
+    if (built != 2) return;
+    SetEvent(publish_entered);
+    WaitForSingleObject(publish_release, 10000);
+}
+
+static void test_boot_priority(const char *tmp)
+{
+    char root[MAX_PATH], dirs[3][MAX_PATH * 2], image[MAX_PATH * 2];
+    sh_modmanifest_row rows[3] = {0};
+    sh_ms_sync_stats st;
+    sh_ms_boot_wait_for_rows(NULL);
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\priority\\mods", tmp);
+    CHECK(sh_ms_set_root(root));
+    for (int i = 0; i < 3; ++i) {
+        _snprintf_s(dirs[i], sizeof dirs[i], _TRUNCATE, "%s\\pack%d", root, i);
+        make_small_mod(dirs[i], "priority");
+        /* A real binary prefix. The salt check must not reopen it after a decl edit. */
+        _snprintf_s(image, sizeof image, _TRUNCATE, "%s\\images\\a.bimage", dirs[i]);
+        FILE *f = NULL;
+        CHECK(!fopen_s(&f, image, "ab") && f);
+        if (f) { fputc(0, f); fclose(f); }
+    }
+    CHECK(sh_ms_sync(&RESOLVER, &st) && st.rebuilt == 3);
+    for (int i = 0; i < 3; ++i) {
+        sh_mb_bundle b;
+        CHECK(sh_mb_load_folder(dirs[i], &b));
+        strcpy_s(rows[i].salt, sizeof rows[i].salt, b.id);
+        sh_mb_free(&b);
+        mt_write(dirs[i], "entities\\thing.decl", "{ inherit = \"prop/prop_base\"; }");
+    }
+    HANDLE held = CreateFileA(image, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    CHECK(held != INVALID_HANDLE_VALUE);
+    sh_ms_boot_begin();
+    publish_entered = CreateEventW(NULL, TRUE, FALSE, NULL);
+    publish_release = CreateEventW(NULL, TRUE, FALSE, NULL);
+    waiting_for_index = CreateEventW(NULL, FALSE, FALSE, NULL);
+    sh_ms_test_between_folders = pause_before_last;
+    g_boot_rescans = 0;
+    g_logged = 0;
+    sh_modmanifest_list wanted = { &rows[2], 1 };
+    HANDLE first = CreateThread(NULL, 0, wait_for_rows, &wanted, 0, NULL);
+    CHECK(WaitForSingleObject(waiting_for_index, 5000) == WAIT_OBJECT_0);
+    CHECK(sh_ms_boot_sync(&RESOLVER, boot_rescan, 1));
+    sh_ms_boot_release();
+    CHECK(WaitForSingleObject(publish_entered, 5000) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(first, 5000) == WAIT_OBJECT_0);
+    CHECK(g_boot_rescans == 1 && log_has("pack2 built:") && !sh_ms_boot_pending_folder(dirs[2]));
+    /* The early index keeps each identity, but never serves a stale build. */
+    sh_ms_list list;
+    CHECK(sh_ms_enumerate(&list));
+    for (int i = 0; i < 3; ++i) {
+        const sh_ms_entry *e = sh_ms_find_salt(&list, rows[i].salt, NULL);
+        CHECK(e && (i == 2 ? sh_ms_entry_usable(e) : !e->loaded));
+    }
+    sh_ms_list_free(&list);
+    /* A late open requiring both other packs must wait until their publication. */
+    sh_modmanifest_list others = { rows, 2 };
+    HANDLE late = CreateThread(NULL, 0, wait_for_rows, &others, 0, NULL);
+    CHECK(WaitForSingleObject(waiting_for_index, 5000) == WAIT_OBJECT_0);
+    CHECK(WaitForSingleObject(late, 0) == WAIT_TIMEOUT);
+    SetEvent(publish_release);
+    CHECK(WaitForSingleObject(late, 5000) == WAIT_OBJECT_0);
+    sh_ms_boot_wait_for_rows(NULL);
+    CHECK(g_boot_rescans == 2 && sh_ms_sync_pending() == 0);
+    CHECK(sh_ms_enumerate(&list));
+    for (int i = 0; i < 3; ++i) CHECK(sh_ms_entry_usable(sh_ms_find_salt(&list, rows[i].salt, NULL)));
+    sh_ms_list_free(&list);
+    sh_ms_test_between_folders = NULL;
+    CloseHandle(first);
+    CloseHandle(late);
+    CloseHandle(publish_entered);
+    CloseHandle(publish_release);
+    CloseHandle(waiting_for_index);
+    waiting_for_index = NULL;
+    CloseHandle(held);
+}
+
 static void test_recycle(const char *tmp)
 {
     char root[MAX_PATH], outside[MAX_PATH], precious[MAX_PATH], dir[MAX_PATH], cmd[MAX_PATH * 3], cause[300];
@@ -1852,6 +1940,7 @@ int main(int argc, char **argv)
     test_boot_sync(fixture, tmp);
     test_map_open_waits_for_publication();
     test_boot_release(tmp);
+    test_boot_priority(tmp);
     test_foreign_workshop_salt_rotation(tmp);
     test_record_housekeeping(tmp);
     sh_ms_set_root(NULL);

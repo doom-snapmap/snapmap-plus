@@ -596,8 +596,10 @@ static void editor_placement_poll_activates_an_owed_listing(void)
 
 static const char *g_history_items[4];
 static size_t g_history_count;
+static int g_history_reads;
 static int fake_history_names(sh_modscope_name_fn emit, void *context)
 {
+    ++g_history_reads;
     size_t i;
     for (i = 0; i < g_history_count; i++) emit(context, g_history_items[i]);
     return (int)g_history_count;
@@ -665,6 +667,18 @@ static void editor_undo_history_keeps_its_content_declared(void)
     sh_modmanifest_names_free(names, count);
     CHECK(sh_modscope_placed_names(&names, &count) == 1 && count == 1 && !strcmp(names[0], "snapmaps/props/barrel"));
     sh_modmanifest_names_free(names, count);
+
+    /* Two serializations need only one editor listing. Do not drop the
+     * undo-only unit even for a frame while the save is being written. */
+    g_history_reads = 0;
+    for (int i = 0; i < 2; ++i) {
+        sh_modmanifest_save_state state;
+        sh_modmanifest_save_prepare("{}", 2, &state);
+        sh_modmanifest_save_finish(&state, 2, 2, 1, NULL);
+        CHECK(!g_history_reads && scope_has_hash(placed_hash));
+    }
+    CHECK(sh_modscope_poll_main(NULL) == 1);
+    CHECK(g_history_reads == 1 && scope_has_hash(placed_hash) && g_activate_count == 1);
 
     /* the history lets go of it (a new edit drops the redo tail): withdrawn */
     g_history_count = 0;

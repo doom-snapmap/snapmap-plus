@@ -32,7 +32,7 @@ void sh_modserve_test_reset_registration(void);
 void sh_modserve_test_reset_gates(void);
 unsigned sh_modserve_test_gates_owned(void);
 
-static int g_failed;
+static int g_failed, g_index_bench;
 #define CHECK(expr) do {                                                        \
     if (!(expr)) {                                                              \
         fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #expr); \
@@ -47,6 +47,8 @@ static size_t g_log_len;
 
 void backend_log(const char *message)
 {
+    if (g_index_bench && message && (strstr(message, "inventory timings") || strstr(message, "serving snapshots") ||
+        strstr(message, "index built") || strstr(message, "skipped:"))) puts(message);
     size_t n = message ? strlen(message) : 0;
     if (g_log_len + n + 2 < sizeof g_log) {
         memcpy(g_log + g_log_len, message, n);
@@ -854,6 +856,15 @@ static void test_component_reuse(void)
     state = SH_MB_STOCK_OK;
     CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 1 && changed);
     CHECK(open_text(A_ENT, text, sizeof text) == 1 && strstr(text, "\"pickup/item\""));
+    const char *previous = sh_ms_root();
+    CHECK(sh_ms_set_root(root) && sh_modserve_index_boot() == 1);
+    log_clear();
+    CHECK(sh_modserve_index_boot() == 1 && log_has("serving snapshots: 1 restored"));
+    state = SH_MB_STOCK_ABSENT;
+    log_clear();
+    CHECK(sh_modserve_index_boot() == 1 && log_has("serving snapshots: 0 restored, 1 saved"));
+    CHECK(open_text(A_ENT, text, sizeof text) == 1 && strstr(text, "\"mods/alexpink/pickup/item\""));
+    CHECK(sh_ms_set_root(previous));
     sh_mb_set_stock_ops(NULL);
 }
 
@@ -7576,6 +7587,14 @@ static void test_namespace_maps(void)
         log_clear();
         CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 1 && !changed &&
               log_has("reused serving transforms for 1 of 1"));
+        const char *previous = sh_ms_root();
+        CHECK(sh_ms_set_root(root) && sh_modserve_index_boot() == 1);
+        log_clear();
+        CHECK(sh_modserve_index_boot() == 1 && log_has("serving snapshots: 1 restored"));
+        CHECK(sh_modserve_own_event("bbank000", from) && !sh_modserve_own_event("bbank000", to));
+        CHECK(sh_modserve_lookup(req, &hit) && hit.size == sizeof b2);
+        CHECK(sh_ms_set_root(previous));
+        sh_modserve_scope_enable(0);
     }
 }
 
@@ -9805,6 +9824,8 @@ static void test_placement_module(void)
     CHECK(sh_modserve_placement_active());
     CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) >= 0);
     CHECK(sh_modserve_placement_prune(&plan) == 1);
+    CHECK(sh_modserve_placement_tracks("generated/decls/env/mods/khmod000/sky.decl"));
+    CHECK(!sh_modserve_placement_tracks("generated/decls/env/mods/khmod000/other_env.decl"));
     int room = 0, sky = 0;
     for (int i = 0; i < plan.count; ++i) {
         room |= !strcmp(plan.steps[i].name, "mods/khmod000/room_env");
@@ -9813,6 +9834,21 @@ static void test_placement_module(void)
     CHECK(room && sky);
     sh_modserve_plan_free(&plan);
     sh_modserve_placement_end();
+    CHECK(sh_modserve_placement_tracks("generated/decls/env/mods/khmod000/other_env.decl"));
+    sh_modserve_map_preview_roots(names, 1);
+    CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) == 4);
+    CHECK(sh_modserve_map_prune(&plan) == 1 && plan.count == 3);
+    CHECK(step_index(&plan, "env", "mods/khmod000/other_env") == -1);
+    sh_modserve_plan_free(&plan);
+    const char *missing[] = { "mods/khmod000/unresolved" };
+    sh_modserve_map_preview_roots(missing, 1);
+    CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) == 4 && !sh_modserve_map_prune(&plan));
+    sh_modserve_plan_free(&plan);
+    sh_modserve_map_preview_roots(names, 1);
+    (void)sh_modserve_scope_set(list, 1, 1);
+    CHECK(sh_modserve_plan_bundles(list, 1, &plan, NULL) == 4);
+    CHECK(sh_modserve_map_prune(&plan) == 0);
+    sh_modserve_plan_free(&plan);
     (void)sh_modserve_scope_mode(mode);
     (void)sh_modserve_scope_set(NULL, 0, 0);
     sh_modserve_scope_enable(on);
@@ -10021,17 +10057,60 @@ static void test_placement_scope(void)
     CHECK(sh_modserve_index_build(g_root) >= 6);
 }
 
+static void test_catalog_load(void)
+{
+    static const fx_file files[] = {
+        { "generated/decls/snapeditorentitydef/mods/preview0/tile.decl", "{}", -1, "snapEditorEntityDef",
+          "mods/preview0/tile", "[{\"type\":\"entityDef\",\"name\":\"mods/preview0/tile\"},"
+          "{\"type\":\"md6Def\",\"name\":\"mods/preview0/preview.md6\"},"
+          "{\"type\":\"material\",\"name\":\"mods/preview0/icon\"}]", '1' },
+        { "generated/decls/entitydef/mods/preview0/tile.decl", "{}", -1, "entityDef", "mods/preview0/tile",
+          "[{\"type\":\"aiBehavior\",\"name\":\"mods/preview0/brain\"}]", '2' },
+        { "generated/decls/md6def/mods/preview0/preview.md6.decl", "{}", -1, "md6Def",
+          "mods/preview0/preview.md6", NULL, '3' },
+        { "generated/decls/material/mods/preview0/icon.decl", "{}", -1, "material", "mods/preview0/icon", NULL, '4' },
+        { "generated/decls/aibehavior/mods/preview0/brain.decl", "{}", -1, "aiBehavior", "mods/preview0/brain", NULL, '5' }
+    };
+    char root[MAX_PATH], hash[65];
+    const char *list[] = {hash};
+    sh_modserve_plan p;
+    strcpy_s(root, sizeof root, g_root);
+    *strrchr(root, '\\') = 0;
+    strcat_s(root, sizeof root, "\\catalog\\mods");
+    make_bundle(root, "preview0", "preview0", 'b', NULL, files, 5, NULL);
+    hash64('b', hash);
+    CHECK(sh_modserve_index_build(root) == 1);
+    CHECK(sh_modserve_plan_preview(&p) == 5);
+    g_calls[0] = 0;
+    CHECK(sh_modserve_plan_run(&p, &g_fake, "editor") == 5);
+    CHECK(strstr(g_calls, "R:md6Def:") && !strstr(g_calls, "P:md6Def:"));
+    CHECK(strstr(g_calls, "R:aiBehavior:") && !strstr(g_calls, "P:aiBehavior:"));
+    CHECK(!sh_modserve_plan_unvisited(&p));
+    CHECK(strstr(g_calls, "P:entityDef:") && strstr(g_calls, "P:material:") && strstr(g_calls, "P:snapEditorEntityDef:"));
+    sh_modserve_plan_free(&p);
+    CHECK(sh_modserve_plan_bundles(list, 1, &p, NULL) == 4);
+    CHECK(sh_modserve_plan_unvisited(&p) == 2);
+    g_calls[0] = 0;
+    CHECK(sh_modserve_plan_run(&p, &g_fake, "map") == 4);
+    CHECK(strstr(g_calls, "P:md6Def:") && strstr(g_calls, "brain"));
+    sh_modserve_plan_free(&p);
+    CHECK(sh_modserve_index_build(g_root) >= 6);
+}
+
 int sh_modserve_test_mesh_ready(void);
 
 static void test_placement_mesh(void)
 {
     const char *names[] = { "mods/meshprep/a" };
     fx_file files[] = {
-        { "generated/decls/snapeditorentitydef/mods/meshprep/a.decl",
-          "{ edit = { entityDef = \"mods/meshprep/a\"; } }", -1, "snapEditorEntityDef", "mods/meshprep/a",
-          "[{\"type\":\"baseModel\",\"name\":\"md6/mods/meshprep/a.md6mesh\"}]", '2' },
+        { "generated/decls/snapeditorentitydef/mods/meshprep/tile.decl",
+          "{ edit = { entityDef = \"mods/meshprep/a\"; } }", -1, "snapEditorEntityDef", "mods/meshprep/tile",
+          "[{\"type\":\"entityDef\",\"name\":\"mods/meshprep/a\"},"
+          "{\"type\":\"baseModel\",\"name\":\"md6/mods/meshprep/a.md6mesh\"}]", '2' },
         { "generated/basemodel/md6/mods/meshprep/a.bmd6model", NULL, -1,
-          "baseModel", "md6/mods/meshprep/a.md6mesh", NULL, '3' }
+          "baseModel", "md6/mods/meshprep/a.md6mesh", "[{\"type\":\"image\",\"name\":\"mods/meshprep/a\"}]", '3' },
+        { "generated/image/mods/meshprep/a.bimage", NULL, -1, "image", "mods/meshprep/a", NULL, '4' },
+        { "generated/decls/entitydef/mods/meshprep/a.decl", "{}", -1, "entityDef", "mods/meshprep/a", NULL, '5' }
     };
     int mode = sh_modserve_scope_mode_get(), on = sh_modserve_scope_enabled();
     char top[MAX_PATH], root[MAX_PATH], hash[65], sha[65], *slash;
@@ -10042,7 +10121,7 @@ static void test_placement_mesh(void)
     if (!mesh) { CHECK(0); return; }
     memset(mesh, 'M', size);
     mesh[size] = 0;
-    files[1].body = mesh;
+    files[1].body = files[2].body = mesh;
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) *slash = 0;
@@ -10051,7 +10130,7 @@ static void test_placement_mesh(void)
     g_bundle_extra = "\"requirements\": {\"cvars\": {\"g_useResourceBlackList\": \"0\"}},\n  ";
     sh_mb_sha256_hex(mesh, size, sha);
     g_fx_sha = sha;
-    make_bundle(root, "meshprep", "meshprep", 'c', NULL, files, 2, NULL);
+    make_bundle(root, "meshprep", "meshprep", 'c', NULL, files, 4, NULL);
     g_bundle_extra = g_fx_sha = NULL;
     hash64('c', hash);
     sh_modserve_scope_enable(1);
@@ -10071,8 +10150,11 @@ static void test_placement_mesh(void)
     sh_modserve_stats before, after;
     sh_modserve_get_stats(&before);
     CHECK(sh_modserve_open(files[1].path, &bytes, &len) == 1 && bytes && len == size && !memcmp(bytes, mesh, len));
+    if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
+    CHECK(sh_modserve_test_mesh_ready());
+    CHECK(sh_modserve_open(files[2].path, &bytes, &len) == 1 && bytes && len == size && !memcmp(bytes, mesh, len));
     sh_modserve_get_stats(&after);
-    CHECK(after.cache_hits == before.cache_hits + 1 && !sh_modserve_test_mesh_ready());
+    CHECK(after.cache_hits == before.cache_hits + 2 && !sh_modserve_test_mesh_ready());
     if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
     sh_modserve_placement_end();
     sh_modserve_prepare_mesh(names, 1);
@@ -10084,10 +10166,127 @@ static void test_placement_mesh(void)
     free(mesh);
 }
 
-int main(void)
+static void test_startup_snapshots(void)
+{
+    static const fx_file rows[] = {
+        { A_ENT, "{ material = \"materials/blue\"; }", -1, "entityDef", "mods/alexpink/imp", NULL, '4' },
+        { A_SEDEF, "{ edit = { entityDef = \"entities/imp\"; displayNameTag = \"#str_tile\"; } }", -1,
+          "snapEditorEntityDef", "mods/alexpink/imp", "[{\"type\":\"entityDef\",\"name\":\"mods/alexpink/imp\"}]", '5' },
+    };
+    char root[MAX_PATH], path[MAX_PATH], src[MAX_PATH], text[128], output[MAX_PATH] = {0};
+    const char *previous = sh_ms_root(), *entity = rows[0].pname;
+    int scoped = sh_modserve_scope_enabled();
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s-snapshot", g_root);
+    _snprintf_s(path, sizeof path, _TRUNCATE, "%s\\served\\alexpink.idx", mt_cache_dir(root));
+    _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\rows\\entities\\imp.decl", root);
+    g_bundle_extra = "\"strings\":{\"en\":{\"tile\":\"First\"}},";
+    make_bundle(root, "rows", "alexpink", 'a', NULL, rows, 2, NULL);
+    g_bundle_extra = NULL;
+    CHECK(sh_ms_set_root(root));
+    for (int pass = 0; pass < 8; ++pass) {
+        if (pass == 2) write_file(path, "truncated", 9);
+        if (pass == 3 && output[0]) CHECK(DeleteFileA(output));
+        if (pass == 4) {
+            static const char edit[] = "{ material = \"materials/teal\"; }";
+            CHECK(sizeof edit - 1 == strlen(rows[0].body));
+            write_file(src, edit, sizeof edit - 1);
+        }
+        if (pass == 6) {
+            FILE *file = NULL;
+            CHECK(!fopen_s(&file, path, "r+b") && file);
+            if (file) {
+                CHECK(!fseek(file, -1, SEEK_END));
+                int last = fgetc(file);
+                CHECK(last != EOF && !fseek(file, -1, SEEK_END) && fputc(last ^ 1, file) != EOF);
+                fclose(file);
+            }
+        }
+        if (pass == 7) {
+            static const char meta[] = "{\"name\":\"Renamed\",\"strings\":{\"en\":{\"tile\":\"New\"}},"
+                                       "\"snapmap-plus\":{\"format\":2,\"salt\":\"alexpink\"}}";
+            _snprintf_s(src, sizeof src, _TRUNCATE, "%s\\rows\\mod.json", root);
+            write_file(src, meta, sizeof meta - 1);
+        }
+        log_clear();
+        CHECK(sh_modserve_index_boot() == 1);
+        CHECK(log_has(pass == 1 || pass == 5 ? "serving snapshots: 1 restored" : "serving snapshots: 0 restored, 1 saved"));
+        CHECK(log_has("inputs=0 outputs=0") == (pass == 1 || pass == 5));
+        sh_modserve_hit hit;
+        CHECK(open_text(A_ENT, text, sizeof text) == 1 && strstr(text, pass < 4 ? "mods/alexpink/blue" : "mods/alexpink/teal"));
+        if (!pass && sh_modserve_lookup(A_ENT, &hit) && hit.disk_path && strstr(hit.disk_path, "\\served\\files\\"))
+            strcpy_s(output, sizeof output, hit.disk_path);
+        CHECK(output[0]);
+        char *title = NULL;
+        sh_modserve_placed_labels(&entity, 1, &title);
+        CHECK(title && !strcmp(title, pass == 7 ? "New" : "First"));
+        free(title);
+        sh_modserve_boot_reads_done();
+        CHECK(log_has("startup reads: 1 hits"));
+    }
+    sh_modserve_plan plan = {0};
+    CHECK(sh_modserve_plan_preview(&plan) == 2);
+    CHECK(sh_modserve_plan_run(&plan, &g_fake, "switch") == 2);
+    sh_modserve_plan_free(&plan);
+    CHECK(sh_ms_set_disabled("alexpink", 1));
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), NULL) == 0 && !sh_modserve_lookup(A_ENT, NULL));
+    CHECK(sh_ms_set_disabled("alexpink", 0));
+    log_clear();
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), NULL) == 1 && log_has("serving snapshots: 1 restored"));
+    CHECK(!sh_modserve_refresh_new_pending());
+    CHECK(sh_modserve_plan_preview(&plan) == 2);
+    sh_modserve_plan_free(&plan);
+    CHECK(open_text(A_ENT, text, sizeof text) == 1 && strstr(text, "mods/alexpink/teal"));
+    CHECK(sh_ms_set_root(previous));
+    sh_modserve_scope_enable(scoped);
+}
+
+/* Boot prunes derived files. Require an explicit, disposable copy of a profile. */
+static int index_bench(const char *profile, const char *salt)
+{
+    char root[MAX_PATH], marker[MAX_PATH];
+    if (_snprintf_s(root, sizeof root, _TRUNCATE, "%s\\mods", profile) < 0 ||
+        _snprintf_s(marker, sizeof marker, _TRUNCATE, "%s\\.index-bench", profile) < 0 ||
+        GetFileAttributesA(marker) == INVALID_FILE_ATTRIBUTES || GetFileAttributesA(root) == INVALID_FILE_ATTRIBUTES ||
+        !sh_ms_set_root(root)) {
+        fprintf(stderr, "Use --index-bench with a temporary profile containing mods\\ and a .index-bench marker.\n");
+        return 2;
+    }
+    g_index_bench = 1;
+    int admitted = sh_modserve_index_boot();
+    sh_modserve_plan plan = {0};
+    int preview = sh_modserve_plan_preview(&plan), staged = 0;
+    for (int i = 0; i < plan.count; ++i) staged += plan.steps[i].source_only;
+    sh_modserve_plan_free(&plan);
+    int palette = sh_modserve_plan_palette(&plan);
+    sh_modserve_plan_free(&plan);
+    sh_modserve_boot_reads_done();
+    printf("index bench: %d admitted, %d preview steps (%d source only), %d palette steps\n",
+           admitted, preview, staged, palette);
+    if (salt) {
+        if (!sh_modserve_salt_area(salt) || sh_ms_disabled(salt)) return 2;
+        for (int disabled = 1; disabled >= 0; --disabled) {
+            double start = now_ns();
+            if (!sh_ms_set_disabled(salt, disabled)) return 2;
+            sh_modserve_prepared *p = sh_modserve_index_prepare_switch();
+            double prepared = now_ns();
+            int changed = 0, n = sh_modserve_index_commit(p, &changed);
+            printf("%s: prepare %.2f ms, commit %.2f ms, %d admitted\n", disabled ? "disable" : "enable",
+                   (prepared - start) / 1e6, (now_ns() - prepared) / 1e6, n);
+            if (!changed || n != admitted - disabled || !!sh_modserve_salt_area(salt) == disabled) {
+                sh_ms_set_disabled(salt, 0);
+                return 1;
+            }
+        }
+    }
+    return admitted <= 0 || preview < 0 || palette < 0;
+}
+
+int main(int argc, char **argv)
 {
     char top[MAX_PATH];
     char *slash;
+    if ((argc == 3 || argc == 4) && !strcmp(argv[1], "--index-bench"))
+        return index_bench(argv[2], argc == 4 ? argv[3] : NULL);
     build_fixture();
     test_render_reload_batch();
     test_index_listeners();
@@ -10191,8 +10390,10 @@ int main(void)
     test_placement_registries();
     test_placement_module();
     test_placement_mesh();
+    test_catalog_load();
     test_prepared_cost();
     test_component_reuse();
+    test_startup_snapshots();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) { *slash = 0; remove_tree(top); }

@@ -89,17 +89,22 @@ int main(void)
     *(const char **)(def + DEFSUB_INHERIT_OFF) = entity;
 
     /* The live map contains the picker entity and room. Cursor changes and cancel leave the stock snapshot selected. */
+    char preview[256];
+    assert(sh_editor_preview_root(editor, preview, sizeof preview) && !strcmp(preview, entity));
+    assert(!sh_editor_preview_root(editor, preview, 4));
     assert(sh_editor_placed_names(editor, collect, NULL) == 0 && entities == 0 && rooms == 0 &&
            view_lights == 0 && view_dusts == 0 && filters == 0);
     *(const char **)(def + DEFSUB_INHERIT_OFF) = fx;
     assert(sh_editor_placed_names(editor, collect, NULL) == 0 && effects == 0);
     *(void **)(editor + ED_LIVE_MAP_OFF) = stock;
+    assert(!sh_editor_preview_root(editor, preview, sizeof preview));
     assert(sh_editor_placed_names(editor, collect, NULL) == 0 && entities == 0 && rooms == 0);
 
     /* Space commits this map, then the picker can immediately create and retype another preview. Built-in filter
      * slots 0..55 and SNAP_MODULE_AUTO_VIEW room props remain excluded. */
     *(const char **)(def + DEFSUB_INHERIT_OFF) = entity;
     *(void ***)(history + SH_EDITOR_UNDO_CURSOR_OFF) = &snapshots[1];
+    assert(!sh_editor_preview_root(editor, preview, sizeof preview));
     assert(sh_editor_placed_names(editor, collect, NULL) == 1 && entities == 1 && rooms == 1 && !effects &&
            view_lights == 0 && view_dusts == 0 && filters == 0);
     *(void ***)(history + SH_EDITOR_UNDO_CURSOR_OFF) = &snapshots[0];  /* Undo */

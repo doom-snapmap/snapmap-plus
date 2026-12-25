@@ -146,6 +146,8 @@ static void ms_batch_close(ms_batch *batch)
     free(batch->storage);
 }
 
+static void ms_snapshot_source(ms_index *x, ms_bundle *b, const ms_file *f, const unsigned char *bytes, size_t len);
+
 /* A NULL key set means the second pass, which adjusts copied namespaces in
  * binary files as well. The worker never owns a reference into the arena
  * after its batch has joined. */
@@ -161,6 +163,8 @@ static int ms_batch_transform(ms_batch_file *job, ms_index *x, ms_bundle *b, sh_
     } else {
         char *bound = NULL;
         size_t bound_len = len, tl = 0;
+        if (b->snapshot && (f->is_sedef || ms_is_type(f->ptype, "entityDef")))
+            ms_snapshot_source(x, b, f, bytes, len);
         if (!b->place && f->is_sedef && !strncmp(f->pname, ns, strlen(ns)) &&
             !ms_capture_caption(x, f, catalogs, (const char *)bytes, len)) return 0;
         if (f->need_count && ms_is_type(f->ptype, "entityDef") && !_strnicmp(f->pname, ns, strlen(ns))) {

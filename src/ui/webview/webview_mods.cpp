@@ -98,6 +98,11 @@ static bool ui_mods_read_only(int action)
 
 int ui_mods_action_code(const std::wstring &name) { return sh_mods_message::action_code(name); }
 
+static bool ui_mods_switch(int action)
+{
+    return action == SH_MODS_ACT_ENABLE || action == SH_MODS_ACT_DISABLE;
+}
+
 /* Splice backend JSON (UTF-8) into an envelope (invalid bytes replaced with U+FFFD). */
 static void ui_mods_post(const std::wstring &head, const std::string &body, const wchar_t *tail)
 {
@@ -196,7 +201,7 @@ static DWORD WINAPI ui_mods_thread(LPVOID)
         SecureZeroMemory(&job.arg[0], job.arg.size());
         job.arg.clear();
     }
-    if (!ui_mods_read_only(job.action)) {
+    if (!ui_mods_read_only(job.action) && !ui_mods_switch(job.action)) {
         sh_mods_call call = {};
         call.op = SH_MODS_LIST_VIEW;
         call.capture = ui_mods_on_main;
@@ -294,6 +299,10 @@ static void ui_mods_finish()
         g_mods_doc_gen = job.list_gen;
         ui_mods_post(job.pushed ? L"{\"kind\":\"mods\",\"pushed\":true,\"data\":" : L"{\"kind\":\"mods\",\"data\":",
                       job.list_doc, L"}");
+    } else if (ui_mods_switch(job.action)) {
+        /* Deliver the engine result before walking the library for sizes,
+         * details and thumbnails. A later write can queue behind that read. */
+        g_mods_list_pending = true;
     } else if (job.pushed) {
         /* A pushed refresh the game did not answer: the page keeps its document; asked again later. */
         g_mods_push_next = GetTickCount64() + 2000;

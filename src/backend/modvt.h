@@ -33,9 +33,8 @@
  * A stock material never meets a board record, so its parameters and the
  * game's own board are untouched.
  *
- * Which boards: one per board name the loaded map serves, from the build the
- * map serves (sh_modserve_each_served_here: the map's own copy of a salt, or
- * the root folder's; in the editor every mod whose rows the Toybox shows).
+ * Which boards: the loaded map's unit members and the active Toybox preview.
+ * Catalog visibility on its own never reserves a record.
  *
  * When (DOOM's game thread only): the render thread and the renderer's view
  * jobs read the record table every frame (the per-view setter, and the
@@ -121,6 +120,7 @@ typedef struct sh_modvt_family {
     char bundle_hash[65];
     unsigned members;                    /* bit N-1: member _sq<N> is served */
     uint64_t bytes;                      /* sum of the members' sizes */
+    int preview;                         /* no placed unit needs this board */
 } sh_modvt_family;
 
 /* The boards the loaded map serves, in index order (one per name; a name two

@@ -26,6 +26,9 @@ typedef struct projection {
     choice *choices;
 } projection;
 static projection shown;
+/* Native palette rebuilds also run outside Blueprint Add. Only the
+ * active Add widget borrows a projection containing all custom rooms. */
+static module_ptr add_mode;
 /* The active widget outlives an empty projection (last mod disabled).
  * Keep enough context to lend it new descriptors after a later enable. */
 static struct {
@@ -238,8 +241,10 @@ static void project(module_ptr mode, module_ptr e, int view, const char *remembe
 static void enter(module_ptr mode, module_ptr b, module_ptr e)
 {
     sh_module_picker_detach();
+    add_mode = NULL;
     if (!e || MD(int, e, 0x206d8) <= 0)
         return;
+    add_mode = mode;
     ((mode_fn)original[0])(mode, b, e);
 }
 static void present(module_ptr mode, module_ptr e, int view, int native_rebuild)
@@ -255,7 +260,7 @@ static void present(module_ptr mode, module_ptr e, int view, int native_rebuild)
     }
     if (native_rebuild)
         ((rebuild_fn)original[1])(mode, e, view);
-    if (busy)
+    if (busy || mode != add_mode)
         return;
     busy++;
     picker.mode = mode;
@@ -275,6 +280,7 @@ static void rebuild(module_ptr mode, module_ptr e, int view)
 }
 static void leave(module_ptr mode, module_ptr b, module_ptr e)
 {
+    add_mode = NULL;
     sh_module_picker_detach();
     ((mode_fn)original[2])(mode, b, e);
 }

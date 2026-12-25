@@ -3016,10 +3016,11 @@ typedef struct mu_scan {
     int split, unchanged;
 } mu_scan;
 
-static void mu_prepare(mu_scan *scan)
+static void mu_prepare(mu_scan *scan, int switching)
 {
     scan->split = mu_engine()->rescan == sh_modserve_index_rescan;
-    scan->index = scan->split ? sh_modserve_index_prepare() : NULL;
+    scan->index = !scan->split ? NULL :
+        switching ? sh_modserve_index_prepare_switch() : sh_modserve_index_prepare();
 }
 
 /* Main thread. A failed preparation never falls back to scanning on the
@@ -3176,7 +3177,7 @@ static int mu_defer(int action, int ok, const char *msg, char *members)
     a->action = action;
     a->ok = ok;
     a->members = members;
-    mu_prepare(&a->scan);
+    mu_prepare(&a->scan, 0);
     mu_result_head(&b, action, ok, msg);
     if (members) mu_puts(&b, members);
     mu_kbool(&b, "apply", 1, 0);
@@ -3198,7 +3199,7 @@ static int mu_file_result(sh_mods_call *call, int action, int ok, const char *ms
         if (!call || !call->capture) return mu_defer(action, ok, msg, extra->p);
         game.scan = &scan;
         for (int attempt = 0; attempt < MU_APPLY_ATTEMPTS; ++attempt) {
-            mu_prepare(&scan);
+            mu_prepare(&scan, 0);
             int ran = call->capture(mu_game_step, &game);
             if (scan.index) sh_modserve_index_discard(scan.index);
             if (!ran) {
@@ -3318,7 +3319,7 @@ static int mu_workshop_prepare(void *context, const modnet_io *io)
 {
     (void)context;
     (void)io;
-    mu_prepare(&g_ws_scan);
+    mu_prepare(&g_ws_scan, 0);
     return MODNET_OK;
 }
 
@@ -6199,7 +6200,7 @@ static int mu_switch_mod(sh_mods_call *call, int action, const char *salt)
      * rewrites the author's files. Refresh handles edits separately. */
     s.game.scan = &scan;
     for (int attempt = 0; attempt < MU_APPLY_ATTEMPTS; ++attempt) {
-        mu_prepare(&scan);
+        mu_prepare(&scan, 1);
         int ran = capture(mu_switch_apply, &s);
         if (scan.index) sh_modserve_index_discard(scan.index);
         if (!ran) { message = "The editor is busy. Try again."; goto done; }
@@ -6218,7 +6219,8 @@ done:
     if (changed) {
         if (!ok && !sh_ms_set_disabled(salt, disabled))
             message = "Could not restore the mod setting. Check the mods folder and press Refresh.";
-        mu_catalog_invalidate();
+        /* Availability is computed by mu_model_attach on every read.
+         * The folder watcher still invalidates changed catalog metadata. */
         sh_modscope_note_changed();
     }
     return mu_finish(action, ok, message, NULL, &s.game);

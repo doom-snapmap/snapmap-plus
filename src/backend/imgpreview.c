@@ -1641,9 +1641,21 @@ int sh_imgpreview_loose_path(int kind, const char *name, wchar_t *out, size_t ca
     return ok;
 }
 
+static int g_warm;
+
+static DWORD WINAPI imgpreview_warm(void *context)
+{
+    (void)context;
+    AcquireSRWLockExclusive(&g_lock);
+    if (g_warm) (void)imgpreview_load();
+    ReleaseSRWLockExclusive(&g_lock);
+    return 0;
+}
+
 void sh_imgpreview_shutdown(void)
 {
     AcquireSRWLockExclusive(&g_lock);
+    g_warm = 0;
     int used = g_usedArchive;
     imgpreview_clear_tables_locked();
     ReleaseSRWLockExclusive(&g_lock);
@@ -1652,6 +1664,10 @@ void sh_imgpreview_shutdown(void)
 
 int sh_imgpreview_install(void)
 {
-    backend_log("imgpreview: ready; the game's resource indexes load on the first request");
+    AcquireSRWLockExclusive(&g_lock);
+    g_warm = 1;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (!QueueUserWorkItem(imgpreview_warm, NULL, WT_EXECUTEDEFAULT))
+        backend_log("imgpreview: the game's resource indexes will load on first request");
     return 1;
 }

@@ -23,6 +23,8 @@
 
 const char *sh_editor_module_name(const uint8_t *records, int index);
 const char *sh_editor_module_decl_name(const uint8_t *records, int index);
+/* First mod tile in a live-only entity slot. Never add a preview to the map's listing. */
+int sh_editor_preview_root(const uint8_t *editor, char *out, size_t cap);
 /* Emit the placed entities and modules from the last committed edit. A failed read leaves the existing scope in force. */
 int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void *context);
 /* Emit the names of what only the undo and redo history holds: the modules and entities of every snapshot but the

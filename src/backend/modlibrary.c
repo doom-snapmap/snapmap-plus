@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "modlibrary.h"
+#include "modmanifest.h"
 #include "modauthor.h"
 #include "renderprog_path.h"
 #include "config_json.h"
@@ -953,6 +954,8 @@ static void ms_load_empty(sh_ms_list *l, const wchar_t *folder, const wchar_t *r
     e->refused = 1;
 }
 
+static void ms_block_salt(const wchar_t *folder, char out[SH_SALT_LEN + 1]);
+
 static void ms_load_entry(sh_ms_list *l, const wchar_t *folder, const wchar_t *rel, int load_bundle)
 {
     sh_ms_entry *e;
@@ -977,6 +980,13 @@ static void ms_load_entry(sh_ms_list *l, const wchar_t *folder, const wchar_t *r
         return;
     }
     e->state = sh_mb_descriptor_state_why(e->folder, &why);
+    if (sh_ms_boot_pending_folder(e->folder)) {
+        ms_block_salt(folder, e->salt);
+        char *key = e->salt[0] ? _strdup(e->salt) : NULL;
+        if (key) { free(e->key); e->key = key; }
+        ms_entry_cause(e, "Snapmap+ is building this mod.");
+        goto done;
+    }
     switch (e->state) {
     case SH_MB_DESC_FRESH:
         if (recorded) {
@@ -1524,6 +1534,7 @@ typedef struct ms_rk_file {
 
 typedef struct ms_rk {
     ms_rk_file *f;
+    sh_mb_bundle previous;
     size_t n, cap;
     const char *leaf, *key;      /* from (NULL: no mods/<from>/ rewrite), and the salt */
     const sh_mb_strkey *skeys;   /* the strings keys renamed "<salt>_<key>" */
@@ -1541,6 +1552,7 @@ typedef struct ms_rk {
 static void ms_rk_free(ms_rk *r)
 {
     size_t i;
+    sh_mb_free(&r->previous);
     for (i = 0; i < r->n; i++) { free(r->f[i].rel); free(r->f[i].new_rel); free(r->f[i].text); }
     free(r->f);
     free(r->cause);
@@ -1638,11 +1650,15 @@ static void ms_rk_bank(ms_rk *r, ms_rk_file *f, const wchar_t *path, const char 
     if (bl && !strncmp(low, r->bank_from, bl) && low[bl] == '_' && low[bl + 1])
         _snprintf_s(to, sizeof to, _TRUNCATE, "%s_%s", r->key, stem + bl + 1);
     if (strlen(to) > SH_MB_BANK_STEM_MAX) return;   /* the build names the length rule */
+    want = sh_mb_fnv1_lower(to, strlen(to));
+    if (r->keep && !strcmp(to, stem)) {
+        const unsigned char *head = sh_mb_cached_prefix(&r->previous, child, path, &len);
+        if (len >= 16 && !memcmp(head, "BKHD", 4) && !memcmp(head + 12, &want, 4)) return;
+    }
     bytes = (unsigned char *)ms_read_text(path, (size_t)-1, &len);
     if (!bytes) return;   /* the build reads it again and names what is wrong */
     if (len < 16 || memcmp(bytes, "BKHD", 4)) { free(bytes); return; }
     memcpy(&id, bytes + 12, 4);
-    want = sh_mb_fnv1_lower(to, strlen(to));
     if (id == want && !strcmp(to, stem)) { free(bytes); return; }
     memcpy(bytes + 12, &want, 4);
     if (strcmp(to, stem)) {
@@ -1838,7 +1854,8 @@ static void ms_rk_entry(ms_rk *r, const wchar_t *dir, const char *rel, const WIN
         ms_rk_bank(r, f, path, child);
     } else {
         size_t len = 0;
-        int is_text = ms_rk_is_text(path);
+        const unsigned char *head = sh_mb_cached_prefix(&r->previous, child, path, &len);
+        int is_text = head && memchr(head, 0, len) ? 0 : ms_rk_is_text(path);
         char *t = is_text == 1 ? ms_read_text(path, (size_t)-1, &len) : NULL;
         if (is_text < 0 || (is_text == 1 && !t)) {
             ms_rk_fail(r, "%s could not be read (%s); the folder is unchanged", child, ms_why(GetLastError(), child, 0, 0));
@@ -2037,6 +2054,10 @@ static int ms_assign_to(const char *folder, const char *given, size_t given_len,
     r.skeys = skeys;
     r.nskeys = nskeys;
     r.refs = (unsigned)drefs;
+    if (keep) {
+        strcpy_s(r.previous.id, sizeof r.previous.id, salt);
+        sh_mb_load_file_times(&r.previous, folder);
+    }
     ms_rk_walk(&r, src);
     if (!r.failed && r.n > 1) {
         qsort(r.f, r.n, sizeof *r.f, ms_rk_rel_cmp);
@@ -3365,10 +3386,82 @@ static size_t ms_sf_keeper(const mpj *rec, const ms_sf *v, size_t n, size_t i)
     return keep;
 }
 
+/* A waiting map lends its rows to the boot worker. The worker alone builds
+ * folders, and swaps the next one it needs to the front of the remaining
+ * scan. Keep unfinished folders out of an intermediate serving index. */
+static sh_mb_resolver g_boot_resolver;
+static sh_ms_boot_finish_fn g_boot_finish;
+static volatile LONG g_boot_released;
+static SRWLOCK g_boot_lock = SRWLOCK_INIT;
+static CONDITION_VARIABLE g_boot_settled = CONDITION_VARIABLE_INIT;
+static int g_boot_installing, g_boot_scanning;
+typedef struct ms_waiter {
+    const sh_modmanifest_list *rows;
+    struct ms_waiter *next;
+} ms_waiter;
+static ms_waiter *g_waiters;
+static ms_sf *g_queue;
+static size_t g_queue_len, g_next, g_published = SIZE_MAX;
+
+int sh_ms_boot_pending_folder(const char *folder)
+{
+    int pending = 0;
+    AcquireSRWLockShared(&g_boot_lock);
+    for (size_t i = g_next; i < g_queue_len; ++i)
+        if (!g_queue[i].current && !_stricmp(g_queue[i].folder, ms_plain(folder))) { pending = 1; break; }
+    ReleaseSRWLockShared(&g_boot_lock);
+    return pending;
+}
+
+/* Under g_boot_lock. Empty rows (the editor palette) have no prerequisite.
+ * Unreadable or older carriers wait for the complete scan. */
+static size_t ms_required(const sh_modmanifest_list *rows, size_t from)
+{
+    for (size_t i = from; i < g_queue_len; ++i) {
+        const ms_sf *f = &g_queue[i];
+        if (f->current || f->state != SH_MB_DESC_BUILT) continue;
+        for (size_t j = 0; j < rows->count; ++j)
+            if (!_stricmp(f->salt, rows->rows[j].salt)) return i;
+    }
+    return g_queue_len;
+}
+
+static void ms_boot_next(ms_sf *v, size_t i, size_t n)
+{
+    AcquireSRWLockExclusive(&g_boot_lock);
+    g_queue = v;
+    g_queue_len = n;
+    g_next = i;
+    int publish = 0;
+    for (ms_waiter *w = g_waiters; w; w = w->next) {
+        if (!w->rows) continue;
+        size_t needed = ms_required(w->rows, i);
+        if (needed != n) {
+            ms_sf swap = v[i];
+            v[i] = v[needed];
+            v[needed] = swap;
+            publish = 0;
+            break;
+        }
+        if (g_published == SIZE_MAX || ms_required(w->rows, g_published) != n) publish = 1;
+    }
+    ReleaseSRWLockExclusive(&g_boot_lock);
+    if (!publish || !g_boot_finish) return;
+    int admitted;
+    modlibrary_unlock();
+    __try { admitted = g_boot_finish(1); }
+    __finally { modlibrary_lock(); }
+    if (admitted < 0) return; /* the final publication retries */
+    AcquireSRWLockExclusive(&g_boot_lock);
+    g_published = i; /* first unpublished folder */
+    WakeAllConditionVariable(&g_boot_settled);
+    ReleaseSRWLockExclusive(&g_boot_lock);
+}
+
 /* The scan. With `yield` (the boot build) the store is handed to any thread
  * waiting for it between two folders, so the build never holds up a store
  * operation for longer than one folder's build. */
-static void ms_sync_locked(const wchar_t *root, const sh_mb_resolver *resolver, sh_ms_sync_stats *st, ms_sync_mode mode)
+static void ms_sync_locked(const wchar_t *root, const sh_mb_resolver *resolver, sh_ms_sync_stats *st, ms_sync_mode mode, int *pending)
 {
     ms_sf *v = NULL;
     size_t n, i;
@@ -3434,6 +3527,13 @@ static void ms_sync_locked(const wchar_t *root, const sh_mb_resolver *resolver, 
         free(salts);
         free(names);
     }
+    if (pending) {
+        *pending = (int)st->failed;
+        for (i = 0; i < n; i++)
+            if (v[i].state == SH_MB_DESC_BUILT && !v[i].current) ++*pending;
+        if (!*pending) { ms_sf_free(v, n); return; }
+        ms_log("MODS: store: boot: %d folder(s) not built yet (or changed since their build); building them, as a rescan would", *pending);
+    }
     /* 3. The rebuild rule: a root folder not built from its current tree under
      * these rules is built again; one whose last build failed too. */
     for (i = 0; i < n; i++) {
@@ -3457,15 +3557,18 @@ static void ms_sync_locked(const wchar_t *root, const sh_mb_resolver *resolver, 
         if (yield && st->rebuilt + st->failed && sh_ms_test_between_folders) sh_ms_test_between_folders(st->rebuilt);
 #endif
         if (yield && st->rebuilt + st->failed) ms_lock_yield();
+        if (yield) ms_boot_next(v, i, n);
         b0 = GetTickCount64();
         if (ms_build_in_place(v[i].folder, NULL, resolver, &b, &cause)) {
             st->rebuilt++;
             sh_mb_classes_text(&b.classes, classes, sizeof classes);
-            ms_log("MODS: store: %s built: %s (salt %s), build %.16s, %zu file(s) (%u stock pointer(s)), %llu ms%s; %s",
+            unsigned hits, misses;
+            sh_mb_cache_stats(&b, &hits, &misses);
+            ms_log("MODS: store: %s built: %s (salt %s), build %.16s, %zu file(s) (%u stock pointer(s)), %llu ms%s; %s; file facts reused=%u read=%u",
                    v[i].name, b.name ? b.name : "", b.id, b.hash, b.file_count, b.stock_count,
                    (unsigned long long)(GetTickCount64() - b0),
                    b.prev_hash[0] && strcmp(b.prev_hash, b.hash) ? ", its tree changed" : (b.prev_hash[0] ? ", unchanged content" : ""),
-                   classes);
+                   classes, hits, misses);
         } else {
             st->failed++;
             ms_log("MODS: store: %s refused: %s", v[i].name, cause ? cause : "out of memory");
@@ -3473,10 +3576,17 @@ static void ms_sync_locked(const wchar_t *root, const sh_mb_resolver *resolver, 
         free(cause);
         sh_mb_free(&b);
     }
+    if (yield) {
+        AcquireSRWLockExclusive(&g_boot_lock);
+        g_queue = NULL;
+        g_next = g_queue_len = 0;
+        g_published = SIZE_MAX;
+        ReleaseSRWLockExclusive(&g_boot_lock);
+    }
     ms_sf_free(v, n);
 }
 
-static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, ms_sync_mode mode)
+static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, ms_sync_mode mode, int *pending)
 {
     sh_ms_sync_stats local;
     wchar_t *root;
@@ -3487,7 +3597,7 @@ static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, ms_sync
     if (!root) return 0;
     if (!ms_exists(root)) { free(root); return 1; }
     modlibrary_lock();
-    __try { ms_sync_locked(root, resolver, st, mode); }
+    __try { ms_sync_locked(root, resolver, st, mode, pending); }
     __finally {
         modlibrary_unlock();
         free(root);
@@ -3496,7 +3606,7 @@ static int ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st, ms_sync
     return 1;
 }
 
-int sh_ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st) { return ms_sync(resolver, st, MS_REFRESH); }
+int sh_ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *st) { return ms_sync(resolver, st, MS_REFRESH, NULL); }
 
 int sh_ms_sync_pending(void)
 {
@@ -3524,17 +3634,6 @@ int sh_ms_sync_pending(void)
     return pending;
 }
 
-static sh_mb_resolver g_boot_resolver;
-static sh_ms_boot_finish_fn g_boot_finish;
-
-static volatile LONG g_boot_released;
-/* File reads at the local editor boundary must see both the installed services
- * and the published result of the folder scan. Neither publisher waits on the
- * game thread. This condition never owns the store or the serving index. */
-static SRWLOCK g_boot_lock = SRWLOCK_INIT;
-static CONDITION_VARIABLE g_boot_settled = CONDITION_VARIABLE_INIT;
-static int g_boot_installing, g_boot_scanning;
-
 void sh_ms_boot_begin(void)
 {
     AcquireSRWLockExclusive(&g_boot_lock);
@@ -3543,17 +3642,37 @@ void sh_ms_boot_begin(void)
     ReleaseSRWLockExclusive(&g_boot_lock);
 }
 
-void sh_ms_boot_wait_for_map(void)
+int sh_ms_boot_busy(void)
+{
+    AcquireSRWLockShared(&g_boot_lock);
+    int busy = g_boot_installing || g_boot_scanning;
+    ReleaseSRWLockShared(&g_boot_lock);
+    return busy;
+}
+
+void sh_ms_boot_wait_for_rows(const sh_modmanifest_list *rows)
 {
     AcquireSRWLockExclusive(&g_boot_lock);
     if (g_boot_installing || g_boot_scanning) {
+        ms_waiter w = { rows, g_waiters };
+        g_waiters = &w;
         ReleaseSRWLockExclusive(&g_boot_lock);
         ms_log("MODS: map open is waiting for the startup mod index");
         AcquireSRWLockExclusive(&g_boot_lock);
-        while (g_boot_installing || g_boot_scanning)
+        while (g_boot_installing || (g_boot_scanning &&
+               (g_published == SIZE_MAX || !rows || ms_required(rows, g_published) != g_queue_len)))
             SleepConditionVariableSRW(&g_boot_settled, &g_boot_lock, INFINITE, 0);
+        ms_waiter **link = &g_waiters;
+        while (*link != &w) link = &(*link)->next;
+        *link = w.next;
     }
     ReleaseSRWLockExclusive(&g_boot_lock);
+}
+
+void sh_ms_boot_wait_for_map(void)
+{
+    const sh_modmanifest_list empty = {0};
+    sh_ms_boot_wait_for_rows(&empty);
 }
 
 static void ms_boot_scan_state(int scanning)
@@ -3582,78 +3701,22 @@ void sh_ms_test_boot_rearm(void)
 }
 #endif
 
-static void ms_boot_housekeep(void)
-{
-    wchar_t *root = ms_wroot();
-    ms_found_list found;
-    const char **salts = NULL, **names = NULL;
-    char (*salt_buf)[SH_SALT_LEN + 1] = NULL, **name_buf = NULL;
-    size_t i, k = 0;
-    if (!root) return;
-    if (!ms_exists(root)) { free(root); return; }
-    modlibrary_lock();
-    __try {
-        ms_record_prune_retired();
-        ms_find_store(&found, root);
-        if (found.count) {
-            salts = (const char **)malloc(found.count * sizeof *salts);
-            names = (const char **)malloc(found.count * sizeof *names);
-            salt_buf = (char (*)[SH_SALT_LEN + 1])calloc(found.count, sizeof *salt_buf);
-            name_buf = (char **)calloc(found.count, sizeof *name_buf);
-        }
-        for (i = 0; salts && names && salt_buf && name_buf && i < found.count; i++) {
-            char *rel = sh_mb_utf8(found.items[i].rel), *u = sh_mb_utf8(found.items[i].folder);
-            sh_mb_bundle b;
-            if (rel && u && sh_mb_descriptor_state(ms_plain(u)) == SH_MB_DESC_BUILT) {
-                (void)sh_mb_load_folder(ms_plain(u), &b);
-                if (sh_salt_valid(b.id, strlen(b.id))) {
-                    strcpy_s(salt_buf[k], sizeof salt_buf[k], b.id);
-                    name_buf[k] = rel;
-                    salts[k] = salt_buf[k];
-                    names[k] = name_buf[k];
-                    rel = NULL;
-                    k++;
-                }
-                sh_mb_free(&b);
-            }
-            free(rel);
-            free(u);
-        }
-        if (!found.count || (salts && names && salt_buf && name_buf)) ms_salts_note(salts, names, k);
-        for (i = 0; name_buf && i < k; i++) free(name_buf[i]);
-        free(name_buf);
-        free(salt_buf);
-        free((void *)salts);
-        free((void *)names);
-        ms_found_free(&found);
-    } __finally {
-        modlibrary_unlock();
-        free(root);
-    }
-}
-
-static void ms_boot_run(int pending, int yield)
+static int ms_boot_run(int yield)
 {
     sh_ms_sync_stats st;
     ULONGLONG t0 = GetTickCount64();
-    int n = -1;
-    if (pending < 0) pending = sh_ms_sync_pending();
-    if (pending <= 0) {
-        ms_boot_housekeep();
-        if (g_boot_finish) (void)g_boot_finish(0);
-        return;
-    }
-    ms_log("MODS: store: boot: %d folder(s) not built yet (or changed since their build); building them, as a rescan "
-           "would", pending);
-    if (!ms_sync(&g_boot_resolver, &st, yield ? MS_BOOT_YIELD : MS_BOOT)) {
+    int pending = 0, n = -1;
+    if (!ms_sync(&g_boot_resolver, &st, yield ? MS_BOOT_YIELD : MS_BOOT, &pending)) {
         ms_log("MODS: store: boot: the store could not be read; nothing built");
         if (g_boot_finish) (void)g_boot_finish(0);
-        return;
+        return -1;
     }
-    if (g_boot_finish) n = g_boot_finish(st.rebuilt != 0);
-    ms_log("MODS: store: boot: %u of %u folder(s) built (%u refused) in %llu ms%s", st.rebuilt, st.folders, st.failed,
-           (unsigned long long)(GetTickCount64() - t0),
-           !st.rebuilt ? "" : n >= 0 ? "; the serving index was rebuilt with them" : "; the serving index could not be rebuilt");
+    if (g_boot_finish) n = g_boot_finish(pending != 0);
+    if (pending)
+        ms_log("MODS: store: boot: %u of %u folder(s) built (%u refused) in %llu ms%s", st.rebuilt, st.folders, st.failed,
+               (unsigned long long)(GetTickCount64() - t0),
+               n >= 0 ? "; the serving index was rebuilt with them" : "; the serving index could not be rebuilt");
+    return pending;
 }
 
 static DWORD WINAPI ms_boot_thread(LPVOID unused)
@@ -3667,14 +3730,13 @@ static DWORD WINAPI ms_boot_thread(LPVOID unused)
     ReleaseSRWLockExclusive(&g_boot_lock);
     ms_log("MODS: store: boot: the startup install released the store after %llu ms; checking the folders",
            (unsigned long long)(GetTickCount64() - t0));
-    __try { ms_boot_run(-1, 1); }
+    __try { ms_boot_run(1); }
     __finally { ms_boot_scan_state(0); }
     return 0;
 }
 
 int sh_ms_boot_sync(const sh_mb_resolver *resolver, sh_ms_boot_finish_fn finish, int background)
 {
-    int pending;
     HANDLE h;
     memset(&g_boot_resolver, 0, sizeof g_boot_resolver);
     if (resolver) g_boot_resolver = *resolver;
@@ -3686,13 +3748,11 @@ int sh_ms_boot_sync(const sh_mb_resolver *resolver, sh_ms_boot_finish_fn finish,
         h = CreateThread(NULL, 0, ms_boot_thread, NULL, 0, NULL);
         if (h) { CloseHandle(h); return 1; }
         ms_log("MODS: store: boot: the build thread could not start; checking folders during startup");
-        __try { ms_boot_run(-1, 0); }
+        __try { ms_boot_run(0); }
         __finally { ms_boot_scan_state(0); }
         return 0;
     }
-    pending = sh_ms_sync_pending();
-    ms_boot_run(pending, 0);
-    return pending;
+    return ms_boot_run(0);
 }
 
 /* ------------------------------------------- crash leftovers ---- */

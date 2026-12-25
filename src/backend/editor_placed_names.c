@@ -169,6 +169,38 @@ failed:
     return -1;
 }
 
+int sh_editor_preview_root(const uint8_t *editor, char *out, size_t cap)
+{
+    const uint8_t *map = sh_editor_committed_map(editor);
+    void *live = NULL, *array = NULL, *committed = NULL;
+    uint32_t n = 0, saved = 0;
+    if (!map || !out || !cap || !sh_read_ptr(editor + ED_LIVE_MAP_OFF, &live) || !live || live == map ||
+        !sh_read_ptr((const uint8_t *)live + ARR_ENT_ARRAY_OFF, &array) || !array ||
+        !sh_read_u32((const uint8_t *)live + ARR_ENT_COUNT_OFF, &n) || n > ENT_COUNT_CAP ||
+        !sh_read_ptr(map + ARR_ENT_ARRAY_OFF, &committed) ||
+        !sh_read_u32(map + ARR_ENT_COUNT_OFF, &saved) || saved > ENT_COUNT_CAP || (saved && !committed)) return 0;
+    /* The picker can reuse an empty slot. A replacement of an occupied
+     * slot belongs to the committed entity, as in sh_editor_placed_names. */
+    for (uint32_t id = n; id > ENT_SERIALIZED_FIRST; ) {
+        void *ent = NULL, *old = NULL, *def = NULL, *name = NULL;
+        --id;
+        if (!sh_read_ptr((void **)array + id, &ent) || !ent) continue;
+        if (id < saved && (!sh_read_ptr((void **)committed + id, &old) || old == ent ||
+                           (old && placed_serialized_ent(old) != 0))) continue;
+        if (placed_serialized_ent(ent) != 1 ||
+            !sh_read_ptr((const uint8_t *)ent + ENT_DEFSUB_OFF, &def) || !def ||
+            !sh_read_ptr((const uint8_t *)def + DEFSUB_INHERIT_OFF, &name) || !name) continue;
+        __try {
+            if (_strnicmp(name, "mods/", 5)) continue;
+            size_t len = strnlen(name, cap);
+            if (len == cap) continue;
+            memcpy(out, name, len + 1);
+            return 1;
+        } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    }
+    return 0;
+}
+
 int sh_editor_placed_names(const uint8_t *editor, sh_modscope_name_fn emit, void *context)
 {
     const uint8_t *map = (const uint8_t *)sh_editor_committed_map(editor);

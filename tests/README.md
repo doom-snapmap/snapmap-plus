@@ -177,6 +177,14 @@ Checks native helpers, engine-interface contracts, frontend JavaScript and optio
   installed over delivered, recency), the composition of list decls (the boss
   packs' conductor and whitelist), the animWebs a registration pass withdraws
   for a model nothing provides, and the Play-time requirements check.
+  To measure startup, copy a library to a temporary profile's `mods/` folder,
+  create an empty `.index-bench` beside that folder and run
+  `tests\obj\modserve_test.exe --index-bench <temporary-profile>` twice.
+  Optionally append the salt of an enabled pack to time disabling and
+  re-enabling it. This changes the disposable copy's preferences. The
+  commit timing excludes the game's native refresh callbacks.
+  Each invocation builds the serving index, prunes that profile's derived
+  files and reports the inventory timings and preview and palette plan sizes.
 - `modledger_test.c` checks the served-bytes ledger: identities, records and
   their updates under any spelling, binding, the bound and its overflow,
   concurrent serves from eight threads, and the KEEP / REFRESH / GAME decision;

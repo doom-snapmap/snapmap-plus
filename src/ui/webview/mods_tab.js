@@ -1176,6 +1176,15 @@ var modsTab = (function () {
         box.appendChild(item);
       });
     }
+    var switchingSalt = '';
+    function paintSwitch(toggle, b) {
+      var switching = switchingSalt && switchingSalt === b.salt;
+      toggle.checked = switching ? busy === 'enableMod' : !b.disabled;
+      toggle.disabled = !!busy || workshopBusy();
+      toggle.setAttribute('aria-busy', switching ? 'true' : 'false');
+      toggle.parentNode.querySelector('.ti-toggle-text').textContent = switching
+        ? (toggle.checked ? 'Enabling...' : 'Disabling...') : (b.disabled ? 'Disabled' : 'Enabled');
+    }
     function renderButtons() {
       var b = selectedMod(), sel = !!b;
       ['modsInstallBtn', 'modsRefreshBtn', 'modsUninstallBtn'].forEach(function (id) {
@@ -1183,7 +1192,7 @@ var modsTab = (function () {
         if (n) n.disabled = !!busy || (!sel && id === 'modsUninstallBtn');
       });
       var toggle = byId('modsEnabled');
-      if (toggle) toggle.disabled = !!busy || workshopBusy();
+      if (toggle && b) paintSwitch(toggle, b);
       var pb = byId('modsPublishBtn');
       if (pb) pb.disabled = !!busy;
       var usb = byId('modsUnsubscribeBtn');
@@ -1253,6 +1262,7 @@ var modsTab = (function () {
     }
     function setBusy(action, arg) {
       busy = action || '';
+      switchingSalt = action === 'enableMod' || action === 'disableMod' ? arg : '';
       renderButtons();
       renderContent();
       if (busy) setStatus(busyText(busy, arg), 'busy');
@@ -1847,16 +1857,14 @@ var modsTab = (function () {
         var toggle = label.appendChild(el('input', 'ti-toggle-input'));
         toggle.id = 'modsEnabled';
         toggle.type = 'checkbox';
-        toggle.checked = !b.disabled;
-        toggle.disabled = !!busy || workshopBusy();
         toggle.setAttribute('role', 'switch');
         toggle.setAttribute('aria-label', 'Enable ' + title(b) + ' in the editor');
         toggle.addEventListener('change', function () {
-          toggle.checked = !b.disabled;
-          act(b.disabled ? 'enableMod' : 'disableMod', b.salt);
+          if (!act(toggle.checked ? 'enableMod' : 'disableMod', b.salt)) paintSwitch(toggle, b);
         });
         label.appendChild(el('span', 'ti-toggle-track'));
-        label.appendChild(el('span', 'ti-toggle-text', b.disabled ? 'Disabled' : 'Enabled'));
+        label.appendChild(el('span', 'ti-toggle-text'));
+        paintSwitch(toggle, b);
       }
       hero.appendChild(head);
       var meta = hero.appendChild(el('div', 'mods-hero-meta st-dot-meta'));
@@ -2773,10 +2781,18 @@ var modsTab = (function () {
       }
       if (has(READS, action)) { onFilesResult(action, ok, message, data); return true; }
       if (action === 'content') { onContentResult(ok, message, data); return true; }
+      if (switchingSalt && action !== busy) return true;
+      var switched = switchingSalt && ok;
+      if (switched) {
+        model.mods.concat(model.workshopMods).forEach(function (mod) {
+          if (mod.salt === switchingSalt) mod.disabled = action === 'disableMod';
+        });
+      }
       if (ok && (action === 'rescan' || action === 'install' || action === 'enableMod' || action === 'disableMod')) tileCache.clear();
       var wasQuiet = quiet && action === 'rescan';
       quiet = false;
       setBusy('');
+      if (switched) renderAll();
       if (action === 'install' && data.cancelled) { setStatus('', ''); return; }
       /* The file work landed but the game did not take its part yet: Refresh brings it in. */
       if (d.applyPending) message = (message ? message + ' ' : '') + APPLY_PENDING_TEXT;

@@ -1966,8 +1966,19 @@ static int mr_collect_weapon_ammo(const sh_mr_source *src, int n, mr_ammo_rec **
             int wpool = SH_MR_AMMO_POOL_OTHER, init_pool = SH_MR_AMMO_POOL_OTHER;
             size_t vopen = 0, vclose = 0;
             if (wd->score != SH_MR_DECL_WEAPON || !wd->text) continue;
+            /* Demon weapons have clips too. Only a player weapon should
+             * change universal pickups. Honor explicit player conversions
+             * that kept the original AI path. */
+            const char *path = wd->name;
+            if (path && !_strnicmp(path, "mods/", 5)) {
+                path = strchr(path + 5, '/');
+                if (path) ++path;
+            }
             if (sh_modregistry_decl_string(wd->text, wd->len, "snapWeaponFamily", hint, sizeof hint))
                 wpool = sh_modregistry_ammo_pool_from_hint(hint);
+            else if (path && !_strnicmp(path, "weapon/ai/", 10) &&
+                     !sh_modregistry_decl_string(wd->text, wd->len, "handsModelMD6", hint, sizeof hint))
+                continue;
             if (wpool == SH_MR_AMMO_POOL_OTHER &&
                 sh_modregistry_decl_string(wd->text, wd->len, "weaponAnimSet", hint, sizeof hint))
                 wpool = sh_modregistry_ammo_pool_from_hint(hint);

@@ -514,11 +514,14 @@ static void picker_checks(void)
     module_ptr bounds[]={base,base+n*0x98};
     assert(n>=2);
     memcpy(saved,p+8,sizeof saved);
-    restricted=&limit;original[1]=fake_rebuild;original[5]=fake_update;
+    restricted=&limit;original[0]=fake_update;original[1]=fake_rebuild;original[2]=fake_update;original[5]=fake_update;
     MD(int,mode,0x14)=MD(int,mode,0x18)=-1;
     MD(int,p,8)=0;MD(module_ptr,p,0x40)=base;MD(module_ptr,p,0x48)=bounds[1];
     MD(module_ptr *,p,0x28)=bounds;MD(int,p,0x30)=2;
     MD(module_ptr,p,0x50)=labels;MD(char *,labels,16)="Stock";MD(int,p,0x58)=1;
+    rebuild(mode,editor,6); /* normal map open */
+    assert(!shown.palette&&!reads);
+    enter(mode,NULL,editor);
     rebuild(mode,editor,6);
     assert(!shown.palette&&reads==1);
     enabled=1;++publication;update(mode,NULL,editor);
@@ -531,8 +534,11 @@ static void picker_checks(void)
     enabled=1;++publication;update(mode,NULL,editor);
     assert(shown.total==n+1);
     MD(int,p,8)=1;++publication;update(mode,NULL,editor);
-    assert(MD(int,p,8)==1&&rebuilds==1);
-    sh_module_picker_detach();
+    assert(MD(int,p,8)==1&&rebuilds==2);
+    leave(mode,NULL,editor);
+    unsigned before=reads;
+    rebuild(mode,editor,6);
+    assert(!shown.palette&&reads==before);
     assert(MD(module_ptr,p,0x10)==base);
     memcpy(p+8,saved,sizeof saved);
     restricted=NULL;

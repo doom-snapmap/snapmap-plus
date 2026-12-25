@@ -2,13 +2,6 @@
  * engine spelling, copied namespaces and Wwise bank/event names. Keep only
  * immutable facts in the owning index arena. Never share pointers across
  * generations, reuse a pinned view, or reuse any scope/engine state here. */
-typedef struct ms_prepared_file {
-    const char *request, *disk, *blob;
-    uint64_t size;
-    const char *out_request, *out_disk, *out_blob, *parent;
-    uint64_t out_size, out_time;
-} ms_prepared_file;
-
 typedef struct ms_component_query {
     const char *bare;
     int absent;
@@ -47,20 +40,37 @@ static int ms_same_transforms(const ms_bundle *a, const ms_bundle *b)
     return 1;
 }
 
-static uint64_t ms_output_time(const char *path, uint64_t size)
-{
-    WIN32_FILE_ATTRIBUTE_DATA info;
-    wchar_t *wide = sh_mb_wpath(path);
-    int ok = wide && GetFileAttributesExW(wide, GetFileExInfoStandard, &info);
-    free(wide);
-    if (!ok || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-        (((uint64_t)info.nFileSizeHigh << 32) | info.nFileSizeLow) != size) return 0;
-    return ((uint64_t)info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime;
-}
-
 static int ms_input_equal(const char *a, const char *b)
 {
     return a == b || (a && b && !strcmp(a, b));
+}
+
+/* Reuse only the same local inputs, before appending generated SDK rows.
+ * New mounts and changed manifests still take the ordinary validation path.
+ * No live engine objects or pointers into the previous arena are copied. */
+int ms_published_inputs(ms_index *x, ms_bundle *b)
+{
+    int matched = 0;
+    sh_modserve_read_begin();
+    const ms_index *old = g_index;
+    for (int k = 0; old && k < old->nbundles; ++k) {
+        const ms_bundle *o = &old->bundles[k];
+        if (!o->admitted || !o->prepared || !o->prepared->ready || o->file_count < b->file_count ||
+            !ms_input_equal(b->dir, o->dir) || !ms_input_equal(b->id, o->id) ||
+            !ms_input_equal(b->hash, o->hash) || !ms_input_equal(b->extra, o->extra)) continue;
+        int i;
+        for (i = 0; i < b->file_count; ++i) {
+            ms_file *f = &x->files[b->first_file + i];
+            const ms_prepared_file *r = &o->prepared->files[i];
+            if (f->size != r->size || !ms_input_equal(f->blob, r->blob) ||
+                !ms_input_equal(f->disk, r->disk) || !ms_input_equal(f->request, r->request)) break;
+            f->source_time = old->files[o->first_file + i].source_time;
+        }
+        matched = i == b->file_count;
+        break;
+    }
+    sh_modserve_read_end();
+    return matched;
 }
 
 /* Source timestamps are taken during the existing size check. SDK rows
@@ -86,9 +96,10 @@ static int ms_reusable(const ms_index *x, const ms_bundle *b, const ms_index *ol
             const ms_need *n = &x->needs[f->need_first + k], *on = &old->needs[of->need_first + k];
             if (!ms_input_equal(n->type, on->type) || !ms_input_equal(n->name, on->name)) return 0;
         }
-        if (r->out_disk && ms_output_time(r->out_disk, r->out_size) != r->out_time) return 0;
     }
-    return 1;
+    /* A switch keeps the other mounted builds. Refresh still verifies all
+     * derived files, including any removed since the last publication. */
+    return x->switching || ms_outputs_current(o->prepared->files, b->file_count);
 }
 
 static void ms_record_inputs(ms_index *x, ms_bundle *b)
@@ -130,7 +141,7 @@ static int ms_reuse_bundle(ms_index *x, ms_bundle *b, const ms_bundle *o, ms_cap
         const ms_prepared_file *r = &o->prepared->files[i];
         if (!f->stock && f->is_sedef && f->pname && !strncmp(f->pname, ns, sizeof ns - 1)) {
             size_t len = 0;
-            unsigned char *bytes = ms_file_raw(f, &len);
+            unsigned char *bytes = ms_source_raw(x, f, &len);
             if (!bytes) return 0;
             int ok = ms_capture_caption(x, f, catalogs, (const char *)bytes, len);
             HeapFree(GetProcessHeap(), 0, bytes);
@@ -165,6 +176,8 @@ static int ms_reuse_bundle(ms_index *x, ms_bundle *b, const ms_bundle *o, ms_cap
     return 1;
 }
 
+static int ms_snapshot_restore(ms_index *x, ms_bundle *b, ms_caption_catalog *catalogs);
+
 static int ms_reuse_transforms(ms_index *x, ms_caption_catalog *catalogs)
 {
     int ok = 1;
@@ -174,6 +187,10 @@ static int ms_reuse_transforms(ms_index *x, ms_caption_catalog *catalogs)
         for (int i = 0; ok && i < x->nbundles; ++i) {
             ms_bundle *b = &x->bundles[i];
             ms_record_inputs(x, b);
+            if (b->prepared && b->snapshot) {
+                ok = ms_snapshot_restore(x, b, catalogs);
+                continue;
+            }
             if (!b->prepared || !old || !ms_input_equal(old->cache, x->cache)) continue;
             for (int k = 0; k < old->nbundles; k++) {
                 const ms_bundle *o = &old->bundles[k];

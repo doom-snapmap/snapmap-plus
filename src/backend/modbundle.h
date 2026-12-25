@@ -190,6 +190,8 @@ void sh_mb_cache_stats(const sh_mb_bundle *b, unsigned *hits, unsigned *misses);
  * supply a timestamp to sh_mb_cache_time; the caller must still stat the file. */
 void sh_mb_load_file_times(sh_mb_bundle *b, const char *folder);
 int sh_mb_cache_time(const sh_mb_bundle *b, size_t file, unsigned long long *size, unsigned long long *mtime);
+/* An unchanged file's prefix for the salting pass. Owned by the loaded cache. */
+const unsigned char *sh_mb_cached_prefix(const sh_mb_bundle *b, const char *rel, const wchar_t *path, size_t *len);
 
 /* 1 when a file at `request` is pixels or audio samples (.bimage, .pages, .mega2, .wav): bytes that spell no name
  * of a mod, so neither the build nor a unit's closure scans them. */

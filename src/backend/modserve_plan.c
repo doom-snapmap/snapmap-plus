@@ -269,6 +269,48 @@ oom:
     return -1;
 }
 
+/* Keep the row, its entity definition, inspectors, icons and shader bindings.
+ * Private rigs need a registered source for the editor's first lookup. The
+ * engine can parse these on demand. Retain all validated source names:
+ * an indirect reference resolved during a native parse must not turn
+ * into a permanent default just because its first load was deferred. */
+static void ms_catalog_plan(const ms_index *x, sh_modserve_plan *plan, unsigned char *mark)
+{
+    if (plan->blocked) return;
+    memset(mark, 0, x->nfiles);
+    for (int i = 0; i < plan->count; ++i) {
+        const sh_modserve_step *s = &plan->steps[i];
+        const ms_file *f = ms_serving_file(x, s->file);
+        const ms_bundle *b = &x->bundles[f->bundle];
+        if (!b->root_build || b->place || f->refresh || f->withdrawn ||
+            (b->req_text && !ms_preview_gates(b)) || f->is_sedef ||
+            !_strnicmp(s->type, "snapPropertyInspector", 21) ||
+            !_stricmp(s->type, "renderParm") || !_stricmp(s->type, "renderProg"))
+            mark[s->file] = 1;
+        if (!f->is_sedef) continue;
+        for (int k = 0; k < f->need_count; ++k) {
+            int p = x->needs[f->need_first + k].file;
+            if (p < 0 || mark[p] || !x->files[p].is_decl) continue;
+            const char *type = x->files[p].ptype;
+            if (!ms_is_type(type, "md6Def") && !ms_is_type(type, "animWeb") && !ms_is_type(type, "fx"))
+                mark[p] = 1;
+        }
+    }
+    /* Parse parents of the eager rows with them, in dependency order. */
+    for (int i = plan->count - 1; i >= 0; --i) {
+        const sh_modserve_step *s = &plan->steps[i];
+        if (mark[s->file] != 1) continue;
+        const ms_file *f = ms_serving_file(x, s->file);
+        for (int k = 0; k < f->need_count; ++k) {
+            int p = x->needs[f->need_first + k].file;
+            if (p < 0 || mark[p] || !x->files[p].is_decl) continue;
+            if (ms_is_type(x->files[p].ptype, s->type)) mark[p] = 1;
+        }
+    }
+    for (int i = 0; i < plan->count; ++i)
+        plan->steps[i].source_only = mark[plan->steps[i].file] != 1;
+}
+
 static int ms_plan_rows(sh_modserve_plan *out, int validator, int preview)
 {
     const ms_index *x;
@@ -303,6 +345,7 @@ static int ms_plan_rows(sh_modserve_plan *out, int validator, int preview)
                          (validator && sh_modserve_scope_enabled()))) mark[i] = 1;
     }
     r = ms_plan_from(x, mark, 1, out);
+    if (preview && r > 0) ms_catalog_plan(x, out, mark);
     free(mark);
     sh_modserve_read_end();
     return r;
@@ -2134,6 +2177,14 @@ static int ms_maintain_models(const ms_index *x, const void *head_slot, sh_modse
         return -1;
     for (i = 0; i < nm; ++i) {
         if (w->load[i] != 1) continue;
+        /* Never synthesize missing models of a dormant preview. Existing
+         * default objects and map-owned resources still require repair. */
+        const ms_file *f = x->files + models[i].file;
+        if (!w->res[i] && sh_modserve_scope_enabled() &&
+            sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR &&
+            x->bundles[f->bundle].root_build &&
+            (x->bundles[f->bundle].rank < 0 ||
+             (f->defer_revision && f->defer_revision == x->scope_revision))) continue;
         ms_hold_unlock(pass);
         visited++;
         if (!fn(context, models[i].name, w->res[i])) break;
@@ -2250,6 +2301,7 @@ int sh_modserve_plan_run(sh_modserve_plan *plan, const sh_modserve_engine_ops *o
     ms_index *x;
     int i, k, ready = 0;
     unsigned char *failed, *stock;
+    int *failed_at;
     if (!plan || !ops || !ops->source_registered || !ops->register_file || !ops->load) return -1;
     sh_modserve_read_begin();
     x = g_index;
@@ -2257,7 +2309,10 @@ int sh_modserve_plan_run(sh_modserve_plan *plan, const sh_modserve_engine_ops *o
     if (!phase) phase = "plan";
     failed = (unsigned char *)calloc((size_t)plan->count + 1, 1);
     stock = (unsigned char *)calloc((size_t)plan->count + 1, 1);
-    if (!failed || !stock) { free(failed); free(stock); sh_modserve_read_end(); return -1; }
+    failed_at = calloc((size_t)x->nfiles + 1, sizeof *failed_at);
+    if (!failed || !stock || !failed_at) {
+        free(failed_at); free(failed); free(stock); sh_modserve_read_end(); return -1;
+    }
     /* 1: publish every source, so a parse that names another mod decl finds it. */
     for (i = 0; i < plan->count; ++i) {
         sh_modserve_step *s = &plan->steps[i];
@@ -2278,7 +2333,7 @@ int sh_modserve_plan_run(sh_modserve_plan *plan, const sh_modserve_engine_ops *o
                    s->bundle_id);
             continue;
         }
-        if (f->reg_state == 1) continue;
+        if (f->reg_state == 1 || (s->source_only && f->plan_seen == -1)) continue;
         {
             int known = ops->source_registered(ops->context, s->type, s->name) == 1;
             char *model = NULL;
@@ -2344,6 +2399,9 @@ int sh_modserve_plan_run(sh_modserve_plan *plan, const sh_modserve_engine_ops *o
         ms_file *f = (ms_file *)ms_serving_file(x, s->file);
         unsigned state = 0, lifetime = 0;
         int dep_failed = -1, loaded;
+        /* Record only completed failures, preserving the original cycle
+         * break and earliest failed dependency without a quadratic scan. */
+        if (i && failed[i - 1]) failed_at[plan->steps[i - 1].file] = i;
         if (f->withdrawn == 2) { s->ready = 1; ready++; continue; }
         if (failed[i] || f->withdrawn == 1) {
             if (f->withdrawn == 1 && !failed[i])
@@ -2370,18 +2428,21 @@ int sh_modserve_plan_run(sh_modserve_plan *plan, const sh_modserve_engine_ops *o
                    s->bundle_id);
             continue;
         }
-        for (k = 0; f->withdrawn != 3 && k < i && dep_failed < 0; ++k) {
-            int n;
-            if (!failed[k]) continue;
-            for (n = 0; n < f->need_count; ++n)
-                if (x->needs[f->need_first + n].file ==
-                    plan->steps[k].file) { dep_failed = k; break; }
+        for (k = 0; f->withdrawn != 3 && k < f->need_count; ++k) {
+            int p = x->needs[f->need_first + k].file;
+            if (p >= 0 && failed_at[p] && (dep_failed < 0 || failed_at[p] - 1 < dep_failed))
+                dep_failed = failed_at[p] - 1;
         }
         if (dep_failed >= 0) {
             failed[i] = 1;
             s->ready = -1;
             ms_log("%s: %s '%s' (%s) NOT READY: needs %s '%s', which failed", phase, s->type, s->name,
                    s->bundle_id, plan->steps[dep_failed].type, plan->steps[dep_failed].name);
+            continue;
+        }
+        if (s->source_only) {
+            s->ready = 1;
+            ++ready;
             continue;
         }
         loaded = ops->load(ops->context, s->type, s->name, s->persist, &state, &lifetime);
@@ -2429,9 +2490,14 @@ int sh_modserve_plan_run(sh_modserve_plan *plan, const sh_modserve_engine_ops *o
     }
     /* What this run settled ready is not visited again by a later pass of
      * the same steps (sh_modserve_plan_unvisited). */
-    for (i = 0; i < plan->count; ++i)
-        if (plan->steps[i].ready == 1)
-            InterlockedExchange((volatile LONG *)&ms_serving_file(x, plan->steps[i].file)->plan_seen, 1);
+    for (i = 0; i < plan->count; ++i) {
+        const sh_modserve_step *s = plan->steps + i;
+        if (s->ready != 1) continue;
+        volatile LONG *seen = (volatile LONG *)&ms_serving_file(x, s->file)->plan_seen;
+        if (s->source_only) InterlockedCompareExchange(seen, -1, 0);
+        else InterlockedExchange(seen, 1);
+    }
+    free(failed_at);
     free(failed);
     free(stock);
     sh_modserve_read_end();
@@ -2453,7 +2519,8 @@ int sh_modserve_plan_unvisited(const sh_modserve_plan *plan)
             if (InterlockedCompareExchange((volatile LONG *)&f->reg_state, 0, 0) == -1 ||
                 (f->withdrawn && f->withdrawn != 3))
                 continue;   /* failed or withdrawn: no pass parses it again */
-            if (!InterlockedCompareExchange((volatile LONG *)&f->plan_seen, 0, 0)) n++;
+            LONG seen = InterlockedCompareExchange((volatile LONG *)&f->plan_seen, 0, 0);
+            if (!seen || (seen == -1 && !plan->steps[i].source_only)) n++;
         }
     }
     sh_modserve_read_end();

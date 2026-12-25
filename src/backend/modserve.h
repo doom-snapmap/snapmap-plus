@@ -37,6 +37,8 @@ int sh_modserve_index_rescan(void);
  * refresh work intact. *changed is one only when a new table was published. */
 typedef struct sh_modserve_prepared sh_modserve_prepared;
 sh_modserve_prepared *sh_modserve_index_prepare(void);
+/* A library switch remounts already published builds. Refresh rechecks the author's files. */
+sh_modserve_prepared *sh_modserve_index_prepare_switch(void);
 /* During listener delivery only. Active aliases and edit scope still need checking. */
 int sh_modserve_strings_unchanged(void);
 int sh_modserve_index_commit(sh_modserve_prepared *prepared, int *changed);
@@ -50,6 +52,7 @@ typedef struct sh_modserve_preview {
     const void *text;
     unsigned issues;
     int misses;
+    int prefetch; /* outermost interactive preview, outside registration passes */
 } sh_modserve_preview;
 void sh_modserve_preview_begin(sh_modserve_preview *p);
 void sh_modserve_preview_end(sh_modserve_preview *p, void *object, int success);
@@ -68,6 +71,7 @@ void sh_modserve_prepare_mesh(const char *const *names, size_t count);
 void sh_modserve_cancel_mesh(void);
 void sh_modserve_placement_end(void);
 int sh_modserve_placement_active(void);
+int sh_modserve_placement_tracks(const char *request);
 void sh_modserve_map_preview_roots(const char *const *names, size_t count);
 int sh_modserve_preview_matches(const char *request, const void *object, int *misses);
 void sh_modserve_index_discard(sh_modserve_prepared *prepared);
@@ -250,6 +254,7 @@ typedef struct sh_modserve_step {
     const char *blocked;     /* NULL, or the first cause (static or index-owned text) */
     int         file;        /* index-internal file number */
     int         ready;       /* set by sh_modserve_plan_run: 1 ready, -1 not ready, 0 not run */
+    int         source_only; /* register for native lookup without forcing a preview or marking it loaded */
 } sh_modserve_step;
 
 typedef struct sh_modserve_plan {
@@ -262,7 +267,7 @@ typedef struct sh_modserve_plan {
  * requires the active map's rows, even if they have no authoring folder. */
 int sh_modserve_plan_editor(sh_modserve_plan *out);
 int sh_modserve_plan_palette(sh_modserve_plan *out);
-/* Only inside the editor with both native preview matchers bound. */
+/* Catalog pass with both native preview matchers bound. Gameplay still uses the complete plan. */
 int sh_modserve_plan_preview(sh_modserve_plan *out);
 
 /* Gameplay plan for exactly the named bundles (64-hex bundle hashes): every
@@ -272,6 +277,7 @@ int sh_modserve_plan_bundles(const char *const *bundle_hashes, int n, sh_modserv
                              int *unknown);
 
 int sh_modserve_placement_prune(sh_modserve_plan *plan);
+int sh_modserve_map_prune(sh_modserve_plan *plan);
 void sh_modserve_plan_free(sh_modserve_plan *plan);
 
 /* The engine operations a plan runs through: production binds them to the decl registry (modserve_engine.c), tests
@@ -652,7 +658,7 @@ int  sh_modserve_scope_enabled(void);
  * requirements. Any thread; serialised with index builds. */
 int  sh_modserve_scope_set(const char *const *hashes, int nhashes, int map_open);
 
-/* The Play view of a local row. Outside Play a local row serves its whole folder. In Play it serves what a published
+/* The unit view of a local row. The editor uses its virtual texture members only. In Play it serves what a published
  * copy of the map would carry: the files of the units of what the map places of the mod, and of the mod's map unit
  * (modunit.h sh_unit_view), so the author plays what a player will. A view names its row's build and the requests of
  * that build's files the closure does not reach (`off`); such a file takes no part in the listing while the map is
@@ -667,7 +673,7 @@ int  sh_modserve_scope_set(const char *const *hashes, int nhashes, int map_open)
  * of the last one. */
 typedef struct sh_modserve_view {
     const char *hash;            /* the row's build */
-    const char *const *off;      /* requests (lower case) of its files the closure does not reach (Play only) */
+    const char *const *off;      /* requests (lower case) of its files the closure does not reach */
     size_t noff;
     /* Requests belonging to an inactive whole-map unit. Withhold them in
      * Editor and Play, including on a direct read. */
@@ -676,6 +682,10 @@ typedef struct sh_modserve_view {
     int play;                    /* a Play's view (setting one begins a Play); 0 the editor's rule view */
 } sh_modserve_view;
 void sh_modserve_scope_views(const sh_modserve_view *views, int n);
+/* A Toybox preview can add squares to the editor's set without declaring a mod. */
+int sh_modserve_has_boards(const char *hash);
+int sh_modserve_vt_preview(const sh_modserve_view *view);
+int sh_modserve_vt_preview_only(const char *hash, const char *request);
 /* 1 when membership withholds `request` of `hash` in both Editor and Play. */
 int  sh_modserve_rule_withdrawn(const char *hash, const char *request);
 

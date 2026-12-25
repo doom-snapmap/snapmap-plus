@@ -63,6 +63,7 @@ typedef struct sh_modscope_engine {
     int (*history_names)(sh_modscope_name_fn emit, void *context);
     /* Current committed snapshot and edit revision, or NULL when native edit notifications are unavailable. */
     const void *(*placement_revision)(unsigned long *revision);
+    void (*preview_tick)(void);  /* transient Toybox selection, separate from placed names */
     int (*rescan)(void);                /* sh_modserve_index_rescan */
     /* Propagate the rescan's changes into the running game (sh_modserve_refresh_after_rescan): 0 nothing changed,
      * 1 applied, 2 deferred. Main thread, after rescan. */
@@ -212,6 +213,9 @@ int  sh_modscope_row_served_by(const struct sh_modmanifest_row *row, char *out, 
 typedef int (*sh_modscope_view_fn)(const struct sh_modmanifest_row *row, const char *build, char ***off,
                                    size_t *count, char **why);
 void sh_modscope_set_view_source(sh_modscope_view_fn source, void (*release)(char **off, size_t count));
+/* Queue a Toybox preview root (mods/<salt>/...) or NULL to end it. Any thread.
+ * Refreshing the same selection keeps it alive without tracing it again. */
+void sh_modscope_vt_preview(const char *root);
 /* Where every listing of an open map finds the rule view of a local row (modserve.h sh_modserve_view rule_off): the
  * product binds sh_modpin_row_rule_view (modpin.h), released as the view source releases. Unbound, a local row serves
  * its rule content whether the map turns its rules on or not. */

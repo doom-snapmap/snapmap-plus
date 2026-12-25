@@ -1622,6 +1622,20 @@ static const void *ie_mods_placement_revision(unsigned long *revision)
     return sh_apply_engine_edit_revision(revision) ? sh_editor_committed_map(editor_session()) : NULL;
 }
 
+static void ie_mods_preview(void)
+{
+    char root[512];
+    static char previous[512];
+    if (!sh_editor_preview_root(editor_session(), root, sizeof root)) root[0] = 0;
+    sh_modscope_vt_preview(root[0] ? root : NULL);
+    if (strcmp(previous, root)) {
+        strcpy_s(previous, sizeof previous, root);
+        const char *name = root;
+        if (root[0]) sh_modserve_prepare_mesh(&name, 1);
+        else sh_modserve_cancel_mesh();
+    }
+}
+
 static int ie_mods_placed_names(sh_modscope_name_fn emit, void *context)
 {
     return sh_editor_placed_names(editor_session(), emit, context);
@@ -1876,6 +1890,7 @@ int sh_iface_engine_install(const sig_result *results, size_t n, const uint8_t *
         if (module_base) g_mods_main_thread_at = (const uint8_t *)glb_resolve(module_base, "main_thread_id", NULL);
         mods.on_main_thread = g_mods_main_thread_at ? ie_mods_on_main : NULL;
         mods.placed_names   = ie_mods_placed_names;
+        mods.preview_tick   = ie_mods_preview;
         mods.history_names  = ie_mods_history_names;
         mods.placement_revision = ie_mods_placement_revision;
         if (module_base) g_mods_load_state_at = (const uint8_t *)glb_resolve(module_base, "load_state", NULL);

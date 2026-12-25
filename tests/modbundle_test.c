@@ -2281,6 +2281,22 @@ static void test_file_cache(const char *fixture, const char *tmp)
     sh_mb_free(&b);
 
     {
+        /* Losing a whole dependency record leaves a syntactically valid
+         * prefix. The row digest must catch that, too. */
+        size_t len = 0;
+        char *text = (char *)sh_mb_read_file(cache, 1u << 24, &len);
+        char *edge = text ? strstr(text, "\nN\t") : NULL;
+        FILE *fp = NULL;
+        CHECK(edge && !fopen_s(&fp, cache, "wb") && fp);
+        if (fp) { fwrite(text, 1, (size_t)(edge - text) + 1, fp); fclose(fp); }
+        free(text);
+        CHECK(sh_mb_build(folder, NULL, &RESOLVER, &b) && !strcmp(b.hash, hash3));
+        sh_mb_cache_stats(&b, &hits, &misses);
+        CHECK(hits == 0 && misses == b.file_count);
+        CHECK(HO(cause, sh_mb_write(&b, folder, HO_P(0))));
+        sh_mb_free(&b);
+    }
+    {
         /* a cache made under other rules is not read */
         size_t n = 0;
         char *text = (char *)sh_mb_read_file(cache, 1u << 24, &n), *bumped;

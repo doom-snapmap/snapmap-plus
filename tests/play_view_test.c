@@ -505,6 +505,60 @@ done:
     sh_mb_set_stock_ops(NULL);
 }
 
+static void test_editor_boards(void)
+{
+    char folder[MAX_PATH * 2], *why = NULL;
+    sh_mb_bundle b = {0};
+    const char *square1 = "virtualtextures/mods/vtlocal0/board_sq1.mega2";
+    const char *square6 = "virtualtextures/mods/vtlocal0/board_sq6.mega2";
+    const char *square11 = "virtualtextures/mods/vtlocal0/board_sq11.mega2";
+    const char *second = "generated/decls/material/mods/vtlocal0/second.decl";
+    printf("-- editor boards follow placements plus the current preview, independent of catalog visibility\n");
+    _snprintf_s(folder, sizeof folder, _TRUNCATE, "%s\\vtlocal0", g_root);
+    mt_write(folder, "mod.json", "{\"name\":\"Two materials\"}");
+    mt_write(folder, "materials\\first.decl",
+             "{\nlandpagefile \"mods/vtlocal0/board\"\nvirtualmapping { 0.25, 0.25, 0.0, 0.0 }\n}\n");
+    mt_write(folder, "materials\\second.decl",
+             "{\nlandpagefile \"mods/vtlocal0/board\"\nvirtualmapping { 0.25, 0.25, 0.25, 0.25 }\n}\n");
+    put_binary(folder, "virtual-textures\\board_sq1.mega2", NULL, 100, 1);
+    put_binary(folder, "virtual-textures\\board_sq6.mega2", NULL, 100, 2);
+    put_binary(folder, "virtual-textures\\board_sq11.mega2", NULL, 100, 3);
+    CHECK(sh_mb_build(folder, "vtlocal0", &g_game, &b) && !b.errors);
+    CHECK(sh_mb_write(&b, folder, &why));
+    CHECK(sh_modserve_index_build(g_root) >= 0);
+    g_map_on = 1;
+    g_placed_n = 0;
+    sh_modmanifest_reset();
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    (void)sh_modscope_now_declared("empty editor");
+    CHECK(served(second, b.hash) && !served(square1, NULL) && !served(square6, NULL));
+    sh_modscope_vt_preview("mods/vtlocal0/second");
+    (void)sh_modscope_poll_main(NULL);
+    CHECK(served(square1, b.hash) && served(square6, b.hash) && !served(square11, NULL));
+    CHECK(sh_modserve_vt_preview_only(b.hash, square1) && sh_modserve_scope_hashes(NULL, 0) == 0);
+    sh_modscope_vt_preview(NULL);
+    (void)sh_modscope_poll_main(NULL);
+    CHECK(!served(square1, NULL) && !served(square6, NULL));
+    g_placed[0] = "mods/vtlocal0/first";
+    g_placed_n = 1;
+    (void)sh_modscope_now_declared("one placed");
+    CHECK(served(square1, b.hash) && !served(square6, NULL) && served(second, b.hash));
+    sh_modscope_vt_preview("mods/vtlocal0/second");
+    (void)sh_modscope_poll_main(NULL);
+    CHECK(!sh_modserve_vt_preview_only(b.hash, square1) && sh_modserve_vt_preview_only(b.hash, square6));
+    (void)sh_modserve_scope_source(SH_MODSERVE_AT_PLAY);
+    CHECK(served(square1, b.hash) && !opens(square6) && !opens(square11));
+    (void)sh_modserve_scope_mode(SH_MODSERVE_MODE_EDITOR);
+    (void)sh_modscope_now_declared("back in editor");
+    (void)sh_modscope_poll_main(NULL);
+    CHECK(served(square1, b.hash) && !served(square6, NULL) && served(second, b.hash));
+    g_placed_n = 0;
+    (void)sh_modscope_now_declared("last removed");
+    CHECK(!served(square1, NULL) && !served(square6, NULL) && served(second, b.hash));
+    free(why);
+    sh_mb_free(&b);
+}
+
 int main(void)
 {
     char tmp[MAX_PATH], dir[MAX_PATH * 2], folder[MAX_PATH * 2], content[MAX_PATH * 2], local_hash[SH_MB_HASH_HEX + 1];
@@ -756,6 +810,7 @@ int main(void)
     test_membership(1);
     test_body_edit(0);
     test_body_edit(1);
+    test_editor_boards();
     sh_unit_forget();
     mt_remove_tree(tmp);
     if (failures) { fprintf(stderr, "play_view_test: %d of %d checks failed\n", failures, checks); return 1; }

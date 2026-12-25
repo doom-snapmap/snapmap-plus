@@ -537,7 +537,8 @@ static void families(void)
     g_nlog = 0;
     CHECK(sync_index(&f, "editor", 0, &res) == 0 && res.full == 1 && f.sets == 0 && f.releases == 0);
     CHECK(sync_index(&f, "map", 0, &res) == 0 && res.full == 1 && log_count("no independent material-cache slot") == 1);
-    CHECK(f.notices == 1 && strstr(f.notice, "no room for another mod texture board") && strstr(f.notice, "vtmod000") &&
+    CHECK(f.notices == 1 && strstr(f.notice, "virtual texture cache is full") && strstr(f.notice, "vtmod000") &&
+          !strstr(f.notice, "fewer mods") &&
           strlen(f.notice) < 256);
     printf("    notice: %s\n", f.notice);
     CHECK(f_is_free(&f, 31));
@@ -1109,6 +1110,31 @@ static void records_sharing_a_key(void)
     CHECK(sh_modvt_sync(boards, 2, &ops, "frame", 1, &res) == 1 && res.released == 1 && res.registered == 1 &&
           res.shared == 1 && f_find(&f,boards[0].name) == 5 && sh_modvt_served_squares(5) == 3);
     CHECK(f_is_free(&f,17) && f_is_free(&f,18) && !strcmp(f.name[1], "_vmtr") && f.name[2][0] && !f.notices);
+    /* The build ids stay fixed when a second object needs more squares. */
+    boards[0].members = 3;
+    boards[1].members = 5;
+    CHECK(sh_modvt_sync(boards, 2, &ops, "registration", 0, &res) == 1 && res.pending && !res.released && !f.notices);
+    CHECK(sh_modvt_sync(boards, 2, &ops, "frame", 1, &res) == 1 && res.released == 1 && res.shared == 1 &&
+          sh_modvt_served_squares(5) == 15);
+    boards[1].members = 1;
+    CHECK(sh_modvt_sync(boards, 2, &ops, "frame", 1, &res) == 1 && res.released == 1 &&
+          sh_modvt_served_squares(5) == 7);
+    CHECK(sh_modvt_sync(boards, 1, &ops, "frame", 1, &res) == 1 && res.released == 1 &&
+          sh_modvt_served_squares(5) == 3 && !sh_modvt_guest_slots());
+    CHECK(sh_modvt_sync(NULL, 0, &ops, "frame", 1, &res) == 0 && res.released == 1 && f_is_free(&f,5));
+    strcpy_s(f.name[5], sizeof f.name[5], "stock/5");
+    boards[0].preview = 1;
+    CHECK(sh_modvt_sync(boards, 1, &ops, "frame", 1, &res) == 0 && res.full && !f.notices);
+    boards[0].preview = 0;
+    CHECK(sh_modvt_sync(boards, 1, &ops, "frame", 1, &res) == 0 && res.full && f.notices == 1);
+    /* A preview occupying the only legal record must yield to a placement. */
+    f.name[5][0] = 0;
+    boards[0].preview = 1;
+    boards[0].members = 0xffff;
+    CHECK(sh_modvt_sync(boards, 1, &ops, "frame", 1, &res) == 1 && res.registered == 1);
+    CHECK(sh_modvt_sync(boards, 2, &ops, "registration", 0, &res) == 1 && res.pending && !res.full);
+    CHECK(sh_modvt_sync(boards, 2, &ops, "frame", 1, &res) == 1 && res.released == 1 &&
+          f_find(&f, boards[1].name) == 5 && res.full == 1 && f.notices == 1);
     sh_modvt_reset();
 }
 
@@ -1323,7 +1349,7 @@ static void image(const char *path)
 }
 
 /* One salt at the root and as a composition of the content cache: a map that pins the composition pages the
- * family from that copy, not the root folder's; with no map open the root folder's serves. */
+ * family from that copy. With no placements, neither copy reserves a board. */
 static void families_follow_the_map(void)
 {
     char root[MAX_PATH], mods[MAX_PATH], own[MAX_PATH], placed[MAX_PATH], hash_own[65], hash_placed[65];
@@ -1347,6 +1373,15 @@ static void families_follow_the_map(void)
     strcpy_s(hash_placed, sizeof hash_placed, COMP);   /* a composition is named by its folder */
     sh_modserve_scope_enable(1);
     CHECK(sh_modserve_index_build(mods) == 2);
+    CHECK(sh_modvt_collect(&fams) == 0 && !fams);
+    CHECK(sh_modvt_collect_cached(&fams) == 0 && !fams);
+    CHECK(sh_modserve_scope_set(NULL, 0, 1) >= 0);
+    CHECK(sh_modserve_index_build(mods) == 2);
+    sh_modvt_index_changed();
+    CHECK(sh_modvt_collect(&fams) == 0 && !fams);
+    CHECK(sh_modvt_collect_cached(&fams) == 0 && !fams);
+    list[0] = hash_own;
+    CHECK(sh_modserve_scope_set(list, 1, 1) >= 0);
     n = sh_modvt_collect(&fams);
     CHECK(n == 1 && !strcmp(fams[0].bundle_hash, hash_own) && fams[0].members == 0x1u);
     sh_modvt_families_free(fams, n);
@@ -1785,17 +1820,17 @@ static void incremental_guests(void)
     sm_mapping(&skin, v);
     CHECK(v[2] == 0.5f);
     CHECK(sh_modvt_guest_slots() == 2); /* stale placement still occupies its squares */
-    /* Withdrawal keeps the shared record alive, without binding the guest. */
+    /* Withdrawal recreates the owner alone at the frame boundary. */
     sh_modserve_scope_enable(1);
     CHECK(sh_modserve_scope_set(list, 1, 1) >= 0);
     CHECK(sh_modserve_scope_mode(SH_MODSERVE_MODE_PLAY) >= 0);
     sh_modvt_served(g_skin_request);
-    CHECK(sm_pass(&ops, "play") == 1);
-    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 5);
+    CHECK(sm_pass(&ops, "play") == 1 && sh_modvt_guest_slots() == 0);
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 6); /* check the owner only */
     CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
     sh_modserve_scope_enable(0);
     CHECK(sm_pass(&ops, "map") == 1);
-    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 7);
+    CHECK(sh_modvt_bind_pending(&ops) == 0 && g_held_calls == 8);
     /* Publication after a read must not lose a same-slot reparse. */
     sm_init(&skin, "mods/vttrackb/fam", 0.0625f, 0.0625f, 0.125f, 0.0f);
     *(int *)(skin.bytes + SH_VT_MAT_RECORD) = 30;
@@ -1803,9 +1838,9 @@ static void incremental_guests(void)
     sh_modvt_served(g_skin_request);
     sh_modvt_index_changed();
     CHECK(sm_pass(&ops, "frame") == 1);
-    CHECK(sh_modvt_bind_pending(&ops) == 1 && g_held_calls == 9);
+    CHECK(sh_modvt_bind_pending(&ops) == 1 && g_held_calls == 10);
     sm_mapping(&skin, v);
-    CHECK(v[2] == 0.625f);
+    CHECK(v[2] == 0.375f); /* the stale reservation was released */
     g_held_calls = 0;
     /* Recycled record between the pass and its frame. */
     sh_modvt_served(g_skin_request);
@@ -1816,6 +1851,23 @@ static void incremental_guests(void)
     CHECK(sh_modvt_guest_slots() == 1); /* the old record no longer owns either placement */
     (void)sh_modvt_bind_pending(&ops);
     CHECK(g_held_calls == 2);
+    /* A catalog material already parsed before its dedicated preview record existed. */
+    sh_modvt_reset();
+    fake_init(&f);
+    sh_modserve_scope_enable(1);
+    CHECK(sh_modserve_scope_set(NULL, 0, 1) >= 0);
+    sh_modserve_view preview = {0};
+    char hash[65];
+    CHECK(build_folder(b, hash));
+    preview.hash = hash;
+    CHECK(sh_modserve_vt_preview(&preview));
+    sm_init(&skin, "mods/vttrackb/fam", 0.0625f, 0.0625f, 0.125f, 0.0f);
+    g_held_late = NULL;
+    CHECK(sm_pass(&ops, "frame") == 1 && !sh_modvt_guest_count());
+    CHECK(sh_modvt_bind_pending(&ops) == 1 && *(int *)(skin.bytes + SH_VT_MAT_RECORD) == 4);
+    CHECK(sh_modserve_vt_preview(NULL) && sm_pass(&ops, "frame") == 0);
+    CHECK(sh_modserve_scope_set(NULL, 0, 0) >= 0);
+    sh_modserve_scope_enable(0);
     sh_modserve_set_index_listener(NULL);
     sh_modvt_reset();
     mt_remove_tree(root);

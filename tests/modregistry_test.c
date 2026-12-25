@@ -1642,10 +1642,11 @@ static void test_universal_ammo_composition(void)
             "\t\t\titem[0] = {\n\t\t\t\tvalidAmmoDecl = \"mods/ccc/ammo/undeclared\";\n"
             "\t\t\t\tclipType = \"AMMOCLIP_ROCKET\";\n\t\t\t}\n"
             "\t\t}\n\t}\n}\n";
-        sh_mr_decl da[3] = {
+        sh_mr_decl da[4] = {
             { "mods/aaa/weapon/v1", W_SHELL_1, sizeof W_SHELL_1 - 1, SH_MR_DECL_WEAPON, 1 },
             { "mods/aaa/weapon/v2", W_SHELL_2, sizeof W_SHELL_2 - 1, SH_MR_DECL_WEAPON, 2 },
             { "mods/aaa/ammo/scatter", A_SHELL, sizeof A_SHELL - 1, SH_MR_DECL_AMMO, 3 },
+            { "mods/aaa/weapon/ai/imp/fireball", W_EDONLY, sizeof W_EDONLY - 1, SH_MR_DECL_WEAPON, 6 },
         };
         sh_mr_decl db[1] = {
             { "mods/bbb/weapon/arc", W_CELL, sizeof W_CELL - 1, SH_MR_DECL_WEAPON, 4 },
@@ -1663,7 +1664,7 @@ static void test_universal_ammo_composition(void)
             tg[i].text = st;
             tg[i].len = st ? strlen(st) : 0;
         }
-        srcs[0].key = "aaaaaaaa"; srcs[0].who = "ShellMod"; srcs[0].decls = da; srcs[0].ndecls = 3;
+        srcs[0].key = "aaaaaaaa"; srcs[0].who = "ShellMod"; srcs[0].decls = da; srcs[0].ndecls = 4;
         srcs[1].key = "bbbbbbbb"; srcs[1].who = "CellMod";  srcs[1].decls = db; srcs[1].ndecls = 1;
         srcs[2].key = "cccccccc"; srcs[2].who = "EdOnly";   srcs[2].decls = dc; srcs[2].ndecls = 1;
         srcs[2].editor_only = 1;
@@ -1688,6 +1689,13 @@ static void test_universal_ammo_composition(void)
         CHECK(r.text[8] && strstr(r.text[8], "mods/bbb/ammo/arc") && strstr(r.text[8], "count = 30;"));
         /* rocket (9), fuel (10), bfg (11): untouched (NULL) */
         CHECK(!r.text[9] && !r.text[10] && !r.text[11]);
+        sh_modregistry_result_free(&r);
+
+        /* A demon-only placement leaves every player pickup intact. */
+        srcs[0].decls = da + 3;
+        srcs[0].ndecls = 1;
+        CHECK(sh_modregistry_generate_ex(srcs, 1, tg, SH_MR_UNIVERSAL_AMMO_COUNT, NULL, 0, NULL, 0, NULL, 0, &r));
+        for (i = 0; i < SH_MR_UNIVERSAL_AMMO_COUNT; ++i) CHECK(!r.text[i]);
         sh_modregistry_result_free(&r);
 
         /* Vanilla stays vanilla when no weapon mods are active */

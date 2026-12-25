@@ -80,7 +80,7 @@ typedef struct ms_file {
     volatile LONG opens, fail_logged, shadow_logged;
     volatile LONG reg_state;              /* 0 none, 1 ready, -1 failed (main thread) */
     LONG palette_checked;                 /* last native palette in which this row was checked */
-    volatile LONG plan_seen;              /* a plan run settled it ready (registered, or left to the game) */
+    volatile LONG plan_seen;              /* 0 unseen, -1 catalog source only, 1 settled by a load pass */
     volatile LONG withdrawn;              /* 1 unavailable, 2 stock, 3 a placed encounter's stand-in */
     int encounter_need;                   /* one plus the encounter or single demon this file uses */
     int placeable_encounter;
@@ -98,7 +98,6 @@ typedef struct ms_file {
     unsigned preview_issues;
     int preview_misses;
     unsigned defer_revision;              /* map scope that confirmed this preview is still unused */
-    int deferred_preview;                 /* private row data left untouched by a placement */
     volatile LONG refresh;                /* 1: changed at a rescan; the engine may hold the old bytes */
     volatile LONG refresh_gen;            /* 0 changed; N: inherits (N levels up) from a changed or gone decl */
     volatile LONG refresh_new;            /* a new gameplay decl of a registered mod: register it now */
@@ -159,10 +158,18 @@ typedef struct ms_conflict {
 
 typedef struct ms_req_cvar { const char *name, *value; } ms_req_cvar;   /* canonical value text */
 
+typedef struct ms_prepared_file {
+    const char *request, *disk, *blob;
+    uint64_t size;
+    const char *out_request, *out_disk, *out_blob, *parent;
+    uint64_t out_size, out_time;
+} ms_prepared_file;
+
 /* One mod folder, identified by its salt (`id`, the builder block's "salt"). It sits at the store root (place
  * NULL, one build per salt) or in the content cache's compositions (place SH_MODSERVE_CONTENT, one per pinned map row). */
 typedef struct ms_bundle {
     struct ms_prepared_bundle *prepared;  /* local transform inputs and outputs, owned by this index */
+    struct ms_snapshot *snapshot;         /* startup scratch, released before publication */
     const char *dir, *folder, *id, *hash, *name;
     const char *extra;                    /* the author block's other keys as JSON, or NULL */
     const char *place;                    /* SH_MODSERVE_CONTENT for a composition; NULL at the root */
@@ -269,10 +276,13 @@ typedef struct ms_boot_file {
 } ms_boot_file;
 
 typedef struct ms_index {
+    int startup, restore_missing;
+    size_t snapshot_bytes;                /* transient input tables during private preparation */
     ms_boot_file *boot;
     int boot_count;
     volatile LONG boot_next, boot_done, boot_hits, boot_bytes;
     unsigned publication;                /* distinguishes arena reuse across generations */
+    int switching;                       /* preference change, not a rescan of author files */
     char *root;                           /* the mods folder read (malloc'd) */
     char *cache;                          /* the profile cache beside the mods folder */
     ms_chunk *arena;
@@ -392,6 +402,11 @@ void *ms_alloc(ms_index *x, size_t n);
 char *ms_strndup(ms_index *x, const char *s, size_t n);
 char *ms_strdup(ms_index *x, const char *s);
 void ms_index_free(ms_index *x);
+void ms_snapshot_begin(ms_index *x, ms_bundle *b, const char *manifest, size_t length);
+void ms_snapshot_free(ms_bundle *b);
+uint64_t ms_output_time(const char *path, uint64_t size);
+int ms_outputs_current(const ms_prepared_file *files, int count);
+unsigned char *ms_source_raw(const ms_index *x, const ms_file *f, size_t *len);
 void ms_boot_drop(ms_index *x);
 int ms_surface(const ms_file *f);
 __inline char ms_fold(char c);
@@ -427,9 +442,11 @@ int ms_build_tables(ms_index *x);
 int ms_provider(const ms_index *x, const char *type, const char *name);
 void ms_resolve_needs(ms_index *x);
 void ms_mark_editor_closure(ms_index *x);
+int ms_published_inputs(ms_index *x, ms_bundle *b);
 
 /* Private immutable Blueprint descriptions. No engine calls. */
 int ms_prepare_modules(ms_index *x, const ms_index *old);
+int ms_module_model(const ms_index *x, int root);
 
 /* Internal functions from modserve_scope.c */
 int ms_scoped(const ms_index *x, int f);

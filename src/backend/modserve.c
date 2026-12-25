@@ -514,6 +514,19 @@ static int ms_outside_placement(const ms_index *x, const ms_file *f)
            t_placement.bundles[f->bundle] && !t_placement.files[f - x->files];
 }
 
+/* Only the placement's ledger sweep is narrowed. Keep every shared or
+ * changing provider, even if the current tile does not refer to it. */
+int sh_modserve_placement_tracks(const char *request)
+{
+    if (!sh_modserve_placement_active()) return 1;
+    const ms_index *x = NULL;
+    const ms_file *f = ms_lookup_file(&x, request);
+    if (!f) return 0;
+    if (x != t_placement.index || f->refresh || f->is_shadow || f->alt_count ||
+        f->alt_of >= 0 || f->edit || f->registry || f->product || f->stock) return 1;
+    if (!x->bundles[f->bundle].root_build || x->bundles[f->bundle].place) return 1;
+    return x->bundles[f->bundle].rank >= 0 && !ms_outside_placement(x, f);
+}
 
 static __declspec(thread) sh_modserve_preview *t_preview;
 
@@ -562,18 +575,19 @@ int ms_preview_gates(const ms_bundle *b)
 
 /* This is an execution filter on the editor placement plan. Start from
  * placed rows, their entity definitions and shared overrides. Follow
- * the current providers of all their dependencies. The complete map and
- * Play plans still include gameplay-only files and dynamic lookups. */
+ * the current providers of all their dependencies. Play still resolves
+ * its own complete view, including gameplay-only files and dynamic lookups. */
 static void ms_enqueue(unsigned char *seen, int *queue, int *count, int i)
 {
     if (i >= 0 && !seen[i]) { seen[i] = 1; queue[(*count)++] = i; }
 }
 
-/* The revision signal can precede the authoritative listing poll by
- * part of a second. Prepare at most one local mesh that the small-file
- * cache excludes. A worker owns its inputs. No native pointers, waits
- * on the worker, speculative registrations or changes to map ownership. */
+/* One bounded batch per preview or map. The worker owns only paths,
+ * digests and publication-relative IDs, never native or arena pointers. */
+#define MS_PREFETCH_BYTES (64u << 20)
+#define MS_PREFETCH_MIN (64u << 10)
 typedef struct ms_mesh_read {
+    struct ms_mesh_read *next;
     LONG ticket;
     uint64_t source;
     size_t length;
@@ -587,10 +601,13 @@ static ms_mesh_read *g_mesh_ready;
 
 static void ms_mesh_free(ms_mesh_read *job)
 {
-    if (!job) return;
-    if (job->bytes) HeapFree(GetProcessHeap(), 0, job->bytes);
-    free(job->path);
-    free(job);
+    while (job) {
+        ms_mesh_read *next = job->next;
+        if (job->bytes) HeapFree(GetProcessHeap(), 0, job->bytes);
+        free(job->path);
+        free(job);
+        job = next;
+    }
 }
 
 void sh_modserve_cancel_mesh(void)
@@ -605,24 +622,29 @@ void sh_modserve_cancel_mesh(void)
 
 static DWORD WINAPI ms_mesh_worker(void *arg)
 {
-    ms_mesh_read *job = arg;
-    size_t length;
-    if (job->ticket == g_mesh_ticket) {
+    ms_mesh_read *pending = arg;
+    while (pending && pending->ticket == g_mesh_ticket) {
+        size_t length;
+        ms_mesh_read *job = pending;
+        pending = job->next;
+        job->next = NULL;
         job->bytes = ms_read_whole(job->path, job->length, &length);
         if (job->bytes && job->length == length && job->ticket == g_mesh_ticket) {
             char hash[SH_MB_HASH_HEX + 1];
             sh_mb_sha256_hex(job->bytes, length, hash);
             if (!_stricmp(hash, job->hash)) {
                 AcquireSRWLockExclusive(&g_mesh_lock);
-                if (job->ticket == g_mesh_ticket && !g_mesh_ready) {
+                if (job->ticket == g_mesh_ticket) {
+                    job->next = g_mesh_ready;
                     g_mesh_ready = job;
                     job = NULL;
                 }
                 ReleaseSRWLockExclusive(&g_mesh_lock);
             }
         }
+        ms_mesh_free(job);
     }
-    ms_mesh_free(job);
+    ms_mesh_free(pending);
     InterlockedExchange(&g_mesh_busy, 0);
     return 0;
 }
@@ -641,72 +663,114 @@ int sh_modserve_test_mesh_ready(void)
 
 static unsigned char *ms_mesh_take(const ms_index *x, const ms_file *f, size_t *length)
 {
-    if (f->size < SH_MODSERVE_CACHE_FILE || !sh_modserve_placement_active() ||
-        x != t_placement.index || !t_placement.files[f - x->files]) return NULL;
+    if (f->size < MS_PREFETCH_MIN) return NULL;
     uint64_t source = ((uint64_t)x->publication << 32) | (unsigned)(f - x->files);
     if (!TryAcquireSRWLockExclusive(&g_mesh_lock)) return NULL;
-    ms_mesh_read *job = g_mesh_ready;
-    if (!job || job->source != source || job->ticket != g_mesh_ticket) {
+    ms_mesh_read **at = &g_mesh_ready;
+    while (*at && (*at)->source != source) at = &(*at)->next;
+    ms_mesh_read *job = *at;
+    if (!job || job->ticket != g_mesh_ticket) {
         ReleaseSRWLockExclusive(&g_mesh_lock);
         return NULL;
     }
-    g_mesh_ready = NULL;
+    *at = job->next;
+    job->next = NULL;
     ReleaseSRWLockExclusive(&g_mesh_lock);
     unsigned char *bytes = job->bytes;
     job->bytes = NULL;
     *length = job->length;
     ms_mesh_free(job);
-    ms_log("editor placement: used %zu prepared mesh bytes", *length);
+    ms_log("preview: used %zu prepared bytes", *length);
     return bytes;
 }
 
-void sh_modserve_prepare_mesh(const char *const *names, size_t count)
+/* A placed encounter names its entityDef, while the render model hangs
+ * off a differently named Toybox row. Don't guess between shared rows. */
+static int ms_entity_row(const ms_index *x, int entity)
 {
+    int row = -1;
+    if (entity < 0) return -1;
+    const ms_file *actor = &x->files[entity];
+    for (int e = actor->consumers; e; e = x->needs[e - 1].next_consumer) {
+        int i = x->needs[e - 1].consumer;
+        const ms_file *f = &x->files[i];
+        if (!f->is_sedef || f->is_shadow || f->bundle != actor->bundle || !f->served) continue;
+        if (row >= 0 && row != i) return -1;
+        row = i;
+    }
+    return row;
+}
+
+static void ms_prepare_payloads(const ms_index *x, const char *const *names, size_t count, int preview)
+{
+    if (!x || !x->publication || !g_cache_enabled || InterlockedCompareExchange(&g_mesh_busy, 1, 0)) return;
     sh_modserve_cancel_mesh();
-    if (!count || !names || !g_cache_enabled || InterlockedCompareExchange(&g_mesh_busy, 1, 0)) return;
-    ms_mesh_read *job = NULL;
-    sh_modserve_read_begin();
-    const ms_index *x = g_index;
-    if (x && x->publication) {
+    LONG ticket = g_mesh_ticket;
+    ms_mesh_read *job = NULL, **tail = &job;
+    size_t left = MS_PREFETCH_BYTES;
+    {
         unsigned char *seen = calloc((size_t)x->nfiles + 1, 1);
         int *queue = malloc(((size_t)x->nfiles + 1) * sizeof *queue);
-        int n = 0, pick = -1;
+        int n = 0, jobs = 0;
         if (seen && queue) {
+            ms_enqueue(seen, queue, &n, preview);
             for (size_t j = 0; j < count; ++j) {
-                if (!names[j] || _strnicmp(names[j], "mods/", 5)) continue;
+                if (!names[j]) continue;
+                if (!_strnicmp(names[j], "maps/modules/mods/", 18)) {
+                    int root = ms_find(x->slots, x->mask, names[j]);
+                    if (root >= 0) {
+                        root = ms_scoped(x, root);
+                        ms_enqueue(seen, queue, &n, ms_module_model(x, root));
+                        ms_enqueue(seen, queue, &n, root);
+                    }
+                    continue;
+                }
+                if (_strnicmp(names[j], "mods/", 5)) continue;
                 int w = ms_provider(x, "snapeditorentitydef", names[j]);
+                if (w < 0) {
+                    int ent = ms_provider(x, "entitydef", names[j]);
+                    w = ms_entity_row(x, ent);
+                    if (w < 0) w = ent;
+                }
                 if (w >= 0) ms_enqueue(seen, queue, &n, ms_scoped(x, w));
             }
             for (int i = 0; i < n; ++i) {
                 const ms_file *f = &x->files[queue[i]];
-                if (f->opened_ungated && !f->reparse_tried && !f->withdrawn && !f->refresh &&
+                if (!f->withdrawn && !f->refresh && !f->external && !f->is_shadow &&
                     !f->stock && !f->view_file && !f->product && f->disk && f->blob &&
-                    f->size >= SH_MODSERVE_CACHE_FILE && f->size <= SH_MODSERVE_CACHE_TOTAL &&
-                    f->ptype && !_stricmp(f->ptype, "baseModel") && ms_preview_gates(&x->bundles[f->bundle]) &&
-                    (pick < 0 || f->size > x->files[pick].size)) pick = queue[i];
+                    f->size >= MS_PREFETCH_MIN && f->size <= left && strlen(f->blob) == SH_MB_HASH_HEX &&
+                    (ms_is_type(f->ptype, "model") || ms_is_type(f->ptype, "baseModel") || ms_is_type(f->ptype, "image"))) {
+                    ms_mesh_read *item = calloc(1, sizeof *item);
+                    if (!item || !(item->path = _strdup(f->disk))) { free(item); break; }
+                    item->ticket = ticket;
+                    item->source = ((uint64_t)x->publication << 32) | (unsigned)queue[i];
+                    item->length = (size_t)f->size;
+                    memcpy(item->hash, f->blob, sizeof item->hash);
+                    *tail = item;
+                    tail = &item->next;
+                    left -= item->length;
+                    if (++jobs == 128 || left < MS_PREFETCH_MIN) break;
+                }
                 for (int j = 0; j < f->need_count; ++j) {
                     int w = x->needs[f->need_first + j].file;
                     if (w >= 0) ms_enqueue(seen, queue, &n, ms_scoped(x, w));
-                }
-            }
-            if (pick >= 0) {
-                const ms_file *f = &x->files[pick];
-                if (strlen(f->blob) == SH_MB_HASH_HEX && (job = calloc(1, sizeof *job)) != NULL) {
-                    job->ticket = g_mesh_ticket;
-                    job->source = ((uint64_t)x->publication << 32) | (unsigned)pick;
-                    job->length = (size_t)f->size;
-                    job->path = _strdup(f->disk);
-                    memcpy(job->hash, f->blob, sizeof job->hash);
                 }
             }
         }
         free(seen);
         free(queue);
     }
-    sh_modserve_read_end();
-    if (job && job->path && QueueUserWorkItem(ms_mesh_worker, job, WT_EXECUTEDEFAULT)) return;
+    if (job && QueueUserWorkItem(ms_mesh_worker, job, WT_EXECUTEDEFAULT)) return;
     ms_mesh_free(job);
     InterlockedExchange(&g_mesh_busy, 0);
+}
+
+void sh_modserve_prepare_mesh(const char *const *names, size_t count)
+{
+    if (!names || !count) return;
+    sh_modserve_read_begin();
+    ms_prepare_payloads(g_index, names, count, -1);
+    sh_modserve_read_end();
 }
 
 void sh_modserve_placement_end(void)
@@ -815,13 +879,14 @@ static int ms_placement_begin(const char *const *names, size_t count,
         int b = x->files[root].bundle;
         const ms_bundle *bundle = &x->bundles[b];
         if (!bundle->root_build || bundle->place || bundle->rank < 0 ||
-            (!module && !bundle->has_rows) || !ms_preview_gates(bundle)) {
+            (!module && !bundle->has_rows) || (bundle->req_text && !ms_preview_gates(bundle))) {
             if (i >= count) goto fallback;
             continue;
         }
         if (row < 0 && i >= count) goto fallback;
         p.bundles[b] = 1;
         ms_enqueue(p.files, queue, &n, root);
+        if (module) ms_enqueue(p.files, queue, &n, ms_module_model(x, root));
         if (ent >= 0) ms_enqueue(p.files, queue, &n, ms_scoped(x, ent));
     }
     if (!n) goto fallback;
@@ -858,7 +923,7 @@ static int ms_placement_begin(const char *const *names, size_t count,
         if (!p.files[i]) continue;
         int pending = f->opened_ungated && !f->reparse_tried;
         if (p.bundles[f->bundle] && !f->withdrawn && f->is_decl && !ms_surface(f) &&
-            (pending || (ms_plannable(x, f) && !f->is_sedef && !f->plan_seen && !f->reg_state))) work = 1;
+            (pending || (ms_plannable(x, f) && !f->is_sedef && f->plan_seen != 1 && !f->reg_state))) work = 1;
         if (f->withdrawn || f->refresh || (pending && f->is_decl && !ms_surface(f) &&
             (!f->preview_object || f->preview_issues || f->alt_count || f->alt_of >= 0 ||
              f->is_shadow || !ms_preview_gates(ms_gate_of(x, f)))))
@@ -898,23 +963,41 @@ int sh_modserve_paste_begin(const char *const *live, size_t live_count,
     return ms_placement_begin(live, live_count, incoming, incoming_count);
 }
 
-/* A direct local map switch can revisit a pack after partial placement.
- * Keep deferred private previews dormant only when the incoming map
- * positively identifies its own roots in the same generation. This
- * never narrows registration, the raw load pass or the Play view. */
+/* Local editor opens and My Maps can use the same resolved roots as
+ * placement. A changed scope, a pin or an unresolved root falls back to
+ * the full plan. The Play view owns its own dependency selection. */
 void sh_modserve_map_preview_roots(const char *const *names, size_t count)
 {
-    if (!names || !count || t_placement.index) return;
-    (void)sh_modserve_placement_begin(names, count);
-    if (sh_modserve_placement_active()) {
-        const ms_index *x = t_placement.index;
+    if (t_placement.index) return;
+    if (names && count) (void)sh_modserve_placement_begin(names, count);
+    sh_modserve_read_begin();
+    const ms_index *x = g_index;
+    int valid = sh_modserve_placement_active();
+    if (x) {
         for (int i = 0; i < x->nfiles; ++i) {
             ms_file *f = &x->files[i];
-            if (f->deferred_preview && t_placement.bundles[f->bundle])
-                f->defer_revision = t_placement.files[i] ? 0 : t_placement.revision;
+            f->defer_revision = valid && ms_outside_placement(x, f) ? t_placement.revision : 0;
         }
     }
+    sh_modserve_read_end();
     sh_modserve_placement_end();
+}
+
+int sh_modserve_map_prune(sh_modserve_plan *plan)
+{
+    int n = 0, before = plan->count;
+    if (plan->blocked || sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR) return 0;
+    sh_modserve_read_begin();
+    const ms_index *x = g_index;
+    if (x && x->scope_revision) {
+        for (int i = 0; i < before; ++i) {
+            const ms_file *f = ms_serving_file(x, plan->steps[i].file);
+            if (f->defer_revision != x->scope_revision) plan->steps[n++] = plan->steps[i];
+        }
+        plan->count = n;
+    }
+    sh_modserve_read_end();
+    return before - plan->count;
 }
 
 /* Prune only after resolving the complete plan so missing or blocked
@@ -927,7 +1010,12 @@ int sh_modserve_placement_prune(sh_modserve_plan *plan)
     for (int i = 0; i < before; ++i) {
         const ms_file *f = ms_serving_file(x, plan->steps[i].file);
         if (ms_outside_placement(x, f)) continue;
-        if (f->reg_state == 1 && !f->withdrawn && !f->refresh && f->plan_seen) continue;
+        if (!f->withdrawn && !f->refresh && !t_placement.dirty[f - x->files]) {
+            if (f->reg_state == 1 && f->plan_seen) continue;
+            /* An untouched catalog source can still be demand-loaded.
+             * Skipping it here obliges Play to complete the unit. */
+            if (f->plan_seen == -1 && !f->opened_ungated && !f->is_shadow) continue;
+        }
         plan->steps[n++] = plan->steps[i];
     }
     plan->count = n;
@@ -1135,6 +1223,11 @@ static int ms_open(const char *request, unsigned char **bytes, size_t *length, s
     f = ms_lookup_file(&x, request);
     if (!f) f = ms_view_miss(&x, request);
     if (!f) return ms_open_derived(request, bytes, length);
+    if (t_preview && t_preview->prefetch && t_preview->index == x && !f->preview_object && f->editor_dependency &&
+        (ms_is_type(f->ptype, "md6Def") || ms_is_type(f->ptype, "animWeb"))) {
+        t_preview->prefetch = 0;
+        ms_prepare_payloads(x, NULL, 0, (int)(f - x->files));
+    }
     /* Installed page files can be gigabytes. Leave the original request
      * intact so the native VT streamer can page from its own file handle. */
     if(f->stock&&f->is_closure&&!_strnicmp(f->request,"virtualtextures/maps/game/",26)&&
@@ -2946,11 +3039,8 @@ static int ms_early_shadows(sh_modserve_unopened_fn fn, void *context, int map_l
             if (InterlockedCompareExchange(&ef->reparse_tried, 0, 0) || !ms_stale(x, ef)) continue;
             int private_preview = f == ef && !f->is_shadow && !f->alt_count && !f->registry &&
                                   !f->refresh && (f->is_sedef || f->editor_dependency);
-            if (ms_outside_placement(x, ef)) {
-                if (private_preview) ef->deferred_preview = 1;
-                continue;
-            }
-            if (map_load && private_preview && ef->deferred_preview && ef->defer_revision &&
+            if (ms_outside_placement(x, ef)) continue;
+            if (map_load && private_preview && ef->defer_revision &&
                 ef->defer_revision == x->scope_revision && ms_preview_gates(ms_gate_of(x, ef))) continue;
             visited++;
             if (fn(context, f->ptype, f->pname, f->request, x->bundles[ef->bundle].id) == 1)

@@ -153,6 +153,18 @@ static int bundle_module_served(const char *request, int module)
     return module ? sh_module_admit(request,NULL) : sh_modserve_lookup(request, NULL);
 }
 
+/* Only the first open during startup needs to read the carrier early. An
+ * import or an older save may ask for a different set after conversion. */
+static void boot_map_wait(const char *json, size_t len)
+{
+    if (!sh_ms_boot_busy()) return;
+    sh_modmanifest_list rows = {0};
+    unsigned rejected = 0;
+    if (json) sh_modmanifest_read(json, len, &rows, &rejected);
+    sh_ms_boot_wait_for_rows(json && !rejected && !rows.earlier ? &rows : NULL);
+    sh_modmanifest_list_free(&rows);
+}
+
 /* The boot build's stock check (modlibrary.h sh_ms_boot_sync): the install's indexes. */
 static int boot_stock_exists(void *context, const char *request)
 {
@@ -317,7 +329,7 @@ static void install_features(const sig_result *results, size_t db)
      * the DeserializeFromJson detour. */
     void *deser = sig_pointer(results, db, "DeserializeFromJson");
     sh_ms_boot_begin();
-    sh_rawmap_set_boot_wait(sh_ms_boot_wait_for_map);
+    sh_rawmap_set_boot_wait(boot_map_wait);
     need(sh_rawmap_swap_install(deser), "map loads cannot be intercepted",
          SH_FEATURE_RAWMAPS, SH_FEATURE_MODS, SH_FEATURE_MAP_SETTINGS);
     /* Answer "is the open map a branch?" for a swapped map, so the engine's own Save asks for

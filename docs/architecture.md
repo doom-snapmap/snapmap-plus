@@ -557,12 +557,14 @@ previously published index available.
 The Mods worker prepares a private serving table outside the live build lock
 (`sh_modserve_index_prepare`). Preparation captures a publication generation.
 Discovery includes local folders, active Workshop releases and the content
-cache's compositions. The transform cache in `modserve_transforms.inc` belongs
-to the in-memory table. It reuses local engine spellings, namespace rewrites,
-bank stems and event IDs after checking the inputs and derived files. Captions
-can depend on another mod's strings and are resolved again. Pinned reads keep
-their existing verification rules. No new file format or cache directory is
-required. Unchanged inventories can bypass global resolution. Ambiguous cases
+cache's compositions. Each table owns its local engine spellings, namespace
+rewrites, bank stems and event IDs. At startup and when a folder returns,
+`modserve_snapshot.inc` can restore these transforms and staged declarations
+from `cache/served/<salt>.idx`. The worker checks the schema, product version,
+manifest, editor metadata, generated rows, stock component queries and file
+stamps before binding the outputs. A miss rebuilds that folder normally.
+The enabled set, captions, provider choices and pinned views are resolved
+again. Unchanged inventories can bypass global resolution. Ambiguous cases
 run the full resolver and compare its output privately.
 
 The worker hands the candidate to `sh_modserve_index_commit`. A competing
@@ -573,6 +575,22 @@ before exchanging the table. An equivalent result leaves the active table and
 its listeners alone. Outstanding engine work is checked separately. The
 existing reader and registration-plan guards protect old tables. Synchronous
 callers that need immediate publication still use the same builder.
+
+The Mods switch shows the requested state and a pending label in the click
+handler. The worker checks current map use, changes the enabled set, prepares
+the replacement index and asks the game thread to publish it. A refusal
+restores the confirmed state. The result reaches the WebView before the
+follow-up inventory read. A pending list read cannot clear a switch request.
+Removing a provider retires its rows and stops serving its files. DOOM can
+retain registered names until restart. Script changes take effect at Play.
+
+The editor registers catalog sources before parsing rows, inspectors and
+icons. Private rig sources can load when the game asks for them. An active
+Toybox preview or a local map can also start bounded reads of meshes and
+images on a worker. A placement uses the selected dependencies and shared
+edits. Play completes deferred work before conversion. The save still writes
+the map's current roots synchronously. Repeated requests to reconstruct the
+editor listing, including undo history, share the next editor poll.
 
 Workshop polling tries the shared record mutex without waiting. A busy
 store defers the poll to a later frame. While a replacement is being
@@ -1605,16 +1623,19 @@ folder shows after the next Refresh.
 A build keeps what it read of each file for the next one (`modbundle.c`, "the file cache"):
 `<folder>\.build\files.cache` holds, per file and keyed by its path, size and write time and by
 `SH_MB_RULES`, its SHA-256, its first bytes (for the installed-content match), the namespace a scan of
-it finds and, for a decl, the needs, sound events, notes and warnings reading it gave. The next build
-of the folder reads only the files that changed, so a Refresh of a large mod after one edit takes a
-fraction of a second. A script, and a decl one of the SDK's compilers reads (a material, an effect, an
+it finds and, for a decl, the needs, sound events, notes and warnings reading it gave. A checksum
+covers all records, including the dependency lists. Older caches gain it on their next write.
+Before the build, the salting pass can use an unchanged file's prefix to recognize binary content
+and check a sound bank's existing ID without opening the payload. It still checks text for names
+that must move under the salt. A script, and a decl one of the SDK's compilers reads (a material, an effect, an
 environment, a wound set), is read by every build, because compiling one registers what the product
 derives from it in the running process. A file of pixels or samples (`.bimage`, `.pages`, `.mega2`,
 `.wav`, `sh_mb_pixel_kind`) is hashed and never scanned for names. The cache only saves reading: a
 build with it and one without it are the same build, a missing, damaged or other-rules cache is
 ignored, and a failed build keeps what its readable files gave. The folder's files are asked for their
 size and time on a few threads, and inside one build the installed-content reader does not look twice
-for a loose folder of the install it found missing (`sh_mb_stock_ops.scope`). `tests\closure_bench.c`
+for a loose folder of the install it found missing (`sh_mb_stock_ops.scope`). The unit graph
+traces a shared inherited stock model once per build graph. `tests\closure_bench.c`
 measures a build, the closure graph and a row's view on a real mod folder.
 
 The rebuild rule: a root folder is built again when its tree hash (the author's bytes of `mod.json`
@@ -1624,18 +1645,19 @@ an install) and at boot (`sh_ms_boot_sync`): after the boot index, a thread of
 its own checks the trees and, when a folder is not built yet or changed while
 the game was closed (the first boot after an update), builds it as a rescan
 would, with the install's indexes (`modstock.c`) as the stock reader, then
-rebuilds the serving index, whose listeners pass the table to the game. A first
-build of 15 folders takes about 10 s, so it never runs on the
-boot thread; the same folders built this way carry the same bundle hashes as an
+rebuilds the serving index, whose listeners pass the table to the game.
+The same folders built this way carry the same bundle hashes as an
 in-game rescan's. The thread waits until the startup install has released the
 store (`sh_ms_boot_release`, at the end of the install in `dllmain.c`): the
 install takes the store itself (the publish launch reads the claim queue and
 the claims), and a build holding it delayed the startup by the build's length.
 While it builds, the thread hands the store to waiting operations between folders.
-A verified local save read, an explicit rawmap reload and the main thread's
-first editor palette build wait for startup and publication of the boot scan.
-They wait on a separate condition while holding neither the store nor the
-index build lock.
+A verified local save read or rawmap reload tells the worker which salts the map uses.
+At a folder boundary the worker promotes those folders and publishes a serving index
+without unfinished builds as soon as the map's folders are ready. The first editor
+palette alone can use the current folders. Imports and earlier-format rows wait for the
+complete scan. Readers wait on a separate condition while holding neither the store nor
+the index build lock. The final publication refreshes the editor with the remaining rows.
 
 A bundle file may be a stock pointer instead of carried bytes: the
 file kind `stock`, `{"needs", "path", "provides", "request", "stock":
@@ -4297,6 +4319,15 @@ mega2 family (`virtual-textures/<name>_sq<N>.mega2` in the folder, the engine's
 materials' `landpagefile "virtual-textures/<name>"` (the engine's `mods/<salt>/<name>`), read by the stock `skinvmtr`
 and `skinvmtrwounds` render programs unmodified. Nothing of a mod goes into the
 game's own board, and no game file changes.
+
+Catalog visibility does not reserve a page source. In the editor, the unit
+view selects the squares used by placements and map assets. A held Toybox
+preview temporarily adds its own squares. The provider declines probes for
+other squares without counting them as missing Play dependencies. A change
+of squares can require a new binding even for the same build. At EndFrame
+the binder releases unused records, gives placements priority over previews
+and rebinds previously parsed materials. Sharing still requires compatible
+page pools and disjoint squares. Only unmet map demand raises a space notice.
 
 Those programs read only the `vmtr*` render parameters. The renderer sets them
 once per view from the game's own board (record 1: VK 0x1417B3D70, GL

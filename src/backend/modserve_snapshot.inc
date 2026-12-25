@@ -1,0 +1,321 @@
+/* Boot restores only local transforms. The manifest parser still admits every
+ * input and checks its actual size and write time. Folder selection, pinned
+ * views, SDK callbacks, captions and conflict resolution run afresh. Each
+ * enabled salt has one replaceable snapshot, never one per build or map. */
+#include "sha256.h"
+
+#ifndef SNAPMAP_PLUS_VERSION
+#define SNAPMAP_PLUS_VERSION "dev"
+#endif
+
+#define MS_SNAPSHOT_MAX (128u << 20)
+
+typedef struct ms_snapshot_header {
+    uint64_t checksum;
+    char inputs[65], generated[65];
+    unsigned files, events, queries, metadata;
+} ms_snapshot_header;
+
+typedef struct ms_snapshot_row {
+    uint64_t size, time;
+    unsigned blob, bank, parent, source, staged;
+} ms_snapshot_row;
+
+/* Every reference is a checked offset, never an absolute path, file index
+ * or pointer carried over from the previous process. */
+typedef struct ms_snapshot {
+    char *path, inputs[65], generated[65];
+    unsigned authored;
+    unsigned char *data;
+    size_t length;
+    ms_text out;
+} ms_snapshot;
+
+void ms_snapshot_free(ms_bundle *b)
+{
+    ms_snapshot *s = b->snapshot;
+    if (!s) return;
+    free(s->path);
+    if (s->data) HeapFree(GetProcessHeap(), 0, s->data);
+    free(s->out.p);
+    free(s);
+    b->snapshot = NULL;
+}
+
+static const char *ms_snap_string(const ms_snapshot *s, unsigned at)
+{
+    if (!at || at >= s->length || !memchr(s->data + at, 0, s->length - at)) return NULL;
+    return (const char *)s->data + at;
+}
+
+static unsigned ms_snap_append(ms_text *out, const void *p, size_t n)
+{
+    if (!p || !n || out->oom) return 0;
+    if (n > MS_SNAPSHOT_MAX - out->n) { out->oom = 1; return 0; }
+    unsigned at = (unsigned)out->n;
+    ms_text_put(out, p, n);
+    return at;
+}
+
+static unsigned ms_snap_string_put(ms_text *out, const char *s)
+{
+    return s ? ms_snap_append(out, s, strlen(s) + 1) : 0;
+}
+
+static void ms_snap_key_text(sh_sha256 *key, const char *s)
+{
+    sh_sha256_update(key, s ? s : "", s ? strlen(s) + 1 : 1);
+}
+
+void ms_snapshot_begin(ms_index *x, ms_bundle *b, const char *manifest, size_t length)
+{
+    if (!x->startup && !x->switching) {
+        /* An ordinary rescan already holds this build's transforms in
+         * memory. Consult disk only for a newly enabled or replaced build. */
+        int found = 0;
+        sh_modserve_read_begin();
+        const ms_index *old = g_index;
+        for (int i = 0; old && i < old->nbundles; ++i) {
+            const ms_bundle *o = old->bundles + i;
+            if (o->prepared && o->prepared->ready && ms_input_equal(b->dir, o->dir) &&
+                ms_input_equal(b->hash, o->hash)) { found = 1; break; }
+        }
+        sh_modserve_read_end();
+        if (found) return;
+    }
+    ms_snapshot *s = calloc(1, sizeof *s);
+    if (!s) return;
+    b->snapshot = s;
+    s->path = sh_textf("%s\\served\\%s.idx", x->cache, b->id);
+    if (!s->path) { ms_snapshot_free(b); return; }
+    s->authored = (unsigned)b->file_count;
+    sh_sha256 key;
+    sh_sha256_init(&key);
+    ms_snap_key_text(&key, "serving-1/" SNAPMAP_PLUS_VERSION);
+    ms_snap_key_text(&key, b->dir);
+    ms_snap_key_text(&key, b->name);
+    ms_snap_key_text(&key, b->extra);
+    sh_sha256_update(&key, manifest, length);
+    for (int i = 0; i < b->file_count; ++i) {
+        const ms_file *f = x->files + b->first_file + i;
+        ms_snap_key_text(&key, f->disk);
+        sh_sha256_update(&key, &f->source_time, sizeof f->source_time);
+    }
+    sh_sha256_hex(&key, s->inputs, 64);
+    /* Snapshots stay live only until the SDK callbacks and the caption
+     * pass have both used the original texts. Bound the entire set. */
+    s->data = ms_read_whole(s->path, MS_SNAPSHOT_MAX - x->snapshot_bytes, &s->length);
+    if (!s->data) return;
+    const ms_snapshot_header *h = (const ms_snapshot_header *)s->data;
+    if (s->length < sizeof *h || memcmp(s->inputs, h->inputs, sizeof h->inputs) ||
+        h->files < s->authored || h->files > (s->length - sizeof *h) / sizeof(ms_snapshot_row) ||
+        h->checksum != sh_text_hash((const char *)s->data + sizeof h->checksum, s->length - sizeof h->checksum)) {
+        HeapFree(GetProcessHeap(), 0, s->data);
+        s->data = NULL;
+    } else x->snapshot_bytes += s->length;
+}
+
+/* The SDK and Toybox captions consume original text. Give them the same
+ * temporary heap copy and NUL terminator as a disk read. */
+unsigned char *ms_source_raw(const ms_index *x, const ms_file *f, size_t *len)
+{
+    const ms_bundle *b = &x->bundles[f->bundle];
+    const ms_snapshot *s = b->snapshot;
+    unsigned i = (unsigned)(f - x->files - b->first_file);
+    if (s && s->data && i < s->authored) {
+        const ms_snapshot_row *rows = (const ms_snapshot_row *)(s->data + sizeof(ms_snapshot_header));
+        unsigned at = rows[i].source;
+        if (at && at < s->length && f->size <= s->length - at) {
+            unsigned char *copy = HeapAlloc(GetProcessHeap(), 0, (size_t)f->size + 1);
+            if (copy) {
+                memcpy(copy, s->data + at, (size_t)f->size);
+                *len = (size_t)f->size;
+                copy[*len] = 0;
+                return copy;
+            }
+        }
+    }
+    return ms_file_raw(f, len);
+}
+
+static ms_snapshot_row *ms_snap_rows(ms_text *out)
+{
+    return (ms_snapshot_row *)(out->p + sizeof(ms_snapshot_header));
+}
+
+/* Capture in the existing ordered read pass, without any extra opens. */
+static void ms_snapshot_source(ms_index *x, ms_bundle *b, const ms_file *f, const unsigned char *bytes, size_t len)
+{
+    ms_snapshot *s = b->snapshot;
+    unsigned i = (unsigned)(f - x->files - b->first_file);
+    if (!s->out.p || i >= s->authored || len >= SH_MODSERVE_CACHE_FILE ||
+        len > MS_SNAPSHOT_MAX - x->snapshot_bytes) return;
+    unsigned at = ms_snap_append(&s->out, bytes, len);
+    if (at) x->snapshot_bytes += len;
+    ms_snap_rows(&s->out)[i].source = at;
+}
+
+/* Validate the full table before binding any output. Bank names have only
+ * a digest suffix in the snapshot. Directory and stem come from this build. */
+static int ms_snap_decode(ms_index *x, ms_bundle *b, ms_bundle *old, ms_index *scratch)
+{
+    ms_snapshot *s = b->snapshot;
+    const ms_snapshot_header *h = (const ms_snapshot_header *)s->data;
+    if (!h || h->files != (unsigned)b->file_count || memcmp(s->generated, h->generated, sizeof h->generated))
+        return 0;
+    const ms_snapshot_row *rows = (const ms_snapshot_row *)(h + 1);
+    size_t pos = sizeof *h + sizeof *rows * h->files;
+    if (h->metadata < pos || h->metadata > s->length || h->metadata % sizeof(uint32_t)) return 0;
+    pos = h->metadata;
+    if (h->events > (s->length - pos) / sizeof(uint32_t)) return 0;
+    old->nbank_events = (int)h->events;
+    old->bank_events = (const uint32_t *)(s->data + pos);
+    pos += h->events * sizeof(uint32_t);
+    ms_prepared_bundle *p = old->prepared = ms_alloc(scratch, sizeof *p);
+    if (!p) return 0;
+    memset(p, 0, sizeof *p);
+    for (unsigned i = 0; i < h->queries; ++i) {
+        const char *q = ms_snap_string(s, (unsigned)pos);
+        if (!q || (*q != '0' && *q != '1') || sh_mb_stock_use_component_absent(q + 1) != *q - '0' ||
+            !ms_remember_component(scratch, p, q + 1, *q - '0')) return 0;
+        pos += strlen(q) + 1;
+    }
+    p->files = ms_alloc(scratch, sizeof *p->files * h->files);
+    if (!p->files) return 0;
+    memset(p->files, 0, sizeof *p->files * h->files);
+    for (unsigned i = 0; i < h->files; ++i) {
+        const ms_file *f = x->files + b->first_file + i;
+        const ms_snapshot_row *r = rows + i;
+        ms_prepared_file *out = p->files + i;
+        if (r->parent && !(out->parent = ms_snap_string(s, r->parent))) return 0;
+        if (r->bank && !r->blob) return 0;
+        if (r->blob) {
+            const char *blob = ms_snap_string(s, r->blob);
+            char stem[SH_MB_BANK_STEM_MAX + 20];
+            if (f->stock || !blob || strlen(blob) != SH_MB_HASH_HEX ||
+                strspn(blob, "0123456789abcdef") != SH_MB_HASH_HEX) return 0;
+            if (r->bank) {
+                const char *suffix = ms_snap_string(s, r->bank);
+                if (!suffix || strlen(suffix) != 16 || strspn(suffix, "0123456789abcdef") != 16 ||
+                    !sh_mb_bank_stem(f->request, stem, SH_MB_BANK_STEM_MAX + 1)) return 0;
+                strcat_s(stem, sizeof stem, ".");
+                strcat_s(stem, sizeof stem, suffix);
+                char *request = sh_textf("sound/soundbanks/pc/%s.bnk", stem);
+                out->out_request = request ? ms_strdup(scratch, request) : NULL;
+                free(request);
+                if (!out->out_request) return 0;
+            }
+            char *path = ms_blob_path(x, f, r->bank ? stem : NULL, blob);
+            out->out_disk = path ? ms_strdup(scratch, path) : NULL;
+            free(path);
+            out->out_blob = blob;
+            out->out_size = r->size;
+            out->out_time = r->time;
+            if (!out->out_disk || !r->time) return 0;
+        }
+        if (r->staged && (r->staged >= s->length || r->size > s->length - r->staged ||
+                          (!r->blob && r->size != f->size))) return 0;
+    }
+    return ms_outputs_current(p->files, b->file_count);
+}
+
+static int ms_snapshot_restore(ms_index *x, ms_bundle *b, ms_caption_catalog *catalogs)
+{
+    ms_snapshot *s = b->snapshot;
+    sh_sha256 key;
+    sh_sha256_init(&key);
+    ms_snap_key_text(&key, b->extra);
+    for (int i = (int)s->authored; i < b->file_count; ++i) {
+        const ms_file *f = &x->files[b->first_file + i];
+        ms_snap_key_text(&key, f->request);
+        ms_snap_key_text(&key, f->blob);
+        for (int k = 0; k < f->need_count; ++k) {
+            const ms_need *n = &x->needs[f->need_first + k];
+            ms_snap_key_text(&key, n->type);
+            ms_snap_key_text(&key, n->name);
+        }
+    }
+    sh_sha256_hex(&key, s->generated, 64);
+    ms_bundle old = {0};
+    ms_index *scratch = s->data ? calloc(1, sizeof *scratch) : NULL;
+    int valid = scratch && ms_snap_decode(x, b, &old, scratch);
+    int ok = !valid || ms_reuse_bundle(x, b, &old, catalogs);
+    ms_index_free(scratch);
+    if (valid && ok) {
+        const ms_snapshot_row *rows = (const ms_snapshot_row *)(s->data + sizeof(ms_snapshot_header));
+        for (int i = 0; i < b->file_count; ++i) {
+            if (rows[i].staged)
+                ms_boot_capture(x, x->files + b->first_file + i, s->data + rows[i].staged, (size_t)rows[i].size);
+        }
+    }
+    if (s->data) {
+        x->snapshot_bytes -= s->length;
+        HeapFree(GetProcessHeap(), 0, s->data);
+    }
+    s->data = NULL;
+    if (valid) return ok;
+    size_t n = sizeof(ms_snapshot_header) + sizeof(ms_snapshot_row) * b->file_count;
+    if (n < MS_SNAPSHOT_MAX && (s->out.p = calloc(n + 1, 1)) != NULL) {
+        s->out.n = n;
+        s->out.cap = n + 1;
+    }
+    return 1;
+}
+
+static int ms_snapshot_save(ms_index *x, ms_bundle *b)
+{
+    ms_snapshot *s = b->snapshot;
+    ms_text *out = &s->out;
+    if (!out->p || !b->prepared || !b->prepared->ready || !b->admitted) return 0;
+    ms_snapshot_header h = {0};
+    memcpy(h.inputs, s->inputs, sizeof h.inputs);
+    memcpy(h.generated, s->generated, sizeof h.generated);
+    h.files = b->file_count;
+    h.events = b->nbank_events;
+    ms_snap_append(out, "\0\0\0", (4 - out->n % 4) % 4);   /* align the event ID array */
+    h.metadata = (unsigned)out->n;
+    ms_snap_append(out, b->bank_events, sizeof(uint32_t) * h.events);
+    for (const ms_component_query *q = b->prepared->components; q; q = q->next) {
+        ms_snap_append(out, q->absent ? "1" : "0", 1);
+        ms_snap_string_put(out, q->bare);
+        ++h.queries;
+    }
+    for (int i = 0; i < b->file_count; ++i) {
+        const ms_file *f = x->files + b->first_file + i;
+        const ms_prepared_file *p = &b->prepared->files[i];
+        ms_snapshot_row row = ms_snap_rows(out)[i];
+        row.size = f->size;
+        row.time = p->out_time;
+        row.blob = ms_snap_string_put(out, p->out_blob);
+        row.parent = ms_snap_string_put(out, p->parent);
+        if (p->out_request) {
+            char stem[SH_MB_BANK_STEM_MAX + 20];
+            if (!sh_mb_bank_stem(p->out_request, stem, sizeof stem) || strlen(stem) < 17) return 0;
+            row.bank = ms_snap_string_put(out, stem + strlen(stem) - 16);
+        }
+        if (x->boot) {
+            const ms_boot_file *slot = x->boot + b->first_file + i;
+            if (slot->bytes && slot->disk == f->disk)
+                row.staged = !p->out_blob && row.source ? row.source : ms_snap_append(out, slot->bytes, (size_t)f->size);
+        }
+        ms_snap_rows(out)[i] = row;
+    }
+    if (out->oom) return 0;
+    memcpy(out->p, &h, sizeof h);
+    h.checksum = sh_text_hash(out->p + sizeof h.checksum, out->n - sizeof h.checksum);
+    memcpy(out->p, &h.checksum, sizeof h.checksum);
+    return ms_write_served(s->path, (const unsigned char *)out->p, out->n);
+}
+
+static void ms_snapshot_finish(ms_index *x, int ok)
+{
+    int loaded = 0, saved = 0;
+    for (int i = 0; i < x->nbundles; ++i) {
+        ms_bundle *b = &x->bundles[i];
+        if (!b->snapshot) continue;
+        if (b->prepared && b->prepared->reused) ++loaded;
+        else if (ok) saved += ms_snapshot_save(x, b);
+        ms_snapshot_free(b);
+    }
+    if (loaded || saved) ms_log("serving snapshots: %d restored, %d saved", loaded, saved);
+}

@@ -10,7 +10,7 @@
  * ever a saving: a missing, damaged or stale cache means the files are read.
  *
  * A line per record, fields separated by tabs ('\\', tab and line end escaped):
- *   snapmap-plus files 1 <SH_MB_RULES> <salt> <SHA-256 of the mod's own string keys>
+ *   snapmap-plus files 1 <SH_MB_RULES> <salt> <SHA-256 of own string keys> <SHA-256 of rows>
  *   P <manifest size> <manifest write time> <built> <build hash or ->
  *                        what the next build takes from the build manifest beside it (when the folder was first
  *                        built, the last build's hash), good while that file has this size and write time
@@ -251,13 +251,22 @@ void mb_cache_load(mb_cache *c, const sh_mb_bundle *b, const wchar_t *root)
     mb_keys_hash(b, c->keys);
     c->root = _wcsdup(root);
     if (!text) return;
-    for (p = text; *p; p++) if (*p == '\n') lines++;
-    if (!mb_cache_reserve(c, lines)) { free(text); return; }
     p = text;
     line = p;
     if ((p = strchr(p, '\n')) != NULL) *p++ = 0;
     _snprintf_s(want, sizeof want, _TRUNCATE, "snapmap-plus files 1\t%d\t%s\t", SH_MB_RULES, b->id);
-    if (!p || strncmp(line, want, strlen(want))) { free(text); return; }
+    if (!p || strncmp(line, want, strlen(want)) || text[len - 1] != '\n') { free(text); return; }
+    /* A cleanly truncated last dependency line used to look like a complete
+     * file. Cover all the facts together, including empty edge lists. */
+    char *checksum = strchr(line + strlen(want), '\t');
+    if (checksum) {
+        char actual[SH_MB_HASH_HEX + 1];
+        *checksum++ = 0;
+        sh_mb_sha256_hex(p, len - (size_t)(p - text), actual);
+        if (strcmp(checksum, actual)) { free(text); return; }
+    } else c->dirty = 1; /* upgrade existing files.cache on the next write */
+    for (char *q = p; *q; q++) if (*q == '\n' && q[1] == 'F') lines++;
+    if (!mb_cache_reserve(c, lines + 1)) { free(text); return; }
     same_keys = !strcmp(line + strlen(want), c->keys);
     if (p[0] == 'P' && p[1] == '\t') {
         /* read by mb_cache_previous; kept to tell whether the saved one still says the same */
@@ -297,8 +306,9 @@ void mb_cache_load(mb_cache *c, const sh_mb_bundle *b, const wchar_t *root)
             cur->needs_known = kind[1] == '+';
             if (strcmp(spell, "-")) strcpy_s(cur->spell, sizeof cur->spell, spell);
             for (k = 0; k < hl / 2; k++) {
-                char two[3] = { head[2 * k], head[2 * k + 1], 0 };
-                cur->head[k] = (unsigned char)strtoul(two, NULL, 16);
+                int hi = head[2 * k], lo = head[2 * k + 1];
+                cur->head[k] = (unsigned char)((hi <= '9' ? hi - '0' : hi - 'a' + 10) * 16 +
+                                               (lo <= '9' ? lo - '0' : lo - 'a' + 10));
             }
             cur->head_len = (unsigned)(hl / 2);
             c->n++;
@@ -372,6 +382,9 @@ void mb_cache_save(const sh_mb_bundle *b, const wchar_t *root)
     _snprintf_s(num, sizeof num, _TRUNCATE, "snapmap-plus files 1\t%d\t%s\t", SH_MB_RULES, b->id);
     mb_puts(&o, num);
     mb_puts(&o, c->keys);
+    mb_put(&o, "\t", 1);
+    size_t checksum = o.n;
+    mb_put(&o, c->keys, SH_MB_HASH_HEX);
     mb_put(&o, "\n", 1);
     if (prev[0]) { mb_puts(&o, prev); mb_put(&o, "\n", 1); }
     for (i = 0; i < c->n; i++) {
@@ -403,6 +416,10 @@ void mb_cache_save(const sh_mb_bundle *b, const wchar_t *root)
         if (x->skeleton) { mb_puts(&o, "K\t"); mb_cache_field(&o, x->skeleton); mb_put(&o, "\n", 1); }
     }
     if (!o.oom && (path = mb_cache_path(root, 1)) != NULL) {
+        char hash[SH_MB_HASH_HEX + 1];
+        size_t rows = checksum + SH_MB_HASH_HEX + 1;
+        sh_mb_sha256_hex(o.p + rows, o.n - rows, hash);
+        memcpy(o.p + checksum, hash, SH_MB_HASH_HEX);
         if (mb_write_wfile(path, o.p, o.n)) { c->dirty = 0; strcpy_s(c->prev, sizeof c->prev, prev); }
         free(path);
     }
@@ -423,6 +440,19 @@ void sh_mb_load_file_times(sh_mb_bundle *b, const char *folder)
     b->file_cache = calloc(1, sizeof(mb_cache));
     if (b->file_cache) mb_cache_load((mb_cache *)b->file_cache, b, root);
     free(root);
+}
+
+const unsigned char *sh_mb_cached_prefix(const sh_mb_bundle *b, const char *rel, const wchar_t *path, size_t *len)
+{
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    *len = 0;
+    if (!b->file_cache || !GetFileAttributesExW(path, GetFileExInfoStandard, &a)) return NULL;
+    const mb_fact *x = mb_cache_find(b->file_cache, rel,
+        ((unsigned long long)a.nFileSizeHigh << 32) | a.nFileSizeLow,
+        ((unsigned long long)a.ftLastWriteTime.dwHighDateTime << 32) | a.ftLastWriteTime.dwLowDateTime);
+    if (!x) return NULL;
+    *len = x->head_len;
+    return x->head;
 }
 
 int sh_mb_cache_time(const sh_mb_bundle *b, size_t file, unsigned long long *size, unsigned long long *mtime)

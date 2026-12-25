@@ -91,12 +91,14 @@ static void mv_collect_file(void *context, const char *request, uint64_t size, c
     int member = 0, i;
     sh_modvt_family *f;
     if (!sh_mb_vt_member(request, &fam, &member)) { free(fam); return; }
+    int preview = sh_modserve_vt_preview_only(bundle_hash, request);
     for (i = 0; i < c->n; ++i)
         if (!strcmp(c->out[i].name, fam)) {
             /* Two salts serving one board name: the first keeps it. */
             if (!strcmp(c->out[i].bundle_hash, bundle_hash)) {
                 c->out[i].members |= 1u << (member - 1);
                 c->out[i].bytes += size;
+                c->out[i].preview &= preview;
             }
             free(fam);
             return;
@@ -118,6 +120,7 @@ static void mv_collect_file(void *context, const char *request, uint64_t size, c
     strncpy_s(f->bundle_hash, sizeof f->bundle_hash, bundle_hash, _TRUNCATE);
     f->members = 1u << (member - 1);
     f->bytes = size;
+    f->preview = preview;
 }
 
 void sh_modvt_families_free(sh_modvt_family *f, int n)
@@ -133,7 +136,8 @@ int sh_modvt_collect(sh_modvt_family **out)
     memset(&c, 0, sizeof c);
     /* From the build the loaded map serves (a map's own copy of a salt, not
      * the root folder's), as scenes and banks are. */
-    sh_modserve_each_served_here(mv_collect_file, &c);
+    if (!sh_modserve_scope_enabled() || sh_modserve_scope_map_open())
+        sh_modserve_each_served_here(mv_collect_file, &c);
     if (c.oom) mv_log("collecting the boards ran out of memory; %d are considered", c.n);
     if (out) *out = c.out;
     else sh_modvt_families_free(c.out, c.n);
@@ -242,6 +246,10 @@ int sh_modvt_collect_cached(sh_modvt_family **out)
 {
     LONG revision = InterlockedCompareExchange(&g_revision, 0, 0);
     mv_collect c = { 0 };
+    if (sh_modserve_scope_enabled() && !sh_modserve_scope_map_open()) {
+        if (out) *out = NULL;
+        return 0;
+    }
     if (g_paths.revision != revision) {
         mv_catalog next = { 0 }, old;
         sh_modserve_each_served(mv_index_file, &next);
@@ -297,6 +305,7 @@ typedef struct mv_owned {
     char *path;
     char *bundle;
     char bundle_hash[65];
+    unsigned gen;         /* its registration, for materials parsed before a preview */
     unsigned squares;     /* the board's own member squares (bit j: slot j) */
     unsigned served_squares; /* the host and guest squares still served on this map */
 } mv_owned;
@@ -312,13 +321,14 @@ typedef struct mv_guest {
     char *bundle;
     char bundle_hash[65];
     unsigned squares;     /* the squares it occupies in the record's family */
+    unsigned members;     /* source squares before relocation */
     unsigned char to[16]; /* its own square j -> to[j] - 1 */
     unsigned gen;         /* placement generation, incremented on every mv_share */
     int served;           /* main thread: squares still in the current scope */
 } mv_guest;
 static mv_guest *g_guests;
 static int g_nguests, g_capguests;
-static unsigned g_guest_gen;
+static unsigned g_board_gen;
 static volatile LONG g_nguests_live;   /* placed and not stale: the detours' idle test */
 
 /* The detours read the boards and write the material list on whatever
@@ -347,7 +357,7 @@ typedef struct mv_refusal { char *name; char hash[65]; int cause; } mv_refusal; 
 static mv_refusal *g_refused;
 static int g_nrefused, g_caprefused;
 
-enum { MV_TAKEN = 1, MV_FULL, MV_SETSOURCE, MV_FAULT, MV_CACHE };
+enum { MV_TAKEN = 1, MV_FULL, MV_SETSOURCE, MV_FAULT, MV_CACHE, MV_PREVIEW_FULL };
 
 static int mv_refusal_new(const sh_modvt_family *f, int cause)
 {
@@ -513,15 +523,18 @@ static void mv_guests_drop(int k)
 }
 
 /* 1 when a guest of record k is still wanted (served here from the build it was placed from). */
-static int mv_guests_wanted(int k, const sh_modvt_family *wanted, int n)
+static int mv_guests_wanted(int k, const sh_modvt_family *wanted, int n, int placing, int *resize)
 {
-    int i, w;
+    int i, w, keep = 0;
     for (i = 0; i < g_nguests; ++i) {
         if (g_guests[i].stale || g_guests[i].record != k) continue;
         w = mv_wanted_by_name(wanted, n, g_guests[i].name);
-        if (w >= 0 && !strcmp(wanted[w].bundle_hash, g_guests[i].bundle_hash)) return 1;
+        if (w >= 0 && !strcmp(wanted[w].bundle_hash, g_guests[i].bundle_hash)) {
+            keep = 1;
+            if (g_guests[i].members != wanted[w].members || (placing && wanted[w].preview)) *resize = 1;
+        } else if (w < 0) *resize = 1;
     }
-    return 0;
+    return keep;
 }
 
 int sh_modvt_square_map(unsigned used, unsigned members, unsigned char to[16])
@@ -774,8 +787,9 @@ static int mv_share(const sh_modvt_family *f, const sh_modvt_ops *ops, const cha
             g->bundle = bundle;
             strcpy_s(g->bundle_hash, sizeof g->bundle_hash, f->bundle_hash);
             g->squares = squares;
+            g->members = f->members;
             memcpy(g->to, to, sizeof g->to);
-            g->gen = ++g_guest_gen;
+            g->gen = ++g_board_gen;
             g->served = 1;
             name = bundle = NULL;
         }
@@ -835,21 +849,30 @@ int sh_modvt_sync(const sh_modvt_family *wanted, int n, const sh_modvt_ops *ops,
         res.lost++;
     }
 
-    /* 2. Boards no longer served, or served from another build. */
+    /* 2. A preview already on screen gives up its slot to a new map
+     * board before the allocation pass. Try the preview last again. */
+    int placing = 0;
+    for (i = 0; i < n && !placing; ++i)
+        placing = !wanted[i].preview && mv_owned_by_name(wanted[i].name) < 0 && mv_guest_by_name(wanted[i].name) < 0;
     for (i = 0; i < SH_MODVT_SLOTS; ++i) {
         mv_owned *o = &g_owned[i];
         int w;
         if (!o->used) continue;
         w = mv_wanted_by_name(wanted, n, o->name);
         int alias = ops->pool_conflict && ops->pool_conflict(ops->context, o->record);
-        if (!alias && w >= 0 && !strcmp(wanted[w].bundle_hash, o->bundle_hash)) continue;
+        /* A new square in the same build may already belong to a guest.
+         * Recreate the entire reader at EndFrame before reusing coordinates. */
+        int resize = w >= 0 && (wanted[w].members != o->squares || (placing && wanted[w].preview));
+        int guests = mv_guests_wanted(o->record, wanted, n, placing, &resize);
+        if (!alias && !resize && w >= 0 && !strcmp(wanted[w].bundle_hash, o->bundle_hash)) continue;
         /* No longer served, but boards placed beside it still draw from it: kept. A later build of it is registered
          * anew, and the boards beside it are placed again (their materials are bound again at the next frame). */
-        if (!alias && w < 0 && mv_guests_wanted(o->record, wanted, n)) continue;
+        if (!alias && !resize && w < 0 && guests) continue;
         if (!release_now) { res.pending++; continue; }
         if (ops->release(ops->context, o->record) == 1) {
             mv_log("%s: released record %d, board '%s' (%s %s)", phase, o->record, o->name, o->bundle,
                    alias ? "needs another material-cache record" :
+                   resize ? "needs different squares" :
                    w < 0 ? "is no longer served here" : "is now served from another build");
             mv_guests_drop(o->record);
             mv_set_used(o, 0, NULL);
@@ -861,9 +884,11 @@ int sh_modvt_sync(const sh_modvt_family *wanted, int n, const sh_modvt_ops *ops,
         }
     }
 
-    /* 3. Every board without a record. */
+    /* 3. Give map content priority over temporary previews. */
+    for (int preview = 0; preview <= 1; ++preview)
     for (i = 0; i < n; ++i) {
         const sh_modvt_family *f = &wanted[i];
+        if (f->preview != preview) continue;
         int o = mv_owned_by_name(f->name), slot = -1, r, idx, g;
         if (o >= 0) {
             if (!strcmp(g_owned[o].bundle_hash, f->bundle_hash)) res.kept++;
@@ -893,13 +918,14 @@ int sh_modvt_sync(const sh_modvt_family *wanted, int n, const sh_modvt_ops *ops,
         for (k = 1; k <= SH_MODVT_LAST_USED && slot < 0; ++k)
             if (ops->is_free(ops->context, k) == 1 && (!ops->pool_conflict || !ops->pool_conflict(ops->context, k))) slot = k;
         if (slot < 0 || idx < 0) {
+            if (res.pending) continue; /* a release at the frame boundary may make room */
             if (mv_share(f, ops, phase, &res)) continue;
-            if (mv_refusal_new(f, MV_FULL)) {
+            if (mv_refusal_new(f, f->preview ? MV_PREVIEW_FULL : MV_FULL)) {
                 mv_log("%s: board '%s' (%s) not registered: no independent material-cache slot among records 1 to %d "
                        "and no board's record has %d "
                        "free square%s; its materials draw with plain textures", phase, f->name, f->bundle,
                        SH_MODVT_LAST_USED, mv_members(f->members), mv_members(f->members) == 1 ? "" : "s");
-                if (ops->notice) {
+                if (!f->preview && ops->notice) {
                     char *name = sh_modserve_bundle_name(f->bundle_hash);   /* never the salt */
                     char *text = sh_modvt_full_notice(name);
                     free(name);
@@ -941,6 +967,7 @@ int sh_modvt_sync(const sh_modvt_family *wanted, int n, const sh_modvt_ops *ops,
             free(old[0]); free(old[1]); free(old[2]);
             strcpy_s(m->bundle_hash, sizeof m->bundle_hash, f->bundle_hash);
             m->squares = f->members;
+            m->gen = ++g_board_gen;
             mv_set_used(m, 1, ops->record(ops->context, slot));
             mv_refusal_clear(f->name);
             mv_log("%s: registered board '%s' (%s, %d member%s, %llu bytes) as record %d on the material-format page "
@@ -980,7 +1007,7 @@ int sh_modvt_sync(const sh_modvt_family *wanted, int n, const sh_modvt_ops *ops,
             InterlockedIncrement(&g_source_version);
         }
     }
-    if (sh_modvt_guest_count()) {
+    if (sh_modvt_guest_count() || (res.registered && sh_modserve_scope_enabled())) {
         int scope = sh_modserve_scope_mode_get();
         g_check_scope = 1;
         if (scope != g_last_scope || !strcmp(phase, "map") || !strcmp(phase, "play") || !strcmp(phase, "console"))
@@ -1037,7 +1064,7 @@ void sh_modvt_reset(void)
     free(g_guests);
     g_guests = NULL;
     g_nguests = g_capguests = 0;
-    g_guest_gen = 0;
+    g_board_gen = 0;
     ReleaseSRWLockExclusive(&g_lock);
     InterlockedExchange(&g_nowned, 0);
     InterlockedExchange(&g_nguests_live, 0);
@@ -1049,8 +1076,8 @@ void sh_modvt_reset(void)
 
 char *sh_modvt_full_notice(const char *mod)
 {
-    return sh_textf("DOOM has no room for another mod texture board on this map, so %s draws with plain textures; "
-                    "a map with fewer mods that carry their own textures avoids this.", mod && *mod ? mod : "a mod");
+    return sh_textf("DOOM's virtual texture cache is full. Some materials in %s will use plain textures "
+                    "until space is available.", mod && *mod ? mod : "a mod");
 }
 
 /* ------------------------------------------------------------------ the two detours */
@@ -1416,35 +1443,42 @@ int sh_modvt_skip_stock_vmtr(const char *mat_name, const char *land)
     return mv_has_mods_prefix(mat_name) || mv_has_mods_prefix(land);
 }
 
-/* ------------------------------------------------------------------ guest bindings */
+/* ------------------------------------------------------------------ deferred material bindings */
 
-/* At most sixteen squares per record. Store guest indices for this boundary,
- * never a native object across frames. The last placement in a build identifies
+/* A material can be parsed before its preview acquires a board. Use the
+ * guest lookup for newly registered dedicated records as well. */
+typedef struct mv_bind_target {
+    const char *bundle_hash, *name;
+    int record;
+    unsigned gen;
+} mv_bind_target;
+
+/* At most sixteen squares per record. The last placement in a build identifies
  * its current group, including boards moved within the very same record. */
 typedef struct mv_scan {
     const sh_modvt_ops *ops;
     int indexed, fallback, compared, mismatch;
-    int guests[SH_MODVT_SLOTS * 16];
+    mv_bind_target targets[SH_MODVT_SLOTS * 16];
     int n, all, scope, seen, bound;
 } mv_scan;
 
-static int mv_guest_order(const void *a, const void *b)
+static int mv_bind_target_order(const void *a, const void *b)
 {
-    int i = *(const int *)a, j = *(const int *)b;
-    int cmp = strcmp(g_guests[i].bundle_hash, g_guests[j].bundle_hash);
-    return cmp ? cmp : j - i;
+    const mv_bind_target *i = a, *j = b;
+    int cmp = strcmp(i->bundle_hash, j->bundle_hash);
+    return cmp ? cmp : (j->gen > i->gen) - (j->gen < i->gen);
 }
 
-static int mv_guest_first(const mv_scan *s, const char *hash)
+static int mv_bind_target_first(const mv_scan *s, const char *hash)
 {
     int lo = 0, hi = s->n;
     if (!hash) return -1;
     while (lo < hi) {
         int mid = lo + (hi - lo) / 2;
-        if (strcmp(g_guests[s->guests[mid]].bundle_hash, hash) < 0) lo = mid + 1;
+        if (strcmp(s->targets[mid].bundle_hash, hash) < 0) lo = mid + 1;
         else hi = mid;
     }
-    return lo < s->n && !strcmp(g_guests[s->guests[lo]].bundle_hash, hash) ? lo : -1;
+    return lo < s->n && !strcmp(s->targets[lo].bundle_hash, hash) ? lo : -1;
 }
 
 static int mv_matches_land(const void *obj, const char *name)
@@ -1468,9 +1502,9 @@ static sh_material_query *mv_queries(const mv_scan *s)
         mv_key *key = &g_paths.materials.keys[i];
         sh_modserve_hit hit;
         if (!key->type || !sh_modserve_lookup(key->request, &hit)) continue;
-        int first = mv_guest_first(s, hit.bundle_hash);
+        int first = mv_bind_target_first(s, hit.bundle_hash);
         if (first < 0 || (!s->all && !key->dirty && !key->retry &&
-                          key->generation == g_guests[s->guests[first]].gen)) continue;
+                          key->generation == s->targets[first].gen)) continue;
         q[i].type = key->type;
         q[i].name = key->logical;
         q[i].hash = key->hash;
@@ -1486,8 +1520,8 @@ static void mv_scan_one(mv_scan *s, mv_key *key, const char *hash, LONG dirty, c
     char type[SH_MB_TYPE_CAP], *name = NULL;
     unsigned state = 0, life = 0;
     void *obj = NULL;
-    int first = mv_guest_first(s, hash), held;
-    unsigned generation = first < 0 ? 0 : g_guests[s->guests[first]].gen;
+    int first = mv_bind_target_first(s, hash), held;
+    unsigned generation = first < 0 ? 0 : s->targets[first].gen;
     if (dirty) { key->retry = 3; key->read = dirty; }
     if (first < 0) { key->generation = 0; key->retry = 0; key->read = 0; return; }
     if (!s->all && !dirty && !key->retry && key->generation == generation) return;
@@ -1526,7 +1560,7 @@ static void mv_scan_one(mv_scan *s, mv_key *key, const char *hash, LONG dirty, c
     }
     ++s->seen;
     for (int i = first; i < s->n; ++i) {
-        mv_guest *g = &g_guests[s->guests[i]];
+        const mv_bind_target *g = &s->targets[i];
         if (strcmp(g->bundle_hash, hash)) break;
         if (!mv_matches_land(obj, g->name)) continue;
         /* A fresh parse can reuse both the object address and the record
@@ -1563,7 +1597,6 @@ int sh_modvt_bind_pending(const sh_modvt_ops *ops)
     s.all = g_check_all;
     s.scope = g_check_scope;
     g_check_all = g_check_scope = 0;
-    if (!sh_modvt_guest_count()) return 0;
     /* A slot may have been recycled since the pass. Reconcile that slot
      * before any guest uses it, even for a late read outside a pass. */
     for (int i = 0; i < SH_MODVT_SLOTS; ++i) {
@@ -1576,10 +1609,20 @@ int sh_modvt_bind_pending(const sh_modvt_ops *ops)
             return 0;
         }
     }
-    for (int i = 0; i < g_nguests; ++i)
-        if (!g_guests[i].stale && g_guests[i].served)
-            s.guests[s.n++] = i;
-    if (s.n > 1) qsort(s.guests, (size_t)s.n, sizeof(int), mv_guest_order);
+    for (int i = 0; i < g_nguests; ++i) {
+        const mv_guest *g = &g_guests[i];
+        if (!g->stale && g->served)
+            s.targets[s.n++] = (mv_bind_target){ g->bundle_hash, g->name, g->record, g->gen };
+    }
+    if (sh_modserve_scope_enabled()) {
+        for (int i = 0; i < SH_MODVT_SLOTS; ++i) {
+            const mv_owned *o = &g_owned[i];
+            if (o->used && (o->served_squares & o->squares))
+                s.targets[s.n++] = (mv_bind_target){ o->bundle_hash, o->name, o->record, o->gen };
+        }
+    }
+    if (!s.n) return 0;
+    if (s.n > 1) qsort(s.targets, (size_t)s.n, sizeof *s.targets, mv_bind_target_order);
     if (g_paths.revision != InterlockedCompareExchange(&g_revision, 0, 0)) {
         s.all = 1;
         sh_modserve_each_served_here(mv_scan_file, &s);
@@ -1603,7 +1646,7 @@ int sh_modvt_bind_pending(const sh_modvt_ops *ops)
                s.indexed, s.fallback, s.compared, s.mismatch, s.bound);
 #endif
     if (s.bound)
-        mv_log("frame: %d material%s of boards in shared records bound to their records (%d parsed)", s.bound,
+        mv_log("frame: %d material%s bound to their boards (%d parsed)", s.bound,
                s.bound == 1 ? "" : "s", s.seen);
     return s.bound;
 }

@@ -168,8 +168,13 @@ static int me_on_main(void)
     return id == GetCurrentThreadId() ? 1 : 0;
 }
 
+/* Source publication can call the reparse and raw reload visitors inside
+ * the same synchronous plan. They share its fence until the plan returns. */
+static __declspec(thread) int *t_plan_sync;
+
 static int me_render_reload_ready(int *batch, const char *work)
 {
+    if (t_plan_sync) batch = t_plan_sync;
     if (*batch) return *batch > 0; /* All visitors in this pass run synchronously on the same thread. */
     int ready = sh_render_reload_ready(batch, me_on_main(), g_render_system);
     if (ready) me_log("render backend synchronized before %s", work);
@@ -1474,13 +1479,15 @@ static int me_run_plan(sh_modserve_plan *plan, const char *phase)
 {
     sh_process_heap_scope heap = { 0 };
     sh_modserve_engine_ops ops = g_ops;
-    int render_sync = 0;
+    int render_sync = 0, *outer = t_plan_sync;
     ops.context = &render_sync;
     int ready = -1;
     if (!sh_process_heap_enter(&g_heap, &heap)) { me_log("%s: process heap scope unavailable; nothing registered", phase); return -1; }
     g_reparse_phase = phase;
+    t_plan_sync = &render_sync;
     __try { ready = sh_modserve_plan_run(plan, &ops, phase); }
     __finally {
+        t_plan_sync = outer;
         if (!sh_process_heap_leave(&heap)) { me_log("%s: process heap scope did not balance", phase); ready = -1; }
     }
     return ready;
@@ -1704,7 +1711,10 @@ static void me_load_hook(void *res)
     depth = sh_modserve_attrib_enter(res, heap, &kept);
     sh_modserve_preview preview;
     int observe = me_tracks_content() && g_lookup_orig && g_resource_excluded && g_image_excluded && me_editor_preview_active();
-    if (observe) sh_modserve_preview_begin(&preview);
+    if (observe) {
+        sh_modserve_preview_begin(&preview);
+        preview.prefetch = !preview.parent && !g_mark_depth && editor && !g_play_entry;
+    }
     __try { g_load_orig(res); }
     __finally {
         if (observe) sh_modserve_preview_end(&preview, res,
@@ -3237,6 +3247,7 @@ static void op_sources_published(void *context)
  * engine created at level 1 after boot is raised to 4, as everything a stock row names was at boot. The row's
  * parse normally made the object and one it did not is created by name first; only the level changes. */
 typedef struct me_keep {
+    int catalog;
     int kept, permanent, created, missing, loaded;
     int older;                            /* kept from level 1 although it predates the watermark */
     int left;                             /* left at level 1 by the keepability rule */
@@ -3249,14 +3260,18 @@ static void me_keep_ref(void *context, const char *type, const char *name, const
     char before[ERROR_TEXT_MAX];
     me_error_text(before, sizeof before);
     __try {
-        void *m = me_manager(type), *decl = m ? g_decl(m, name, 0) : NULL;
+        int lazy = k->catalog && g_pure_decl && _stricmp(type, "material");
+        void *m = me_manager(type), *decl = m ? (lazy ? g_pure_decl(m, name) : g_decl(m, name, 0)) : NULL;
+        /* An actual pointer must survive Play. A name alone needs no
+         * allocation until the editor first constructs its preview. */
+        if (lazy && !decl) return;
         /* Not created by the row's parse yet: create it now, so it is born
          * before the first purge and kept like the others. */
         if (!decl && m) { decl = g_decl(m, name, 1); if (decl) k->created++; }
         if (!decl) { k->missing++; return; }
         /* Created by reference and not parsed yet: parse it now, inside the
          * pass's watermark, so the resources it creates are raised with it. */
-        if ((((unsigned char *)decl)[RES_STATE_OFF] & 3) == 2) {
+        if (!lazy && (((unsigned char *)decl)[RES_STATE_OFF] & 3) == 2) {
             ((unsigned char *)decl)[RES_STATE_OFF] &= (unsigned char)~2;
             g_generic_load(decl);
             k->loaded++;
@@ -3312,6 +3327,7 @@ static void me_keep_rows(const char *phase)
     sh_modserve_plan_mark_registered(&plan);
     me_closure_begin(&c);
     keep.mark = c.mark.ok ? &c.mark : NULL;
+    keep.catalog = me_editor_preview_active() && g_resource_excluded && g_image_excluded;
     if (sh_process_heap_enter(&g_heap, &heap)) {
         __try { refs = sh_modserve_editor_refs(&plan, me_keep_ref, &keep); }
         __finally { if (!sh_process_heap_leave(&heap)) me_log("%s: process heap scope did not balance", phase); }
@@ -3341,7 +3357,8 @@ static int me_editor_rows(const char *phase, int first, int *todo, int *complete
     t0 = me_now_ms();
     /* Native map validation uses this palette as well. The picker applies
      * the narrower authoring rule even for already registered rows. */
-    int preview_scope = sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
+    int preview_scope = g_pure_decl && g_load_orig && g_lookup_orig &&
+                        sh_modserve_scope_mode_get() == SH_MODSERVE_MODE_EDITOR && me_bind_blacklist_scope();
     if ((preview_scope ? sh_modserve_plan_preview(&plan) : sh_modserve_plan_palette(&plan)) < 0) {
         me_log("%s rows: plan refused (out of memory)", phase);
         return -1;
@@ -3374,6 +3391,7 @@ static int me_editor_rows(const char *phase, int first, int *todo, int *complete
                 sh_process_heap_scope heap = { 0 };
                 int refs = 0;
                 keep.mark = mark.ok ? &mark : NULL;
+                keep.catalog = preview_scope && !plan.blocked;
                 /* Inside process heap 0, as registration: an object created here outlives every map. */
                 if (sh_process_heap_enter(&g_heap, &heap)) {
                     __try { refs = sh_modserve_editor_refs(&plan, me_keep_ref, &keep); }
@@ -3539,6 +3557,7 @@ int sh_modserve_launch_preload(const char *why)
         for (i = 0; i < n; ++i) list[i] = h[i];
         (void)sh_modsound_stock_before_map(list, n);
         if (sh_modserve_plan_bundles(list, n, &plan, &unknown) >= 0) {
+            if (sh_modserve_map_prune(&plan)) g_placement_partial = 1;
             map_steps = plan.count;
             map_todo = plan.count ? sh_modserve_plan_unvisited(&plan) : 0;
             if (map_todo) {
@@ -4041,6 +4060,7 @@ static void me_sweep_collect(void *context, const sh_modledger_rec *rec)
     sh_modserve_hit hit;
     if (!rec->request) return;
     if (sh_modserve_source_current(rec->id.source, rec->id.text, rec->id.length)) return;
+    if (!sh_modserve_placement_tracks(rec->request)) return;
     if (!me_now_ident(rec->request, &now) || sh_modledger_same(&rec->id, &now)) return;
     if (sh_modserve_is_surface(rec->request)) return;   /* the game's own bytes: never refreshed */
     if (!sh_modserve_lookup(rec->request, &hit) || hit.is_shadow) return;
@@ -4215,6 +4235,7 @@ static int me_activate_bundles(const char *const *bundle_hashes, int n, const ch
     me_enable_resource_tracking();
     t0 = me_now_ms();
     if (sh_modserve_plan_bundles(bundle_hashes, n, &plan, &unknown) < 0) { me_log("activation refused: out of memory"); return -1; }
+    if (map_load && sh_modserve_map_prune(&plan)) g_placement_partial = 1;
     if (!map_load && (!strcmp(phase, "editor placement") ||
         (sh_modserve_placement_active() && (!strcmp(phase, "place in map") || !strcmp(phase, "prefab placement"))))) {
         int skipped = sh_modserve_placement_prune(&plan);

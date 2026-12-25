@@ -126,7 +126,7 @@ void ms_boot_drop(ms_index *x)
         void *bytes = InterlockedExchangePointer(&x->boot[i].bytes, NULL);
         if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
     }
-    ms_log("startup reads: %ld hits, %ld bytes staged", x->boot_hits, x->boot_bytes);
+    if (x->startup) ms_log("startup reads: %ld hits, %ld bytes staged", x->boot_hits, x->boot_bytes);
 }
 
 void ms_index_free(ms_index *x)
@@ -143,6 +143,7 @@ void ms_index_free(ms_index *x)
     }
     for (i = 0; i < x->nneeds; ++i) free(x->needs[i].blocked);
     for (i = 0; x->bundles && i < x->nbundles + (x->reg_made ? 1 : 0); i++) {
+        ms_snapshot_free(&x->bundles[i]);
         free(x->bundles[i].cause);
     }
     free(x->captions);
@@ -337,6 +338,13 @@ static long long ms_file_size(const char *path, uint64_t *write_time)
     return ((long long)a.nFileSizeHigh << 32) | a.nFileSizeLow;
 }
 
+uint64_t ms_output_time(const char *path, uint64_t size)
+{
+    uint64_t time = 0;
+    long long got = ms_file_size(path, &time);
+    return got >= 0 && (uint64_t)got == size ? time : 0;
+}
+
 /* Keep validation in manifest order. Only the independent attribute queries
  * run in the pool, before any consumer can see this private table. */
 typedef struct ms_sizes {
@@ -344,6 +352,8 @@ typedef struct ms_sizes {
     long long *size;
     int count;
     volatile LONG next;
+    const ms_prepared_file *outputs;
+    volatile LONG stale;
 } ms_sizes;
 
 static VOID CALLBACK ms_stat_files(PTP_CALLBACK_INSTANCE instance, void *context, PTP_WORK work)
@@ -352,10 +362,34 @@ static VOID CALLBACK ms_stat_files(PTP_CALLBACK_INSTANCE instance, void *context
     (void)instance; (void)work;
     for (;;) {
         int i = InterlockedIncrement(&s->next) - 1;
-        if (i >= s->count) break;
+        if (i >= s->count || s->stale) break;
+        if (s->outputs) {
+            const ms_prepared_file *f = &s->outputs[i];
+            if (f->out_disk && ms_output_time(f->out_disk, f->out_size) != f->out_time)
+                InterlockedExchange(&s->stale, 1);
+            continue;
+        }
         ms_file *f = s->files + i;
         if (!f->stock) s->size[i] = ms_file_size(f->disk, &f->source_time);
     }
+}
+
+static void ms_check_sizes(ms_sizes *s)
+{
+    PTP_WORK work = s->count >= 64 ? CreateThreadpoolWork(ms_stat_files, s, NULL) : NULL;
+    if (work) for (int i = 1; i < 12; ++i) SubmitThreadpoolWork(work);
+    ms_stat_files(NULL, s, NULL);
+    if (work) {
+        WaitForThreadpoolWorkCallbacks(work, FALSE);
+        CloseThreadpoolWork(work);
+    }
+}
+
+int ms_outputs_current(const ms_prepared_file *files, int count)
+{
+    ms_sizes s = { .count = count, .outputs = files };
+    ms_check_sizes(&s);
+    return !s.stale;
 }
 
 static long long *ms_folder_sizes(ms_file *files, int count)
@@ -363,12 +397,7 @@ static long long *ms_folder_sizes(ms_file *files, int count)
     if (count < 64) return NULL;
     ms_sizes s = { files, calloc(count, sizeof(long long)), count, 0 };
     if (!s.size) return NULL;
-    PTP_WORK work = CreateThreadpoolWork(ms_stat_files, &s, NULL);
-    if (!work) { free(s.size); return NULL; }
-    for (int i = 1; i < 12; ++i) SubmitThreadpoolWork(work);
-    ms_stat_files(NULL, &s, NULL);
-    WaitForThreadpoolWorkCallbacks(work, FALSE);
-    CloseThreadpoolWork(work);
+    ms_check_sizes(&s);
     return s.size;
 }
 
@@ -1031,12 +1060,12 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
         }
     }
     free(shadows);
-    free(manifest);
     free(text);
     /* Sizes only; hashes were verified at the build and install. */
-    long long *sizes = !b->cause && b->file_count && !b->place ?
+    int mounted = x->switching && !b->cause && !b->place && ms_published_inputs(x, b);
+    long long *sizes = !mounted && !b->cause && b->file_count && !b->place ?
         ms_folder_sizes(x->files + b->first_file, b->file_count) : NULL;
-    for (i = b->first_file; !b->cause && i < b->first_file + b->file_count; ++i) {
+    for (i = b->first_file; !mounted && !b->cause && i < b->first_file + b->file_count; ++i) {
         ms_file *f = &x->files[i];
         long long got;
         if (f->stock) continue;   /* resolved against the installed game at install, read when served */
@@ -1053,8 +1082,15 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
                      (unsigned long long)f->size);
     }
     free(sizes);
+    if ((x->startup || x->restore_missing) && (!mounted || g_entity_rows_provider) &&
+        !b->cause && manifest && !b->place && !b->workshop && b->file_count)
+        ms_snapshot_begin(x, b, manifest, manifest_len);
+    free(manifest);
     if (script_node && !b->cause) ms_script_node_row(x, b);
     if (!b->cause) ms_sdk_entity_rows(x, b);
+    /* A mounted build only needed the snapshot's original texts for SDK
+     * discovery. Reuse its already published transforms from memory. */
+    if (mounted) ms_snapshot_free(b);
 }
 
 /* ------------------------------------------------------------------ the Script node row */
@@ -1071,7 +1107,7 @@ static void ms_row_category(const ms_index *x, const ms_bundle *b, char *out, si
         size_t len = 0;
         const char *p, *q;
         if (!f->is_sedef || f->is_shadow || f->stock) continue;
-        text = ms_file_raw(f, &len);
+        text = ms_source_raw(x, f, &len);
         if (!text) continue;
         p = strstr((const char *)text, "categoryNameTag");
         if (p) p = strchr(p, '"');
@@ -1359,7 +1395,7 @@ static void ms_sdk_entity_rows(ms_index *x, ms_bundle *b)
         unsigned char *raw;
         size_t len = 0;
         if (skip) continue;
-        raw = ms_file_raw(&x->files[i], &len);
+        raw = ms_source_raw(x, &x->files[i], &len);
         if (!raw || !len) {
             if (raw) HeapFree(GetProcessHeap(), 0, raw);
             continue;
@@ -1530,7 +1566,7 @@ static void ms_scan_child(ms_index *x, ms_scan_item *at, ms_scan_list *stack)
 bundle:
     /* Local and subscribed releases obey one preference. Cached compositions
      * are map snapshots, including the stand-ins for missing local content. */
-    if (!at->place && sh_ms_disabled_folder(x->root, at->dir)) return;
+    if (!at->place && (sh_ms_disabled_folder(x->root, at->dir) || sh_ms_boot_pending_folder(at->dir))) return;
     if (!ms_grow((void **)&x->bundles, &x->cbundles, x->nbundles + 1, sizeof(ms_bundle))) {
         mpj_free(side);
         sh_composition_view_free(&view);
@@ -2842,4 +2878,3 @@ void ms_mark_editor_closure(ms_index *x)
     }
     free(queue);
 }
-

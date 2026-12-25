@@ -54,8 +54,8 @@ typedef int (*deser_fn_t)(const char *json, void *out_map);
 
 static deser_fn_t g_deser_orig = NULL;   /* the trampoline -> the real engine DeserializeFromJson */
 static const unsigned char *local_read_return, *local_parse_return;
-static void (*g_boot_wait)(void);
-void sh_rawmap_set_boot_wait(void (*wait)(void)) { g_boot_wait = wait; }
+static void (*g_boot_wait)(const char *, size_t);
+void sh_rawmap_set_boot_wait(void (*wait)(const char *, size_t)) { g_boot_wait = wait; }
 static __declspec(thread) struct { const char *text; int length; char slot[21]; } local_read;
 
 static int calls(const unsigned char *p, const void *target)
@@ -82,11 +82,11 @@ void sh_rawmap_local_read(const void *caller, const char *slot, const void *nati
     local_read.text = NULL;
     if (status || !local_read_return || caller != local_read_return || !native_text || !slot ||
         strnlen(slot, 21) != 20 || strspn(slot, "0123456789abcdefABCDEF") != 20) return;
-    if (g_boot_wait) g_boot_wait();
     const unsigned char *s = native_text;
     local_read.length = *(const int *)(s + 8);
     memcpy(local_read.slot, slot, sizeof local_read.slot);
     if (local_read.length > 0) local_read.text = *(const char *const *)(s + 16);
+    if (g_boot_wait) g_boot_wait(local_read.text, local_read.text ? (size_t)local_read.length : 0);
 }
 
 static int take_local_read(const void *caller, const char *text, int kind)
@@ -346,6 +346,7 @@ static char *read_source_file_why(size_t *out_len, char **why, int *importing)
         return held;
     }
     if (modexport_is_zip_path(path)) {
+        if (g_boot_wait) g_boot_wait(NULL, 0); /* import writes to the library */
         *importing = transport_start_import(path, why);
         free(path);
         return NULL;
@@ -794,7 +795,6 @@ int sh_rawmap_prepare_reload(char **why)
     char *text;
     int held, importing = 0, rc;
 
-    if (g_boot_wait) g_boot_wait();
     if (why) *why = NULL;
     prepared_drop();
     path = resolve_source_path();
@@ -823,6 +823,7 @@ int sh_rawmap_prepare_reload(char **why)
         return rc;
     }
     free(cause);
+    if (g_boot_wait) g_boot_wait(text, len);
     /* Keep the original while held. A retry must compare against the same saved
      * build, and the folder may have changed while other mods downloaded. */
     char *original = NULL;
@@ -2248,6 +2249,7 @@ static void carrier_on_save(void *out_idstr)
     if (!g_idstr_assign || out_idstr == NULL) return;
     if (!read_out_idstr(out_idstr, &data, &len)) return;
 
+    ULONGLONG start = GetTickCount64();
     memset(&spec, 0, sizeof spec);
     memset(&mm, 0, sizeof mm);
 
@@ -2265,6 +2267,7 @@ static void carrier_on_save(void *out_idstr)
     spec.nav.value = nav_part;
     spec.nav.value_len = nav_len;
 
+    ULONGLONG manifest = GetTickCount64();
     __try {
         sh_modmanifest_save_prepare(data, (size_t)len, &mm);
         spec.mods.op = mm.op;
@@ -2276,6 +2279,7 @@ static void carrier_on_save(void *out_idstr)
         backend_log("MODS: save manifest FAULTED; the save carries no manifest rows");
     }
 
+    ULONGLONG write = GetTickCount64();
     if (spec.mods.op != SH_CARRIER_PART_KEEP ||
         spec.settings.op != SH_CARRIER_PART_KEEP ||
         spec.nav.op != SH_CARRIER_PART_KEEP) {
@@ -2291,6 +2295,14 @@ static void carrier_on_save(void *out_idstr)
         }
     }
 
+    ULONGLONG end = GetTickCount64();
+    if (end - start >= 16) {
+        char line[176];
+        _snprintf_s(line, sizeof line, _TRUNCATE,
+                    "MODS: save carrier: settings/nav=%llu ms manifest=%llu ms write=%llu ms",
+                    manifest - start, write - manifest, end - write);
+        backend_log(line);
+    }
     if (spec.settings.op != SH_CARRIER_PART_KEEP)
         sh_map_settings_save_log(settings_written, !carrier_ok);
     if (spec.nav.op != SH_CARRIER_PART_KEEP && nav_sets > 0) {

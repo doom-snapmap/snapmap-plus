@@ -19,6 +19,7 @@
 #include "map_settings.h"
 #include "config.h"
 #include "modsound.h"
+#include "modvt.h"
 #include "modlobby.h"
 #include "modpublished.h"
 #include "strids.h"
@@ -249,6 +250,7 @@ void sh_modscope_bind(const sh_modscope_engine *engine)
         if (engine->placed_names) g_engine.placed_names = engine->placed_names;
         if (engine->history_names) g_engine.history_names = engine->history_names;
         if (engine->placement_revision) g_engine.placement_revision = engine->placement_revision;
+        if (engine->preview_tick) g_engine.preview_tick = engine->preview_tick;
         if (engine->rescan) g_engine.rescan = engine->rescan;
         if (engine->refresh) g_engine.refresh = engine->refresh;
         if (engine->palette_rebuild) g_engine.palette_rebuild = engine->palette_rebuild;
@@ -375,6 +377,7 @@ static volatile LONG g_scope_editor;
 static volatile LONG g_scope_has_local;
 static volatile LONG g_scope_rescan_owed;
 static volatile LONG g_placed_reset = 1;
+static volatile LONG g_saved_listing;
 static volatile LONG g_edit_waits;      /* an editor edit was refused its refresh while a Play was entered or ran */
 
 void sh_modscope_poll_now(void) { g_poll_next = 0; }
@@ -524,6 +527,69 @@ static sh_modscope_view_fn g_view_source, g_rule_view_source;
 static void (*g_view_release)(char **off, size_t count);
 static int g_views_play;   /* the listing being set is a Play's (main thread) */
 
+/* A lookup may run in a worker or under a provider lock. Only copy its
+ * selection here. Resolve the latest one at the next idle editor tick. */
+static SRWLOCK g_preview_lock = SRWLOCK_INIT;
+static char *g_preview_root;
+static ULONGLONG g_preview_until;
+static volatile LONG g_preview_changed;
+
+void sh_modscope_vt_preview(const char *root)
+{
+    if (root && (_strnicmp(root, "mods/", 5) || strlen(root) <= 6 + SH_MODMANIFEST_SALT_LEN ||
+                 root[5 + SH_MODMANIFEST_SALT_LEN] != '/')) return;
+    AcquireSRWLockExclusive(&g_preview_lock);
+    if (root ? !g_preview_root || _stricmp(root, g_preview_root) : g_preview_root != NULL) {
+        free(g_preview_root);
+        g_preview_root = root ? _strdup(root) : NULL;
+        InterlockedExchange(&g_preview_changed, 1);
+    }
+    g_preview_until = root ? GetTickCount64() + 10000 : 0; /* lost selection-end event */
+    ReleaseSRWLockExclusive(&g_preview_lock);
+}
+
+/* Return true when retiring a board so the committed placement can
+ * claim it in this poll, before EndFrame releases the preview. */
+static int ms_preview_tick(void)
+{
+    sh_modmanifest_row row = {0};
+    sh_modserve_bundle_ref ref = {0};
+    sh_modserve_view view = {0};
+    char **off = NULL, *root, *why = NULL;
+    int ready = 0;
+    AcquireSRWLockExclusive(&g_preview_lock);
+    if (g_preview_root && GetTickCount64() >= g_preview_until) {
+        free(g_preview_root);
+        g_preview_root = NULL;
+        InterlockedExchange(&g_preview_changed, 1);
+    }
+    if (!InterlockedExchange(&g_preview_changed, 0)) { ReleaseSRWLockExclusive(&g_preview_lock); return 0; }
+    root = g_preview_root ? _strdup(g_preview_root) : NULL;
+    ReleaseSRWLockExclusive(&g_preview_lock);
+    if (root && g_view_source && sh_modserve_scope_map_open()) {
+        memcpy(row.salt, root + 5, SH_MODMANIFEST_SALT_LEN);
+        row.names = &root;
+        row.name_count = 1;
+        if (sh_modserve_row_build(&row, &ref) && !ref.place[0] && sh_modserve_has_boards(ref.hash)) {
+            strcpy_s(row.build, sizeof row.build, ref.hash);
+            ready = g_view_source(&row, ref.hash, &off, &view.noff, &why);
+            view.off = (const char *const *)off;
+            view.hash = ref.hash;
+        }
+    }
+    int changed = sh_modserve_vt_preview(ready ? &view : NULL);
+    if (changed) {
+#if !defined(SH_MODSCOPE_PURE) && !defined(SH_MODUI_PURE)
+        sh_modvt_request_sync();
+#endif
+    }
+    if (off && g_view_release) g_view_release(off, view.noff);
+    sh_modserve_bundle_ref_free(&ref);
+    free(why);
+    free(root);
+    return changed && !ready;
+}
+
 void sh_modscope_set_view_source(sh_modscope_view_fn source, void (*release)(char **off, size_t count))
 {
     g_view_source = source;
@@ -539,7 +605,7 @@ static void ms_miss_heard(void) { InterlockedIncrement(&g_gen); }
 
 static void ms_views_set(const sh_modmanifest_list *rows)
 {
-    sh_modscope_view_fn source = g_views_play ? g_view_source : NULL, rules = g_rule_view_source;
+    sh_modscope_view_fn source = g_view_source, rules = g_rule_view_source;
     sh_modserve_view *views = NULL;
     char ***offs = NULL, ***roffs = NULL, (*hashes)[SH_MODSERVE_HASH_HEX + 1] = NULL;
     size_t *counts = NULL, *rcounts = NULL, i;
@@ -578,15 +644,15 @@ static void ms_views_set(const sh_modmanifest_list *rows)
             free(why);
             why = NULL;
         }
-        if (source) {
+        if (source && (g_views_play || sh_modserve_has_boards(ref.hash))) {
             if (source(row, ref.hash, &offs[n], &counts[n], &why)) {
                 have = 1;
-                views[n].play = 1;
-                ms_scope_log("scope: play: %s serves what this map places of it: %zu of its files stay out, as in a published copy",
+                views[n].play = g_views_play;
+                if (g_views_play) ms_scope_log("scope: play: %s serves what this map places of it: %zu of its files stay out, as in a published copy",
                              label, counts[n]);
             } else {
-                ms_scope_log("scope: play: %s serves its whole folder: what the map places of it could not be traced (%s)",
-                             label, why ? why : "out of memory");
+                ms_scope_log("scope: %s: %s serves its whole folder: what the map places of it could not be traced (%s)",
+                             g_views_play ? "play" : "editor", label, why ? why : "out of memory");
             }
             free(why);
         }
@@ -601,7 +667,7 @@ static void ms_views_set(const sh_modmanifest_list *rows)
         }
         sh_modserve_bundle_ref_free(&ref);
     }
-    if (source) sh_modserve_set_miss_listener(ms_miss_heard);
+    if (source && g_views_play) sh_modserve_set_miss_listener(ms_miss_heard);
     sh_modserve_scope_views(views, views ? n : 0);
     for (k = 0; offs && roffs && k < n; k++) {
         if (g_view_release && offs[k]) g_view_release(offs[k], counts[k]);
@@ -644,6 +710,7 @@ static int ms_listing_set(const sh_modmanifest_list *rows, const char *const *na
     const char **list = NULL;
     int n = sh_modmanifest_listing(rows, names, name_count, &hashes), i, changed;
     int local = 0;
+    sh_modmanifest_list placed = {0};
     size_t r;
     if (n < 0 || (n > 0 && !(list = (const char **)malloc((size_t)n * sizeof *list)))) {
         free(hashes);
@@ -651,6 +718,10 @@ static int ms_listing_set(const sh_modmanifest_list *rows, const char *const *na
         return -1;
     }
     for (i = 0; i < n; i++) list[i] = hashes[i];
+    /* Older maps can carry placements without manifest rows. Reuse the
+     * same inferred rows for unit filtering and sound selection. */
+    if (map_open && name_count && (!rows || !rows->count) &&
+        sh_modmanifest_rows_for(names, name_count, &placed) >= 0) rows = &placed;
     ms_rules_set(map_open ? rows : NULL);
     ms_views_set(map_open ? rows : NULL);
     changed = sh_modserve_scope_set(list, n, map_open);
@@ -659,17 +730,11 @@ static int ms_listing_set(const sh_modmanifest_list *rows, const char *const *na
     InterlockedExchange(&g_scope_has_local, local);
 #if !defined(SH_MODSCOPE_PURE) && !defined(SH_MODUI_PURE)
     {
-        int sound_changed = 0;
-        if (map_open && name_count && (!rows || !rows->count)) {
-            sh_modmanifest_list placed;
-            if (sh_modmanifest_rows_for(names, name_count, &placed) >= 0) {
-                sound_changed = sh_modsound_note_rows(&placed);
-                sh_modmanifest_list_free(&placed);
-            }
-        } else sound_changed = sh_modsound_note_rows(map_open ? rows : NULL);
+        int sound_changed = sh_modsound_note_rows(map_open ? rows : NULL);
         if (!changed && sound_changed) changed = sh_modsound_apply_rows();
     }
 #endif
+    sh_modmanifest_list_free(&placed);
     free((void *)list);
     free(hashes);
     return changed;
@@ -871,7 +936,10 @@ static void ms_scope_hook(const sh_modmanifest_list *rows, const char *const *na
     int changed;
     /* A map is opened: an open Mods tab gets a fresh document (the window's pushed refresh). */
     if (when == SH_MODSERVE_AT_LOAD) {
+        sh_modscope_vt_preview(NULL);
+        (void)sh_modserve_vt_preview(NULL);
         sh_modserve_cancel_mesh();
+        InterlockedExchange(&g_saved_listing, 0);
         InterlockedExchange(&g_scope_rescan_owed, 0);
         (void)sh_modserve_prefab_files(NULL, 0);
         (void)sh_modserve_scope_prefab_restore(0);      /* another map: the listing a paste replaced was the last one's */
@@ -881,22 +949,28 @@ static void ms_scope_hook(const sh_modmanifest_list *rows, const char *const *na
     }
     if (!sh_modserve_scope_enabled()) return;
     if (when == SH_MODSERVE_AT_LOAD) InterlockedExchange(&g_scope_editor, 0);
+    /* The serializer already wrote the authoritative rows. The editor
+     * needs a different listing (including undo), so avoid installing the
+     * save's rows and immediately replacing them. Coalesce repeated saves
+     * at the next live poll. Play takes its own live reading at entry. */
+    const sh_modscope_engine *e = sh_modscope_engine_get();
+    if (when == SH_MODSERVE_AT_SAVE && g_scope_editor && sh_modscope_on_main() &&
+        e->placed_names && e->history_names && (sh_modserve_active() || sh_modmanifest_stock_bound())) {
+        InterlockedExchange(&g_saved_listing, 1);
+        return;
+    }
     changed = ms_listing_set(rows, names, name_count, 1);
     if (when == SH_MODSERVE_AT_LOAD && changed >= 0 && sh_modscope_on_main()) {
         int local = 1;
         for (size_t i = 0; rows && i < rows->count; ++i)
             if (rows->rows[i].pinned || rows->rows[i].uses_map) { local = 0; break; }
-        if (local) sh_modserve_map_preview_roots(names, name_count);
+        if (local) {
+            sh_modserve_prepare_mesh(names, name_count);
+            sh_modserve_map_preview_roots(names, name_count);
+        } else sh_modserve_map_preview_roots(NULL, 0);
     }
-    if (when == SH_MODSERVE_AT_SAVE && changed >= 0 && sh_modscope_engine_get()->history_names) {
-        /* A save's rows are what the map places. What its undo history holds stays declared in the editor
-         * (ms_live_names): listed again here before anything is applied, or by the next poll off the main
-         * thread. */
-        if (sh_modscope_on_main() && InterlockedCompareExchange(&g_scope_editor, 0, 0)) {
-            int live = ms_listing_live();
-            if (live > 0) changed = live;
-        } else InterlockedExchange(&g_placed_reset, 1);
-    }
+    if (when == SH_MODSERVE_AT_SAVE && changed >= 0 && e->history_names)
+        InterlockedExchange(&g_placed_reset, 1);
     if (changed <= 0) return;
     if (when == SH_MODSERVE_AT_LOAD && sh_modscope_on_main()) (void)sh_modscope_apply("map load");
     else InterlockedExchange(&g_scope_owed, 1);
@@ -909,6 +983,7 @@ static int ms_scope_source(int when)
 {
     if (!sh_modserve_scope_enabled() || !sh_modscope_on_main()) return 0;
     if (when == SH_MODSERVE_AT_RESCAN) {
+        InterlockedExchange(&g_preview_changed, 1);
         if (!sh_modserve_scope_map_open() || !InterlockedCompareExchange(&g_scope_has_local, 0, 0)) return 0;
         if (sh_modserve_scope_mode_get() != SH_MODSERVE_MODE_EDITOR || sh_modscope_editor_shows_map() != 1) {
             InterlockedExchange(&g_scope_rescan_owed, 1);
@@ -917,7 +992,11 @@ static int ms_scope_source(int when)
         InterlockedExchange(&g_scope_rescan_owed, 0);
         return ms_listing_live();
     }
-    if (when == SH_MODSERVE_AT_PLAY) ms_launch_play_begin();
+    if (when == SH_MODSERVE_AT_PLAY) {
+        sh_modscope_vt_preview(NULL);
+        (void)sh_modserve_vt_preview(NULL);
+        ms_launch_play_begin();
+    }
     if (when == SH_MODSERVE_AT_PLAY) sh_modserve_cancel_mesh();
     if (!InterlockedCompareExchange(&g_scope_editor, 0, 0)) return 0;
     /* The editor's map was edited after this Play was asked for (sh_modscope_refresh): what is declared is what
@@ -1221,12 +1300,16 @@ int sh_modscope_poll_main(void *context)
         return 0;
     }
     if (!e->map_info || e->map_info(&info) != 1) {                  /* the editor, with a map */
+        sh_modscope_vt_preview(NULL);
+        ms_preview_tick();
         if (g_tick_hooks.on_map_left) g_tick_hooks.on_map_left();
         ms_scope_tick(0);
         return 0;
     }
     if (g_tick_hooks.on_editor_tick) g_tick_hooks.on_editor_tick();
+    if (e->preview_tick && sh_modserve_active()) e->preview_tick();
     ms_scope_tick(1);
+    int preview_ended = ms_preview_tick();
     if (e->palette_rebuild && sh_modserve_retired_rows() && !(e->undo_pending && e->undo_pending()))
         (void)e->palette_rebuild();
     {
@@ -1240,6 +1323,7 @@ int sh_modscope_poll_main(void *context)
         static unsigned long long last, last_references;
         static int known;
         ULONGLONG now = GetTickCount64();
+        if (preview_ended) next = 0;
         if (InterlockedExchange(&g_placed_reset, 0)) {
             known = 0;
             next = 0;
@@ -1264,22 +1348,26 @@ int sh_modscope_poll_main(void *context)
         }
         /* With no mod installed nothing serves yet, and a placed DOOM name the campaign holds is still content
          * to list (its stock unit), so the poll runs whenever that step is bound. */
-        if (e->placed_names && (sh_modserve_active() || sh_modmanifest_stock_bound()) && now >= next) {
+        if (e->placed_names && (sh_modserve_active() || sh_modmanifest_stock_bound()) && (now >= next || g_saved_listing)) {
+            int saved = InterlockedExchange(&g_saved_listing, 0);
             ms_placements placed = {0};
             sh_modscope_names *nm = &placed.names;
             int r;
             unsigned long revision = 0;
             const void *snapshot = e->placement_revision ? e->placement_revision(&revision) : NULL;
             next = now + 1000;
-            if (known && snapshot && snapshot == last_snapshot && revision == last_revision) return 1;
+            if (!saved && known && snapshot && snapshot == last_snapshot && revision == last_revision) return 1;
             size_t own = 0;
             r = ms_live_names(ms_placement_name, ms_history_name, &placed, nm, &own);
             if (r >= 0 && !nm->oom) {
-                if (placed.unique != (known ? last : 0)) {
+                if (saved || placed.unique != (known ? last : 0)) {
                     int changed = sh_modserve_scope_enabled() ? ms_listing_placed(nm, own) : 0;
-                    if (changed < 0) { sh_modscope_names_free(nm); return 1; }
-                    /* A save can list the new set before this poll reads it, and a save only applies: a
-                     * listed build that was never activated is activated here all the same. */
+                    if (changed < 0) {
+                        if (saved) InterlockedExchange(&g_saved_listing, 1);
+                        sh_modscope_names_free(nm);
+                        return 1;
+                    }
+                    /* A listed build may still be waiting for activation. */
                     int work = sh_modserve_placement_begin((const char *const *)nm->items, own);
                     __try {
                         if (changed > 0 || work || (changed == 0 && e->activation_owed && e->activation_owed()))
@@ -1298,7 +1386,7 @@ int sh_modscope_poll_main(void *context)
                 warm_revision = revision;
                 last = placed.unique;
                 known = 1;
-            }
+            } else if (saved) InterlockedExchange(&g_saved_listing, 1);
             sh_modscope_names_free(nm);
         }
     }

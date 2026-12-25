@@ -1704,7 +1704,11 @@ static void default_files(const char *root)
 }
 
 static int boot_waits;
-static void count_boot_wait(void) { ++boot_waits; }
+static void count_boot_wait(const char *text, size_t len)
+{
+    CHECK(text && len == strlen(text) && strstr(text, "legacy"));
+    ++boot_waits;
+}
 
 static int vanilla_trial(const char *root)
 {

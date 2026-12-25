@@ -219,7 +219,8 @@ int  sh_ms_sync(const sh_mb_resolver *resolver, sh_ms_sync_stats *stats);
  * differ (file sizes and times: no file is read) or whose last build failed. -1 when the store cannot be read. */
 int  sh_ms_sync_pending(void);
 
-/* Called once after the boot check. When folders were rebuilt, publish their index and return its bundle count. */
+/* Publish rebuilt folders and return the bundle count. A waiting map can request
+ * a partial publication before the final notification. */
 typedef int (*sh_ms_boot_finish_fn)(int rebuilt);
 /* Build new or changed folders, then notify the editor. Background mode returns 1 when the worker starts.
  * Synchronous mode returns the number of pending folders, or -1 if the store cannot be read. */
@@ -236,7 +237,12 @@ int  sh_ms_recover_work(void);
  * sh_ms_boot_released: 1 once called. */
 void sh_ms_boot_release(void);
 void sh_ms_boot_begin(void);
+struct sh_modmanifest_list;
+int  sh_ms_boot_busy(void);
+/* NULL requires final publication. A palette alone needs only the current folders. */
+void sh_ms_boot_wait_for_rows(const struct sh_modmanifest_list *rows);
 void sh_ms_boot_wait_for_map(void);
+int  sh_ms_boot_pending_folder(const char *folder);
 int  sh_ms_boot_released(void);
 #ifdef SH_MODLIBRARY_TESTING
 void sh_ms_test_boot_rearm(void);                            /* the next boot build waits for a release again */

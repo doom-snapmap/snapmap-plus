@@ -203,7 +203,15 @@ typedef struct ug_carrier {
     size_t target, model;
 } ug_carrier;
 
+typedef struct ug_parent {
+    struct ug_parent *next;
+    char *request;
+    sh_mb_stock_ptr *ptrs;
+    size_t count;
+} ug_parent;
+
 typedef struct ug {
+    ug_parent *parents;           /* inherited stock models shared by this build's files */
     ug_carrier *carriers;          /* reverse edges from local weapon props and clips */
     size_t ncarriers;
     unsigned char *weapon_models;  /* local owners, separate from global MD6 edits */
@@ -513,21 +521,29 @@ static void uw_need_outside(uw *w, const sh_mb_need *need, char **req, int n)
  * in this build, never another object's files or a same-named replacement. */
 static void uw_inherited_model(uw *w, const char *request)
 {
-    sh_mb_stock_ptr *ptrs = NULL;
-    size_t count = 0;
-    if (!sh_mb_stock_closure(request, &ptrs, &count, NULL)) {
-        uw_fail(w, "the game's files cannot be read for the inherited model %s", request);
-        return;
+    /* Many weapons inherit the same hands. Trace each parent once under the graph lock. */
+    ug_parent *p = w->g->parents;
+    while (p && strcmp(p->request, request)) p = p->next;
+    if (!p) {
+        p = calloc(1, sizeof *p);
+        if (!p || !(p->request = sh_text(request))) { free(p); w->oom = 1; return; }
+        if (!sh_mb_stock_closure(request, &p->ptrs, &p->count, NULL)) {
+            free(p->request);
+            free(p);
+            uw_fail(w, "the game's files cannot be read for the inherited model %s", request);
+            return;
+        }
+        p->next = w->g->parents;
+        w->g->parents = p;
     }
-    for (size_t k = 0; k < count; k++) {
-        const char *key = ptrs[k].path;
+    for (size_t k = 0; k < p->count; k++) {
+        const char *key = p->ptrs[k].path;
         size_t at = uw_lower_bound(w->reqs, w->nreqs, key);
         for (; at < w->nreqs && !strcmp(w->reqs[at].key, key); at++) {
             size_t i = w->reqs[at].file;
             if (w->b->files[i].closure) uw_reach(w, i);
         }
     }
-    sh_mb_stock_ptrs_free(ptrs, count);
 }
 
 /* Tracing: what a file's needs reach inside the build; a need the build does not hold is noted for the walk that
@@ -3003,6 +3019,13 @@ static void ug_free(ug *g)
     size_t i;
     uw *t;
     if (!g) return;
+    while (g->parents) {
+        ug_parent *p = g->parents;
+        g->parents = p->next;
+        sh_mb_stock_ptrs_free(p->ptrs, p->count);
+        free(p->request);
+        free(p);
+    }
     free(g->weapon_models);
     free(g->carriers);
     t = &g->t;

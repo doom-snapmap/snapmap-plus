@@ -320,7 +320,17 @@ static int ms_diff(ms_index *x, const ms_index *old, const sh_modserve_prepared 
             if (f->is_decl && !f->is_shadow) {
                 d->added_decls++;
                 if (f->is_sedef) d->added_rows++;
-                else if (!ms_surface(f) && ms_id_registered(x, x->bundles[f->bundle].id)) { f->refresh_new = 1; d->added_active++; }
+                else if (!ms_surface(f) && ms_id_registered(x, x->bundles[f->bundle].id)) {
+                    /* Re-enabling an unused pack restores its palette.
+                     * Prior registration in this session does not make
+                     * every private gameplay decl an active map edit. */
+                    const ms_bundle *b = &x->bundles[f->bundle];
+                    if (!(x->switching && b->root_build && b->has_rows && b->rank < 0 &&
+                          f->pname && !_strnicmp(f->pname, "mods/", 5))) {
+                        f->refresh_new = 1;
+                        d->added_active++;
+                    }
+                }
             } else if ((f->is_shadow || f->refresh) && cf) {
                 /* A remounted native resource may still have its old bytes
                  * in the engine's cache. Only exact changed paths are marked.
@@ -467,6 +477,7 @@ static int ms_prefab_build(const ms_bundle *b)
 typedef struct ms_view { char hash[SH_MODSERVE_HASH_HEX + 1]; char **off; size_t noff; char **rule_off; size_t nrule_off; } ms_view;
 static ms_view *g_views;
 static int g_nviews;
+static ms_view *g_vt_preview;
 
 ms_miss *g_misses;
 int g_nmisses, g_cmisses;
@@ -516,6 +527,21 @@ static int ms_view_rule_withdraws(const ms_view *v, const char *request)
            bsearch(&request, v->rule_off, v->nrule_off, sizeof *v->rule_off, ms_view_str_cmp) != NULL;
 }
 
+int sh_modserve_has_boards(const char *hash)
+{
+    int found = 0;
+    sh_modserve_read_begin();
+    const ms_index *x = g_index;
+    int at = x && hash ? ms_bundle_by_hash(x, hash, 1) : -1;
+    if (at >= 0) {
+        const ms_bundle *b = &x->bundles[at];
+        for (int i = b->first_file; i < b->first_file + b->file_count && i < x->nfiles; ++i)
+            if (sh_mb_vt_member(x->files[i].request, NULL, NULL)) { found = 1; break; }
+    }
+    sh_modserve_read_end();
+    return found;
+}
+
 /* The file class a bundle's serve flags admit. */
 static int ms_sv_class(const ms_file *f)
 {
@@ -549,6 +575,8 @@ static int ms_views_apply(ms_index *x, int play)
                            ? ms_view_of(b->hash) : NULL;
         int inactive = g_scope_rules_set && g_scope_on && g_scope_open && !b->place && b->admitted && b->rank < 0;
         int whole = !b->placeable && !b->editor_only && (b->has_shadows || b->req_text);
+        const ms_view *preview = !play && g_vt_preview && b->hash && !strcmp(g_vt_preview->hash, b->hash)
+                                 ? g_vt_preview : NULL;
         for (k = b->first_file; k < b->first_file + b->file_count && k < x->nfiles; ++k) {
             ms_file *f = &x->files[k];
             LONG off = !v || ms_sv_class(f) == MS_SV_EDITOR ? 0 : ms_view_rule_withdraws(v, f->request) ? 2
@@ -559,6 +587,13 @@ static int ms_views_apply(ms_index *x, int play)
             if (inactive && ms_sv_class(f) != MS_SV_EDITOR) {
                 int script = f->ptype && !_stricmp(f->ptype, "script");
                 if (script || (!f->editor_dependency && (whole || (f->is_shadow && !f->is_restore)))) off = 2;
+            }
+            /* SetSource probes all sixteen siblings. A probe is not a Play closure miss.
+             * Only the active units, a paste or the current preview own squares. */
+            if (g_scope_on && g_scope_open && f->request && f->request[0] == 'v' && sh_mb_vt_member(f->request, NULL, NULL)) {
+                int placed = b->rank >= 0 && !off && !ms_view_withdraws(v, f->request);
+                int shown = preview && !ms_view_withdraws(preview, f->request);
+                off = placed || shown || (!play && ms_prefab_build(b)) ? 0 : 3;
             }
             if (InterlockedExchange(&f->view_off, off) != off) moved = 1;
             live |= off == 1;
@@ -846,6 +881,18 @@ static void ms_mark_edits(ms_index *x)
 /* A later refresh must retry failed reads before deciding the inventory is equivalent. */
 static char *ms_inventory_text(ms_index *x, const ms_file *f, size_t *len)
 {
+    if (x->boot && f - x->files < x->boot_count) {
+        const ms_boot_file *slot = &x->boot[f - x->files];
+        if (slot->bytes && slot->disk == f->disk) {
+            char *copy = HeapAlloc(GetProcessHeap(), 0, (size_t)f->size + 1);
+            if (copy) {
+                memcpy(copy, slot->bytes, (size_t)f->size);
+                *len = (size_t)f->size;
+                copy[*len] = 0;
+                return copy;
+            }
+        }
+    }
     char *text = ms_reg_text(f, len);
     if (!text) x->inventory_incomplete = 1;
     return text;
@@ -1711,9 +1758,10 @@ static int ms_registry_select(ms_index *x, int play, ms_registry_inputs *in, ms_
         for (; *h; ++h) sig = (sig ^ (unsigned char)*h) * 1099511628211ull;
         sig = (sig ^ (uint64_t)(set[i]->rank >= 0 ? 'D' : 'E')) * 1099511628211ull;
         sig = (sig ^ '|') * 1099511628211ull;
-        /* One build and rule set can have many different placement closures. */
+        /* Preview texture changes never change the registry. */
         for (fi = set[i]->first_file; fi < set[i]->first_file + set[i]->file_count && fi < x->nfiles; ++fi)
-            if (x->files[fi].view_off) sig = (sig ^ (uint64_t)(fi + 1)) * 1099511628211ull;
+            if (x->files[fi].view_off && x->files[fi].view_off != 3)
+                sig = (sig ^ (uint64_t)(fi + 1)) * 1099511628211ull;
     }
     for (i = 0; i < g_scope_nchoice; ++i) {
         const char *p;
@@ -2690,6 +2738,47 @@ int sh_modserve_scope_report(sh_modserve_line_fn fn, void *context)
     return lines;
 }
 
+static void ms_view_copy_off(ms_view *v, const sh_modserve_view *from)
+{
+    strcpy_s(v->hash, sizeof v->hash, from->hash);
+    ms_lower(v->hash);
+    v->off = from->noff ? calloc(from->noff, sizeof *v->off) : NULL;
+    for (size_t k = 0; v->off && k < from->noff; ++k) {
+        const char *request = from->off[k];
+        if (!request || (!from->play && !sh_mb_vt_member(request, NULL, NULL))) continue;
+        if ((v->off[v->noff] = _strdup(request)) != NULL) ++v->noff;
+    }
+    if (v->noff > 1) qsort(v->off, v->noff, sizeof *v->off, ms_view_str_cmp);
+}
+
+int sh_modserve_vt_preview(const sh_modserve_view *view)
+{
+    ms_view *copy = view ? calloc(1, sizeof *copy) : NULL;
+    if (copy) ms_view_copy_off(copy, view);
+    AcquireSRWLockExclusive(&g_build_lock);
+    AcquireSRWLockExclusive(&g_scope_lock);
+    ms_view *old = g_vt_preview;
+    g_vt_preview = copy;
+    int changed = (old || copy) && ms_scope_compute((ms_index *)g_index, 1) > 0;
+    ReleaseSRWLockExclusive(&g_scope_lock);
+    ReleaseSRWLockExclusive(&g_build_lock);
+    ms_views_free(old, 1);
+    return changed;
+}
+
+int sh_modserve_vt_preview_only(const char *hash, const char *request)
+{
+    int shown = 0;
+    AcquireSRWLockShared(&g_scope_lock);
+    if (g_scope_on && !g_scope_play && g_vt_preview && !strcmp(hash, g_vt_preview->hash)) {
+        int i;
+        for (i = 0; i < g_scope_n && strcmp(hash, g_scope_hashes[i]); ++i) {}
+        shown = i == g_scope_n || ms_view_withdraws(ms_view_of(hash), request);
+    }
+    ReleaseSRWLockShared(&g_scope_lock);
+    return shown;
+}
+
 void sh_modserve_scope_views(const sh_modserve_view *views, int n)
 {
     ms_view *copy = NULL, *old;
@@ -2699,12 +2788,7 @@ void sh_modserve_scope_views(const sh_modserve_view *views, int n)
         for (i = 0; i < n; ++i) {
             ms_view *v = &copy[count];
             if (!views[i].hash || strlen(views[i].hash) != SH_MODSERVE_HASH_HEX) continue;
-            strcpy_s(v->hash, sizeof v->hash, views[i].hash);
-            ms_lower(v->hash);
-            v->off = views[i].noff ? (char **)calloc(views[i].noff, sizeof *v->off) : NULL;
-            for (k = 0; v->off && k < views[i].noff; ++k)
-                if (views[i].off[k] && (v->off[v->noff] = _strdup(views[i].off[k])) != NULL) v->noff++;
-            if (v->noff > 1) qsort(v->off, v->noff, sizeof *v->off, ms_view_str_cmp);
+            ms_view_copy_off(v, views + i);
             v->rule_off = views[i].nrule_off ? (char **)calloc(views[i].nrule_off, sizeof *v->rule_off) : NULL;
             for (k = 0; v->rule_off && k < views[i].nrule_off; ++k)
                 if (views[i].rule_off[k] && (v->rule_off[v->nrule_off] = _strdup(views[i].rule_off[k])) != NULL) {
@@ -3124,17 +3208,22 @@ static void ms_record_parent(ms_file *f, const unsigned char *bytes, size_t len)
     f->disk_parent = parent ? parent : ms_no_parent;
 }
 
-static char *ms_rewritten_path(const ms_index *x, const ms_file *f, const unsigned char *bytes, size_t len,
-                               const char *bank_stem, char blob[SH_MB_HASH_HEX + 1])
+static char *ms_blob_path(const ms_index *x, const ms_file *f, const char *bank_stem, const char *blob)
 {
     char *path, *p;
     const char *dot = strrchr(f->request, '.'), *slash = strrchr(f->request, '/');
-    sh_mb_sha256_hex(bytes, len, blob);
     if (bank_stem) path = sh_textf("%s\\served\\banks\\%s.bnk", x->cache, bank_stem);
     else path = sh_textf("%s\\served\\files\\%.16s%s", x->cache, blob, dot && (!slash || dot > slash) ? dot : "");
     if (!path) return NULL;
     for (p = path; *p; ++p) if (*p == '/') *p = '\\';
     return path;
+}
+
+static char *ms_rewritten_path(const ms_index *x, const ms_file *f, const unsigned char *bytes, size_t len,
+                               const char *bank_stem, char blob[SH_MB_HASH_HEX + 1])
+{
+    sh_mb_sha256_hex(bytes, len, blob);
+    return ms_blob_path(x, f, bank_stem, blob);
 }
 
 static int ms_bind_rewritten(ms_index *x, ms_file *f, const unsigned char *bytes, size_t len,
@@ -3290,6 +3379,7 @@ static int ms_bind_component(void *context, const char *bare, const char *qualif
 }
 
 #include "modserve_batch.inc"
+#include "modserve_snapshot.inc"
 
 static int ms_engine_names(ms_index *x, ms_batch *batch)
 {
@@ -3466,9 +3556,12 @@ static int ms_scan_inventory(ms_index *x, int boot)
     double start = ms_now_ms();
     x->cache = sh_mod_cache_dir(x->root);
     if (!x->cache) return 0;
+    x->startup = boot;
     ms_scan_folder(x, x->root);
     ms_one_per_area(x);
-    if (boot && x->nfiles) {
+    int stage = boot;
+    for (int i = 0; !stage && i < x->nbundles; ++i) stage = x->bundles[i].snapshot != NULL;
+    if (stage && x->nfiles) {
         x->boot = calloc(x->nfiles, sizeof *x->boot);
         if (x->boot) {
             x->boot_count = x->nfiles;
@@ -3483,6 +3576,7 @@ static int ms_scan_inventory(ms_index *x, int boot)
     ms_batch_close(&batch);
     double copied = ms_now_ms();
     ms_bank_stems(x);
+    if (stage) ms_snapshot_finish(x, names_ready);
     if (x->nfiles)
         ms_log("inventory timings scan=%.2f names=%.2f respell=%.2f banks=%.2f read=%.2f emit=%.2f inputs=%d outputs=%d",
                scanned-start, named-scanned, copied-named, ms_now_ms()-copied,
@@ -3758,7 +3852,7 @@ void sh_modserve_index_discard(sh_modserve_prepared *p)
 
 /* The read pin keeps immutable data alive without serializing readers or
  * publishers. The generation check also catches a recycled table address. */
-static sh_modserve_prepared *ms_prepare_index(const char *root, int force, int boot)
+static sh_modserve_prepared *ms_prepare_index(const char *root, int force, int boot, int switching)
 {
     sh_modserve_prepared *p = calloc(1, sizeof *p);
     int ready = 0;
@@ -3773,6 +3867,8 @@ static sh_modserve_prepared *ms_prepare_index(const char *root, int force, int b
     __try {
         ms_index *x = p->index;
         if (!x || !x->root) __leave;
+        x->switching = switching;
+        x->restore_missing = !force;
         if (g_blob_rescan) g_blob_rescan();
         double t0 = ms_now_ms();
         if (!ms_scan_inventory(x, boot)) __leave;
@@ -3788,6 +3884,13 @@ static sh_modserve_prepared *ms_prepare_index(const char *root, int force, int b
             }
         }
         if (!ms_build_private(x)) __leave;
+        /* A worker restoring newly enabled rows only needs the staged
+         * declarations for registry discovery, before publication. */
+        if (!boot && x->boot) {
+            ms_boot_drop(x);
+            free(x->boot);
+            x->boot = NULL;
+        }
         x->build_ms = ms_now_ms() - t0;
 
         int stale, same = 0;
@@ -3820,7 +3923,12 @@ static sh_modserve_prepared *ms_prepare_index(const char *root, int force, int b
 
 sh_modserve_prepared *sh_modserve_index_prepare(void)
 {
-    return ms_prepare_index(NULL, 0, 0);
+    return ms_prepare_index(NULL, 0, 0, 0);
+}
+
+sh_modserve_prepared *sh_modserve_index_prepare_switch(void)
+{
+    return ms_prepare_index(NULL, 0, 0, 1);
 }
 
 /* Only the caller that wins publication reconciles with live game state.
@@ -3894,7 +4002,7 @@ static int ms_rebuild(const char *root, int boot)
 {
     int admitted;
     do {
-        admitted = sh_modserve_index_commit(ms_prepare_index(root, 1, boot), NULL);
+        admitted = sh_modserve_index_commit(ms_prepare_index(root, 1, boot, 0), NULL);
     } while (admitted == -2);
     if (admitted < 0) ms_log("index refused: out of memory; the previous table stays");
     return admitted;
@@ -3966,4 +4074,3 @@ int sh_modserve_active(void)
     sh_modserve_read_end();
     return active;
 }
-
