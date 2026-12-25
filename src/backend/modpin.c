@@ -249,6 +249,12 @@ static int mpn_visit_banks(const char *build, const char *name, sh_modpin_bank_f
     return found;
 }
 
+void sh_modpin_preview_banks(const char *build, const char *root, sh_modpin_bank_fn visit, void *context)
+{
+    if (mpn_visit_banks(build, root, visit, context))
+        mpn_visit_banks(build, SH_UNIT_ROOT_SUPPORT, visit, context);
+}
+
 /* What a row asks of its mod's build (modunit.h): each placed root, the mod's support unit, which every row of the
  * mod carries, and the map root for whole-map use. A borrowed list
  * (malloc'd array of the row's strings); *n its length. NULL when memory ran out. */

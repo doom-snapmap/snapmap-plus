@@ -709,8 +709,6 @@ static void install_features(const sig_result *results, size_t db)
     /* Decode virtual-texture previews from installed files through the signed
      * engine page decoder; no renderer or GPU calls are needed. */
     sh_megapreview_install(results, db, g_doom_base);
-    /* Load installed-resource indexes for file-based image previews and catalogs. */
-    sh_imgpreview_install();
     sh_imgpreview_bind_modules(sh_module_catalog,sh_module_preview);
     sh_modpreview_install();
     /* Start bounded prefab geometry previews using the installed-resource index. */

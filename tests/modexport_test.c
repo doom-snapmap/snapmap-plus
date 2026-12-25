@@ -401,6 +401,13 @@ static void placed_banks(const char *root)
     CHECK(sh_modpin_row_banks(&row, b.hash, count_bank, &count) && count == 1);
     g_nserve = slot;
     CHECK(sh_modpin_row_banks(&row, b.hash, count_bank, &count) && count == 2);   /* remembered: no folder read */
+    int hints = 0;
+    sh_modpin_preview_banks(b.hash, "mods/banktest/unknown", count_bank, &hints);
+    sh_modpin_preview_banks(b.hash, "mods/banktest/box", count_bank, &hints);
+    sh_modpin_preview_banks(SH_MODMANIFEST_LOCAL_BUILD, "sounds/test", count_bank, &hints);
+    CHECK(hints == 0);
+    sh_modpin_preview_banks(b.hash, "sounds/test", count_bank, &hints);
+    CHECK(hints == 1);
     CHECK(!sh_modpin_row_banks(&row, SH_MODMANIFEST_LOCAL_BUILD, count_bank, &count));
     /* A root whose unit was never made cannot be answered without its folder. */
     CHECK(sh_modmanifest_row_add_name(&row, "entities/never_asked"));

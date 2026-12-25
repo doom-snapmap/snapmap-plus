@@ -74,9 +74,8 @@ void ui_cancel_preview()
 /* ---- Asset catalog list ------------------------------------------------------------------------ */
 
 /* One kind's whole catalog in one response for the page's cache (SnapMap + Campaign sources). */
-void ui_send_asset_list(int kind)
+static std::wstring ui_asset_list_json(int kind)
 {
-    if (!g_webview) return;
     std::string all, campaign;
     int total = 0;
     if (g_iface && g_iface->vtbl && g_iface->vtbl->list_assets) {
@@ -103,7 +102,7 @@ void ui_send_asset_list(int kind)
         json += sh_webview_json::escape_wide(campaign.c_str());
     }
     json += L"\"}";
-    ui_post_json(json.c_str());
+    return json;
 }
 
 /* ---- Asset Workbench worker -------------------------------------------------------------------- */
@@ -115,7 +114,8 @@ void ui_send_asset_list(int kind)
 enum {
     UI_ASSET_REPLY_WORKBENCH = 0,
     UI_ASSET_REPLY_PLACEMENT = 1,
-    UI_ASSET_REPLY_MAT_DIMS  = 2
+    UI_ASSET_REPLY_MAT_DIMS  = 2,
+    UI_ASSET_REPLY_LIST      = 3
 };
 
 struct UiAssetJob {
@@ -125,6 +125,7 @@ struct UiAssetJob {
     bool ok = false;
     std::string out;
     std::string operation;
+    std::wstring catalog;
     std::shared_ptr<LONG> cancelled;
     std::shared_ptr<unsigned char> binary;
     size_t bytes = 0;
@@ -174,6 +175,12 @@ static const wchar_t *ui_asset_op_name(int op)
 
 static void ui_post_asset_result(const UiAssetJob &job)
 {
+    if (job.custom_reply == UI_ASSET_REPLY_LIST) {
+        /* A failed worker launch must not leave a kind pending in the page. */
+        if (job.catalog.empty()) ui_post_json(ui_asset_list_json(job.kind).c_str());
+        else ui_post_json(job.catalog.c_str());
+        return;
+    }
     if (job.custom_reply == UI_ASSET_REPLY_PLACEMENT || job.custom_reply == UI_ASSET_REPLY_MAT_DIMS) {
         const wchar_t *kind_name = job.custom_reply == UI_ASSET_REPLY_PLACEMENT
                                    ? L"modelPlacementInfoResult" : L"materialDimsResult";
@@ -217,6 +224,10 @@ static void ui_post_asset_result(const UiAssetJob &job)
 
 static void ui_read_asset(UiAssetJob &job)
 {
+    if (job.custom_reply == UI_ASSET_REPLY_LIST) {
+        job.catalog = ui_asset_list_json(job.kind);
+        return;
+    }
     sh_assets_explorer_call ex = {};
     sh_assets_call &call = ex.base;
     if (job.cancelled && InterlockedCompareExchange(job.cancelled.get(), 0, 0)) {
@@ -277,7 +288,9 @@ static DWORD WINAPI asset_thread(LPVOID arg)
 static void ui_enqueue_asset_job(UiAssetJob job)
 {
     if (!g_asset_completion) g_asset_completion = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!g_asset_completion || !job.op || !SH_IFACE_HAS_SLOT(g_iface, assets)) {
+    bool list = job.custom_reply == UI_ASSET_REPLY_LIST;
+    if (!g_asset_completion || (list ? !SH_IFACE_HAS_SLOT(g_iface, list_assets)
+                                     : !job.op || !SH_IFACE_HAS_SLOT(g_iface, assets))) {
         job.out = job.op ? "This build of Snapmap+ cannot read assets here." : "This Workbench request is not supported.";
         ui_post_asset_result(job);
         return;
@@ -288,7 +301,9 @@ static void ui_enqueue_asset_job(UiAssetJob job)
     AcquireSRWLockExclusive(&g_asset_lock);
     if (lane.queue.size() >= ASSET_QUEUE_MAX) {
         auto it = lane.queue.begin();
-        if (&lane == &g_explorer) {
+        if (&lane == &g_previews) {
+            while (it != lane.queue.end() && it->custom_reply == UI_ASSET_REPLY_LIST) ++it;
+        } else {
             while (it != lane.queue.end() && it->operation != "view" && it->operation != "chunk"
                    && it->operation != "hit") ++it;
         }
@@ -323,6 +338,17 @@ static void ui_enqueue_asset_job(UiAssetJob job)
         ReleaseSRWLockExclusive(&g_asset_lock);
         for (UiAssetJob &w : waiting) { w.ok = false; w.out = "Snapmap+ could not start reading this asset."; ui_post_asset_result(w); }
     }
+}
+
+/* The first catalog request also builds the resource index. Keep both the
+ * archive reads and the large JSON conversion off the WebView thread. */
+void ui_send_asset_list(int kind)
+{
+    if (!g_webview) return;
+    UiAssetJob job;
+    job.custom_reply = UI_ASSET_REPLY_LIST;
+    job.kind = kind;
+    ui_enqueue_asset_job(std::move(job));
 }
 
 void ui_asset_request(const std::wstring &json)

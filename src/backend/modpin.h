@@ -29,6 +29,8 @@ int sh_modpin_prepare_banks(const char *salt, const char *build);
 /* Visit the bank paths of each placed root and its support, or the whole-map selection.
  * The editor uses the local graph. An untraceable root falls back to every bank of the build. */
 typedef void (*sh_modpin_bank_fn)(void *context, const char *path);
+/* Toybox hints must never trace a cold graph or fall back to an entire pack. */
+void sh_modpin_preview_banks(const char *build, const char *root, sh_modpin_bank_fn visit, void *context);
 int sh_modpin_row_banks(const struct sh_modmanifest_row *row, const char *build, sh_modpin_bank_fn visit, void *context);
 /* Whole-map requests withdrawn in the editor for a local row without explicit map use
  * and in Play alike. 1 with *off and *count (sh_modpin_view_free); 0 with *why (malloc'd). */

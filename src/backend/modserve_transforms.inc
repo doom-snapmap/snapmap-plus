@@ -45,28 +45,63 @@ static int ms_input_equal(const char *a, const char *b)
     return a == b || (a && b && !strcmp(a, b));
 }
 
-/* Reuse only the same local inputs, before appending generated SDK rows.
- * New mounts and changed manifests still take the ordinary validation path.
- * No live engine objects or pointers into the previous arena are copied. */
+/* A switch can import a validated file list from an identical local manifest.
+ * Rebuild provider links and SDK rows in the new index. Copy only parser
+ * inputs, never pointers, resolution results or engine state from the old one. */
+static int ms_copy_authored(ms_index *x, const ms_bundle *b, const ms_index *old, const ms_bundle *o)
+{
+    if (!ms_grow((void **)&x->files, &x->cfiles, x->nfiles + o->authored_files, sizeof(ms_file))) return 0;
+    for (int i = 0; i < o->authored_files; ++i) {
+        const ms_file *src = &old->files[o->first_file + i];
+        const ms_prepared_file *r = &o->prepared->files[i];
+        ms_file *f = &x->files[x->nfiles++];
+        memset(f, 0, sizeof *f);
+        f->bundle = (int)(b - x->bundles);
+        f->request = ms_strdup(x, r->request);
+        f->disk = ms_strdup(x, r->disk);
+        f->path = ms_strdup(x, src->path);
+        f->ptype = ms_strdup(x, src->ptype);
+        f->pname = r->pname == r->request ? f->request : ms_strdup(x, r->pname);
+        if (!f->request || !f->disk || !f->path || !f->ptype || !f->pname ||
+            (r->blob && !(f->blob = ms_strdup(x, r->blob))) ||
+            (src->stock && !(f->stock = ms_strdup(x, src->stock)))) return 0;
+        f->size = r->size;
+        f->source_time = src->source_time;
+        f->is_decl = src->is_decl;
+        if (f->is_decl) f->reg = f->request + sizeof("generated/decls/") - 1;
+        f->rank = src->rank;
+        f->is_sedef = src->is_sedef;
+        f->is_shadow = src->is_shadow;
+        f->is_restore = src->is_restore;
+        f->is_closure = src->is_closure;
+        f->product = src->product;
+        f->need_first = x->nneeds;
+        f->need_count = src->need_count;
+        if (f->need_count && !ms_grow((void **)&x->needs, &x->cneeds, x->nneeds + f->need_count, sizeof(ms_need))) return 0;
+        for (int k = 0; k < src->need_count; ++k) {
+            const ms_need *from = &old->needs[src->need_first + k];
+            ms_need *to = &x->needs[x->nneeds++];
+            memset(to, 0, sizeof *to);
+            to->file = -1;
+            if (!(to->type = ms_strdup(x, from->type)) || !(to->name = ms_strdup(x, from->name))) return 0;
+        }
+    }
+    return 1;
+}
+
 int ms_published_inputs(ms_index *x, ms_bundle *b)
 {
-    int matched = 0;
+    int matched = 0, first = x->nfiles, needs = x->nneeds;
     sh_modserve_read_begin();
     const ms_index *old = g_index;
     for (int k = 0; old && k < old->nbundles; ++k) {
         const ms_bundle *o = &old->bundles[k];
-        if (!o->admitted || !o->prepared || !o->prepared->ready || o->file_count < b->file_count ||
+        if (!o->admitted || !o->prepared || !o->prepared->ready || !o->authored_files ||
+            strcmp(b->manifest_digest, o->manifest_digest) ||
             !ms_input_equal(b->dir, o->dir) || !ms_input_equal(b->id, o->id) ||
             !ms_input_equal(b->hash, o->hash) || !ms_input_equal(b->extra, o->extra)) continue;
-        int i;
-        for (i = 0; i < b->file_count; ++i) {
-            ms_file *f = &x->files[b->first_file + i];
-            const ms_prepared_file *r = &o->prepared->files[i];
-            if (f->size != r->size || !ms_input_equal(f->blob, r->blob) ||
-                !ms_input_equal(f->disk, r->disk) || !ms_input_equal(f->request, r->request)) break;
-            f->source_time = old->files[o->first_file + i].source_time;
-        }
-        matched = i == b->file_count;
+        matched = ms_copy_authored(x, b, old, o);
+        if (!matched) { x->nfiles = first; x->nneeds = needs; }
         break;
     }
     sh_modserve_read_end();
@@ -123,6 +158,7 @@ static void ms_record_inputs(ms_index *x, ms_bundle *b)
         r->disk = f->disk;
         r->blob = f->blob;
         r->request = f->request;
+        r->pname = f->pname;
         r->size = f->size;
     }
     b->prepared = p;

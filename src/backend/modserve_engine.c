@@ -38,6 +38,7 @@
 #include "engine_cvar_read.h"
 #include "modvt.h"
 #include "modsound.h"
+#include "imgpreview.h"
 #include "strids.h"
 #include "editor_delete.h"
 #include "modledger.h"
@@ -3489,7 +3490,12 @@ int sh_modserve_palette_before_build(void *extend)
     t_in_palette_before_build = 1;
     t_palette_changed = 0;
     __try {
-        if (first && me_on_main() == 1) sh_ms_boot_wait_for_map();
+        if (first && me_on_main() == 1) {
+            /* Even stock rooms query the catalog for model bounds after
+             * palette construction. Overlap the first read with that work. */
+            sh_imgpreview_prepare();
+            sh_ms_boot_wait_for_map();
+        }
         g_building_revision = g_bound ? sh_modserve_row_revision() : 0;
         int forced = InterlockedExchange(&g_palette_wanted, 0);
         int dirty = InterlockedExchange(&g_palette_reparse_dirty, 0);

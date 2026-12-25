@@ -557,6 +557,11 @@ static int ms_preview_tick(void)
     sh_modserve_view view = {0};
     char **off = NULL, *root, *why = NULL;
     int ready = 0;
+#if !defined(SH_MODSCOPE_PURE) && !defined(SH_MODUI_PURE)
+    /* Keep the last selection through this poll's placement check. */
+    static int release_sound;
+    if (release_sound) { sh_modsound_prepare_unit(NULL, NULL); release_sound = 0; }
+#endif
     AcquireSRWLockExclusive(&g_preview_lock);
     if (g_preview_root && GetTickCount64() >= g_preview_until) {
         free(g_preview_root);
@@ -566,16 +571,22 @@ static int ms_preview_tick(void)
     if (!InterlockedExchange(&g_preview_changed, 0)) { ReleaseSRWLockExclusive(&g_preview_lock); return 0; }
     root = g_preview_root ? _strdup(g_preview_root) : NULL;
     ReleaseSRWLockExclusive(&g_preview_lock);
+    int local = 0;
     if (root && g_view_source && sh_modserve_scope_map_open()) {
         memcpy(row.salt, root + 5, SH_MODMANIFEST_SALT_LEN);
         row.names = &root;
         row.name_count = 1;
-        if (sh_modserve_row_build(&row, &ref) && !ref.place[0] && sh_modserve_has_boards(ref.hash)) {
-            strcpy_s(row.build, sizeof row.build, ref.hash);
-            ready = g_view_source(&row, ref.hash, &off, &view.noff, &why);
-            view.off = (const char *const *)off;
-            view.hash = ref.hash;
-        }
+        local = sh_modserve_row_build(&row, &ref) && !ref.place[0];
+    }
+#if !defined(SH_MODSCOPE_PURE) && !defined(SH_MODUI_PURE)
+    if (local) sh_modsound_prepare_unit(ref.hash, root);
+    else release_sound = 1;
+#endif
+    if (local && sh_modserve_has_boards(ref.hash)) {
+        strcpy_s(row.build, sizeof row.build, ref.hash);
+        ready = g_view_source(&row, ref.hash, &off, &view.noff, &why);
+        view.off = (const char *const *)off;
+        view.hash = ref.hash;
     }
     int changed = sh_modserve_vt_preview(ready ? &view : NULL);
     if (changed) {

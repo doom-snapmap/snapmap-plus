@@ -804,7 +804,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     const char *editor_member = NULL, *editor_end = NULL;
     char **shadows = NULL, *salt = NULL, *name = NULL, *state_cause = NULL;
     int nshadows = 0, cshadows = 0, i, k, members = 0, block_object = 0, script_node = 0;
-    int campaign_plan = -1;
+    int campaign_plan = -1, mounted = 0;
     double format = -1, manifest_format = -1, built = 0;
     ms_text extra = { NULL, 0, 0, 0 };
     if (!(path = sh_textf("%s\\mod.json", b->dir))) { ms_fail(b, "out of memory"); return; }
@@ -1008,7 +1008,11 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     else if (!b->hash || !ms_valid_hash((char *)b->hash)) ms_fail(b, "not built yet (Refresh in the Mods tab builds it)");
     if (!b->id) b->id = "";
     if (!b->cause && !files_v && !stock_v) ms_fail(b, "The mod's build lists no files. Press Refresh to build it again.");
-    if (shadows_v && !b->cause) {
+    if (manifest && !b->cause && !b->place && !b->workshop) {
+        sh_mb_sha256_hex(manifest, manifest_len, b->manifest_digest);
+        if (x->switching) mounted = ms_published_inputs(x, b);
+    }
+    if (!mounted && shadows_v && !b->cause) {
         mpj_cursor a = { shadows_v, shadows_e };
         if (mpj_enter(&a, '[')) while (mpj_next(&a, ']')) {
             const char *sv = a.p, *se = mpj_skip_value(a.p, a.e);
@@ -1030,8 +1034,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     if (nshadows > 1) qsort(shadows, (size_t)nshadows, sizeof(char *), ms_str_cmp);
     if (!b->cause) {
         int pass;
-        b->first_file = x->nfiles;
-        for (pass = 0; pass < 2 && !b->cause; ++pass) {
+        for (pass = 0; !mounted && pass < 2 && !b->cause; ++pass) {
             mpj_cursor a;
             a.p = pass ? stock_v : files_v;
             a.e = pass ? stock_e : files_e;
@@ -1043,6 +1046,7 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
             }
         }
         b->file_count = x->nfiles - b->first_file;
+        b->authored_files = b->file_count;
         if (script_node || sh_skin_placeable(b->extra) || hud_placeable(b->extra)) b->placeable = 1;
         b->editor_only = (b->file_count > 0 || editor_member) && !b->req_text;
         for (i = b->first_file; i < b->first_file + b->file_count; ++i) {
@@ -1062,7 +1066,6 @@ static void ms_parse_bundle(ms_index *x, ms_bundle *b)
     free(shadows);
     free(text);
     /* Sizes only; hashes were verified at the build and install. */
-    int mounted = x->switching && !b->cause && !b->place && ms_published_inputs(x, b);
     long long *sizes = !mounted && !b->cause && b->file_count && !b->place ?
         ms_folder_sizes(x->files + b->first_file, b->file_count) : NULL;
     for (i = b->first_file; !mounted && !b->cause && i < b->first_file + b->file_count; ++i) {

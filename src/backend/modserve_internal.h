@@ -159,7 +159,7 @@ typedef struct ms_conflict {
 typedef struct ms_req_cvar { const char *name, *value; } ms_req_cvar;   /* canonical value text */
 
 typedef struct ms_prepared_file {
-    const char *request, *disk, *blob;
+    const char *request, *disk, *blob, *pname;
     uint64_t size;
     const char *out_request, *out_disk, *out_blob, *parent;
     uint64_t out_size, out_time;
@@ -170,6 +170,8 @@ typedef struct ms_prepared_file {
 typedef struct ms_bundle {
     struct ms_prepared_bundle *prepared;  /* local transform inputs and outputs, owned by this index */
     struct ms_snapshot *snapshot;         /* startup scratch, released before publication */
+    char manifest_digest[SH_MB_HASH_HEX + 1];
+    int authored_files;                   /* excludes generated Script and SDK rows */
     const char *dir, *folder, *id, *hash, *name;
     const char *extra;                    /* the author block's other keys as JSON, or NULL */
     const char *place;                    /* SH_MODSERVE_CONTENT for a composition; NULL at the root */

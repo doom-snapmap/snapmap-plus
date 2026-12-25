@@ -1662,12 +1662,12 @@ void sh_imgpreview_shutdown(void)
     if (used) sh_archive_shutdown();
 }
 
-int sh_imgpreview_install(void)
+void sh_imgpreview_prepare(void)
 {
-    AcquireSRWLockExclusive(&g_lock);
+    if (!TryAcquireSRWLockExclusive(&g_lock)) return;
+    int queue = !g_loaded && !g_warm;
     g_warm = 1;
     ReleaseSRWLockExclusive(&g_lock);
-    if (!QueueUserWorkItem(imgpreview_warm, NULL, WT_EXECUTEDEFAULT))
+    if (queue && !QueueUserWorkItem(imgpreview_warm, NULL, WT_EXECUTEDEFAULT))
         backend_log("imgpreview: the game's resource indexes will load on first request");
-    return 1;
 }

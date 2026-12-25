@@ -75,6 +75,7 @@ void sh_static_model_reload_begin(void) { g_smodel_begins++; }
 int sh_static_model_reloaded(const void *backing) { (void)backing; g_smodel_reloads++; return 1; }
 void sh_direct_iter_reset(void) {}
 void sh_modhud_scene_play_begin(void) {}
+void sh_imgpreview_prepare(void) {}
 void sh_modscene_place_play_begin(void) {}
 int sh_modstock_exists(const char *request) { (void)request; return 0; }
 static const char *stock_weapon_text;

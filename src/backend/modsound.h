@@ -79,6 +79,8 @@ void sh_modsound_select_banks(sh_modsound_table *table);
 /* Apply changed placed names. Returns 1 if the next main-thread pass must do it. */
 int sh_modsound_apply_rows(void);
 void sh_modsound_preview(const char *sound);
+/* Main thread. Stage bytes for a Toybox selection without submitting to Wwise. NULL releases the selection. */
+void sh_modsound_prepare_unit(const char *build, const char *root);
 
 /* Add one served file: 1 for a bank added, 0 for a file that is not a bank,
  * -1 for a bank refused (a stock pointer, no disk path, a leaf already in
@@ -176,6 +178,7 @@ typedef void (*sh_modsound_bank_cb_fn)(uint32_t bank_id, const void *in_memory, 
 typedef int32_t (*sh_modsound_loadbank_fn)(const char *name, sh_modsound_bank_cb_fn callback, void *cookie, int32_t pool,
                                            uint32_t *bank_id);
 void sh_modsound_test_manager(void **slot);
+const void *sh_modsound_test_prepare(int index);
 void sh_modsound_test_select(const char *salt);
 void sh_modsound_test_bind_stock(sh_modsound_opnew_fn op_new, sh_modsound_cookie_ctor_fn ctor,
                                  sh_modsound_loadbank_fn load_bank, sh_modsound_bank_cb_fn engine_callback,

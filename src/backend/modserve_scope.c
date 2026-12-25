@@ -898,6 +898,18 @@ static char *ms_inventory_text(ms_index *x, const ms_file *f, size_t *len)
     return text;
 }
 
+/* Both picker chains require a local intermediate. Check its metadata
+ * before reading every entity or Toybox declaration in an unrelated pack. */
+static int ms_has_picker_input(const ms_index *x, const ms_bundle *b, const char *type)
+{
+    for (int i = b->first_file; i < b->first_file + b->file_count; ++i) {
+        const ms_file *f = &x->files[i];
+        if ((f->served || f->alt_of >= 0) && !f->edit && !f->is_shadow && f->pname && ms_is_type(f->ptype, type))
+            return 1;
+    }
+    return 0;
+}
+
 /* The single-demon encounters of the installed mods' root builds (each snapAiEncounter a mod's own Toybox
  * placeable spawns, via idPlaceableSnapAIEncounter encounterToSpawn), offered by the editor's pickers
  * (SH_MR_GROWN_LISTS); a grown list never declares a mod, only referencing the mod's entity does. */
@@ -909,7 +921,7 @@ static int ms_registry_grown(ms_index *x)
     x->ngrown = 0;
     for (i = 0; i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
-        if (!b->admitted) continue;
+        if (!b->admitted || !ms_has_picker_input(x, b, "snapAiEncounter")) continue;
         for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             ms_file *f = &x->files[k];
             size_t len = 0;
@@ -970,7 +982,7 @@ static int ms_registry_grown_weapons(ms_index *x)
     x->ngrown_weapons = 0;
     for (i = 0; i < x->nbundles; ++i) {
         const ms_bundle *b = &x->bundles[i];
-        if (!b->admitted || b->place) continue;
+        if (!b->admitted || b->place || !ms_has_picker_input(x, b, "propItem")) continue;
         for (k = b->first_file; k < b->first_file + b->file_count; ++k) {
             const ms_file *sf = &x->files[k], *ef, *pf, *wf;
             char *st = NULL, *et = NULL, *pt = NULL, *wt = NULL;

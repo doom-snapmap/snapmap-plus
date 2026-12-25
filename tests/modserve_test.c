@@ -724,6 +724,16 @@ static void test_prepared_index(void)
     CHECK(sh_modserve_index_commit(stale, &changed) == -2 && !changed && g_heard_n == 2);
     sh_modserve_set_index_listener(NULL);
 
+    /* Switching another pack must preserve an unchanged local shadow and
+     * refresh a changed file list even if its reported build is unchanged. */
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), &changed) == 2 && !changed);
+    make_bundle(root, "first", "alexpink", 'a', NULL, first, 1, NULL);
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), &changed) == 2 && changed);
+    CHECK(!sh_modserve_lookup(SHADOW, NULL) && sh_modserve_lookup(A_ENT, NULL) && sh_modserve_lookup(B_THING, NULL));
+    make_bundle(root, "first", "alexpink", 'a', "\"" SHADOW "\"", first, 2, NULL);
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), &changed) == 2 && changed);
+    CHECK(sh_modserve_lookup(SHADOW, NULL));
+
     /* Generated files can disappear or change independently of a mod's hash. */
     sh_modserve_set_entity_rows_provider(prepared_generate);
     prepared_generated_text = "entityDef fireball { one }";
@@ -736,8 +746,9 @@ static void test_prepared_index(void)
           !memcmp(bytes, prepared_generated_text, size));
     if (bytes) HeapFree(GetProcessHeap(), 0, bytes);
     prepared_generated_text = "entityDef fireball { two }";
-    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 2 && changed);
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), &changed) == 2 && changed);
     CHECK(sh_modserve_lookup(A_FIRE, &after) && strcmp(before.file_hash, after.file_hash));
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 2 && !changed);
     sh_modserve_set_entity_rows_provider(NULL);
 
     /* A worker in the middle of a scan must neither block game locks nor
@@ -10236,6 +10247,17 @@ static void test_startup_snapshots(void)
     CHECK(sh_modserve_plan_preview(&plan) == 2);
     sh_modserve_plan_free(&plan);
     CHECK(open_text(A_ENT, text, sizeof text) == 1 && strstr(text, "mods/alexpink/teal"));
+    /* The existing row and its dependency must survive rebasing onto a new
+     * index even when the other build sorts before it. */
+    static const fx_file other[] = {
+        { B_THING, "entityDef thing {}", -1, "entityDef", "mods/bobskins/thing", NULL, '3' },
+    };
+    make_bundle(root, "another", "bobskins", 'b', NULL, other, 1, NULL);
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare_switch(), NULL) == 2);
+    CHECK(sh_modserve_lookup(B_THING, NULL));
+    CHECK(open_text(A_ENT, text, sizeof text) == 1 && strstr(text, "mods/alexpink/teal"));
+    int changed = 1;
+    CHECK(sh_modserve_index_commit(sh_modserve_index_prepare(), &changed) == 2 && !changed);
     CHECK(sh_ms_set_root(previous));
     sh_modserve_scope_enable(scoped);
 }

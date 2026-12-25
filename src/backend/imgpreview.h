@@ -3,8 +3,8 @@
 #ifndef BACKEND_IMGPREVIEW_H
 #define BACKEND_IMGPREVIEW_H
 
-/* Startup log note; always returns 1. Resource indexes parse lazily on the first request. */
-int sh_imgpreview_install(void);
+/* Start reading the resource index ahead of the editor's model bounds queries. */
+void sh_imgpreview_prepare(void);
 #include "module_catalog.h"
 void sh_imgpreview_bind_modules(size_t (*catalog)(sh_module_row **),
                                int (*read)(const char *,size_t,unsigned char **,size_t *));
