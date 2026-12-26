@@ -49,6 +49,7 @@ for _, cls in ipairs(M.STATUS_EFFECT_CLASSES) do status_class_set[cls] = true en
 
 local equipment_defs = {}
 local equipment_cd = {}        -- player_key -> { [id] = ready_at }
+local equipment_owned = {}     -- player_key -> { [id] = boolean }
 local status_defs = {}
 local active_effects = {}      -- entity_key -> { [id] = { ends_at, spec, target } }
 local perk_defs = {}
@@ -65,14 +66,23 @@ local music_directors = {}
 local prev_use_held = {}       -- player_key -> previous frame E/USE key state
 local last_orb_scan_at = 0
 
+local tracked_entities = {}    -- ent_key -> entity
+local tracked_actors = {}      -- ent_key -> non-player actor / team entity
+local tracked_props = {}       -- ent_key -> non-player positioned world prop
+local tracked_orbs = {}        -- ent_key -> { ent = entity, se = status_def }
+local entities_seeded = false
+
 local server_installed = false
 local client_installed = false
 local active_transmission = nil
+local transmission_hud_pub = nil
 local client_terminal = {
     active = false,
     data = nil,
     watched_ply = nil,
+    watched_key = nil,
     net_hook = nil,
+    paint_hooked = false,
     mouse_was_down = false,
     esc_was_down = false,
     movie = nil,
@@ -108,10 +118,25 @@ local function is_entity_like(e)
         or type(e.fire_output) == "function"
 end
 
+local function ent_method(e, name)
+    if e == nil then return nil end
+    local tp = type(e)
+    if tp == "table" then
+        local fn = e[name]
+        return type(fn) == "function" and fn or nil
+    end
+    if tp == "userdata" then
+        local ok, fn = pcall(function() return e[name] end)
+        return (ok and type(fn) == "function") and fn or nil
+    end
+    return nil
+end
+
 local function ent_exists(e)
     if not is_entity_like(e) then return false end
-    if type(e.exists) == "function" then
-        local ok, v = pcall(e.exists, e)
+    local fn = ent_method(e, "exists")
+    if fn then
+        local ok, v = pcall(fn, e)
         return ok and v == true
     end
     return true
@@ -119,8 +144,9 @@ end
 
 local function ent_def_name(e)
     if not ent_exists(e) then return nil end
-    if type(e.definition) == "function" then
-        local ok, d = pcall(e.definition, e)
+    local fn = ent_method(e, "definition")
+    if fn then
+        local ok, d = pcall(fn, e)
         if ok and type(d) == "string" then return d end
     end
     if type(e) == "table" and type(e.decl) == "function" then
@@ -134,22 +160,37 @@ local handle_term_rpc
 
 local function ent_alive(e)
     if not ent_exists(e) then return false end
-    if type(e.alive) == "function" then
-        local ok, v = pcall(e.alive, e)
+    local fn = ent_method(e, "alive")
+    if fn then
+        local ok, v = pcall(fn, e)
         return ok and v == true
     end
     return true
 end
 
+local function ent_is_player(e)
+    if not ent_exists(e) then return false end
+    local fn = ent_method(e, "is_player")
+    if fn then
+        local ok, v = pcall(fn, e)
+        return ok and v == true
+    end
+    return false
+end
+
 local function ent_key(e)
     if not e then return nil end
-    if type(e.spawn_id) == "function" then
-        local ok, sid = pcall(e.spawn_id, e)
+    local sid_fn = ent_method(e, "spawn_id")
+    if sid_fn then
+        local ok, sid = pcall(sid_fn, e)
         if ok and sid ~= nil then return "sid:" .. tostring(sid) end
     end
-    if type(e.slot) == "function" then
-        local ok, sl = pcall(e.slot, e)
-        if ok and sl ~= nil then return "slot:" .. tostring(sl) end
+    if type(e) == "table" or ent_is_player(e) then
+        local sl_fn = ent_method(e, "slot")
+        if sl_fn then
+            local ok, sl = pcall(sl_fn, e)
+            if ok and sl ~= nil then return "slot:" .. tostring(sl) end
+        end
     end
     return e
 end
@@ -433,7 +474,162 @@ local function resolve_localized_subtitle(sub, explicit_lang)
     return s
 end
 
--- ---- Client-Realm Interactive GUI Terminal & Transmission Overlay ----
+-- ---- Client-Realm Diegetic 3D World Terminal & Native Transmission Driver ----
+
+local send_terminal_rpc
+
+local function sync_terminal_movie(mv, d)
+    if not mv or type(d) ~= "table" then return end
+    local pages = type(d.pages) == "table" and d.pages or {}
+    local page_idx = clamp(tonumber(d.page) or 1, 1, math.max(1, #pages))
+    local cur_page = pages[page_idx]
+    local body_txt = type(cur_page) == "table" and (cur_page.body or cur_page.subtitle or cur_page.text or "")
+        or tostring(cur_page or d.subtitle or "")
+    local buttons = (type(cur_page) == "table" and type(cur_page.buttons) == "table" and cur_page.buttons)
+        or (type(d.buttons) == "table" and d.buttons)
+        or { { id = "confirm", label = "ACTIVATE" }, { id = "__close", label = "EXIT" } }
+    if type(mv.set_value) == "function" then
+        pcall(mv.set_value, mv, "terminal_id", tostring(d.id or ""))
+        pcall(mv.set_value, mv, "title", resolve_localized_subtitle(d.title or d.id or "TERMINAL"))
+        pcall(mv.set_value, mv, "body", resolve_localized_subtitle(body_txt))
+        pcall(mv.set_value, mv, "page", page_idx)
+        pcall(mv.set_value, mv, "button_count", #buttons)
+        for bi, btn in ipairs(buttons) do
+            pcall(mv.set_value, mv, "button_" .. bi .. "_id", tostring(btn.id or ""))
+            pcall(mv.set_value, mv, "button_" .. bi .. "_label", resolve_localized_subtitle(btn.label or btn.id or ""))
+        end
+    end
+    if type(mv.call) == "function" then
+        pcall(mv.call, mv, "refresh")
+    end
+end
+
+local function quad_lerp_3d(sq, u, v)
+    local tl, tr, br, bl = sq.tl, sq.tr, sq.br, sq.bl
+    local iu, iv = 1.0 - u, 1.0 - v
+    local w00, w10, w11, w01 = iu * iv, u * iv, u * v, iu * v
+    return {
+        x = tl.x * w00 + tr.x * w10 + br.x * w11 + bl.x * w01,
+        y = tl.y * w00 + tr.y * w10 + br.y * w11 + bl.y * w01,
+        z = tl.z * w00 + tr.z * w10 + br.z * w11 + bl.z * w01,
+    }
+end
+
+local function project_terminal_uv_rect(sq, u0, v0, u1, v1)
+    if type(sq) ~= "table" or not sq.tl or not sq.tr or not sq.br or not sq.bl then return nil end
+    if not ui or type(ui.world_to_screen) ~= "function" then return nil end
+    local x1, y1 = ui.world_to_screen(quad_lerp_3d(sq, u0, v0))
+    local x2, y2 = ui.world_to_screen(quad_lerp_3d(sq, u1, v0))
+    local x3, y3 = ui.world_to_screen(quad_lerp_3d(sq, u1, v1))
+    local x4, y4 = ui.world_to_screen(quad_lerp_3d(sq, u0, v1))
+    if not (x1 and y1 and x2 and y2 and x3 and y3 and x4 and y4) then return nil end
+    local area2 = math.abs((x1 * y2 - y1 * x2) + (x2 * y3 - y2 * x3) + (x3 * y4 - y3 * x4) + (x4 * y1 - y4 * x1))
+    if area2 < 2.0 then return nil end
+    return { x1, y1, x2, y2, x3, y3, x4, y4 }
+end
+
+local function point_in_quad_2d(px, py, q)
+    local pos_n, neg_n = 0, 0
+    for i = 1, 4 do
+        local j = (i % 4) + 1
+        local ax, ay = q[i * 2 - 1], q[i * 2]
+        local bx, by = q[j * 2 - 1], q[j * 2]
+        local cross = (bx - ax) * (py - ay) - (by - ay) * (px - ax)
+        if cross > 1e-4 then pos_n = pos_n + 1
+        elseif cross < -1e-4 then neg_n = neg_n + 1 end
+    end
+    return not (pos_n > 0 and neg_n > 0)
+end
+
+local function paint_active_terminal(h)
+    if not client_terminal.active or type(client_terminal.data) ~= "table" then return end
+    local d = client_terminal.data
+    local has_movie = false
+    if client_terminal.movie and type(h.movie) == "function" then
+        local ok_mv, queued = pcall(h.movie, client_terminal.movie)
+        has_movie = ok_mv and queued == true
+    end
+
+    local pages = type(d.pages) == "table" and d.pages or {}
+    local page_idx = clamp(tonumber(d.page) or 1, 1, math.max(1, #pages))
+    local cur_page = pages[page_idx]
+    local body_txt = type(cur_page) == "table" and (cur_page.body or cur_page.subtitle or cur_page.text or "")
+        or tostring(cur_page or d.subtitle or "")
+    local buttons = (type(cur_page) == "table" and type(cur_page.buttons) == "table" and cur_page.buttons)
+        or (type(d.buttons) == "table" and d.buttons)
+        or { { id = "confirm", label = "ACTIVATE" }, { id = "__close", label = "EXIT" } }
+
+    local cx_raw, cy_raw, cur_on = 0, 0, false
+    if ui and type(ui.cursor) == "function" then
+        cx_raw, cy_raw, cur_on = ui.cursor()
+    end
+    cx_raw = tonumber(cx_raw) or 0
+    cy_raw = tonumber(cy_raw) or 0
+    local down = cur_on and ui and type(ui.key_down) == "function" and ui.key_down("MOUSE1") == true
+    local clicked = down and not client_terminal.mouse_was_down
+    client_terminal.mouse_was_down = down
+
+    local sq = d.screen_quad
+    local outer_q = project_terminal_uv_rect(sq, 0.0, 0.0, 1.0, 1.0)
+    if not has_movie and outer_q and type(h.quad) == "function" then
+        h.quad(outer_q, { 0.03, 0.05, 0.08, 0.90 })
+        local hdr_q = project_terminal_uv_rect(sq, 0.0, 0.0, 1.0, 0.14)
+        if hdr_q then h.quad(hdr_q, { 0.08, 0.22, 0.30, 0.92 }) end
+        if type(h.text) == "function" then
+            local tx = (outer_q[1] + outer_q[3]) * 0.5
+            local ty = (outer_q[2] + outer_q[4]) * 0.5 + 8
+            h.text(tx, ty, resolve_localized_subtitle(d.title or d.id or "TERMINAL"):upper(),
+                { align = "center", scale = 0.95, color = { 0.34, 0.84, 0.98, 0.98 } })
+            if body_txt ~= "" then
+                local body_q = project_terminal_uv_rect(sq, 0.08, 0.22, 0.92, 0.34)
+                if body_q then
+                    local bx_c = (body_q[1] + body_q[3] + body_q[5] + body_q[7]) * 0.25
+                    local by_c = (body_q[2] + body_q[4] + body_q[6] + body_q[8]) * 0.25 - 6
+                    h.text(bx_c, by_c, resolve_localized_subtitle(body_txt),
+                        { align = "center", scale = 0.82, color = { 0.88, 0.93, 0.96, 0.95 } })
+                end
+            end
+        end
+    end
+
+    local sw = tonumber(h.width) or 1280
+    local sh = tonumber(h.height) or 720
+    local scale_2d = math.min(sw / 1280.0, sh / 720.0)
+    local ox_2d = (sw / scale_2d - 1280.0) * 0.5
+    local oy_2d = (sh / scale_2d - 720.0) * 0.5
+
+    for bi, btn in ipairs(buttons) do
+        local r = type(btn.rect) == "table" and btn.rect or nil
+        local vx = r and tonumber(r[1] or r.x) or 260
+        local vy = r and tonumber(r[2] or r.y) or (300 + (bi - 1) * 72)
+        local vw = r and tonumber(r[3] or r.w) or 760
+        local vh = r and tonumber(r[4] or r.h) or 54
+        local u0, v0 = clamp(vx / 1280.0, 0, 1), clamp(vy / 720.0, 0, 1)
+        local u1, v1 = clamp((vx + vw) / 1280.0, 0, 1), clamp((vy + vh) / 720.0, 0, 1)
+        local bq = project_terminal_uv_rect(sq, u0, v0, u1, v1)
+        local hot = false
+        if bq then
+            hot = cur_on and point_in_quad_2d(cx_raw, cy_raw, bq)
+            if not has_movie and type(h.quad) == "function" then
+                h.quad(bq, hot and { 0.14, 0.36, 0.48, 0.95 } or { 0.08, 0.14, 0.20, 0.88 })
+                if type(h.text) == "function" then
+                    local bcx = (bq[1] + bq[3] + bq[5] + bq[7]) * 0.25
+                    local bcy = (bq[2] + bq[4] + bq[6] + bq[8]) * 0.25 - 7
+                    h.text(bcx, bcy, resolve_localized_subtitle(btn.label or btn.id),
+                        { align = "center", scale = 0.86, color = { 1, 1, 1, 0.96 } })
+                end
+            end
+        else
+            -- Headless / entity-less fallback hit-test only (draws zero 2D HUD boxes).
+            local lx = cx_raw / scale_2d - ox_2d
+            local ly = cy_raw / scale_2d - oy_2d
+            hot = cur_on and lx >= vx and lx <= (vx + vw) and ly >= vy and ly <= (vy + vh)
+        end
+        if hot and clicked then
+            send_terminal_rpc(d.id, btn.id, btn.action or "click")
+        end
+    end
+end
 
 local function close_client_terminal_ui()
     if not client_terminal.active then return end
@@ -441,6 +637,10 @@ local function close_client_terminal_ui()
     client_terminal.data = nil
     client_terminal.mouse_was_down = false
     client_terminal.esc_was_down = false
+    if client_terminal.paint_hooked and on and type(on.unhook) == "function" then
+        pcall(on.unhook, "hud_paint", "frontier:terminal_gui")
+        client_terminal.paint_hooked = false
+    end
     if client_terminal.movie then
         pcall(function() client_terminal.movie:hide() end)
         client_terminal.movie = nil
@@ -455,6 +655,7 @@ local function close_client_terminal_ui()
 end
 
 local function open_client_terminal_ui(data)
+    local prev_page = client_terminal.data and client_terminal.data.page or nil
     client_terminal.data = data
     if not client_terminal.active then
         client_terminal.active = true
@@ -462,14 +663,32 @@ local function open_client_terminal_ui(data)
         if ui and type(ui.set_cursor) == "function" then
             pcall(ui.set_cursor, true)
         end
-        if data.video and data.video ~= "" and ui and type(ui.movie) == "function" then
-            local stem = strip_prefix(data.video):gsub("%.bswf$", ""):gsub("%.swf$", ""):gsub("%.bk2$", "")
+        local movie_src = data.video or data.movie or data.swf
+        if movie_src and movie_src ~= "" and ui and type(ui.movie) == "function" then
+            local stem = strip_prefix(movie_src):gsub("%.bswf$", ""):gsub("%.swf$", ""):gsub("%.bk2$", "")
             local ok_m, mv = pcall(ui.movie, stem)
             if ok_m and mv then
                 client_terminal.movie = mv
                 client_terminal.movie_name = stem
+                if type(mv.on) == "function" then
+                    pcall(mv.on, mv, "click", function(btn_id, action)
+                        if client_terminal.active and client_terminal.data then
+                            send_terminal_rpc(client_terminal.data.id, btn_id, action or "click")
+                        end
+                    end)
+                    pcall(mv.on, mv, "close", function()
+                        if client_terminal.active and client_terminal.data then
+                            send_terminal_rpc(client_terminal.data.id, "__close", "close")
+                        end
+                    end)
+                end
+                sync_terminal_movie(mv, data)
                 pcall(function() mv:show() end)
             end
+        end
+        if on and type(on.hud_paint) == "function" and not client_terminal.paint_hooked then
+            on.hud_paint("frontier:terminal_gui", paint_active_terminal)
+            client_terminal.paint_hooked = true
         end
         if data.cam_origin and on and type(on.camera) == "function" then
             pcall(on.camera, "frontier:terminal_cam", function(_, view)
@@ -483,10 +702,12 @@ local function open_client_terminal_ui(data)
                 }
             end)
         end
+    elseif client_terminal.movie and prev_page ~= data.page then
+        sync_terminal_movie(client_terminal.movie, data)
     end
 end
 
-local function send_terminal_rpc(term_id, button_id, action)
+send_terminal_rpc = function(term_id, button_id, action)
     if not net then return false end
     local payload = {
         terminal = tostring(term_id or ""),
@@ -498,11 +719,32 @@ local function send_terminal_rpc(term_id, button_id, action)
             return net.send("host", "sh_term_click", payload)
         end
     else
-        -- Solo or host loopback: invoke server validator directly or via local net.send.
+        -- Solo or host loopback: invoke server validator directly.
         if handle_term_rpc then
             local lp = player and type(player.local_player) == "function" and player.local_player() or nil
             return handle_term_rpc(-1, payload, lp)
         end
+    end
+    return false
+end
+
+local function present_native_transmission(speaker, sub, dur, opts)
+    if sub == "" then return false end
+    if hud and type(hud.is_default_theme) == "function" and not hud.is_default_theme() then
+        return false
+    end
+    if ui and type(ui.queue_native_transmission) == "function" then
+        local ok_q, queued = pcall(ui.queue_native_transmission, {
+            speaker = speaker,
+            text = sub,
+            duration = dur,
+            face = type(opts) == "table" and opts.face or nil,
+            intro = type(opts) == "table" and opts.intro == true or false,
+            encrypted = type(opts) == "table" and opts.encrypted == true or false,
+            decryption_mode = type(opts) == "table" and opts.decryption_mode or nil,
+            replace = true,
+        })
+        if ok_q and queued == true then return true end
     end
     return false
 end
@@ -512,15 +754,44 @@ local function install_client_hooks()
     if not on then return end
     client_installed = true
 
+    if not transmission_hud_pub and hud and type(hud.publish_transmission) == "function"
+       and type(on.hud_collect) == "function" and type(on.hud_paint) == "function" then
+        local ok_p, pub = pcall(hud.publish_transmission, "frontier_transmission", {
+            state = function()
+                local tr = active_transmission
+                if not tr then return nil end
+                local rem = tr.ends_at - now_s()
+                if rem <= 0 then
+                    active_transmission = nil
+                    return nil
+                end
+                return {
+                    speaker = tr.speaker,
+                    subtitle = tr.subtitle,
+                    text = tr.subtitle,
+                    duration_s = tr.duration_s,
+                    remaining_s = rem,
+                    face = tr.face,
+                }
+            end,
+        })
+        if ok_p and pub then transmission_hud_pub = pub end
+    end
+
     if net and type(net.on) == "function" then
         net.on("sh_transmission", function(_, packet)
-            if type(packet) ~= "table" then return end
-            local dur = math.max(1.0, tonumber(packet.duration) or 4.5)
+            if not is_client_realm() or type(packet) ~= "table" then return end
+            local dur = math.max(0.5, tonumber(packet.duration) or 4.5)
+            local speaker = resolve_localized_subtitle(tostring(packet.speaker or "VEGA"))
+            local sub = resolve_localized_subtitle(packet.subtitle)
             active_transmission = {
-                speaker = tostring(packet.speaker or "VEGA"),
-                subtitle = resolve_localized_subtitle(packet.subtitle),
+                speaker = speaker,
+                subtitle = sub,
+                duration_s = dur,
                 ends_at = now_s() + dur,
+                face = packet.face,
             }
+            present_native_transmission(speaker, sub, dur, packet)
             if packet.sound and audio then
                 if tostring(packet.sound):find("%.wav$") and type(audio.play_wav) == "function" then
                     pcall(audio.play_wav, packet.sound)
@@ -535,6 +806,9 @@ local function install_client_hooks()
 
     if type(on.tick) == "function" then
         on.tick("frontier:client_tick", function()
+            if active_transmission and now_s() >= active_transmission.ends_at then
+                active_transmission = nil
+            end
             local lp = player and type(player.local_player) == "function" and player.local_player() or nil
             if ent_exists(lp) then
                 local lp_key = ent_key(lp)
@@ -580,83 +854,6 @@ local function install_client_hooks()
                     send_terminal_rpc(client_terminal.data.id, "__close", "close")
                 end
                 client_terminal.esc_was_down = esc
-            end
-        end)
-    end
-
-    if type(on.hud_paint) == "function" then
-        on.hud_paint("frontier:hud_paint", function(h)
-            local t = now_s()
-            local c = hud.canvas(h, { virtual_size = { 1280, 720 } })
-
-            -- Lower-third voice transmission / audiolog subtitle bar.
-            if active_transmission then
-                if t >= active_transmission.ends_at then
-                    active_transmission = nil
-                else
-                    local x, y = c:anchor("bottom_center", -310, -138)
-                    c:rect(x, y, 620, 68, { 0.03, 0.05, 0.08, 0.84 })
-                    c:outline(x, y, 620, 68, 1.5, { 0.34, 0.84, 0.98, 0.88 })
-                    c:text(x + 16, y + 8, resolve_localized_subtitle(active_transmission.speaker):upper(),
-                        { scale = 0.88, color = { 0.34, 0.84, 0.98, 0.96 } })
-                    c:text(x + 16, y + 32, active_transmission.subtitle,
-                        { scale = 0.96, color = { 1.0, 1.0, 1.0, 0.96 } })
-                end
-            end
-
-            -- Interactive diegetic GUI Terminal / Kiosk overlay.
-            if client_terminal.active and client_terminal.data then
-                local d = client_terminal.data
-                local px, py = c:anchor("center", -260, -180)
-                local pw, ph = 520, 360
-                c:rect(px, py, pw, ph, { 0.04, 0.06, 0.09, 0.92 })
-                c:outline(px, py, pw, ph, 2, { 0.34, 0.84, 0.98, 0.92 })
-                c:text(px + 20, py + 16, resolve_localized_subtitle(d.title or d.id or "TERMINAL"):upper(),
-                    { scale = 1.15, color = { 0.34, 0.84, 0.98, 0.98 } })
-
-                if client_terminal.movie and type(h.movie) == "function" then
-                    pcall(h.movie, client_terminal.movie)
-                end
-
-                local pages = type(d.pages) == "table" and d.pages or {}
-                local page_idx = clamp(tonumber(d.page) or 1, 1, math.max(1, #pages))
-                local cur_page = pages[page_idx]
-                local body_txt = type(cur_page) == "table" and (cur_page.body or cur_page.subtitle or cur_page.text or "")
-                    or tostring(cur_page or d.subtitle or "")
-                if body_txt ~= "" then
-                    c:text(px + 20, py + 54, resolve_localized_subtitle(body_txt),
-                        { scale = 0.92, color = { 0.88, 0.93, 0.96, 0.95 } })
-                end
-
-                local buttons = (type(cur_page) == "table" and type(cur_page.buttons) == "table" and cur_page.buttons)
-                    or (type(d.buttons) == "table" and d.buttons)
-                    or { { id = "confirm", label = "ACTIVATE" }, { id = "__close", label = "EXIT" } }
-
-                local cx_raw, cy_raw, cur_on = 0, 0, false
-                if ui and type(ui.cursor) == "function" then
-                    cx_raw, cy_raw, cur_on = ui.cursor()
-                end
-                local cx = (tonumber(cx_raw) or 0) / c.scale - c.ox
-                local cy = (tonumber(cy_raw) or 0) / c.scale - c.oy
-                local down = cur_on and ui and type(ui.key_down) == "function" and ui.key_down("MOUSE1") == true
-                local clicked = down and not client_terminal.mouse_was_down
-                client_terminal.mouse_was_down = down
-
-                for bi, btn in ipairs(buttons) do
-                    local r = type(btn.rect) == "table" and btn.rect or nil
-                    local bx = r and tonumber(r[1] or r.x) or (px + 24)
-                    local by = r and tonumber(r[2] or r.y) or (py + 120 + (bi - 1) * 48)
-                    local bw = r and tonumber(r[3] or r.w) or (pw - 48)
-                    local bh = r and tonumber(r[4] or r.h) or 38
-                    local hot = cur_on and cx >= bx and cx <= (bx + bw) and cy >= by and cy <= (by + bh)
-                    c:rect(bx, by, bw, bh, hot and { 0.14, 0.34, 0.46, 0.95 } or { 0.08, 0.14, 0.20, 0.88 })
-                    c:outline(bx, by, bw, bh, 1.5, hot and { 1.0, 0.72, 0.22, 0.98 } or { 0.24, 0.56, 0.72, 0.85 })
-                    c:text(bx + 16, by + 10, resolve_localized_subtitle(btn.label or btn.id),
-                        { scale = 0.95, color = { 1, 1, 1, 0.96 } })
-                    if hot and clicked then
-                        send_terminal_rpc(d.id, btn.id, btn.action or "click")
-                    end
-                end
             end
         end)
     end
@@ -776,23 +973,27 @@ end
 local function is_ai_actor(e, director)
     if not ent_alive(e) then return false end
     if director and e == director.node then return false end
-    if type(e.is_player) == "function" and e:is_player() then return false end
+    if ent_is_player(e) then return false end
     if type(e) == "userdata" then
-        if type(e.monster_type) == "function" then
-            local ok_m, mt = pcall(e.monster_type, e)
-            if ok_m and mt ~= nil then return true end
-        end
-        if type(e.class) == "function" then
-            local ok_c, cls = pcall(e.class, e)
-            if ok_c and type(cls) == "string" then
-                return cls == "idAI2" or cls:sub(1, 4) == "idAI"
+        if ai ~= nil then
+            local mt_fn = ent_method(e, "monster_type")
+            if mt_fn then
+                local ok_m, mt = pcall(mt_fn, e)
+                if ok_m and mt ~= nil then return true end
             end
         end
-        return false
+        local mh_fn = ent_method(e, "max_health")
+        if mh_fn then
+            local ok_h, mh = pcall(mh_fn, e)
+            if ok_h and type(mh) == "number" and mh > 0 then return true end
+        end
+        local dname = strip_prefix(ent_def_name(e) or "")
+        return dname:sub(1, 3) == "ai/"
     end
     if e._is_ai ~= nil then return e._is_ai == true end
-    if type(e.class) == "function" then
-        local ok_c, cls = pcall(e.class, e)
+    local cls_fn = ent_method(e, "class")
+    if cls_fn then
+        local ok_c, cls = pcall(cls_fn, e)
         if ok_c and type(cls) == "string" then
             return cls == "idAI2" or cls:sub(1, 4) == "idAI"
         end
@@ -801,28 +1002,102 @@ local function is_ai_actor(e, director)
     return dname:sub(1, 3) == "ai/"
 end
 
+local function match_orb_status_def(e)
+    if not ent_exists(e) then return nil end
+    local edef = ent_def_name(e) or ""
+    if edef == "" then return nil end
+    local eclean = strip_prefix(edef)
+    local seen_se = {}
+    for _, se in pairs(status_defs) do
+        if se.orb_def and not seen_se[se] then
+            seen_se[se] = true
+            local orb_clean = strip_prefix(se.orb_def)
+            if eclean == orb_clean or edef:find(orb_clean, 1, true) then
+                return se
+            end
+        end
+    end
+    return nil
+end
+
+local function track_entity(e)
+    if not ent_exists(e) then return end
+    local k = ent_key(e)
+    if k == nil then return end
+    tracked_entities[k] = e
+    if not ent_is_player(e) then
+        if ent_method(e, "position") ~= nil then
+            tracked_props[k] = e
+        end
+        if is_ai_actor(e, nil) or (type(e) == "table" and type(e.team) == "function") then
+            tracked_actors[k] = e
+        end
+        local se = match_orb_status_def(e)
+        if se then
+            tracked_orbs[k] = { ent = e, se = se }
+        end
+    end
+end
+
+local function untrack_entity(e)
+    if not e then return end
+    local k = ent_key(e)
+    if k == nil then return end
+    tracked_entities[k] = nil
+    tracked_actors[k] = nil
+    tracked_props[k] = nil
+    tracked_orbs[k] = nil
+end
+
+local function reclassify_tracked_orbs()
+    for k, e in pairs(tracked_props) do
+        if ent_exists(e) then
+            local se = match_orb_status_def(e)
+            if se then tracked_orbs[k] = { ent = e, se = se } end
+        else
+            tracked_props[k] = nil
+            tracked_orbs[k] = nil
+        end
+    end
+end
+
+local function seed_tracked_entities_once()
+    if entities_seeded or is_client_realm() then return end
+    entities_seeded = true
+    if entity and type(entity.all) == "function" then
+        for _, e in ipairs(entity.all()) do
+            track_entity(e)
+        end
+    end
+end
+
 local function count_live_hostile_ai(director)
     local alive = 0
-    local own_set = {}
+    local own_keys = {}
     for i = #director.active_units, 1, -1 do
         local u = director.active_units[i]
         if ent_alive(u) then
             alive = alive + 1
-            own_set[u] = true
+            local uk = ent_key(u)
+            if uk ~= nil then own_keys[uk] = true end
         else
+            untrack_entity(u)
             table.remove(director.active_units, i)
         end
     end
-    if entity and type(entity.all) == "function" then
-        local total_ai = alive
-        for _, e in ipairs(entity.all()) do
-            if not own_set[e] and is_ai_actor(e, director) then
-                total_ai = total_ai + 1
-            end
+    local total_ai = alive
+    for k, e in pairs(tracked_actors) do
+        if not ent_exists(e) then
+            tracked_actors[k] = nil
+            tracked_entities[k] = nil
+            tracked_props[k] = nil
+        elseif not ent_alive(e) then
+            tracked_actors[k] = nil
+        elseif not own_keys[k] and is_ai_actor(e, director) then
+            total_ai = total_ai + 1
         end
-        return total_ai, alive
     end
-    return alive, alive
+    return total_ai, alive
 end
 
 local function expand_wave_plan(wave, default_actor)
@@ -895,6 +1170,7 @@ local function tick_wave_directors(t)
                         if ok_s then spawned = e end
                     end
                     if not spawned then break end
+                    track_entity(spawned)
                     if wd.spec.team and type(spawned.set_team) == "function" then
                         pcall(spawned.set_team, spawned, wd.spec.team)
                     end
@@ -952,12 +1228,20 @@ local function tick_music_directors(t)
             if type(md.spec.threat_fn) == "function" then
                 threat, has_boss = md.spec.threat_fn()
                 threat = tonumber(threat) or 0
-            elseif entity and type(entity.all) == "function" then
-                for _, e in ipairs(entity.all()) do
-                    if ent_alive(e) and type(e.team) == "function" then
-                        local ok_tm, tm = pcall(e.team, e)
+            else
+                for k, e in pairs(tracked_actors) do
+                    if not ent_exists(e) then
+                        tracked_actors[k] = nil
+                        tracked_entities[k] = nil
+                        tracked_props[k] = nil
+                    elseif not ent_alive(e) then
+                        tracked_actors[k] = nil
+                    elseif ent_method(e, "team") ~= nil then
+                        local tm_fn = ent_method(e, "team")
+                        local ok_tm, tm = pcall(tm_fn, e)
                         if ok_tm and tm == "TEAM_TWO" then
-                            local max_hp = (type(e.max_health) == "function" and e:max_health()) or 100
+                            local mh_fn = ent_method(e, "max_health")
+                            local max_hp = (mh_fn and mh_fn(e)) or 100
                             if max_hp >= 1500 then has_boss = true; threat = threat + 6
                             elseif max_hp >= 500 then threat = threat + 2.5
                             else threat = threat + 1 end
@@ -980,7 +1264,9 @@ local function tick_music_directors(t)
             if desired ~= md.state then
                 local is_escalating = (desired ~= "ambient")
                 local delay = is_escalating and md.enter_delay or md.exit_delay
-                if md.pending_state ~= desired then
+                if delay <= 0 then
+                    md.set_state(desired)
+                elseif md.pending_state ~= desired then
                     md.pending_state = desired
                     md.pending_since = t
                 elseif (t - md.pending_since) >= delay then
@@ -1046,6 +1332,14 @@ local function install_server_hooks()
     install_client_hooks()
     if server_installed or is_client_realm() or not on then return end
     server_installed = true
+    seed_tracked_entities_once()
+
+    if type(on.entity_created) == "function" then
+        on.entity_created("frontier:entity_created", track_entity)
+    end
+    if type(on.entity_removed) == "function" then
+        on.entity_removed("frontier:entity_removed", untrack_entity)
+    end
 
     if net and type(net.on) == "function" then
         net.on("sh_term_click", function(sender_idx, payload)
@@ -1054,7 +1348,7 @@ local function install_server_hooks()
     end
 
     local function try_use_world_prop(ply)
-        if not ent_exists(ply) or not entity or type(entity.all) ~= "function" then return false end
+        if not ent_exists(ply) then return false end
         if not next(terminals) and not next(audiologs) then return false end
         local ppos = type(ply.position) == "function" and ply:position() or nil
         if not ppos then return false end
@@ -1064,8 +1358,12 @@ local function install_server_hooks()
         local fx, fy = math.cos(yr), math.sin(yr)
 
         local best_kind, best_ent, best_def, best_score = nil, nil, nil, 1e9
-        for _, cand in ipairs(entity.all()) do
-            if not same_ent(cand, ply) and ent_exists(cand) and type(cand.position) == "function" then
+        for k, cand in pairs(tracked_props) do
+            if not ent_exists(cand) then
+                tracked_props[k] = nil
+                tracked_entities[k] = nil
+                tracked_orbs[k] = nil
+            elseif not same_ent(cand, ply) and type(cand.position) == "function" then
                 local raw_def = ent_def_name(cand) or ""
                 local clean = strip_prefix(raw_def)
                 local kind, def = nil, nil
@@ -1162,25 +1460,27 @@ local function install_server_hooks()
             for _, eq in pairs(equipment_defs) do
                 if not seen_eq[eq] then
                     seen_eq[eq] = true
-                    local triggered = false
-                    if eq.slot == "shoulder" or eq.slot == "aux" then
-                        local mod_key = eq.key or eq.modifier or eq.bind_hint
-                        if mod_key and type(cmd.key_held) == "function" then
-                            local down = cmd:key_held(tostring(mod_key):upper()) == true
-                            triggered = down and not eq._held_by[pkey]
-                            eq._held_by[pkey] = down
+                    if M.has_equipment(ply, eq.id) then
+                        local triggered = false
+                        if eq.slot == "shoulder" or eq.slot == "aux" then
+                            local mod_key = eq.key or eq.modifier or eq.bind_hint
+                            if mod_key and type(cmd.key_held) == "function" then
+                                local down = cmd:key_held(tostring(mod_key):upper()) == true
+                                triggered = down and not eq._held_by[pkey]
+                                eq._held_by[pkey] = down
+                            else
+                                triggered = cmd:pressed("QUICK_0") or cmd:pressed("ACTIVATE_ABILITY")
+                            end
                         else
-                            triggered = cmd:pressed("QUICK_0") or cmd:pressed("ACTIVATE_ABILITY")
+                            triggered = cmd:pressed("EQUIPMENT") or cmd:pressed("QUICK_USE")
                         end
-                    else
-                        triggered = cmd:pressed("EQUIPMENT") or cmd:pressed("QUICK_USE")
-                    end
-                    if triggered then
-                        if eq.slot == "throwable" and type(cmd.clear_button) == "function" then
-                            cmd:clear_button("EQUIPMENT")
-                            cmd:clear_button("QUICK_USE")
+                        if triggered then
+                            if eq.slot == "throwable" and type(cmd.clear_button) == "function" then
+                                cmd:clear_button("EQUIPMENT")
+                                cmd:clear_button("QUICK_USE")
+                            end
+                            M.trigger_equipment(ply, eq.id)
                         end
-                        M.trigger_equipment(ply, eq.id)
                     end
                 end
             end
@@ -1226,7 +1526,10 @@ local function install_server_hooks()
     if type(on.kill) == "function" then
         on.kill("frontier:kill", function(victim, info)
             local vkey = ent_key(victim)
-            if vkey and terminal_sessions[vkey] then M.close_terminal(victim) end
+            if vkey then
+                tracked_actors[vkey] = nil
+                if terminal_sessions[vkey] then M.close_terminal(victim) end
+            end
             local attacker = type(info) == "table" and info.attacker or nil
             local akey = ent_key(attacker)
             if akey and player_perks[akey] then
@@ -1247,46 +1550,33 @@ local function install_server_hooks()
             tick_squadmates()
             tick_status_effects(t)
 
-            -- Generalized idProp_Coop proximity pickup scan (~10 Hz) for powerup status orbs.
-            if next(status_defs) ~= nil and (t - last_orb_scan_at) >= 0.10
-               and player and type(player.all) == "function"
-               and entity and type(entity.all) == "function" then
+            -- Event-tracked idProp_Coop proximity pickup check (~10 Hz) over tracked_orbs only (zero entity.all scans).
+            if next(tracked_orbs) ~= nil and (t - last_orb_scan_at) >= 0.10
+               and player and type(player.all) == "function" then
                 last_orb_scan_at = t
-                local seen_se = {}
-                local has_orbs = false
-                for _, se in pairs(status_defs) do
-                    if se.orb_def and not seen_se[se] then
-                        seen_se[se] = strip_prefix(se.orb_def)
-                        has_orbs = true
-                    end
-                end
-                if has_orbs then
-                    local world_ents = entity.all()
-                    for _, ply in ipairs(player.all()) do
-                        if ent_alive(ply) and type(ply.position) == "function" then
-                            local ppos = ply:position()
-                            if ppos then
-                                for _, cand in ipairs(world_ents) do
-                                    if not same_ent(cand, ply) and ent_exists(cand) and type(cand.position) == "function" then
-                                        local edef = ent_def_name(cand) or ""
-                                        if edef ~= "" then
-                                            local eclean = strip_prefix(edef)
-                                            for se, orb_clean in pairs(seen_se) do
-                                                if eclean == orb_clean or edef:find(orb_clean, 1, true) then
-                                                    local cpos = cand:position()
-                                                    if cpos then
-                                                        local dx = (cpos.x or 0) - (ppos.x or 0)
-                                                        local dy = (cpos.y or 0) - (ppos.y or 0)
-                                                        local dz = math.abs((cpos.z or 0) - (ppos.z or 0))
-                                                        if (dx * dx + dy * dy) <= (76.0 * 76.0) and dz <= 92.0 then
-                                                            if M.apply_status_effect(ply, se.id) and type(cand.remove) == "function" then
-                                                                pcall(cand.remove, cand)
-                                                            end
-                                                        end
-                                                    end
-                                                    break
-                                                end
+                local players = player.all()
+                for okey, rec in pairs(tracked_orbs) do
+                    local cand, se = rec.ent, rec.se
+                    local pos_fn = ent_method(cand, "position")
+                    if not ent_exists(cand) or not pos_fn then
+                        tracked_orbs[okey] = nil
+                    else
+                        local cpos = pos_fn(cand)
+                        if cpos then
+                            for _, ply in ipairs(players) do
+                                local ppos_fn = ent_method(ply, "position")
+                                if ent_alive(ply) and not same_ent(cand, ply) and ppos_fn then
+                                    local ppos = ppos_fn(ply)
+                                    if ppos then
+                                        local dx = (cpos.x or 0) - (ppos.x or 0)
+                                        local dy = (cpos.y or 0) - (ppos.y or 0)
+                                        local dz = math.abs((cpos.z or 0) - (ppos.z or 0))
+                                        if (dx * dx + dy * dy) <= (76.0 * 76.0) and dz <= 92.0 then
+                                            tracked_orbs[okey] = nil
+                                            if M.apply_status_effect(ply, se.id) and type(cand.remove) == "function" then
+                                                pcall(cand.remove, cand)
                                             end
+                                            break
                                         end
                                     end
                                 end
@@ -1307,6 +1597,11 @@ local function install_server_hooks()
             active_squadmates = {}
             prev_use_held = {}
             last_orb_scan_at = 0
+            tracked_entities = {}
+            tracked_actors = {}
+            tracked_props = {}
+            tracked_orbs = {}
+            entities_seeded = false
             for _, md in pairs(music_directors) do
                 if md.stop then pcall(md.stop) end
             end
@@ -1351,14 +1646,16 @@ function M.spec_of(decl_or_ent)
     end
 
     local bag = {}
-    if type(decl_or_ent.node_props) == "function" then
-        local ok_np, np = pcall(decl_or_ent.node_props, decl_or_ent)
+    local np_fn = ent_method(decl_or_ent, "node_props")
+    if np_fn then
+        local ok_np, np = pcall(np_fn, decl_or_ent)
         if ok_np and type(np) == "table" then
             for k, v in pairs(np) do bag[k] = v end
         end
     end
-    if type(decl_or_ent.sh_props) == "function" then
-        local ok_sp, sp = pcall(decl_or_ent.sh_props, decl_or_ent)
+    local sp_fn = ent_method(decl_or_ent, "sh_props")
+    if sp_fn then
+        local ok_sp, sp = pcall(sp_fn, decl_or_ent)
         if ok_sp and type(sp) == "table" then
             for k, v in pairs(sp) do bag[k] = v end
         end
@@ -1368,6 +1665,39 @@ function M.spec_of(decl_or_ent)
 end
 
 -- 1. Custom Equipment ("throwable" & "shoulder")
+function M.has_equipment(ply, id)
+    if not ent_exists(ply) then return false end
+    local clean = strip_prefix(tostring(id or ""))
+    local eq = equipment_defs[id] or equipment_defs[clean]
+    if not eq then return false end
+    local pkey = ent_key(ply)
+    local map = pkey and equipment_owned[pkey] or nil
+    if map and map[eq.id] ~= nil then return map[eq.id] == true end
+    return eq.grant_on_spawn ~= false
+end
+
+function M.grant_equipment(ply, id)
+    if not ent_exists(ply) then return false, "invalid_player" end
+    local clean = strip_prefix(tostring(id or ""))
+    local eq = equipment_defs[id] or equipment_defs[clean]
+    if not eq then return false, "unknown_equipment" end
+    local pkey = ent_key(ply)
+    equipment_owned[pkey] = equipment_owned[pkey] or {}
+    equipment_owned[pkey][eq.id] = true
+    return true
+end
+
+function M.revoke_equipment(ply, id)
+    if not ent_exists(ply) then return false end
+    local clean = strip_prefix(tostring(id or ""))
+    local eq = equipment_defs[id] or equipment_defs[clean]
+    if not eq then return false end
+    local pkey = ent_key(ply)
+    equipment_owned[pkey] = equipment_owned[pkey] or {}
+    equipment_owned[pkey][eq.id] = false
+    return true
+end
+
 function M.register_equipment(id, spec)
     assert(type(id) == "string" and id ~= "", "frontier.register_equipment needs an id")
     local authored = M.spec_of(id) or {}
@@ -1379,26 +1709,41 @@ function M.register_equipment(id, spec)
         "equipment slot must be throwable, shoulder, or aux")
     eq.cooldown = math.max(0, tonumber(eq.cooldown) or 8.0)
     eq._held_by = {}
+    if equipment_defs[eq.id] and equipment_defs[eq.id]._hud_pub then
+        pcall(function() equipment_defs[eq.id]._hud_pub:remove() end)
+    end
     equipment_defs[eq.id] = eq
     equipment_defs[id] = eq
     install_server_hooks()
 
-    if hud and type(hud.register_ability) == "function" then
-        pcall(hud.register_ability, "frontier_eq_" .. eq.id, function()
-            local lp = player and type(player.local_player) == "function" and player.local_player() or nil
-            local pkey = ent_key(lp)
-            local ready_at = pkey and equipment_cd[pkey] and equipment_cd[pkey][eq.id] or 0
-            local rem = math.max(0, ready_at - now_s())
-            local dur = math.max(0.001, eq.cooldown)
-            return {
-                label = eq.label or eq.name or eq.id,
-                icon = eq.icon,
-                charges = rem <= 0.01 and 1 or 0,
-                max_charges = 1,
-                ready = rem <= 0.01,
-                progress = rem <= 0.01 and 1.0 or clamp(1.0 - rem / dur, 0, 1),
-            }
-        end)
+    if hud and type(hud.publish_equipment) == "function" then
+        local ok_p, pub = pcall(hud.publish_equipment, "frontier_eq_" .. eq.id, {
+            label = eq.label or eq.name or eq.id,
+            icon = eq.icon,
+            slot = eq.slot,
+            bind_hint = eq.bind_hint or eq.modifier or eq.key,
+            sync = true,
+            state = function(ply)
+                local target = ply or (player and type(player.local_player) == "function" and player.local_player()) or nil
+                if not M.has_equipment(target, eq.id) then return nil end
+                local pkey = ent_key(target)
+                local ready_at = pkey and equipment_cd[pkey] and equipment_cd[pkey][eq.id] or 0
+                local rem = math.max(0, ready_at - now_s())
+                local dur = math.max(0.001, eq.cooldown)
+                local ready = rem <= 0.01
+                return {
+                    label = eq.label or eq.name or eq.id,
+                    icon = eq.icon,
+                    slot = eq.slot,
+                    bind_hint = eq.bind_hint or eq.modifier or eq.key,
+                    charges = ready and 1 or 0,
+                    max_charges = 1,
+                    ready = ready,
+                    progress = ready and 1.0 or clamp(1.0 - rem / dur, 0, 1),
+                }
+            end,
+        })
+        if ok_p and pub then eq._hud_pub = pub end
     end
     return eq
 end
@@ -1429,7 +1774,8 @@ function M.trigger_equipment(ply, id, opts)
         use_cb(ply, eq, pos, ang)
     elseif eq.projectile and entity and type(entity.spawn) == "function" then
         local parg = resolve_decl_arg("entityDef", eq.projectile)
-        pcall(entity.spawn, parg, pos, tonumber(ang.yaw) or 0)
+        local ok_sp, sp_ent = pcall(entity.spawn, parg, pos, tonumber(ang.yaw) or 0)
+        if ok_sp and sp_ent then track_entity(sp_ent) end
     elseif tonumber(eq.damage) and tonumber(eq.damage) > 0 then
         combat.swing(ply, { amount = tonumber(eq.damage), range = tonumber(eq.range) or 260, half_angle = 35 })
     end
@@ -1450,6 +1796,7 @@ function M.register_status_effect(id, spec)
     status_defs[se.id] = se
     status_defs[id] = se
     install_server_hooks()
+    if se.orb_def then reclassify_tracked_orbs() end
     if se.orb_def and not is_client_realm() and on and type(on.touch) == "function" then
         local orb_clean = strip_prefix(se.orb_def)
         pcall(on.touch, "idProp_Coop", function(ent, toucher)
@@ -1590,7 +1937,8 @@ function M.register_pinata(id, spec)
                 local chance = type(entry) == "table" and (tonumber(entry.chance) or 1.0) or (tonumber(entry) or 1.0)
                 if item_def and math.random() <= chance then
                     local rarg = resolve_decl_arg("entityDef", item_def)
-                    pcall(entity.spawn, rarg, vec3(pos.x, pos.y, pos.z + 18), 0)
+                    local ok_sp, sp_ent = pcall(entity.spawn, rarg, vec3(pos.x, pos.y, pos.z + 18), 0)
+                    if ok_sp and sp_ent then track_entity(sp_ent) end
                 end
             end
         end
@@ -1612,6 +1960,7 @@ function M.register_terminal(id_or_ent, spec)
     tdef.id = id
     if type(id_or_ent) ~= "string" and ent_exists(id_or_ent) then
         tdef.entity = id_or_ent
+        track_entity(id_or_ent)
     end
     terminals[id] = tdef
     local leaf = id:match("([^/]+)$")
@@ -1661,15 +2010,33 @@ function M.open_terminal(ply, id_or_ent, explicit_spec)
     local tdef = explicit_spec or matched_tdef or terminals[id] or M.register_terminal(id, {})
     if tdef.locked then return false, "locked" end
     tent = tent or tdef.entity
+    if tent then track_entity(tent) end
 
-    local cam_origin, cam_angles = nil, nil
+    local cam_origin, cam_angles, screen_quad = nil, nil, tdef.screen_quad
     if ent_exists(tent) and type(tent.position) == "function" then
         local tpos = tent:position()
         local tyaw = (type(tent.yaw) == "function" and tent:yaw()) or 0
         local yr = math.rad(tyaw)
+        local fx, fy = math.cos(yr), math.sin(yr)
+        local rx, ry = -fy, fx
         local dist = tonumber(tdef.camera_distance) or 74
-        cam_origin = { x = tpos.x + math.cos(yr) * dist, y = tpos.y + math.sin(yr) * dist, z = tpos.z + 52 }
+        cam_origin = { x = tpos.x + fx * dist, y = tpos.y + fy * dist, z = tpos.z + 52 }
         cam_angles = { pitch = 6, yaw = (tyaw + 180) % 360, roll = 0 }
+        if type(screen_quad) ~= "table" then
+            local sfwd = tonumber(tdef.screen_forward) or 10.0
+            local sz = tonumber(tdef.screen_z) or 45.3
+            local hw = (tonumber(tdef.screen_width) or 64.0) * 0.5
+            local hh = (tonumber(tdef.screen_height) or 42.0) * 0.5
+            local cx = tpos.x + fx * sfwd
+            local cy = tpos.y + fy * sfwd
+            local cz = tpos.z + sz
+            screen_quad = {
+                tl = { x = cx - rx * hw, y = cy - ry * hw, z = cz + hh },
+                tr = { x = cx + rx * hw, y = cy + ry * hw, z = cz + hh },
+                br = { x = cx + rx * hw, y = cy + ry * hw, z = cz - hh },
+                bl = { x = cx - rx * hw, y = cy - ry * hw, z = cz - hh },
+            }
+        end
     end
 
     local net_payload = {
@@ -1677,13 +2044,14 @@ function M.open_terminal(ply, id_or_ent, explicit_spec)
         id = tdef.id,
         title = tdef.title or tdef.label or tdef.name or tdef.id,
         subtitle = tdef.subtitle,
-        video = tdef.video,
+        video = tdef.video or tdef.movie or tdef.swf,
         fov = tonumber(tdef.fov) or 78,
         page = 1,
         pages = tdef.pages,
         buttons = tdef.buttons,
         cam_origin = cam_origin,
         cam_angles = cam_angles,
+        screen_quad = screen_quad,
     }
     local pkey = ent_key(ply)
     terminal_sessions[pkey] = {
@@ -1819,13 +2187,20 @@ function M.transmission(target_or_spec, maybe_spec)
             subtitle = type(spec.subtitle) == "string" and spec.subtitle or resolved,
             sound = spec.sound,
             duration = dur,
+            face = spec.face,
+            intro = spec.intro,
+            encrypted = spec.encrypted,
+            decryption_mode = spec.decryption_mode,
         })
     end
     active_transmission = {
         speaker = speaker,
         subtitle = resolved,
+        duration_s = dur,
         ends_at = now_s() + dur,
+        face = spec.face,
     }
+    present_native_transmission(speaker, resolved, dur, spec)
     if spec.sound and audio then
         local s = tostring(spec.sound)
         local played = false
@@ -1854,6 +2229,7 @@ function M.register_audiolog(id_or_ent, spec)
     for k, v in pairs(spec or {}) do al[k] = v end
     al.id = id
     audiologs[id] = al
+    if type(id_or_ent) ~= "string" and ent_exists(id_or_ent) then track_entity(id_or_ent) end
     install_server_hooks()
 
     local function collect(ply, node)
@@ -1902,13 +2278,18 @@ function M.show_codex(target_ply, codex_ent_or_decl)
         local ok, sent = pcall(net.send_codex, target, codex_ent_or_decl)
         return ok and sent == true
     end
-    if type(codex_ent_or_decl) == "string" and entity and type(entity.all) == "function" then
+    if type(codex_ent_or_decl) == "string" then
+        install_server_hooks()
         local clean = strip_prefix(codex_ent_or_decl)
-        for _, e in ipairs(entity.all()) do
-            local raw_def = ent_def_name(e) or ""
-            if ent_exists(e) and (strip_prefix(raw_def) == clean or raw_def:find(clean, 1, true)) then
-                local ok, sent = pcall(net.send_codex, target, e)
-                return ok and sent == true
+        for k, e in pairs(tracked_entities) do
+            if not ent_exists(e) then
+                tracked_entities[k] = nil
+            else
+                local raw_def = ent_def_name(e) or ""
+                if strip_prefix(raw_def) == clean or raw_def:find(clean, 1, true) then
+                    local ok, sent = pcall(net.send_codex, target, e)
+                    return ok and sent == true
+                end
             end
         end
     end
@@ -1996,12 +2377,16 @@ function M.spawn_squadmate(id, pos, opts)
     local rarg = resolve_decl_arg("entityDef", actor_def)
     local ok_s, unit = pcall(entity.spawn, rarg, vec3(pos or { 0, 0, 0 }), tonumber(opts.yaw) or 0)
     if not ok_s or not ent_exists(unit) then return nil, "spawn_failed" end
+    track_entity(unit)
 
     if type(unit.set_team) == "function" then pcall(unit.set_team, unit, sq.team) end
     local marker = nil
-    if hud and type(hud.world_marker) == "function" and on and type(on.hud_paint) == "function" then
+    if opts.show_hud_marker == true and hud and type(hud.world_marker) == "function" and on and type(on.hud_paint) == "function" then
         local ok_m, mk = pcall(hud.world_marker, {
-            target = unit,
+            target = function()
+                if hud and type(hud.is_default_theme) == "function" and hud.is_default_theme() then return nil end
+                return unit
+            end,
             offset = { 0, 0, 88 },
             label = sq.label or sq.name or "ALLY",
             color = { 0.34, 0.92, 0.56, 0.95 },

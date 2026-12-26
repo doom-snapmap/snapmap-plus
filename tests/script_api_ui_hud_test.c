@@ -743,6 +743,86 @@ static void test_custom_hud(void)
     sh_script_map_end();
 }
 
+static void test_default_hud_invariant(void)
+{
+    static sh_hud_state state;
+    sh_script_mod_desc mods[] = {{.salt=SALT,.name="WarlordHud"}, {.salt="weap0001",.name="Gameplay"}};
+    sh_player_hud_config themed_cfg = {{{"mods/" SALT "/player_huds/warlord","default","default"}},"",0};
+    sh_hud_op ops[8];
+    uint32_t hide = 0;
+    float d_hp = 0, d_frac = 0, d_timer = 0, eq_prog = 0;
+    int d_visor = 0, eq_ready = 0;
+    char d_title[128] = {0}, eq_icon[256] = {0};
+
+    sh_script_map_end();
+    sh_script_hud_test_config(NULL); /* Default HUD (no Player HUD logic node) */
+    sh_script_hud_test_native_visor(1);
+    strcpy_s(g_text, sizeof g_text,
+        "api=1\nlocal kit=require('hud')\n"
+        "kit.register_theme('warlord',{slots={\n"
+        " vitals=function(c,s) if s.demon then c:rect(0,0,100,20,{1,0,0,1}); c:image(0,20,16,16,s.demon.icon) end end,\n"
+        " abilities=function(c,s) if s.equipment then c:image(20,20,16,16,s.equipment.icon) end end,\n"
+        " crosshair=function(c) c:line(635,360,645,360,2,{1,1,1,1}) end\n"
+        "}})\n");
+    g_second =
+        "api=1\nlocal kit=require('hud')\n"
+        "kit.publish_demon('marauder',{sync=false,title='Marauder',icon='icons/marauder',state=function()\n"
+        " return {health=450,health_max=600,armor=100,armor_max=200,timer_remaining=30,timer_duration=45,\n"
+        "  abilities={{id='axe',label='AXE WAVE',icon='icons/axe',ready=true,progress=1}}}\n"
+        "end})\n"
+        "kit.publish_equipment('belch',{sync=false,label='FLAME BELCH',icon='icons/belch',slot='shoulder',state=function()\n"
+        " return {charges=0,max_charges=1,progress=0.4,ready=false}\n"
+        "end})\n";
+    sh_script_map_start(mods, 2, &g_src, 3, 5.0);
+    sh_script_api_frame();
+    sh_script_tick(5.0, 0.016);
+    memset(&state, 0, sizeof state);
+    state.time_ms = 5100;
+    state.vitals.health = 100;
+    state.vitals.alive = 1;
+    strcpy_s(state.stock_weapon.decl, sizeof state.stock_weapon.decl, "weapon/player/shotgun");
+    sh_script_hud_set_screen_size(1280, 720);
+    sh_script_hud_set_test_state(&state);
+    sh_script_tick(5.1, 0.016);
+    for (int i = 0; i < 2; i++) if (sh_script_status(mods[i].salt) == SH_SCRIPT_STOPPED) {
+        HOS(g_stop, sh_script_stop_line_dup(mods[i].salt));
+        printf("Default HUD invariant %s: %s\n", mods[i].name, g_stop);
+        CHECK(0);
+    }
+    /* Default HUD invariant: zero queued 2D ops, zero suppressed stock masks, native drivers active. */
+    sh_script_hud_stock_masks(&hide, NULL, NULL, NULL);
+    CHECK(sh_script_hud_op_count() == 0 && hide == 0);
+    CHECK(sh_script_hud_test_native_demon_state(&d_hp, &d_frac, &d_timer, &d_visor, d_title, sizeof d_title) == 1);
+    CHECK(d_hp == 450.0f && fabsf(d_frac - 0.75f) < 1e-4f && fabsf(d_timer - 30.0f) < 1e-4f && d_visor == 1);
+    CHECK(strstr(d_title, "Marauder") != NULL && strstr(d_title, "AXE WAVE") != NULL);
+    CHECK(sh_script_hud_test_native_equipment_state(&eq_prog, &eq_ready, eq_icon, sizeof eq_icon) == 1);
+    CHECK(fabsf(eq_prog - 0.4f) < 1e-4f && eq_ready == 0 && !strcmp(eq_icon, "mods/weap0001/icons/belch"));
+
+    /* Player HUD node selects 'warlord' theme: native overrides release, custom theme renders imported art. */
+    sh_script_hud_test_config(&themed_cfg);
+    sh_script_tick(5.2, 0.016);
+    sh_script_hud_stock_masks(&hide, NULL, NULL, NULL);
+    CHECK(sh_script_hud_test_native_demon_state(NULL, NULL, NULL, NULL, NULL, 0) == 0);
+    CHECK(sh_script_hud_test_native_equipment_state(NULL, NULL, NULL, 0) == 0);
+    CHECK((hide & (1u | 8u | 0x4000u)) == (1u | 8u | 0x4000u));
+    CHECK(sh_script_hud_copy_ops(ops, 8) >= 4);
+
+    /* Switching back to Default HUD immediately clears 2D ops & stock masks and resumes native 3D drivers. */
+    sh_script_hud_test_config(NULL);
+    sh_script_tick(5.3, 0.016);
+    sh_script_hud_stock_masks(&hide, NULL, NULL, NULL);
+    CHECK(sh_script_hud_op_count() == 0 && hide == 0);
+    CHECK(sh_script_hud_test_native_demon_state(NULL, NULL, NULL, NULL, NULL, 0) == 1);
+    CHECK(sh_script_hud_test_native_equipment_state(NULL, NULL, NULL, 0) == 1);
+
+    sh_script_map_end();
+    CHECK(sh_script_hud_test_native_demon_state(NULL, NULL, NULL, NULL, NULL, 0) == 0);
+    CHECK(sh_script_hud_test_native_equipment_state(NULL, NULL, NULL, 0) == 0);
+    sh_script_hud_test_native_visor(0);
+    sh_script_hud_set_test_state(NULL);
+    g_second = NULL;
+}
+
 int main(void)
 {
     setup_ui();
@@ -763,10 +843,19 @@ int main(void)
     test_snapshot_shape();
     test_impulses();
     test_cross_mod();
+    test_default_hud_invariant();
     test_hit_and_ring();
     test_minimal_snapshot();
     test_custom_hud();
     refused("api=1\nui.measure_text('x',2,true)", "options");
+    refused("api=1\nui.set_native_demon_hud({bad_opt=1})", "bad_opt");
+    refused("api=1\nui.set_native_equipment_hud({bad_opt=1})", "bad_opt");
+    refused("api=1\nui.set_native_prompt_hud({bad_opt=1})", "bad_opt");
+    refused("api=1\nui.queue_native_transmission({bad_opt=1})", "bad_opt");
+    refused("api=1\nui.queue_native_transmission({text='Hi',face='badface'})", "face");
+    refused("api=1\nui.queue_native_transmission({text='Hi',duration=0.05})", "duration");
+    refused("api=1\nui.set_native_demon_hud({icon='../bad'})", "usable name");
+    refused("api=1\nui.set_native_equipment_hud({icon='../bad'})", "usable name");
     run("api=1\n"
         "assert(show_text==nil and ui.set_stock_mask({hide_mask=1}) and ui.stock_mask()==1)\n"
         "assert(ui.hide_widget('reticle') and ui.stock_mask()==9 and not ui.hide_widget('bad'))\n"
@@ -774,6 +863,10 @@ int main(void)
         "local w,h=ui.measure_text('ABC',{scale=2,font='tt_supermolot_bold'}); assert(w>0 and h>0)\n"
         "assert(ui.world_to_screen({1,0,0})==nil)\n"
         "assert(not ui.set_native_weapon_hud({title='PPSh-41',primary_text='71 / 355',bar_pct=100}) and ui.set_native_weapon_hud(nil))\n"
+        "assert(not ui.set_native_demon_hud({health=600,max_health=600,title='Marauder',primary_text='READY'}) and ui.set_native_demon_hud(nil))\n"
+        "assert(not ui.set_native_equipment_hud({label='Flame Belch',progress=0.5,ready=false}) and ui.set_native_equipment_hud(nil))\n"
+        "assert(not ui.set_native_prompt_hud({text='Activate Relay',bind_text='[E]',progress=0.5}) and ui.set_native_prompt_hud(nil))\n"
+        "assert(not ui.queue_native_transmission({speaker='VEGA',text='Booting',duration=2.0}))\n"
         "on.hud_paint('draw',function(hud)\n"
         " assert(hud.rect(1,2,3,4) and hud.outline(1,2,3,4,1))\n"
         " assert(hud.bar(1,2,3,4,0.5) and hud.image(1,2,3,4,'pic'))\n"
@@ -795,7 +888,34 @@ int main(void)
     sh_script_hud_test_native_visor(1);
     run("api=1\n"
         "assert(ui.set_native_weapon_hud({title='PPSh-41',primary_text='71 / 355',bar_pct=100,icon='icons/ppsh'}))\n"
-        "assert(ui.set_native_weapon_hud(nil))\n");
+        "assert(ui.set_native_weapon_hud(nil))\n"
+        "assert(ui.set_native_demon_hud({health=500,max_health=600,armor=100,max_armor=200,timer_remaining=12,timer_duration=45,meter=0.8,title='Marauder',primary_text='READY',bar_pct=100,show_visor=true,icon='icons/marauder'}))\n"
+        "assert(ui.set_native_equipment_hud({label='Flame Belch',progress=0.75,charges=0,max_charges=1,ready=false,icon='icons/belch'}))\n"
+        "assert(ui.set_native_prompt_hud({text='Open Armory',bind_text='[E]',progress=0.6}))\n"
+        "assert(ui.queue_native_transmission({speaker='VEGA',text='Demonic presence unsafe.',duration=3.5}))\n");
+    {
+        char p_txt[128] = {0}, p_bind[32] = {0}, t_spk[64] = {0}, t_txt[128] = {0};
+        float p_prog = -1.0f, t_dur = 0.0f;
+        int t_face = -1;
+        CHECK(sh_script_hud_test_native_prompt_state(p_txt, sizeof p_txt, p_bind, sizeof p_bind, &p_prog) == 1);
+        CHECK(!strcmp(p_txt, "Open Armory") && !strcmp(p_bind, "[E]") && fabsf(p_prog - 0.6f) < 1e-4f);
+        CHECK(sh_script_hud_test_native_transmission_state(t_spk, sizeof t_spk, t_txt, sizeof t_txt, &t_face, &t_dur) >= 1);
+        CHECK(!strcmp(t_spk, "VEGA") && !strcmp(t_txt, "Demonic presence unsafe.") && t_face == 2 && fabsf(t_dur - 3.5f) < 1e-4f);
+    }
+    CHECK(sh_script_hud_test_native_demon_state(NULL, NULL, NULL, NULL, NULL, 0) == 1);
+    CHECK(sh_script_hud_test_native_equipment_state(NULL, NULL, NULL, 0) == 1);
+    sh_script_hud_clear_owner("other_mod");
+    CHECK(sh_script_hud_test_native_demon_state(NULL, NULL, NULL, NULL, NULL, 0) == 1);
+    CHECK(sh_script_hud_test_native_equipment_state(NULL, NULL, NULL, 0) == 1);
+    CHECK(sh_script_hud_test_native_prompt_state(NULL, 0, NULL, 0, NULL) == 1);
+    sh_script_hud_clear_owner(SALT);
+    CHECK(sh_script_hud_test_native_demon_state(NULL, NULL, NULL, NULL, NULL, 0) == 0);
+    CHECK(sh_script_hud_test_native_equipment_state(NULL, NULL, NULL, 0) == 0);
+    CHECK(sh_script_hud_test_native_prompt_state(NULL, 0, NULL, 0, NULL) == 0);
+    run("api=1\n"
+        "assert(ui.set_native_demon_hud({health=600,max_health=600}) and ui.set_native_demon_hud(nil))\n"
+        "assert(ui.set_native_equipment_hud({label='Belch',progress=1,ready=true}) and ui.set_native_equipment_hud(nil))\n"
+        "assert(ui.set_native_prompt_hud({text='Use'}) and ui.set_native_prompt_hud(nil))\n");
     sh_script_hud_test_native_visor(0);
     int result = finish_ui();
     CHECK(!sh_script_hud_cursor_enabled());

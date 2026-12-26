@@ -194,6 +194,7 @@ typedef enum sh_sig_id {
     SH_SIG_ConnectOutputCreator,
     SH_SIG_ContextListRedraw,
     SH_SIG_CookNodeLength,
+    SH_SIG_CoopAddTransmission,
     SH_SIG_CreateNewDecl,
     SH_SIG_CursorWorldMatch,
     SH_SIG_CursorWorldTrace,

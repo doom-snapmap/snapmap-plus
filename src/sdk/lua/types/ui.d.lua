@@ -402,6 +402,30 @@ function ui.stock_mask() end
 ---@return boolean
 function ui.set_native_weapon_hud(opts) end
 
+---Drives the stock 3D demon vitals, countdown timer, meter and ability visor while the Default HUD theme is active.
+---Realm: client. Leaves behind: hud.
+---@param opts? { title?: string, primary_text?: string, icon?: string|GameName, health?: number, max_health?: number, armor?: number, max_armor?: number, timer_remaining?: number, timer_duration?: number, meter?: number, bar_pct?: number, show_visor?: boolean, low?: boolean, empty?: boolean } Custom playable demon, vehicle or turret telemetry for the stock 3D demon HUD, or nil to release the override.
+---@return boolean
+function ui.set_native_demon_hud(opts) end
+
+---Drives SnapMap's stock 3D quick-use equipment widget with custom equipment icon and recharge telemetry while the Default HUD theme is active.
+---Realm: client. Leaves behind: hud.
+---@param opts? { label?: string, icon?: string|GameName, progress?: number, charges?: integer, max_charges?: integer, ready?: boolean } Custom equipment display fields for SnapMap's stock 3D quick-use equipment widget, or nil to release the override.
+---@return boolean
+function ui.set_native_equipment_hud(opts) end
+
+---Drives SnapMap's stock 3D center interact prompt and hold-progress bar while the Default HUD theme is active.
+---Realm: client. Leaves behind: hud.
+---@param opts? { text?: string, bind_text?: string, progress?: number } Custom interact prompt fields for SnapMap's stock 3D interactInfo and progressBar widgets, or nil to release the prompt.
+---@return boolean
+function ui.set_native_prompt_hud(opts) end
+
+---Queues a voice transmission on SnapMap's stock 3D Coop transmission SWF widget with portrait, speaker header and subtitle.
+---Realm: client. Leaves behind: hud.
+---@param opts? { text?: string, speaker?: string, duration?: number, face?: string, intro?: boolean, encrypted?: boolean, decryption_mode?: string, replace?: boolean } Voice transmission fields for SnapMap's stock 3D Coop transmission SWF widget.
+---@return boolean
+function ui.queue_native_transmission(opts) end
+
 ---Enables or disables the Play-mode interactive cursor without mutating DirectInput state.
 ---Realm: client. Leaves behind: hud.
 ---@param enabled boolean true shows the Play-mode software cursor and suppresses camera look and attack without snapping on close.

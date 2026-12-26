@@ -1272,9 +1272,11 @@ An explicit Player HUD crosshair takes priority over the weapon's
 `ctx` returning true for a functional cursor that must take precedence
 over a theme's crosshair.
 
-Register a local ability provider to share a gadget with all themes. It
-can read locally replicated gameplay state. Return nil while unavailable.
-Spatial overlays keep their callbacks in the registering mod.
+Register a demon or equipment publisher to drive DOOM's native HUD on the
+Default HUD and feed `s.demon` and `s.equipment` when a Player HUD theme is
+selected. You can also register a local ability provider to share a gadget
+with themes. Return nil while unavailable. Spatial overlays keep their
+callbacks in the registering mod.
 
 ```lua
 local hud = require("hud")
@@ -1332,14 +1334,20 @@ to `c.full_width-c.ox` and from `-c.oy` to `c.full_height-c.oy`. Use
 `c:quad` for four corners in virtual coordinates. World overlays draw
 before the slots and reticle overlays after the selected sight.
 
-The default theme keeps stock weapon displays. A custom packet drives the
-native 3D Praetor weapon visor (`ui.set_native_weapon_hud`) when available,
-falling back to the 2D Praetor readout otherwise. Abilities have their own
-fallback cells. Minimal shows compact health, armor and ammo, retains the
-sight, objectives and native wheel, and drops overlays. Hidden clears the
-HUD. Map world text and the modal Codex remain independent. Each registration
-returns a handle with `:remove()`. Legacy weapon cards yield their drawing
-when the kit supplies a weapon display.
+The default theme presents exclusively through DOOM's native 3D HUD without
+drawing 2D fallback plates or suppressing stock widgets: custom weapons drive
+the native Praetor weapon visor (`ui.set_native_weapon_hud`), playable demons
+drive the native demon vitals and ability timer screens (`ui.set_native_demon_hud`),
+custom equipment drives the native equipment slot (`ui.set_native_equipment_hud`),
+and voice transmissions and world interact prompts drive DOOM's native transmission
+and interact widgets (`ui.set_native_transmission`, `ui.set_native_interact_prompt`).
+Custom 2D theme slots and overlays render only when a **Player HUD** node selects
+a custom theme (`s.demon`, `s.equipment`, `s.transmission` and `s.interact_prompt`
+carry the same published telemetry to the theme). Minimal shows compact health,
+armor and ammo, retains the sight, objectives and native wheel, and drops overlays.
+Hidden clears the HUD. In-world interactive kiosk surfaces remain independent while
+actively used. Each registration returns a handle with `:remove()`. Legacy weapon
+cards yield their drawing when the kit supplies a weapon display.
 
 ### Retained cards and panels
 

@@ -1365,28 +1365,37 @@ end
 
 -- Read the host's user command for each player. No client supplies a target,
 -- a range or a duration. Resolve simultaneous requests in player slot order.
-local input_hook,paint_hook
+local input_hook,prompt_pub
 local function use_hooks()
     if not client() and not input_hook then
         input_hook=true
         on.before_player_input("world.use",function(a,cmd) held[a]=cmd:held("USE") end)
     end
-    if not paint_hook then
-        paint_hook=true
-        on.hud_paint("world.prompt",function(h)
-            local p=player.local_player()
-            if not p then return end
-            for _,f in ipairs(features) do
-                local st=f.status
-                if f.kind=="interactable" and f.spec.prompt and f:is_enabled() and not st.locked and st.at then
-                    local pos=p:position()
-                    if pos and length(pos-st.at)<=(f.spec.reach or 96) then
-                        h.text(h.width*0.5,h.height*0.65,f.spec.prompt,{align="center"})
-                        return
+    if not prompt_pub and on and type(on.hud_collect)=="function" and type(on.hud_paint)=="function" then
+        local ok_h,hud_kit=pcall(require,"hud")
+        if ok_h and hud_kit and type(hud_kit.publish_prompt)=="function" then
+            prompt_pub=hud_kit.publish_prompt("world.prompt",{
+                state=function(p)
+                    local viewer=p or (player and player.local_player and player.local_player())
+                    if not viewer then return nil end
+                    for _,f in ipairs(features) do
+                        local st=f.status
+                        if f.kind=="interactable" and f.spec.prompt and f:is_enabled() and not st.locked and st.at then
+                            local pos=viewer:position()
+                            if pos and length(pos-st.at)<=(f.spec.reach or 96) then
+                                local prog=f._hold_progress and f._hold_progress(viewer) or nil
+                                return {
+                                    text=tostring(f.spec.prompt),
+                                    bind_text=tostring(f.spec.bind_text or "[USE]"),
+                                    progress=prog,
+                                }
+                            end
+                        end
                     end
-                end
-            end
-        end)
+                    return nil
+                end,
+            })
+        end
     end
 end
 function M.interactable(room,s)
@@ -1398,6 +1407,14 @@ function M.interactable(room,s)
     assert(client() or ent or at,"interactable needs an entity or position")
     f.status.locked=s.locked==true
     f.status.at=at or (ent and ent:position())
+    f._hold_progress=function(a)
+        local down=pressing[a]
+        local ht=tonumber(s.hold_time) or 0
+        if type(down)=="number" and ht>0 then
+            return math.max(0,math.min(1,(clock-down)/ht))
+        end
+        return nil
+    end
     use_hooks()
     function f:set_locked(b)
         if client() or self.removed then return false end
@@ -1583,8 +1600,8 @@ local function unload()
     end
     for _,f in ipairs(features) do f:remove() end
     if sound_listener then sound_listener:remove() end
-    if input_hook then on.unhook("before_player_input","world.use") end
-    if paint_hook then on.unhook("hud_paint","world.prompt") end
+    if input_hook then on.unhook("before_player_input","world.use"); input_hook=nil end
+    if prompt_pub then prompt_pub:remove(); prompt_pub=nil end
     on.unhook("tick","world.tick")
     on.unhook("modules_ready","world.ready")
     on.unhook("modules_end","world.end")

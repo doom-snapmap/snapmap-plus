@@ -4,7 +4,7 @@ Snapmap+ exposes DOOM 2016's runtime in three explicit layers:
 
 1. **DOOM 2016 Engine API** - the sandboxed C-to-Lua engine surface compiled into `XINPUT1_4.dll`. Every hook, entity method, render overlay, audio playing ID, and reflection write is strictly map-isolated and torn down automatically when a map ends.
 2. **Snapmap+ Archetype Compilers** - plain-text files inside `entities/`, `materials/`, `effects/`, `environments/`, `particles/`, `sounds/`, and `audio/` that compile into engine-native decls with DOOM 2016 conventions baked in (`type prop`, `type light`, `type trigger`, `type volume`, `type pickup`, `type fx_emitter`, `type door`, `type hazard`, `type entity`, `type enemy`, `type weapon`, `type logic_node`, `type speech`, plus Graphics SDK `type layered`, `type particle`, `type distortion`, `type ribbon`, `type softsurface`, `type recolourable`, `type sky`, `type effect`, `type environment`, `type wound`).
-3. **Lua Domain Kits** - 15 embedded libraries loaded with `require(...)` from the DLL (`world`, `hud`, `combat`, `player`, `weapon`, `enemy`, and the Enemy SDK submodules `enemy_archetype`, `enemy_locomotion`, `enemy_phase`, `enemy_placement`, `enemy_probe`, `enemy_snapmap`, `enemy_status`, `enemy_target`, `enemy_weapon`).
+3. **Lua Domain Kits** - 18 embedded libraries loaded with `require(...)` from the DLL (`world`, `hud`, `combat`, `player`, `weapon`, `playable`, `frontier`, `episode`, `enemy`, and the Enemy SDK submodules `enemy_archetype`, `enemy_locomotion`, `enemy_phase`, `enemy_placement`, `enemy_probe`, `enemy_snapmap`, `enemy_status`, `enemy_target`, `enemy_weapon`).
 
 ---
 
@@ -144,7 +144,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`player`](api/player.md) | `camera`, `player` | 51 | 14 | 20 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `hud`, `world` | 54 | 1 | 4 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap`, `world` | 18 | 8 | 3 |
-| [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 64 | 4 | 0 |
+| [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 68 | 4 | 0 |
 | [`weapon`](api/weapon.md) | `combat`, `weapon` | 69 | 19 | 32 |
 
 <!-- api-reference:end -->
@@ -260,13 +260,16 @@ to contribute data from another mod.
 
 ## Lua Domain Kits
 
-The backend embeds 15 Lua libraries from `src/sdk/lua/` (generated into `src/backend/script/script_sdk_lua.c` by `node tools/gen_script_sdk.js`):
+The backend embeds 18 Lua libraries from `src/sdk/lua/` (generated into `src/backend/script/script_sdk_lua.c` by `node tools/gen_script_sdk.js`):
 
-- `local world = require("world")` - [event-driven volumes](authoring.md#watching-a-volume) (`volume_watcher`), lights (`set_light_color`, `light_on`, `light_off`, `light_toggle`) and physics (`impulse`, `set_velocity`).
-- `local hud = require("hud")` - [player and weapon HUDs](authoring.md#player-and-weapon-huds), virtual canvases, shared widget suppression, retained HUD primitives (`panel`, `bar`, `reticle`, `world_marker`, `stock_element`) and cursor hit-test helpers (`cursor_hit_test`, `cursor_in_circle`) over `on.hud_paint` and `hud.*`.
+- `local world = require("world")` - [event-driven volumes](authoring.md#watching-a-volume) (`volume_watcher`), interactable props (`interactable`, driving native interact prompts on Default HUD), lights (`set_light_color`, `light_on`, `light_off`, `light_toggle`) and physics (`impulse`, `set_velocity`).
+- `local hud = require("hud")` - [player and weapon HUDs](authoring.md#player-and-weapon-huds), native Default-HUD drivers (`publish_weapon`, `publish_demon`, `publish_equipment`), virtual canvases, shared widget suppression, retained HUD primitives (`panel`, `bar`, `reticle`, `world_marker`, `stock_element`) and cursor hit-test helpers (`cursor_hit_test`, `cursor_in_circle`) over `on.hud_paint` and `hud.*`.
 - `local combat = require("combat")` - weapon-agnostic combat, melee arcs, and damage archetypes (`resolve_archetype`, `resolve_gore`, `damage_hit`, `cone_hits`, `swing`).
 - `local player_kit = require("player")` - third-person camera (`third_person_camera`), swimming volumes (`water_volume`), and action-RPG movement/combat helpers (`dodge`, `omni_roll`, `lock_on`, `parry_window`, `action_controller`).
 - `local weapon = require("weapon")` - [single weapon classes](authoring.md#a-weapon-with-a-magazine) (`weapon.class(spec):bind(id)`) and a scripted weapon (SWEP) kit supporting single-mode and multi-mod weapons (`weapon.register(def_name, spec)`, `weapon.damage_hit`) and server-side gravity-gun capture (`weapon.tractor_beam(options)`).
+- `local playable = require("playable")` - playable demon, turret and vehicle transformation lifecycle (`register`, `bind_archetype`, `enter`, `exit`, `session`), publishing demon vitals and ability state through `hud.publish_demon`.
+- `local frontier = require("frontier")` - diegetic world terminals projected onto 3D surfaces, native transmissions, dynamic music directors, arcade scoring and RPG progression (`register_equipment`, `register_terminal`, `register_audiolog`, `register_music_director`, `register_arcade`, `register_rpg`).
+- `local episode = require("episode")` - multi-map campaign persistence and transition handoff.
 - `local enemy = require("enemy")` - enemy brain lifecycle binder (`enemy.bind(def, brain)`), supported by 9 Enemy SDK submodules:
   - `enemy_archetype` (`ground`, `flight`, `stationary` or `turret`, `boss`, `ambush_stationary`),
   - `enemy_locomotion` (pluggable ground/perch locomotion driver),

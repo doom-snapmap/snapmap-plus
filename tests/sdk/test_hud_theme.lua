@@ -241,4 +241,55 @@ swep:unregister()
 paint()
 assert(not masks.weaponinfo and native_spec==nil)
 ui.set_native_weapon_hud=nil
+
+-- Native demon, equipment, prompt, and transmission publishers obey Default-HUD invariant.
+cfg.theme,cfg.theme_salt="default",""
+local nd_spec,ne_spec,np_spec
+ui.set_native_demon_hud=function(spec) nd_spec=spec; return true end
+ui.set_native_equipment_hud=function(spec) ne_spec=spec; return true end
+ui.set_native_prompt_hud=function(spec) np_spec=spec; return true end
+local dpub=kit.publish_demon("marauder",{sync=false,title="Marauder",icon="icons/marauder",state=function()
+    return {health=480,health_max=600,armor=120,armor_max=200,timer_remaining=20,timer_duration=45,
+        abilities={{id="axe",label="AXE",icon="icons/axe",ready=true,progress=1}}}
+end})
+local epub=kit.publish_equipment("belch",{sync=false,label="FLAME BELCH",icon="icons/belch",slot="shoulder",state=function()
+    return {charges=0,max_charges=1,progress=0.35,ready=false}
+end})
+local ppub=kit.publish_prompt("use_door",{state=function()
+    return {text="Open Sanctum",bind_text="[E]",progress=0.5}
+end})
+local tpub=kit.publish_transmission("vega_line",{state=function()
+    return {speaker="VEGA",subtitle="Portal stabilized.",duration_s=4.0,remaining_s=3.0}
+end})
+local function no_masks()
+    for _,v in pairs(masks) do if v then return false end end
+    return true
+end
+paint()
+assert(#ops==0 and no_masks())
+assert(type(nd_spec)=="table" and nd_spec.health==480 and nd_spec.show_visor==true)
+assert(type(ne_spec)=="table" and math.abs(ne_spec.progress-0.35)<1e-4 and ne_spec.ready==false)
+assert(type(np_spec)=="table" and np_spec.text=="Open Sanctum" and np_spec.bind_text=="[E]" and math.abs(np_spec.progress-0.5)<1e-4)
+
+local themed_seen={}
+local custom_demon_theme=kit.register_theme("sentinel_warlord",{slots={
+    vitals=function(c,s) themed_seen.demon=s.demon; c:text(10,10,tostring(s.demon and s.demon.health or 0)) end,
+    abilities=function(c,s) themed_seen.eq=s.equipment end,
+    comms=function(c,s) themed_seen.tr=s.transmission end,
+    prompt=function(c,s) themed_seen.pr=s.interact_prompt end,
+}})
+cfg.theme,cfg.theme_salt="sentinel_warlord","publisher"
+paint()
+assert(nd_spec==nil and ne_spec==nil and np_spec==nil)
+assert(themed_seen.demon and themed_seen.demon.health==480)
+assert(themed_seen.eq and themed_seen.eq.label=="FLAME BELCH")
+assert(themed_seen.tr and themed_seen.tr.speaker=="VEGA" and themed_seen.tr.subtitle=="Portal stabilized.")
+assert(themed_seen.pr and themed_seen.pr.text=="Open Sanctum")
+custom_demon_theme.remove()
+dpub:remove(); epub:remove(); ppub:remove(); tpub:remove()
+cfg.theme,cfg.theme_salt="default",""
+paint()
+assert(#ops==0 and no_masks())
+ui.set_native_demon_hud,ui.set_native_equipment_hud,ui.set_native_prompt_hud=nil,nil,nil
+
 print("HUD themes, Praetor modes, Classic faces, Chain Spear and co-op passed")
