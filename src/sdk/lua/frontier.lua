@@ -1974,6 +1974,10 @@ function M.register_terminal(id_or_ent, spec)
                 local raw_def = ent_def_name(used_ent) or ""
                 local udef = strip_prefix(raw_def)
                 if (tdef.entity and same_ent(used_ent, tdef.entity)) or udef == id or raw_def:find(id, 1, true) then
+                    local pkey = ent_key(ply)
+                    if pkey and (terminal_sessions[pkey] or (terminal_closed_at[pkey] and (now_s() - terminal_closed_at[pkey]) < 0.35)) then
+                        return
+                    end
                     if not tdef.locked then M.open_terminal(ply, used_ent, tdef) end
                 end
             end)
