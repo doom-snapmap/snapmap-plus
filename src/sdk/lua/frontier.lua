@@ -1435,6 +1435,10 @@ local function install_server_hooks()
 
         if not best_ent then return false end
         if best_kind == "terminal" then
+            local pkey = ent_key(ply)
+            if pkey and terminal_closed_at[pkey] and (now_s() - terminal_closed_at[pkey]) < 0.35 then
+                return false
+            end
             return M.open_terminal(ply, best_ent, best_def) == true
         elseif best_kind == "audiolog" and type(best_def.play) == "function" then
             best_def.play(ply, best_ent)
@@ -1465,7 +1469,7 @@ local function install_server_hooks()
 
             -- Close open terminal if player presses USE/E (after 0.25s debounce), or inhibit primary weapon fire while open / just closed.
             local tsess = terminal_sessions[pkey]
-            local recent_close = terminal_closed_at[pkey] and ((now_s() - terminal_closed_at[pkey]) < 0.25)
+            local recent_close = terminal_closed_at[pkey] and ((now_s() - terminal_closed_at[pkey]) < 0.35)
             if tsess or recent_close then
                 cmd.inhibited = true
                 if type(cmd.clear_button) == "function" then
@@ -1480,7 +1484,7 @@ local function install_server_hooks()
                     if type(cmd.clear_button) == "function" then cmd:clear_button("USE") end
                     M.close_terminal(ply)
                 end
-            elseif use_edge and try_use_world_prop(ply) then
+            elseif not recent_close and use_edge and try_use_world_prop(ply) then
                 if type(cmd.clear_button) == "function" then cmd:clear_button("USE") end
             end
 
