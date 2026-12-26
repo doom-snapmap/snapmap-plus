@@ -1287,7 +1287,7 @@ These backend files share the work:
   to reverse the move on failure. The builder excludes `.archived-meshes/`.
   An archived selection must be restored before saving it again to that mod.
   `modFiles` walks the selected folder and returns physical files and empty
-  leaf folders (`emptyDirs`). It skips `.build`, `.builds`, `.git` and reparse points.
+  leaf folders (`emptyDirs`). It skips `.build`, `.builds`, `.git`, `.studio` and reparse points.
   The list document uses the same walk for `folderFiles` and `folderSize`, separately
   from the build totals `files` and `size`. A sorted path index matches build records
   to files on disk, including author paths under `editor/native/`. Matches supply

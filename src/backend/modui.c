@@ -5294,7 +5294,7 @@ static void mu_walk(const char *abs, mu_disk *d, mu_buf *empty_dirs)
                 if ((fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ||
                     !wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..") ||
                     !_wcsicmp(fd.cFileName, L".build") || !_wcsicmp(fd.cFileName, L".builds") ||
-                    !_wcsicmp(fd.cFileName, L".git")) continue;
+                    !_wcsicmp(fd.cFileName, L".git") || !_wcsicmp(fd.cFileName, L".studio")) continue;
                 empty = 0;
                 if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !empty_dirs) {
                     d->bytes += size;

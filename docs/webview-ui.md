@@ -878,7 +878,7 @@ confirmation shows, with exactly two buttons (Cancel, and Remove from map or Uni
 no mods reads "This map uses no mods now; it plays without Snapmap+."
 
 **Files tab.** The tree mirrors the local mod folder, including empty
-folders and ordinary dotfiles. It skips `.build`, `.builds`, `.git` and reparse points.
+folders and ordinary dotfiles. It skips `.build`, `.builds`, `.git`, `.studio` and reparse points.
 An asset that only lives in a DOOM archive has no row. A local copy still appears.
 View declaration selects an available local declaration. View scripts filters the tree.
 
