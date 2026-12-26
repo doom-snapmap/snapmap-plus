@@ -10381,6 +10381,69 @@ static int index_bench(const char *profile, const char *salt)
     return admitted <= 0 || preview < 0 || palette < 0;
 }
 
+static int mixed_case_rows_provider(const char *salt, const char *mod_name, const char *default_category_tag,
+                                    const char *request, const char *text, size_t len,
+                                    int (*add_decl)(void *ctx, const sh_modserve_gen_decl *decl),
+                                    int (*add_string)(void *ctx, const char *key, const char *text), void *ctx)
+{
+    const char *pin_nt = "entityDef";
+    const char *pin_nn = "mods/mxpin000/tile/in/TransformPlayer";
+    const char *row_nt[2] = { "snapEditorEntityDef", "entityDef" };
+    const char *row_nn[2] = { "mods/mxpin000/tile/in/TransformPlayer", "mods/mxpin000/tile" };
+    sh_modserve_gen_decl d;
+    (void)salt; (void)mod_name; (void)default_category_tag; (void)text; (void)len; (void)add_string;
+    if (!request || strcmp(request, "generated/decls/entitydef/mods/mxpin000/tile.decl") != 0) return 0;
+    memset(&d, 0, sizeof d);
+    d.request = "generated/decls/entitydef/mods/mxpin000/tile/in/TransformPlayer.decl";
+    d.text = "{\n\tinherit = \"snapmaps/action/logic/fire\";\n}\n";
+    CHECK(add_decl(ctx, &d) == 1);
+    memset(&d, 0, sizeof d);
+    d.request = "generated/decls/snapeditorentitydef/mods/mxpin000/tile/in/TransformPlayer.decl";
+    d.text = "{\n\tinherit = \"action/input_base\";\n\tedit = { entityDef = \"mods/mxpin000/tile/in/TransformPlayer\"; }\n}\n";
+    d.need_types = &pin_nt;
+    d.need_names = &pin_nn;
+    d.need_count = 1;
+    CHECK(add_decl(ctx, &d) == 1);
+    memset(&d, 0, sizeof d);
+    d.request = "generated/decls/snapeditorentitydef/mods/mxpin000/tile.decl";
+    d.text = "{\n\tinherit = \"prop/prop_base\";\n\tedit = { entityDef = \"mods/mxpin000/tile\"; }\n}\n";
+    d.need_types = row_nt;
+    d.need_names = row_nn;
+    d.need_count = 2;
+    CHECK(add_decl(ctx, &d) == 1);
+    return 1;
+}
+
+static void test_mixed_case_generated_entity_rows(void)
+{
+    static const fx_file files[] = {
+        { "generated/decls/entitydef/mods/mxpin000/tile.decl", "{\n\tinherit = \"snapmaps/props/new/barrel01\";\n}\n",
+          -1, "entityDef", "mods/mxpin000/tile", NULL, '1' },
+    };
+    char top[MAX_PATH], root[MAX_PATH], *slash;
+    sh_modserve_plan p;
+    sh_modserve_hit hit;
+    int i;
+    strcpy_s(top, sizeof top, g_root);
+    slash = strrchr(top, '\\');
+    if (slash) *slash = 0;
+    _snprintf_s(root, sizeof root, _TRUNCATE, "%s\\mxpin\\mods", top);
+    mkdirs(root);
+    make_bundle(root, "mxpin000", "mxpin000", '2', NULL, files, 1, NULL);
+    sh_modserve_set_entity_rows_provider(mixed_case_rows_provider);
+    CHECK(sh_modserve_index_build(root) == 1);
+    sh_modserve_set_entity_rows_provider(NULL);
+    CHECK(sh_modserve_lookup("generated/decls/snapeditorentitydef/mods/mxpin000/tile/in/transformplayer.decl", &hit));
+    CHECK(sh_modserve_lookup("generated/decls/snapeditorentitydef/mods/mxpin000/tile/in/TransformPlayer.decl", &hit));
+    CHECK(sh_modserve_plan_editor(&p) > 0);
+    for (i = 0; i < p.count; ++i) {
+        const char * c;
+        for (c = p.steps[i].reg_path; c && *c; ++c)
+            CHECK(!(*c >= 'A' && *c <= 'Z'));
+    }
+    sh_modserve_plan_free(&p);
+}
+
 int main(int argc, char **argv)
 {
     char top[MAX_PATH];
@@ -10494,6 +10557,7 @@ int main(int argc, char **argv)
     test_prepared_cost();
     test_component_reuse();
     test_startup_snapshots();
+    test_mixed_case_generated_entity_rows();
     strcpy_s(top, sizeof top, g_root);
     slash = strrchr(top, '\\');
     if (slash) { *slash = 0; remove_tree(top); }

@@ -1274,6 +1274,8 @@ static int ms_add_generated_needs(ms_index *x, ms_bundle *b, const char *request
     f->ptype = type ? type : ms_strndup(x, rest, (size_t)(slash - rest));
     f->pname = ms_strndup(x, slash + 1, n - (size_t)(slash - rest) - 6);
     if (!f->request || !f->disk || !f->blob || !f->ptype || !f->pname) return 0;
+    ms_lower(f->request);
+    ms_lower(f->pname);
     f->reg = f->request + 16;
     f->is_decl = 1;
     f->rank = ms_rank(f->ptype);
