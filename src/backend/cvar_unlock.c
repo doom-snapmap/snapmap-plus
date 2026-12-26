@@ -19,7 +19,8 @@ typedef enum { CVU_REG_NOT_STARTED, CVU_REG_RUNNING, CVU_REG_DONE } cvu_reg_stat
 
 /* Reads where registration stands; *out_count and *out_chain receive the full list's count and the
  * chain length from its first entry (later-constructed cvars link in front and are never registered).
- * Done means both lists hold their whole chain; counts are stored after entries, so a final count is visible. */
+ * Done means both lists hold their whole static chain; late-appended cvars (e.g. cvars.c) may follow
+ * at full[len .. n - 1] and dev[exposed .. dn - 1] when unlock starts after sh_cvars_install. */
 static cvu_reg_state cvu_registration_state(const uint8_t *cvarSys, uint32_t *out_count, uint32_t *out_chain)
 {
     *out_count = 0;
@@ -44,12 +45,12 @@ static cvu_reg_state cvu_registration_state(const uint8_t *cvarSys, uint32_t *ou
             }
         }
         *out_chain = len;
-        if (len != n || full[n - 1] != tail)
+        if (len == 0 || n < len || full[len - 1] != tail)
             return CVU_REG_RUNNING;
         /* Once aliased the developer header is the full one. */
         if (dev == full && dn == n)
             return CVU_REG_DONE;
-        if (dn != exposed || (exposed != 0 && (dev == NULL || dev[dn - 1] != last_exposed)))
+        if (dn < exposed || (exposed != 0 && (dev == NULL || dev[exposed - 1] != last_exposed)))
             return CVU_REG_RUNNING;
         return CVU_REG_DONE;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -213,7 +214,16 @@ static DWORD WINAPI unlock_thread(LPVOID param)
             Sleep(cvarSys != NULL ? 1 : 10);
     }
     if (!applied) {
-        backend_log("cvars: unlock off -- the cvar system was not found within 60 s");
+        if (cvarSys == NULL) {
+            backend_log("cvars: unlock off -- the cvar system was not found within 60 s");
+        } else {
+            uint32_t count = 0, chain = 0;
+            cvu_registration_state(cvarSys, &count, &chain);
+            _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                        "cvars: unlock off -- cvar registration did not settle within 60 s "
+                        "(polls=%u count=%u chain=%u)", g_cvu_running_polls, count, chain);
+            backend_log(msg);
+        }
         return 0;
     }
     if (g_cvu_running_polls != 0)

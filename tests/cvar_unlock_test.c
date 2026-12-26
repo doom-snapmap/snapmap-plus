@@ -108,6 +108,37 @@ int main(void)
     assert(cvu_registration_state((const uint8_t *)(uintptr_t)0x10, &n, &len) == CVU_REG_NOT_STARTED);
     assert(alias_dev_to_full((uint8_t *)(uintptr_t)0x10) == 0);
 
+    /* Late cvars appended before the first unlock poll (e.g. sh_pretty_on,
+     * sh_copy_reslist_to_clipboard) sit past the static chain tail and must not
+     * keep registration stuck in CVU_REG_RUNNING. */
+    {
+        static __declspec(align(16)) uint8_t g_late[2][0x98];
+        int i;
+        memset(g_sys, 0, sizeof g_sys);
+        memset(g_late, 0, sizeof g_late);
+        build_chain();
+        g_cvu_aliased = 0;
+        g_cvu_running_polls = 0;
+        g_cvu_running_first = 0;
+        g_cvu_running_chain = 0;
+        g_cvu_alias_count = 0;
+        g_cvu_changes = 0;
+        g_full[NCVARS] = g_late[0];
+        g_full[NCVARS + 1] = g_late[1];
+        set_list(CVARSYS_FULL_LIST_OFF, g_full, NCVARS + 2, 16);
+        set_list(CVARSYS_DEV_LIST_OFF, g_dev, 2, 16);
+        set_hash(CVARSYS_FULL_HASH_OFF, g_full_buckets, g_full_chain, 64);
+        set_hash(CVARSYS_DEV_HASH_OFF, g_dev_buckets, g_dev_chain, 16);
+        assert(cvu_registration_state(g_sys, &n, &len) == CVU_REG_DONE && n == NCVARS + 2 && len == NCVARS);
+        assert(apply_unlock(g_sys) == 1 && g_cvu_aliased && g_cvu_alias_count == NCVARS + 2);
+        assert(!memcmp(g_sys + CVARSYS_DEV_LIST_OFF, g_sys + CVARSYS_FULL_LIST_OFF, SIZEOF_IDLIST));
+        assert(!memcmp(g_sys + CVARSYS_DEV_HASH_OFF, g_sys + CVARSYS_FULL_HASH_OFF, SIZEOF_IDHASHINDEX));
+        for (i = 0; i < NCVARS; i++)
+            assert(*(uint32_t *)(g_cvar[i] + SH_IDCVAR_FLAGS) & CVAR_FLAG_NOCHEAT);
+        for (i = 0; i < 2; i++)
+            assert(*(uint32_t *)(g_late[i] + SH_IDCVAR_FLAGS) & CVAR_FLAG_NOCHEAT);
+    }
+
     printf("cvar_unlock_test: ok\n");
     return 0;
 }
