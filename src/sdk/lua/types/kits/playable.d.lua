@@ -19,6 +19,7 @@
 ---@field id? string
 ---@field label? string
 ---@field icon? string
+---@field bind? string
 ---@field slot? string
 ---@field button? string
 ---@field modifier? "SHIFT"|"CTRL"|"ALT"|string
@@ -26,6 +27,10 @@
 ---@field cooldown? number
 ---@field charges? integer
 ---@field anim? string
+---@field torso_anim? string
+---@field torso_blend? number
+---@field torso_additive? boolean
+---@field root_motion? number
 ---@field sound? string
 ---@field fx? string
 ---@field projectile? string
@@ -67,6 +72,7 @@
 ---@field kind? "demon"|"vehicle"|"possess"|"turret"
 ---@field label? string
 ---@field avatar? string
+---@field demon_def? string
 ---@field puppet_def? string
 ---@field rune_def? string
 ---@field health? number
@@ -152,8 +158,10 @@
 ---@field mount_turret fun(player:Player, turret_ent:Entity, opts?:PlayableTurretSpec):PlayableSession?,string?
 ---@field revert fun(player:Player, reason?:string):boolean
 ---@field session fun(player:Player):PlayableSession?
+---@field hud_state fun(player?:Player, id?:string):table?
 ---@field is_transformed fun(player:Player, id?:string):boolean
 ---@field avatar fun(player:Player):Entity?
+---@field demon fun(player:Player):Entity?
 
 ---@type PlayableKit
 local kit = {}

@@ -188,7 +188,9 @@ static void test_playable_vehicle_and_turret(void)
     rec_ctx rc;
     res x;
 
-    /* 1a. Flagship playable_demon with companion-mod avatar & sounds: zero unresolved external needs */
+    /* 1a. Flagship playable_demon with companion-mod demon_model, locomotion, anims & sounds:
+     * synthesizes concrete idDemonPlayer _demon.decl + _animweb.decl with zero _puppet idAI2
+     * and zero unresolved build-time external needs. */
     {
         const char *req = "generated/decls/entitydef/mods/pmr8f7s2/playable/marauder_rune.decl";
         const char *src =
@@ -197,18 +199,32 @@ static void test_playable_vehicle_and_turret(void)
             "\tname \"Demon Rune: Marauder\"\n"
             "\tdescription \"Transform into the Sentinel Marauder.\"\n"
             "\tcategory \"Demons\"\n"
-            "\tavatar \"ai/demon/marauder\"\n"
+            "\tdemon_model \"meshes/characters/monsters/marauder/base/marauder.md6\"\n"
+            "\twalk_speed 280\n"
+            "\trun_speed 560\n"
+            "\tsprint_speed 720\n"
             "\thealth 600\n"
             "\tarmor 200\n"
             "\tduration 45\n"
-            "\tspeed_scale 1.22\n"
-            "\tcamera_distance 145\n"
+            "\tspeed_scale 1.1\n"
+            "\tcamera_distance 175\n"
             "\tcamera_right 26\n"
             "\tcamera_up 74\n"
-            "\tfov 96\n"
+            "\tfov 98\n"
             "\thud_theme \"playable_marauder\"\n"
             "\tsound_enter \"sounds/play_marauder_eyes_flare\"\n"
             "\tsound_exit \"sounds/play_marauder_vox_pain\"\n"
+            "\tlocomotion {\n"
+            "\t\tidle \"animations/characters/monsters/marauder/base/motion/combat/idle_01.md6anim\"\n"
+            "\t\twalk_forward \"animations/characters/monsters/marauder/base/motion/combat/walk_forward_cycle.md6anim\"\n"
+            "\t\trun_forward \"animations/characters/monsters/marauder/base/motion/combat/run_forward_01.md6anim\"\n"
+            "\t\tjump \"animations/characters/monsters/marauder/base/motion/traversal/jump_forward_100.md6anim\"\n"
+            "\t\tdeath \"animations/characters/monsters/marauder/base/motion/death/stationary/hit_front/chest_inplace_01.md6anim\"\n"
+            "\t}\n"
+            "\tanims {\n"
+            "\t\taxe_throw \"animations/characters/monsters/marauder/base/motion/combat/axe_throw_01.md6anim\"\n"
+            "\t\twolf_summon \"animations/characters/monsters/marauder/base/motion/combat/wolfsummon_01.md6anim\"\n"
+            "\t}\n"
             "\tabilities {\n"
             "\t\taxe_wave { slot \"primary\" cooldown 0.85 damage 90 }\n"
             "\t\targent_dash { slot \"dash\" cooldown 1.6 charges 2 }\n"
@@ -217,27 +233,54 @@ static void test_playable_vehicle_and_turret(void)
             "\t\trenderModelInfo = { scale = { x = 1.1; y = 1.1; z = 1.1; } }\n"
             "\t}\n"
             "}\n";
+        const char *demon_decl, *animweb_decl;
         x = compile_decl(req, src);
         if (x.r != SH_LOOK_CHANGED) fprintf(stderr, "playable_demon why: %s\n", x.why);
         CHECK(x.r == SH_LOOK_CHANGED);
         CHECK(has(x.out, "inherit = \"snapmaps/props/new/barrel01\";"));
         CHECK(has(x.out, "archetype_kind = \"playable_demon\";"));
-        CHECK(has(x.out, "avatar = \"ai/demon/marauder\";"));
+        CHECK(has(x.out, "demon_def = \"mods/pmr8f7s2/playable/marauder_rune_demon\";"));
+        CHECK(has(x.out, "demon_animweb = \"mods/pmr8f7s2/playable/marauder_rune_animweb\";"));
+        CHECK(!has(x.out, "puppet_def"));
         CHECK(has(x.out, "health = 600;"));
         CHECK(has(x.out, "armor = 200;"));
-        CHECK(has(x.out, "camera_distance = 145;"));
+        CHECK(has(x.out, "camera_distance = 175;"));
         CHECK(has(x.out, "sound_enter = \"sounds/play_marauder_eyes_flare\";"));
         CHECK(has(x.out, "sound_exit = \"sounds/play_marauder_vox_pain\";"));
         CHECK(has(x.out, "abilities_json = "));
         CHECK(has(x.out, "scale = {"));
-        /* External companion avatar/sound paths must NOT emit unresolved build-time needs. */
-        CHECK(!has(x.needs, "ai/demon/marauder"));
+        /* External companion mesh/anim/sound paths must NOT emit unresolved build-time needs. */
+        CHECK(!has(x.needs, "marauder.md6"));
         CHECK(!has(x.needs, "play_marauder_eyes_flare"));
+        CHECK(has(x.needs, "provides entityDef mods/pmr8f7s2/playable/marauder_rune_demon"));
+        CHECK(has(x.needs, "provides animWeb mods/pmr8f7s2/playable/marauder_rune_animweb"));
+        CHECK(has(x.needs, "provides goreGraph mods/pmr8f7s2/playable/marauder_rune_goregraph"));
+        CHECK(has(x.needs, "provides entityDamage mods/pmr8f7s2/playable/marauder_rune_entitydamage"));
         release_res(&x);
 
         memset(&rc, 0, sizeof rc);
         sh_sdk_entity_rows("pmr8f7s2", "Playable Test", NULL, req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
         CHECK(rec_count_sedefs_for_entity(&rc, "mods/pmr8f7s2/playable/marauder_rune") == 1);
+        CHECK(rec_find_decl(&rc, "generated/decls/entitydef/mods/pmr8f7s2/playable/marauder_rune_puppet.decl") == NULL);
+        demon_decl = rec_find_decl(&rc, "generated/decls/entitydef/mods/pmr8f7s2/playable/marauder_rune_demon.decl");
+        CHECK(demon_decl != NULL);
+        CHECK(has(demon_decl, "class = \"idDemonPlayer\";"));
+        CHECK(has(demon_decl, "model = \"meshes/characters/monsters/marauder/base/marauder.md6\";"));
+        CHECK(has(demon_decl, "animWeb = \"mods/pmr8f7s2/playable/marauder_rune_animweb\";"));
+        CHECK(has(demon_decl, "targetingDecl = \"default\";"));
+        CHECK(has(demon_decl, "factionName = \"demon\";"));
+        CHECK(has(demon_decl, "goreGraph = \"mods/pmr8f7s2/playable/marauder_rune_goregraph\";"));
+        CHECK(has(demon_decl, "entityDamage = \"mods/pmr8f7s2/playable/marauder_rune_entitydamage\";"));
+        CHECK(has(demon_decl, "thirdPersonBodyDef = \"player/mp/demonplayer_revenant_tp_body\";"));
+        CHECK(has(demon_decl, "healthModeOverrides = {"));
+        CHECK(has(demon_decl, "zOffsetMaxDistance = 175;"));
+        CHECK(rec_find_decl(&rc, "generated/decls/goregraph/mods/pmr8f7s2/playable/marauder_rune_goregraph.decl") != NULL);
+        CHECK(rec_find_decl(&rc, "generated/decls/entitydamage/mods/pmr8f7s2/playable/marauder_rune_entitydamage.decl") != NULL);
+        animweb_decl = rec_find_decl(&rc, "generated/decls/animweb/mods/pmr8f7s2/playable/marauder_rune_animweb.decl");
+        CHECK(animweb_decl != NULL);
+        CHECK(has(animweb_decl, "Lerp( anim0 * walkRate, anim1 * runRate, walkRunAlpha )"));
+        CHECK(has(animweb_decl, "node \"axe_throw\""));
+        CHECK(has(animweb_decl, "node \"wolf_summon\""));
         CHECK(rec_find_decl(&rc, "generated/decls/entitydef/mods/pmr8f7s2/playable/marauder_rune/in/TransformPlayer.decl") != NULL);
         CHECK(rec_find_decl(&rc, "generated/decls/entitydef/mods/pmr8f7s2/playable/marauder_rune/in/RevertPlayer.decl") != NULL);
         CHECK(rec_find_decl(&rc, "generated/decls/entitydef/mods/pmr8f7s2/playable/marauder_rune/out/OnTransformed.decl") != NULL);
@@ -246,26 +289,24 @@ static void test_playable_vehicle_and_turret(void)
         rec_free(&rc);
     }
 
-    /* 1b. Local mod avatar ("entities/custom_knight") synthesizes scripted-combat _puppet decl */
+    /* 1b. Minimal playable_demon without custom locomotion synthesizes concrete idDemonPlayer _demon decl */
     {
         const char *req = "generated/decls/entitydef/mods/pmr8f7s2/playable/knight_rune.decl";
         const char *src =
             "{\n"
             "\ttype playable_demon\n"
             "\tname \"Knight Rune\"\n"
-            "\tavatar \"entities/custom_knight\"\n"
             "\thealth 500\n"
             "}\n";
-        const char *puppet;
+        const char *demon_decl;
         memset(&rc, 0, sizeof rc);
         sh_sdk_entity_rows("pmr8f7s2", "Playable Test", NULL, req, src, strlen(src), rec_add_decl, rec_add_str, &rc);
-        puppet = rec_find_decl(&rc, "generated/decls/entitydef/mods/pmr8f7s2/playable/knight_rune_puppet.decl");
-        CHECK(puppet != NULL);
-        CHECK(has(puppet, "inherit = \"mods/pmr8f7s2/custom_knight\";"));
-        CHECK(has(puppet, "smp_scripted_combat"));
-        CHECK(has(puppet, "maxDroppedItems = 0;"));
-        CHECK(has(puppet, "droppableItems = {"));
-        CHECK(has(puppet, "num = 0;"));
+        CHECK(rec_find_decl(&rc, "generated/decls/entitydef/mods/pmr8f7s2/playable/knight_rune_puppet.decl") == NULL);
+        demon_decl = rec_find_decl(&rc, "generated/decls/entitydef/mods/pmr8f7s2/playable/knight_rune_demon.decl");
+        CHECK(demon_decl != NULL);
+        CHECK(has(demon_decl, "class = \"idDemonPlayer\";"));
+        CHECK(has(demon_decl, "max = 500;"));
+        CHECK(has(demon_decl, "animWeb = \"player/mp/demon/revenant/revenant\";"));
         rec_free(&rc);
     }
 

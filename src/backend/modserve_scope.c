@@ -3615,6 +3615,132 @@ static void ms_bank_stems(ms_index *x)
     ms_finish_transforms(x);
 }
 
+static const char *ms_find_companion_salt(const ms_index *x, int own_bundle, int is_anim,
+                                           const char *tail, size_t tail_len)
+{
+    char req[512];
+    int pass, bi;
+    size_t stem_len = tail_len;
+    if (is_anim) {
+        if (tail_len <= 8 || _strnicmp(tail + tail_len - 8, ".md6anim", 8) != 0) return NULL;
+        stem_len = tail_len - 8;
+    }
+    /* If the owning bundle carries the asset itself, let ms_engine_names bind it to own_bundle. */
+    if (own_bundle >= 0 && own_bundle < x->nbundles && x->bundles[own_bundle].id) {
+        if (is_anim)
+            _snprintf_s(req, sizeof req, _TRUNCATE, "cooked/anim/md6/mods/%s/%.*s.bmd6anim",
+                        x->bundles[own_bundle].id, (int)stem_len, tail);
+        else
+            _snprintf_s(req, sizeof req, _TRUNCATE, "generated/decls/md6def/mods/%s/%.*s.decl",
+                        x->bundles[own_bundle].id, (int)tail_len, tail);
+        ms_lower(req);
+        if (ms_bundle_carries(x, own_bundle, req)) return NULL;
+    }
+    /* Prefer admitted root builds first, then any admitted build carrying the target asset. */
+    for (pass = 0; pass < 2; ++pass) {
+        for (bi = 0; bi < x->nbundles; ++bi) {
+            const ms_bundle *cb = &x->bundles[bi];
+            if (bi == own_bundle || !cb->admitted || !cb->id || !sh_salt_valid(cb->id, strlen(cb->id))) continue;
+            if (pass == 0 && cb->place != NULL) continue;
+            if (pass == 1 && cb->place == NULL) continue;
+            if (is_anim)
+                _snprintf_s(req, sizeof req, _TRUNCATE, "cooked/anim/md6/mods/%s/%.*s.bmd6anim",
+                            cb->id, (int)stem_len, tail);
+            else
+                _snprintf_s(req, sizeof req, _TRUNCATE, "generated/decls/md6def/mods/%s/%.*s.decl",
+                            cb->id, (int)tail_len, tail);
+            ms_lower(req);
+            if (ms_bundle_carries(x, bi, req)) return cb->id;
+        }
+    }
+    return NULL;
+}
+
+/* Resolve cross-bundle companion MD6 and MD6-animation paths inside generated playable_demon
+ * companion decls (`_demon.decl` and `_animweb.decl`) before ms_engine_names and ms_reuse_transforms,
+ * so companion demon packs need zero hardcoded foreign salts and pull into map scope automatically. */
+static void ms_resolve_frontier_companions(ms_index *x)
+{
+    int bi, fi;
+    for (bi = 0; bi < x->nbundles; ++bi) {
+        ms_bundle *b = &x->bundles[bi];
+        if (!b->admitted || !b->id || b->file_count <= 0) continue;
+        for (fi = b->first_file; fi < b->first_file + b->file_count && fi < x->nfiles; ++fi) {
+            ms_file *f = &x->files[fi];
+            unsigned char *bytes;
+            size_t len = 0, i = 0, copied = 0;
+            ms_text out = { NULL, 0, 0, 0 };
+            int changed = 0;
+            if (!f->is_decl || f->stock || f->path != NULL || !f->request) continue;
+            if (!strstr(f->request, "_demon.decl") && !strstr(f->request, "_animweb.decl")) continue;
+            bytes = ms_file_raw(f, &len);
+            if (!bytes) continue;
+            if (len < 26 || memcmp(bytes, "// Snapmap+ playable demon", 26) != 0) {
+                HeapFree(GetProcessHeap(), 0, bytes);
+                continue;
+            }
+            while (i < len) {
+                if (bytes[i] != '"') { i++; continue; }
+                size_t s = i + 1, e = s;
+                while (e < len && bytes[e] != '"' && bytes[e] != '\n') {
+                    if (bytes[e] == '\\' && e + 1 < len) e++;
+                    e++;
+                }
+                if (e < len && bytes[e] == '"') {
+                    const char *tok = (const char *)bytes + s;
+                    size_t tn = e - s;
+                    if (tn > 7 && !_strnicmp(tok, "meshes/", 7)) {
+                        const char *csalt = ms_find_companion_salt(x, bi, 0, tok + 7, tn - 7);
+                        if (csalt) {
+                            char resolved_md6[320], own_md6[320];
+                            int nk;
+                            _snprintf_s(resolved_md6, sizeof resolved_md6, _TRUNCATE, "mods/%s/%.*s",
+                                        csalt, (int)(tn - 7), tok + 7);
+                            _snprintf_s(own_md6, sizeof own_md6, _TRUNCATE, "mods/%s/%.*s",
+                                        b->id, (int)(tn - 7), tok + 7);
+                            ms_text_put(&out, (const char *)bytes + copied, s - copied);
+                            ms_text_put(&out, resolved_md6, strlen(resolved_md6));
+                            copied = e;
+                            changed = 1;
+                            ms_lower(resolved_md6);
+                            ms_lower(own_md6);
+                            for (nk = 0; nk < f->need_count; ++nk) {
+                                ms_need *nd = &x->needs[f->need_first + nk];
+                                if (nd->type && !_stricmp(nd->type, "md6Def") &&
+                                    nd->name && !_stricmp(nd->name, own_md6)) {
+                                    char *dup = ms_strdup(x, resolved_md6);
+                                    if (dup) nd->name = dup;
+                                }
+                            }
+                        }
+                    } else if (tn > 19 && !_strnicmp(tok, "animations/", 11)) {
+                        const char *csalt = ms_find_companion_salt(x, bi, 1, tok + 11, tn - 11);
+                        if (csalt) {
+                            char resolved_anim[384];
+                            _snprintf_s(resolved_anim, sizeof resolved_anim, _TRUNCATE, "md6/mods/%s/%.*s",
+                                        csalt, (int)(tn - 11), tok + 11);
+                            ms_text_put(&out, (const char *)bytes + copied, s - copied);
+                            ms_text_put(&out, resolved_anim, strlen(resolved_anim));
+                            copied = e;
+                            changed = 1;
+                        }
+                    }
+                    i = e + 1;
+                } else {
+                    i = e;
+                }
+            }
+            if (changed && !out.oom) {
+                ms_text_put(&out, (const char *)bytes + copied, len - copied);
+                if (!out.oom && out.p)
+                    (void)ms_serve_rewritten(x, f, (const unsigned char *)out.p, out.n, NULL);
+            }
+            free(out.p);
+            HeapFree(GetProcessHeap(), 0, bytes);
+        }
+    }
+}
+
 static int ms_scan_inventory(ms_index *x, int boot)
 {
     double start = ms_now_ms();
@@ -3623,6 +3749,7 @@ static int ms_scan_inventory(ms_index *x, int boot)
     x->startup = boot;
     ms_scan_folder(x, x->root);
     ms_one_per_area(x);
+    ms_resolve_frontier_companions(x);
     int stage = boot;
     for (int i = 0; !stage && i < x->nbundles; ++i) stage = x->bundles[i].snapshot != NULL;
     if (stage && x->nfiles) {

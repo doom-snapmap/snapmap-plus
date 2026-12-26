@@ -815,12 +815,14 @@ typedef struct frontier_parsed {
     char    sound_exit[256];
     char    fx_enter[256];
     char    fx_exit[256];
+    char    demon_model[256];
 
     int     has_scale, has_collision, has_health, has_armor, has_duration, has_cooldown;
     int     has_speed_scale, has_gravity_scale, has_flight, has_camera_distance;
     int     has_camera_up, has_camera_right, has_fov, has_yaw_limit, has_pitch_limit;
     int     has_seat_offset, has_screen_anchor_vec, has_follow_radius, has_max_alive;
     int     has_damage_num, has_toybox;
+    int     has_walk_speed, has_run_speed, has_sprint_speed;
 
     double  scale[3];
     int     collision;
@@ -830,6 +832,9 @@ typedef struct frontier_parsed {
     double  cooldown;
     double  speed_scale;
     double  gravity_scale;
+    double  walk_speed;
+    double  run_speed;
+    double  sprint_speed;
     int     flight;
     double  camera_distance;
     double  camera_up;
@@ -861,6 +866,8 @@ typedef struct frontier_parsed {
     const sdk_group *drops_group;
     const sdk_group *inputs_group;
     const sdk_group *outputs_group;
+    const sdk_group *locomotion_group;
+    const sdk_group *anims_group;
 } frontier_parsed;
 
 static void frontier_parsed_free(frontier_parsed *fp)
@@ -886,6 +893,7 @@ static const char *const k_all_frontier_fields[] = {
     "avatar", "camera_distance", "camera_up", "camera_right", "hud_theme",
     "duration", "cooldown", "armor", "speed_scale", "gravity_scale", "flight",
     "abilities", "yaw_limit", "pitch_limit", "muzzle_tag", "seat_offset",
+    "demon_model", "walk_speed", "run_speed", "sprint_speed", "locomotion", "anims",
     "projectile", "effect_class", "restrict", "screen_anchor", "video", "gui",
     "stems", "speaker", "subtitle", "pages", "reverb_bus", "skybox", "weather_fx",
     "team", "follow_radius", "waves", "max_alive", "sound_enter", "sound_exit",
@@ -910,13 +918,364 @@ static int is_env_only_field(const char *w)
     return 0;
 }
 
-static char *build_puppet_entitydef(const char *donor_def)
+typedef struct demon_anim_kv {
+    char name[96];
+    char clip[256];
+} demon_anim_kv;
+
+static int cmp_cstr_ptr(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static int cmp_demon_anim_kv(const void *a, const void *b)
+{
+    return strcmp(((const demon_anim_kv *)a)->name, ((const demon_anim_kv *)b)->name);
+}
+
+static void normalize_demon_clip(const char *raw, char *out, size_t cap)
+{
+    if (!raw || !raw[0]) {
+        copyz(out, cap, "md6/characters/monsters/mp_revenant/base/motion/combat/idle.md6anim");
+        return;
+    }
+    if (!_strnicmp(raw, "animations/", 11) || !_strnicmp(raw, "md6/", 4)) {
+        copyz(out, cap, raw);
+        return;
+    }
+    snprintf(out, cap, "md6/%s", raw);
+}
+
+static const char *find_group_clip(const sdk_group *g, const char *k1, const char *k2, char *buf, size_t cap)
+{
+    const sdk_item *it = g ? sdk_find(g, k1) : NULL;
+    if (!it && g && k2) it = sdk_find(g, k2);
+    if (!it || it->count < 2) return NULL;
+    sdk_text(&it->atoms[1], buf, cap);
+    return buf[0] ? buf : NULL;
+}
+
+static void emit_animweb_single_node(sdk_buf *b, const char *node_name, const char *delta_mode,
+                                     const char *blend_eq, const char *clip_raw, const char *wrap_mode,
+                                     const char *const *to_states, size_t nto, int end_rel_first)
+{
+    char clip[256];
+    size_t i;
+    normalize_demon_clip(clip_raw, clip, sizeof clip);
+    sdk_printf(b, "\t\t\tnode "); emit_decl_escaped(b, node_name); sdk_printf(b, " {\n");
+    sdk_printf(b, "\t\t\t\tprops {\n\t\t\t\t\tdelta %s\n\t\t\t\t\tpos ( 0 0 0 )\n\t\t\t\t}\n", delta_mode);
+    sdk_printf(b, "\t\t\t\tblendTrees {\n\t\t\t\t\ttree {\n\t\t\t\t\t\tmodelIndex 0\n");
+    sdk_printf(b, "\t\t\t\t\t\tblendEq "); emit_decl_escaped(b, blend_eq); sdk_printf(b, "\n");
+    sdk_printf(b, "\t\t\t\t\t\tanims {\n\t\t\t\t\t\t\talias {\n\t\t\t\t\t\t\t\tname ");
+    emit_decl_escaped(b, clip);
+    sdk_printf(b, "\n\t\t\t\t\t\t\t\twrap %s\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n", wrap_mode);
+    sdk_printf(b, "\t\t\t\tedges {\n");
+    for (i = 0; i < nto; i++) {
+        int rel = (end_rel_first == 2) || (end_rel_first == 1 && i == 0);
+        if (!strcmp(to_states[i], node_name)) continue;
+        sdk_printf(b, "\t\t\t\t\tedge {\n\t\t\t\t\t\ttoState ");
+        emit_decl_escaped(b, to_states[i]);
+        sdk_printf(b, "\n\t\t\t\t\t\tblendParms {\n"
+                      "\t\t\t\t\t\t\tsrcAnim \"\"\n"
+                      "\t\t\t\t\t\t\texceptSrcAnim \"\"\n"
+                      "\t\t\t\t\t\t\tdestAnim \"\"\n"
+                      "\t\t\t\t\t\t\tsourceStartFrame %d\n"
+                      "\t\t\t\t\t\t\tsourceDuration %d\n"
+                      "\t\t\t\t\t\t\tdestStartFrame 0\n"
+                      "\t\t\t\t\t\t\tdestDuration 6\n"
+                      "%s"
+                      "\t\t\t\t\t\t}\n\t\t\t\t\t}\n",
+                   rel ? 4 : 0, rel ? 6 : 32767,
+                   rel ? "\t\t\t\t\t\t\tsourceEndRelative\n" : "");
+    }
+    sdk_printf(b, "\t\t\t\t}\n\t\t\t}\n");
+}
+
+static void emit_animweb_lerp_node(sdk_buf *b, const char *node_name, const char *walk_raw,
+                                   const char *run_raw, const char *const *to_states, size_t nto)
+{
+    char walk_clip[256], run_clip[256];
+    size_t i;
+    normalize_demon_clip(walk_raw, walk_clip, sizeof walk_clip);
+    normalize_demon_clip(run_raw, run_clip, sizeof run_clip);
+    sdk_printf(b, "\t\t\tnode "); emit_decl_escaped(b, node_name); sdk_printf(b, " {\n");
+    sdk_printf(b, "\t\t\t\tprops {\n\t\t\t\t\tdelta DELTA_DEFAULT\n\t\t\t\t\tpos ( 0 0 0 )\n\t\t\t\t}\n");
+    sdk_printf(b, "\t\t\t\tblendTrees {\n\t\t\t\t\ttree {\n\t\t\t\t\t\tmodelIndex 0\n"
+                  "\t\t\t\t\t\tblendEq \"Lerp( anim0 * walkRate, anim1 * runRate, walkRunAlpha )\"\n"
+                  "\t\t\t\t\t\tanims {\n\t\t\t\t\t\t\talias {\n\t\t\t\t\t\t\t\tname ");
+    emit_decl_escaped(b, walk_clip);
+    sdk_printf(b, "\n\t\t\t\t\t\t\t\twrap WRAP_REPEAT\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t\talias {\n\t\t\t\t\t\t\t\tname ");
+    emit_decl_escaped(b, run_clip);
+    sdk_printf(b, "\n\t\t\t\t\t\t\t\twrap WRAP_REPEAT\n\t\t\t\t\t\t\t}\n\t\t\t\t\t\t}\n\t\t\t\t\t}\n\t\t\t\t}\n");
+    sdk_printf(b, "\t\t\t\tedges {\n");
+    for (i = 0; i < nto; i++) {
+        if (!strcmp(to_states[i], node_name)) continue;
+        sdk_printf(b, "\t\t\t\t\tedge {\n\t\t\t\t\t\ttoState ");
+        emit_decl_escaped(b, to_states[i]);
+        sdk_printf(b, "\n\t\t\t\t\t\tblendParms {\n"
+                      "\t\t\t\t\t\t\tsrcAnim \"\"\n"
+                      "\t\t\t\t\t\t\texceptSrcAnim \"\"\n"
+                      "\t\t\t\t\t\t\tdestAnim \"\"\n"
+                      "\t\t\t\t\t\t\tsourceStartFrame 0\n"
+                      "\t\t\t\t\t\t\tsourceDuration 32767\n"
+                      "\t\t\t\t\t\t\tdestStartFrame 0\n"
+                      "\t\t\t\t\t\t\tdestDuration 5\n"
+                      "\t\t\t\t\t\t}\n\t\t\t\t\t}\n");
+    }
+    sdk_printf(b, "\t\t\t\t}\n\t\t\t}\n");
+}
+
+static char *build_demon_player_animweb(const char *model_ref, const sdk_group *loco, const sdk_group *anims)
+{
+    static const char *const k_base_states[] = {
+        "Collapse", "Lava", "fall_end", "fall_idle", "idle", "in_air",
+        "jump", "kill_card", "ledge_grab", "moving", "moving_back",
+        "moving_backward", "moving_forward", "moving_left", "moving_right",
+        "spawning", "stationary", "strafe_left", "strafe_right", "turn_left", "turn_right"
+    };
+    static const char *const k_base_normal[] = {
+        "fall_end", "fall_idle", "idle", "jump", "ledge_grab", "moving",
+        "moving_back", "spawning", "strafe_left", "strafe_right", "turn_left", "turn_right"
+    };
+    sdk_buf b = { 0 };
+    char c_idle[256] = "", c_wf[256] = "", c_rf[256] = "", c_wb[256] = "", c_rb[256] = "";
+    char c_wl[256] = "", c_rl[256] = "", c_wr[256] = "", c_rr[256] = "";
+    char c_tl[256] = "", c_tr[256] = "", c_jmp[256] = "", c_fall[256] = "", c_land[256] = "";
+    char c_ledge[256] = "", c_spawn[256] = "", c_death[256] = "";
+    const char *idle, *wf, *rf, *wb, *rb, *wl, *rl, *wr, *rr, *tl, *tr, *jmp, *fall, *land, *ledge, *spw, *dth;
+    demon_anim_kv custom[64];
+    size_t ncustom = 0, i, j;
+    const char *all_states[96];
+    size_t nstates = 0;
+    const char *normal_targets[80];
+    size_t nnormal_targets = 0;
+    static const char *const k_return_targets[] = {
+        "idle", "moving", "moving_back", "strafe_left", "strafe_right"
+    };
+
+    idle  = find_group_clip(loco, "idle", "combat_idle", c_idle, sizeof c_idle);
+    if (!idle) idle = "md6/characters/monsters/mp_revenant/base/motion/combat/idle.md6anim";
+    rf    = find_group_clip(loco, "run_forward", "run", c_rf, sizeof c_rf);
+    wf    = find_group_clip(loco, "walk_forward", "walk", c_wf, sizeof c_wf);
+    if (!wf) wf = rf ? rf : idle;
+    if (!rf) rf = wf;
+    wb    = find_group_clip(loco, "walk_back", "walk_backward", c_wb, sizeof c_wb);
+    rb    = find_group_clip(loco, "run_back", "run_backward", c_rb, sizeof c_rb);
+    if (!wb) wb = rb ? rb : wf;
+    if (!rb) rb = wb;
+    wl    = find_group_clip(loco, "walk_left", "strafe_left", c_wl, sizeof c_wl);
+    rl    = find_group_clip(loco, "run_left", NULL, c_rl, sizeof c_rl);
+    if (!wl) wl = rl ? rl : wf;
+    if (!rl) rl = wl;
+    wr    = find_group_clip(loco, "walk_right", "strafe_right", c_wr, sizeof c_wr);
+    rr    = find_group_clip(loco, "run_right", NULL, c_rr, sizeof c_rr);
+    if (!wr) wr = rr ? rr : wf;
+    if (!rr) rr = wr;
+    tl    = find_group_clip(loco, "turn_left", NULL, c_tl, sizeof c_tl);
+    if (!tl) tl = idle;
+    tr    = find_group_clip(loco, "turn_right", NULL, c_tr, sizeof c_tr);
+    if (!tr) tr = idle;
+    jmp   = find_group_clip(loco, "jump", NULL, c_jmp, sizeof c_jmp);
+    if (!jmp) jmp = idle;
+    fall  = find_group_clip(loco, "fall_idle", "fall", c_fall, sizeof c_fall);
+    if (!fall) fall = jmp;
+    land  = find_group_clip(loco, "fall_end", "land", c_land, sizeof c_land);
+    if (!land) land = idle;
+    ledge = find_group_clip(loco, "ledge_grab", "mantle", c_ledge, sizeof c_ledge);
+    if (!ledge) ledge = jmp;
+    spw   = find_group_clip(loco, "spawning", "spawn", c_spawn, sizeof c_spawn);
+    if (!spw) spw = idle;
+    dth   = find_group_clip(loco, "death", NULL, c_death, sizeof c_death);
+    if (!dth) dth = idle;
+
+    if (anims) {
+        for (i = 0; i < anims->count && ncustom < 64; i++) {
+            const sdk_item *it = &anims->items[i];
+            char kname[96] = "", kclip[256] = "";
+            int clash = 0;
+            if (it->count < 2) continue;
+            sdk_text(&it->atoms[0], kname, sizeof kname);
+            sdk_text(&it->atoms[1], kclip, sizeof kclip);
+            if (!kname[0] || !kclip[0]) continue;
+            for (j = 0; j < sizeof(k_base_states) / sizeof(k_base_states[0]); j++)
+                if (!strcmp(k_base_states[j], kname)) { clash = 1; break; }
+            for (j = 0; !clash && j < ncustom; j++)
+                if (!strcmp(custom[j].name, kname)) { clash = 1; break; }
+            if (clash) continue;
+            copyz(custom[ncustom].name, sizeof custom[0].name, kname);
+            copyz(custom[ncustom].clip, sizeof custom[0].clip, kclip);
+            ncustom++;
+        }
+        if (ncustom > 1) qsort(custom, ncustom, sizeof custom[0], cmp_demon_anim_kv);
+    }
+
+    for (i = 0; i < sizeof(k_base_states) / sizeof(k_base_states[0]); i++)
+        all_states[nstates++] = k_base_states[i];
+    for (i = 0; i < ncustom; i++)
+        all_states[nstates++] = custom[i].name;
+    qsort((void *)all_states, nstates, sizeof all_states[0], cmp_cstr_ptr);
+
+    for (i = 0; i < sizeof(k_base_normal) / sizeof(k_base_normal[0]); i++)
+        normal_targets[nnormal_targets++] = k_base_normal[i];
+    for (i = 0; i < ncustom; i++)
+        normal_targets[nnormal_targets++] = custom[i].name;
+    qsort((void *)normal_targets, nnormal_targets, sizeof normal_targets[0], cmp_cstr_ptr);
+
+    sdk_printf(&b,
+        "// Snapmap+ playable demon animWeb\n"
+        "{\n"
+        "\tprops {\n"
+        "\t\tgridSize 32\n"
+        "\t\tsnapToGrid 1\n"
+        "\t\tshowGrid 1\n"
+        "\t\talwaysShowIntraSubwebLinks 1\n"
+        "\t\tdefaultBlendOutWindow 10\n"
+        "\t\tdefaultBlendDuration 6\n"
+        "\t\tdefaultBlendType BLEND_LINEAR\n"
+        "\t\tmodelInfos {\n"
+        "\t\t\t");
+    emit_decl_escaped(&b, (model_ref && model_ref[0]) ? model_ref : "player/mp/demon/revenant/revenant.md6");
+    sdk_printf(&b,
+        " \"\"\n"
+        "\t\t}\n"
+        "\t}\n"
+        "\tlayers {\n\t}\n"
+        "\tstates {\n");
+    for (i = 0; i < nstates; i++) {
+        sdk_printf(&b, "\t\tstate "); emit_decl_escaped(&b, all_states[i]); sdk_printf(&b, " {\n\t\t}\n");
+    }
+    sdk_printf(&b,
+        "\t}\n"
+        "\tscalars {\n"
+        "\t\twalkRate 1\n"
+        "\t\trunRate 1\n"
+        "\t\twalkRunAlpha 0\n"
+        "\t\tledgeGrabIndex 0\n"
+        "\t\tledgeGrabAnimRate 1\n"
+        "\t\tturnAnimIndex 0\n"
+        "\t\tturnAnimRate 1\n"
+        "\t}\n"
+        "\tsubWebs {\n"
+        "\t\tsubWeb \"Death\" {\n"
+        "\t\t\tprops {\n\t\t\t\tcolor ( 1 1 1 1 )\n\t\t\t\thub 0\n\t\t\t\tvisible 1\n\t\t\t}\n");
+    {
+        static const char *const k_death_nodes[] = {
+            "Collapse", "Lava", "in_air", "moving_backward",
+            "moving_forward", "moving_left", "moving_right", "stationary"
+        };
+        for (i = 0; i < sizeof(k_death_nodes) / sizeof(k_death_nodes[0]); i++)
+            emit_animweb_single_node(&b, k_death_nodes[i], "DELTA_DEFAULT", "anim0", dth, "WRAP_CLAMP", NULL, 0, 0);
+    }
+    sdk_printf(&b,
+        "\t\t}\n"
+        "\t\tsubWeb \"Normal\" {\n"
+        "\t\t\tprops {\n\t\t\t\tcolor ( 0 1 0 1 )\n\t\t\t\thub 0\n\t\t\t\tvisible 1\n\t\t\t}\n");
+    for (i = 0; i < nnormal_targets; i++) {
+        const char *nm = normal_targets[i];
+        if (!strcmp(nm, "idle"))
+            emit_animweb_single_node(&b, nm, "DELTA_DEFAULT", "anim0", idle, "WRAP_REPEAT", normal_targets, nnormal_targets, 0);
+        else if (!strcmp(nm, "moving"))
+            emit_animweb_lerp_node(&b, nm, wf, rf, normal_targets, nnormal_targets);
+        else if (!strcmp(nm, "moving_back"))
+            emit_animweb_lerp_node(&b, nm, wb, rb, normal_targets, nnormal_targets);
+        else if (!strcmp(nm, "strafe_left"))
+            emit_animweb_lerp_node(&b, nm, wl, rl, normal_targets, nnormal_targets);
+        else if (!strcmp(nm, "strafe_right"))
+            emit_animweb_lerp_node(&b, nm, wr, rr, normal_targets, nnormal_targets);
+        else if (!strcmp(nm, "turn_left"))
+            emit_animweb_single_node(&b, nm, "DELTA_TURN", "anim0 * turnAnimRate", tl, "WRAP_REPEAT", normal_targets, nnormal_targets, 0);
+        else if (!strcmp(nm, "turn_right"))
+            emit_animweb_single_node(&b, nm, "DELTA_TURN", "anim0 * turnAnimRate", tr, "WRAP_REPEAT", normal_targets, nnormal_targets, 0);
+        else if (!strcmp(nm, "jump"))
+            emit_animweb_single_node(&b, nm, "DELTA_DEFAULT", "anim0", jmp, "WRAP_CLAMP", normal_targets, nnormal_targets, 0);
+        else if (!strcmp(nm, "fall_idle"))
+            emit_animweb_single_node(&b, nm, "DELTA_DEFAULT", "anim0", fall, "WRAP_REPEAT", normal_targets, nnormal_targets, 0);
+        else if (!strcmp(nm, "fall_end"))
+            emit_animweb_single_node(&b, nm, "DELTA_DEFAULT", "anim0", land, "WRAP_CLAMP", k_return_targets, 5, 1);
+        else if (!strcmp(nm, "ledge_grab"))
+            emit_animweb_single_node(&b, nm, "DELTA_DEFAULT", "anim0 * ledgeGrabAnimRate", ledge, "WRAP_CLAMP", k_return_targets, 5, 2);
+        else if (!strcmp(nm, "spawning"))
+            emit_animweb_single_node(&b, nm, "DELTA_DEFAULT", "anim0", spw, "WRAP_CLAMP", k_return_targets, 1, 1);
+        else {
+            const char *aclip = idle;
+            for (j = 0; j < ncustom; j++)
+                if (!strcmp(custom[j].name, nm)) { aclip = custom[j].clip; break; }
+            emit_animweb_single_node(&b, nm, "DELTA_DEFAULT", "anim0", aclip, "WRAP_CLAMP", k_return_targets, 5, 2);
+        }
+    }
+    sdk_printf(&b,
+        "\t\t}\n"
+        "\t\tsubWeb \"UI\" {\n"
+        "\t\t\tprops {\n\t\t\t\tcolor ( 1 1 1 1 )\n\t\t\t\thub 0\n\t\t\t\tvisible 1\n\t\t\t}\n");
+    emit_animweb_single_node(&b, "kill_card", "DELTA_DEFAULT", "anim0", idle, "WRAP_REPEAT", NULL, 0, 0);
+    sdk_printf(&b, "\t\t}\n\t}\n}\n");
+    if (b.oom || !b.p) { free(b.p); return NULL; }
+    return b.p;
+}
+
+static char *build_demon_player_goregraph(void)
 {
     sdk_buf b = { 0 };
-    const char *inherit = (donor_def && donor_def[0]) ? donor_def : "ai/demon/imp_coop";
-    sdk_printf(&b, "// Snapmap+ playable puppet entityDef\n{\n");
-    sdk_printf(&b, "\tinherit = "); emit_decl_escaped(&b, inherit); sdk_printf(&b, ";\n");
-    sdk_printf(&b, "\tclass = \"idAI2\";\n");
+    sdk_printf(&b, "// Snapmap+ playable demon goreGraph\n{\n\tedit = {\n\t\tobject = {\n\t\t}\n\t}\n}\n");
+    if (b.oom || !b.p) { free(b.p); return NULL; }
+    return b.p;
+}
+
+static char *build_demon_player_entitydamage(void)
+{
+    static const char *const k_groups[] = {
+        "default", "head", "neck", "chest", "gut", "stomach", "back", "spine",
+        "torso", "torso_high", "torso_mid", "torso_low", "hips", "pelvis", "body",
+        "left_arm", "left_upper_arm", "left_lower_arm", "left_forearm", "left_hand", "left_shoulder",
+        "right_arm", "right_upper_arm", "right_lower_arm", "right_forearm", "right_hand", "right_shoulder",
+        "left_leg", "left_upper_leg", "left_lower_leg", "left_thigh", "left_calf", "left_foot",
+        "right_leg", "right_upper_leg", "right_lower_leg", "right_thigh", "right_calf", "right_foot",
+        "legs", "arms", "shield", "armor", "weakpoint", "weapon", "tail", "wings", "tentacle"
+    };
+    sdk_buf b = { 0 };
+    size_t i, n = sizeof k_groups / sizeof k_groups[0];
+    sdk_printf(&b, "// Snapmap+ playable demon entityDamage\n{\n\tedit = {\n\t\tdamageGroups = {\n\t\t\tnum = %u;\n",
+               (unsigned)n);
+    for (i = 0; i < n; i++) {
+        sdk_printf(&b, "\t\t\titem[%u] = {\n\t\t\t\tgroupName = \"%s\";\n\t\t\t}\n", (unsigned)i, k_groups[i]);
+    }
+    sdk_printf(&b, "\t\t}\n\t}\n}\n");
+    if (b.oom || !b.p) { free(b.p); return NULL; }
+    return b.p;
+}
+
+static char *build_demon_player_entitydef(const frontier_parsed *fp, const char *model_ref,
+                                          const char *animweb_ref, const char *goregraph_ref,
+                                          const char *entitydamage_ref)
+{
+    sdk_buf b = { 0 };
+    char hp_str[32], walk_str[32], run_str[32], sprint_str[32], fov_str[32], cam_dist_str[32], cam_up_str[32];
+    double mul = fp->has_speed_scale ? fp->speed_scale : 1.0;
+    double walk_spd = (fp->has_walk_speed ? fp->walk_speed : 260.0) * mul;
+    double run_spd = (fp->has_run_speed ? fp->run_speed : 540.0) * mul;
+    double sprint_spd = (fp->has_sprint_speed ? fp->sprint_speed : 680.0) * mul;
+    double hp = fp->has_health ? fp->health : 600.0;
+    double fov = fp->has_fov ? fp->fov : 100.0;
+    double cam_dist = fp->has_camera_distance ? fp->camera_distance : 185.0;
+    double cam_up = fp->has_camera_up ? fp->camera_up : 64.0;
+    const char *mdl = (model_ref && model_ref[0]) ? model_ref : "player/mp/demon/revenant/revenant.md6";
+    const char *aweb = (animweb_ref && animweb_ref[0]) ? animweb_ref : "player/mp/demon/revenant/revenant";
+    const char *ggraph = (goregraph_ref && goregraph_ref[0]) ? goregraph_ref : "mp/revenant";
+    const char *edmg = (entitydamage_ref && entitydamage_ref[0]) ? entitydamage_ref : "player";
+
+    sdk_fmt(hp_str, sizeof hp_str, hp);
+    sdk_fmt(walk_str, sizeof walk_str, walk_spd);
+    sdk_fmt(run_str, sizeof run_str, run_spd);
+    sdk_fmt(sprint_str, sizeof sprint_str, sprint_spd);
+    sdk_fmt(fov_str, sizeof fov_str, fov);
+    sdk_fmt(cam_dist_str, sizeof cam_dist_str, cam_dist);
+    sdk_fmt(cam_up_str, sizeof cam_up_str, cam_up);
+
+    sdk_printf(&b, "// Snapmap+ playable demon entityDef\n{\n");
+    if (fp->base[0] && !_strnicmp(fp->base, "player/", 7)) {
+        sdk_printf(&b, "\tinherit = "); emit_decl_escaped(&b, fp->base); sdk_printf(&b, ";\n");
+    }
+    sdk_printf(&b, "\tclass = \"idDemonPlayer\";\n");
     sdk_printf(&b,
         "\teditorVars {\n"
         "\t\tplaceable = false;\n"
@@ -924,23 +1283,193 @@ static char *build_puppet_entitydef(const char *donor_def)
         "\t\tshowInRenderMode = false;\n"
         "\t}\n"
         "\tedit = {\n"
-        "\t\taiEditable = {\n"
-        "\t\t\ttempMemoryData = {\n"
-        "\t\t\t\tnum = 1;\n"
-        "\t\t\t\titem[0] = {\n"
-        "\t\t\t\t\tkey = \"smp_scripted_combat\";\n"
-        "\t\t\t\t\tvalue = 1;\n"
+        "\t\tflags = {\n"
+        "\t\t\tnoknockback = true;\n"
+        "\t\t\ttakedamage = true;\n"
+        "\t\t\tskipRenderModelReplication = true;\n"
+        "\t\t}\n"
+        "\t\trenderModelInfo = {\n"
+        "\t\t\tmodel = ");
+    emit_decl_escaped(&b, mdl);
+    sdk_printf(&b, ";\n");
+    if (fp->has_scale) {
+        char sx[32], sy[32], sz[32];
+        sdk_fmt(sx, sizeof sx, fp->scale[0]);
+        sdk_fmt(sy, sizeof sy, fp->scale[1]);
+        sdk_fmt(sz, sizeof sz, fp->scale[2]);
+        sdk_printf(&b, "\t\t\tscale = {\n\t\t\t\tx = %s;\n\t\t\t\ty = %s;\n\t\t\t\tz = %s;\n\t\t\t}\n", sx, sy, sz);
+    }
+    sdk_printf(&b,
+        "\t\t}\n"
+        "\t\tclipModelInfo = {\n"
+        "\t\t\ttype = \"CLIPMODEL_CYLINDER\";\n"
+        "\t\t\tsize = {\n"
+        "\t\t\t\tx = 80;\n"
+        "\t\t\t\ty = 80;\n"
+        "\t\t\t\tz = 160;\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t\tvalidPlayerKillRecipient = true;\n"
+        "\t\ttargetingDecl = \"default\";\n"
+        "\t\tfactionName = \"demon\";\n"
+        "\t\tactorConstants = {\n"
+        "\t\t\tperception = {\n"
+        "\t\t\t\teyeOffset = {\n"
+        "\t\t\t\t\tz = 105;\n"
+        "\t\t\t\t}\n"
+        "\t\t\t\tcrouchedEyeOffset = {\n"
+        "\t\t\t\t\tz = 105;\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t\tfootstepEffectTable = \"footsteps/mp_baron\";\n"
+        "\t\t\tfootstepEffectTable_Sprint = \"footsteps/mp_baron\";\n"
+        "\t\t\tfootstepEffectTable_SlowWalk = \"footsteps/mp_baron\";\n"
+        "\t\t\tfootstepEffectTable_CrouchWalk = \"footsteps/mp_baron\";\n"
+        "\t\t\tfootstepEffectTable_Landing = \"footsteps/mp_baron_landing\";\n"
+        "\t\t\tfootstepEffectTable_HeavyLanding = \"footsteps/mp_baron_heavylanding\";\n"
+        "\t\t\tfootstepEvents = \"footstepevents/default\";\n"
+        "\t\t}\n"
+        "\t\tactorEditable = {\n"
+        "\t\t\tentityDamageComponent = {\n"
+        "\t\t\t\tentityDamage = ");
+    emit_decl_escaped(&b, edmg);
+    sdk_printf(&b,
+        ";\n"
+        "\t\t\t}\n"
+        "\t\t}\n"
+        "\t\tgoreComponent = {\n"
+        "\t\t\tgoreGraph = ");
+    emit_decl_escaped(&b, ggraph);
+    sdk_printf(&b,
+        ";\n"
+        "\t\t}\n"
+        "\t\twalkSpeed = %s;\n"
+        "\t\trunSpeed = %s;\n"
+        "\t\tsprintSpeed = %s;\n"
+        "\t\tmaxStepHeight = 18;\n"
+        "\t\tmaxJumpHeight = 150;\n"
+        "\t\tpencilCollisionAngle = 50;\n"
+        "\t\tpencilCollisionTaperRadius = 24;\n"
+        "\t\tthirdPersonWalkAnimDatabase = {\n"
+        "\t\t\tuseWalkAnimDatabase = true;\n"
+        "\t\t\tstates = {\n"
+        "\t\t\t\tptr = {\n"
+        "\t\t\t\t\tptr[0] = {\n"
+        "\t\t\t\t\t\tstateName = \"moving\";\n"
+        "\t\t\t\t\t\tsubWebName = \"Normal\";\n"
+        "\t\t\t\t\t\tnumWalkFrames = 30;\n"
+        "\t\t\t\t\t\ttotalWalkDistance = 180;\n"
+        "\t\t\t\t\t\tnumRunFrames = 20;\n"
+        "\t\t\t\t\t\ttotalRunDistance = 320;\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\tptr[1] = {\n"
+        "\t\t\t\t\t\tstateName = \"moving_back\";\n"
+        "\t\t\t\t\t\tsubWebName = \"Normal\";\n"
+        "\t\t\t\t\t\tnumWalkFrames = 30;\n"
+        "\t\t\t\t\t\ttotalWalkDistance = 180;\n"
+        "\t\t\t\t\t\tnumRunFrames = 20;\n"
+        "\t\t\t\t\t\ttotalRunDistance = 320;\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\tptr[2] = {\n"
+        "\t\t\t\t\t\tstateName = \"strafe_left\";\n"
+        "\t\t\t\t\t\tsubWebName = \"Normal\";\n"
+        "\t\t\t\t\t\tnumWalkFrames = 30;\n"
+        "\t\t\t\t\t\ttotalWalkDistance = 180;\n"
+        "\t\t\t\t\t\tnumRunFrames = 20;\n"
+        "\t\t\t\t\t\ttotalRunDistance = 320;\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t\tptr[3] = {\n"
+        "\t\t\t\t\t\tstateName = \"strafe_right\";\n"
+        "\t\t\t\t\t\tsubWebName = \"Normal\";\n"
+        "\t\t\t\t\t\tnumWalkFrames = 30;\n"
+        "\t\t\t\t\t\ttotalWalkDistance = 180;\n"
+        "\t\t\t\t\t\tnumRunFrames = 20;\n"
+        "\t\t\t\t\t\ttotalRunDistance = 320;\n"
+        "\t\t\t\t\t}\n"
         "\t\t\t\t}\n"
         "\t\t\t}\n"
         "\t\t}\n"
-        "\t\tlootDropComponent = {\n"
-        "\t\t\tmaxDroppedItems = 0;\n"
-        "\t\t\tdroppableItems = {\n"
-        "\t\t\t\tnum = 0;\n"
+        "\t\tturnAnimData = {\n"
+        "\t\t\tdegThresholdStart = 20;\n"
+        "\t\t\tdegThresholdEnd = 5;\n"
+        "\t\t}\n"
+        "\t\tdemonHands = {\n"
+        "\t\t\tblendAliasList = {\n"
+        "\t\t\t\tnum = 2;\n"
+        "\t\t\t\titem[0] = \"core/shoot\";\n"
+        "\t\t\t\titem[1] = \"core/grapple\";\n"
+        "\t\t\t}\n"
+        "\t\t\tdeclHandsModel = \"player/mp/demon/revenant/revenant_hands.md6\";\n"
+        "\t\t\tdeclAnimWeb = \"player/mp/demon/revenant/revenant_hands\";\n"
+        "\t\t\tstartSubWeb = \"Normal\";\n"
+        "\t\t\tstartNode = \"bring_up\";\n"
+        "\t\t\thandsBobCycleData = {\n"
+        "\t\t\t\tanimWebDecl = \"player/mp/demon/revenant/revenant_hands_bob_cycle\";\n"
+        "\t\t\t\tbobCycle_default = \"demon/revenant\";\n"
+        "\t\t\t}\n"
+        "\t\t\thandsBobMinSpeedForSprint = 300;\n"
+        "\t\t\tadditiveLag = {\n"
+        "\t\t\t\tadditiveLag[0] = {\n"
+        "\t\t\t\t\thandsLagData = {\n"
+        "\t\t\t\t\t\tlagYawEnable = false;\n"
+        "\t\t\t\t\t\tlagPitchEnable = false;\n"
+        "\t\t\t\t\t\tlagForwardBackEnable = false;\n"
+        "\t\t\t\t\t\tlagStrafeEnable = false;\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t}\n"
+        "\t\t\t\tadditiveLag[1] = {\n"
+        "\t\t\t\t\thandsLagData = {\n"
+        "\t\t\t\t\t\tlagYawEnable = false;\n"
+        "\t\t\t\t\t\tlagPitchEnable = false;\n"
+        "\t\t\t\t\t\tlagForwardBackEnable = false;\n"
+        "\t\t\t\t\t\tlagStrafeEnable = false;\n"
+        "\t\t\t\t\t}\n"
+        "\t\t\t\t}\n"
+        "\t\t\t}\n"
+        "\t\t\tfxDecl = \"fx/player/mp/demon/revenant/revenant_hands\";\n"
+        "\t\t\tmeleeImpactEffect = \"melee/riflebutt\";\n"
+        "\t\t\tmeleeTraceOffset = 30;\n"
+        "\t\t}\n"
+        "\t\tthirdPersonBodyDef = \"player/mp/demonplayer_revenant_tp_body\";\n"
+        "\t\tdemonCamera = {\n"
+        "\t\t\tpitchRange = {\n"
+        "\t\t\t\tminRange = -70;\n"
+        "\t\t\t\tmaxRange = 70;\n"
+        "\t\t\t}\n"
+        "\t\t\tzOffsetMinDistance = 16;\n"
+        "\t\t\tzOffsetMaxDistance = %s;\n"
+        "\t\t\ttoTargetZOffset = %s;\n"
+        "\t\t}\n"
+        "\t\tanimWeb = ",
+        walk_str, run_str, sprint_str, cam_dist_str, cam_up_str);
+    emit_decl_escaped(&b, aweb);
+    sdk_printf(&b,
+        ";\n"
+        "\t\tspawnAnimData = {\n"
+        "\t\t\tplayerAnimNode = \"demon_possession_revenant\";\n"
+        "\t\t}\n"
+        "\t\tplayerProps = \"demon/revenant\";\n"
+        "\t\tplayerFov = %s;\n"
+        "\t\treticle = \"weaponreticle/mp/revenant\";\n"
+        "\t\tdemonHealth = {\n"
+        "\t\t\tcomponents = {\n"
+        "\t\t\t\tcomponents[0] = {\n"
+        "\t\t\t\t\tmax = %s;\n"
+        "\t\t\t\t\tdrainLimit = %s;\n"
+        "\t\t\t\t\tstarting = %s;\n"
+        "\t\t\t\t\tregenInterval = 0;\n"
+        "\t\t\t\t\tregenDelay = 0;\n"
+        "\t\t\t\t\tdamagedBy = \"DAMAGESRC_BULLET DAMAGESRC_MELEE DAMAGESRC_SPRINT_MELEE DAMAGESRC_FIRE DAMAGESRC_ELECTRICAL DAMAGESRC_FALL DAMAGESRC_CRUSH DAMAGESRC_EXPLOSIVE DAMAGESRC_CHAINSAW DAMAGESRC_ACID DAMAGESRC_PLASMA DAMAGESRC_PLASMA_BARB DAMAGESRC_FIREBALL DAMAGESRC_BFG DAMAGESRC_POISON_GAS DAMAGESRC_SYNCED_FATALITY DAMAGESRC_PUSH_BACK DAMAGESRC_RADIATION DAMAGESRC_STEAM DAMAGESRC_PLASMA_EMP DAMAGESRC_GROUNDPOUND DAMAGESRC_BERSERK DAMAGESRC_GAUSS DAMAGESRC_EMP DAMAGESRC_DEMON_SPECIAL DAMAGESRC_BARREL DAMAGESRC_GLORYKILL_SHOCKWAVE\";\n"
+        "\t\t\t\t}\n"
         "\t\t\t}\n"
         "\t\t}\n"
+        "\t\thealthModeOverrides = {\n"
+        "\t\t\tnum = 0;\n"
+        "\t\t}\n"
+        "\t\tpoiZOffset = 50;\n"
         "\t}\n"
-        "}\n");
+        "}\n",
+        fov_str, hp_str, hp_str, hp_str);
     if (b.oom || !b.p) { free(b.p); return NULL; }
     return b.p;
 }
@@ -1108,9 +1637,17 @@ static void emit_sh_props(sdk_buf *b, const sh_frontier_result *res, const front
         sdk_printf(b, "\t\t\tavatar = "); emit_decl_escaped(b, fp->avatar); sdk_printf(b, ";\n");
     }
     if (!strcmp(res->kind, "playable_demon")) {
-        char pdef[224];
-        snprintf(pdef, sizeof pdef, "%s_puppet", res->decl_name);
-        sdk_printf(b, "\t\t\tpuppet_def = "); emit_decl_escaped(b, pdef); sdk_printf(b, ";\n");
+        char ddef[224];
+        snprintf(ddef, sizeof ddef, "%s_demon", res->decl_name);
+        sdk_printf(b, "\t\t\tdemon_def = "); emit_decl_escaped(b, ddef); sdk_printf(b, ";\n");
+        if (fp->demon_model[0]) {
+            sdk_printf(b, "\t\t\tdemon_model = "); emit_decl_escaped(b, fp->demon_model); sdk_printf(b, ";\n");
+        }
+        if (!fp->animweb[0] && (fp->locomotion_group || fp->anims_group)) {
+            char adef[224];
+            snprintf(adef, sizeof adef, "%s_animweb", res->decl_name);
+            sdk_printf(b, "\t\t\tdemon_animweb = "); emit_decl_escaped(b, adef); sdk_printf(b, ";\n");
+        }
     }
     if (fp->mode[0]) {
         sdk_printf(b, "\t\t\tmode = "); emit_decl_escaped(b, fp->mode); sdk_printf(b, ";\n");
@@ -1542,6 +2079,45 @@ int sh_sdk_frontier_build(const char *path, const char *text, size_t len,
                 goto mistake;
             }
             sdk_text(&it->atoms[1], fp.avatar, sizeof fp.avatar);
+        } else if (!_stricmp(w, "demon_model")) {
+            if (it->count != 2 || (it->atoms[1].kind != SDK_A_STRING && it->atoms[1].kind != SDK_A_WORD)) {
+                sdk_say(why, why_len, &d, it->line, "'demon_model' expects a 3rd-person MD6 model path.");
+                goto mistake;
+            }
+            sdk_text(&it->atoms[1], fp.demon_model, sizeof fp.demon_model);
+        } else if (!_stricmp(w, "walk_speed")) {
+            if (it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER || !(it->atoms[1].num > 0.0)) {
+                sdk_say(why, why_len, &d, it->line, "'walk_speed' expects a positive speed in units/sec.");
+                goto mistake;
+            }
+            fp.walk_speed = it->atoms[1].num;
+            fp.has_walk_speed = 1;
+        } else if (!_stricmp(w, "run_speed")) {
+            if (it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER || !(it->atoms[1].num > 0.0)) {
+                sdk_say(why, why_len, &d, it->line, "'run_speed' expects a positive speed in units/sec.");
+                goto mistake;
+            }
+            fp.run_speed = it->atoms[1].num;
+            fp.has_run_speed = 1;
+        } else if (!_stricmp(w, "sprint_speed")) {
+            if (it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER || !(it->atoms[1].num > 0.0)) {
+                sdk_say(why, why_len, &d, it->line, "'sprint_speed' expects a positive speed in units/sec.");
+                goto mistake;
+            }
+            fp.sprint_speed = it->atoms[1].num;
+            fp.has_sprint_speed = 1;
+        } else if (!_stricmp(w, "locomotion")) {
+            if (it->count != 2 || it->atoms[1].kind != SDK_A_GROUP || !it->atoms[1].group) {
+                sdk_say(why, why_len, &d, it->line, "'locomotion' expects a { ... } block of locomotion clip aliases.");
+                goto mistake;
+            }
+            fp.locomotion_group = it->atoms[1].group;
+        } else if (!_stricmp(w, "anims")) {
+            if (it->count != 2 || it->atoms[1].kind != SDK_A_GROUP || !it->atoms[1].group) {
+                sdk_say(why, why_len, &d, it->line, "'anims' expects a { ... } block of action clip aliases.");
+                goto mistake;
+            }
+            fp.anims_group = it->atoms[1].group;
         } else if (!_stricmp(w, "health")) {
             if (it->count != 2 || it->atoms[1].kind != SDK_A_NUMBER || !(it->atoms[1].num > 0.0)) {
                 sdk_say(why, why_len, &d, it->line, "'health' expects a positive number.");
@@ -2181,26 +2757,57 @@ int sh_sdk_frontier_build(const char *path, const char *text, size_t len,
 
     /* ---- EntityDef compilation (`entities/*.decl`) + Toybox pins + companion decls ---- */
     if (!strcmp(def->name, "playable_demon")) {
-        char p_req[288], p_name[224], donor[256];
-        int emit_at_serve = 0;
-        if (fp.avatar[0]) {
-            if (!_strnicmp(fp.avatar, "entities/", 9) && salt[0]) {
-                resolve_own_decl_ref(salt, "entities/", fp.avatar, donor, sizeof donor);
-                emit_at_serve = 1;
-            } else {
-                copyz(donor, sizeof donor, fp.avatar);
-                emit_at_serve = is_stock_doom_actor(fp.avatar);
-            }
+        char d_req[288], d_name[224], aw_req[288], aw_name[224], gg_req[288], gg_name[224], ed_req[288], ed_name[224];
+        char model_ref[256] = "", animweb_ref[256] = "", md6_need[256] = "";
+        const char *need_t = NULL, *need_n = NULL;
+        size_t av_len = strlen(fp.avatar);
+        if (fp.demon_model[0]) {
+            copyz(model_ref, sizeof model_ref, fp.demon_model);
+        } else if (av_len > 4 && (!_stricmp(fp.avatar + av_len - 4, ".md6") || !_strnicmp(fp.avatar, "meshes/", 7))) {
+            copyz(model_ref, sizeof model_ref, fp.avatar);
         } else {
-            copyz(donor, sizeof donor, "ai/demon/imp_coop");
-            emit_at_serve = 1;
+            copyz(model_ref, sizeof model_ref, "player/mp/demon/revenant/revenant.md6");
         }
-        snprintf(p_name, sizeof p_name, "%s_puppet", out->decl_name);
-        snprintf(p_req, sizeof p_req, "generated/decls/entitydef/%s.decl", p_name);
-        if (!add_companion_decl(out, p_req, "entityDef", p_name, build_puppet_entitydef(donor),
-                                NULL, NULL, emit_at_serve))
+        if (!_strnicmp(model_ref, "meshes/", 7) && salt[0]) {
+            snprintf(md6_need, sizeof md6_need, "mods/%s/%s", salt, model_ref + 7);
+            need_t = "md6Def";
+            need_n = md6_need;
+        }
+        if (fp.animweb[0]) {
+            copyz(animweb_ref, sizeof animweb_ref, fp.animweb);
+        } else if (fp.locomotion_group || fp.anims_group) {
+            snprintf(aw_name, sizeof aw_name, "%s_animweb", out->decl_name);
+            snprintf(aw_req, sizeof aw_req, "generated/decls/animweb/%s.decl", aw_name);
+            if (!add_companion_decl(out, aw_req, "animWeb", aw_name,
+                                    build_demon_player_animweb(model_ref, fp.locomotion_group, fp.anims_group),
+                                    need_t, need_n, 1))
+                goto oom;
+            sdk_printf(&nb, "provides animWeb %s\n", aw_name);
+            copyz(animweb_ref, sizeof animweb_ref, aw_name);
+        } else {
+            copyz(animweb_ref, sizeof animweb_ref, "player/mp/demon/revenant/revenant");
+        }
+        snprintf(gg_name, sizeof gg_name, "%s_goregraph", out->decl_name);
+        snprintf(gg_req, sizeof gg_req, "generated/decls/goregraph/%s.decl", gg_name);
+        if (!add_companion_decl(out, gg_req, "goreGraph", gg_name,
+                                build_demon_player_goregraph(),
+                                NULL, NULL, 1))
             goto oom;
-        if (emit_at_serve) sdk_printf(&nb, "provides entityDef %s\n", p_name);
+        sdk_printf(&nb, "provides goreGraph %s\n", gg_name);
+        snprintf(ed_name, sizeof ed_name, "%s_entitydamage", out->decl_name);
+        snprintf(ed_req, sizeof ed_req, "generated/decls/entitydamage/%s.decl", ed_name);
+        if (!add_companion_decl(out, ed_req, "entityDamage", ed_name,
+                                build_demon_player_entitydamage(),
+                                NULL, NULL, 1))
+            goto oom;
+        sdk_printf(&nb, "provides entityDamage %s\n", ed_name);
+        snprintf(d_name, sizeof d_name, "%s_demon", out->decl_name);
+        snprintf(d_req, sizeof d_req, "generated/decls/entitydef/%s.decl", d_name);
+        if (!add_companion_decl(out, d_req, "entityDef", d_name,
+                                build_demon_player_entitydef(&fp, model_ref, animweb_ref, gg_name, ed_name),
+                                need_t, need_n, 1))
+            goto oom;
+        sdk_printf(&nb, "provides entityDef %s\n", d_name);
         if (!add_frontier_pin(out, 0, hex8, "TransformPlayer", "Transform Player") ||
             !add_frontier_pin(out, 0, hex8, "RevertPlayer", "Revert Player") ||
             !add_frontier_pin(out, 0, hex8, "Enable", "Enable") ||

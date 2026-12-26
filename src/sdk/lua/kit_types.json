@@ -987,6 +987,7 @@
         "id?": "string",
         "label?": "string",
         "icon?": "string",
+        "bind?": "string",
         "slot?": "string",
         "button?": "string",
         "modifier?": "\"SHIFT\"|\"CTRL\"|\"ALT\"|string",
@@ -994,6 +995,10 @@
         "cooldown?": "number",
         "charges?": "integer",
         "anim?": "string",
+        "torso_anim?": "string",
+        "torso_blend?": "number",
+        "torso_additive?": "boolean",
+        "root_motion?": "number",
         "sound?": "string",
         "fx?": "string",
         "projectile?": "string",
@@ -1035,6 +1040,7 @@
         "kind?": "\"demon\"|\"vehicle\"|\"possess\"|\"turret\"",
         "label?": "string",
         "avatar?": "string",
+        "demon_def?": "string",
         "puppet_def?": "string",
         "rune_def?": "string",
         "health?": "number",
@@ -1120,8 +1126,10 @@
         "mount_turret": "fun(player:Player, turret_ent:Entity, opts?:PlayableTurretSpec):PlayableSession?,string?",
         "revert": "fun(player:Player, reason?:string):boolean",
         "session": "fun(player:Player):PlayableSession?",
+        "hud_state": "fun(player?:Player, id?:string):table?",
         "is_transformed": "fun(player:Player, id?:string):boolean",
-        "avatar": "fun(player:Player):Entity?"
+        "avatar": "fun(player:Player):Entity?",
+        "demon": "fun(player:Player):Entity?"
       }
     }
   },

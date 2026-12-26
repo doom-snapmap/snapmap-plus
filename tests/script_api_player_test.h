@@ -7,24 +7,31 @@
 #include "script/api/player/script_api_camera.h"
 #include "script/api/player/script_api_player.h"
 
-static int failures, objects[3], present = 1, camera_present = 1;
+static int failures, objects[4], present = 1, camera_present = 1, demon_present = 0;
 static const char *source;
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s\n", __LINE__, #x); failures++; } } while (0)
 
 static void *resolve(uint32_t id)
 {
-    if ((id == 1 && !present) || (id == 3 && !camera_present)) return NULL;
-    return id >= 1 && id <= 3 ? objects + id - 1 : NULL;
+    if ((id == 1 && !present) || (id == 3 && !camera_present) || (id == 4 && !demon_present)) return NULL;
+    return id >= 1 && id <= 4 ? objects + id - 1 : NULL;
 }
 static int local_index = 1, second_player;
 static void *local(void) { return resolve(local_index); }
-static int slots(void) { return 3; }
+static int slots(void) { return demon_present ? 4 : 3; }
 static uint32_t slot_id(int n) { return n + 1; }
 static uint32_t spawn_id(void *e) { return (uint32_t)((int *)e - objects + 1); }
-static int kind(void *e) { return e == objects || (second_player && e == objects+1) ? SH_SCRIPT_KIND_PLAYER : SH_SCRIPT_KIND_OTHER; }
+static int kind(void *e)
+{
+    if (e == objects + 3 && demon_present) return SH_SCRIPT_KIND_DEMON_PLAYER;
+    return e == objects || (second_player && e == objects+1) ? SH_SCRIPT_KIND_PLAYER : SH_SCRIPT_KIND_OTHER;
+}
 static int is_class(void *e, const char *cls)
 {
-    return !strcmp(cls, "idEntity") || !strcmp(cls, kind(e)==SH_SCRIPT_KIND_PLAYER ? "idPlayer" : e == objects+2 ? "idCamera" : "idProp");
+    if (!strcmp(cls, "idEntity")) return 1;
+    if (e == objects + 3 && demon_present)
+        return !strcmp(cls, "idDemonPlayer") || !strcmp(cls, "idActor");
+    return !strcmp(cls, kind(e)==SH_SCRIPT_KIND_PLAYER ? "idPlayer" : e == objects+2 ? "idCamera" : "idProp");
 }
 static int now(int *out) { *out = 100; return 1; }
 static int list(void *c, const char *s, sh_script_file_fn fn, void *fc) { (void)c; (void)s; fn(fc, "main.lua"); return 1; }

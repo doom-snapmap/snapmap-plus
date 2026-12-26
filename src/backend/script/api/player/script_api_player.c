@@ -252,6 +252,16 @@ static void *check_player(lua_State *L, int arg, const char *call)
     return ent;
 }
 
+static void *check_player_or_demon(lua_State *L, int arg, const char *call)
+{
+    void *ent = sh_script_api_entity(L, arg, call, NULL);
+    int k;
+    if (!ent) return NULL;
+    k = (int)sh_script_api_kind(ent);
+    if (k != SH_SCRIPT_KIND_PLAYER && k != SH_SCRIPT_KIND_DEMON_PLAYER) return NULL;
+    return ent;
+}
+
 #define PLAYER_SLOTS 64 /* Players occupy the first entity slots. */
 
 static int l_players(lua_State *L)
@@ -368,7 +378,7 @@ static int l_set_invulnerable(lua_State *L)
 
 static int l_add_impulse(lua_State *L)
 {
-    void *ply = check_player(L, 1, "add_impulse");
+    void *ply = check_player_or_demon(L, 1, "add_impulse");
     float v[3];
     sh_script_api_check_vec(L, 2, "add_impulse", "impulse", v);
     int body = 0, has_point = 0;
@@ -392,7 +402,7 @@ static int l_add_impulse(lua_State *L)
 
 static int l_set_gravity(lua_State *L)
 {
-    void *ply = check_player(L, 1, "set_gravity");
+    void *ply = check_player_or_demon(L, 1, "set_gravity");
     if (lua_type(L, 2) == LUA_TNUMBER) {
         double s = sh_script_api_check_number(L, 2, "set_gravity", "gravity scale");
         lua_pushboolean(L, (ply && g_pe && g_pe->set_gravity_scale) ? g_pe->set_gravity_scale(ply, (float)s) : 0);
@@ -411,7 +421,7 @@ static int l_gravity(lua_State *L)
     void *ply;
     float v[3] = { 0, 0, -1066.0f }, scale = 1.0f;
     if (!lua_isnoneornil(L, 2)) return sh_script_refuse(L, "Use set_gravity to change gravity");
-    ply = check_player(L, 1, "gravity");
+    ply = check_player_or_demon(L, 1, "gravity");
     if (!ply || !g_pe || !g_pe->get_gravity || !g_pe->get_gravity(ply, v, &scale)) {
         lua_pushnil(L);
         return 1;
@@ -423,7 +433,7 @@ static int l_gravity(lua_State *L)
 
 static int l_water_level(lua_State *L)
 {
-    void *ply = check_player(L, 1, "water_level");
+    void *ply = check_player_or_demon(L, 1, "water_level");
     float lvl = 0.0f;
     if (!ply || !g_pe || !g_pe->get_water_level || !g_pe->get_water_level(ply, &lvl)) {
         lua_pushnumber(L, 0.0);
@@ -435,7 +445,7 @@ static int l_water_level(lua_State *L)
 
 static int l_set_water_level(lua_State *L)
 {
-    void *ply = check_player(L, 1, "set_water_level");
+    void *ply = check_player_or_demon(L, 1, "set_water_level");
     double lvl = sh_script_api_check_number(L, 2, "set_water_level", "water level");
     if (lvl < 0.0) lvl = 0.0;
     if (lvl > 1.0) lvl = 1.0;
@@ -445,7 +455,7 @@ static int l_set_water_level(lua_State *L)
 
 static int l_move_type(lua_State *L)
 {
-    void *ply = check_player(L, 1, "move_type");
+    void *ply = check_player_or_demon(L, 1, "move_type");
     int mode = -1;
     if (!ply || !g_pe || !g_pe->get_move_type || !g_pe->get_move_type(ply, &mode)) {
         lua_pushnil(L);
@@ -457,7 +467,7 @@ static int l_move_type(lua_State *L)
 
 static int l_set_move_type(lua_State *L)
 {
-    void *ply = check_player(L, 1, "set_move_type");
+    void *ply = check_player_or_demon(L, 1, "set_move_type");
     const char *name = sh_script_api_check_text(L, 2, "set_move_type", "a movement mode", SH_SCRIPT_TEXT_ANY);
     int mode = sh_script_player_move_type_id(name);
     if (mode < 0)
@@ -470,7 +480,7 @@ static int l_set_move_type(lua_State *L)
 
 static int l_is_crouching(lua_State *L)
 {
-    void *ply = check_player(L, 1, "is_crouching");
+    void *ply = check_player_or_demon(L, 1, "is_crouching");
     int c = 0;
     if (ply && g_pe && g_pe->is_crouching) g_pe->is_crouching(ply, &c);
     lua_pushboolean(L, c != 0);
@@ -479,7 +489,7 @@ static int l_is_crouching(lua_State *L)
 
 static int l_is_on_ground(lua_State *L)
 {
-    void *ply = check_player(L, 1, "is_on_ground");
+    void *ply = check_player_or_demon(L, 1, "is_on_ground");
     int g = 0;
     if (ply && g_pe && g_pe->is_on_ground) g_pe->is_on_ground(ply, &g);
     lua_pushboolean(L, g != 0);
@@ -488,7 +498,7 @@ static int l_is_on_ground(lua_State *L)
 
 static int l_view_angles(lua_State *L)
 {
-    void *ply = check_player(L, 1, "view_angles");
+    void *ply = check_player_or_demon(L, 1, "view_angles");
     float a[3] = { 0, 0, 0 };
     if (!ply || !g_pe || !g_pe->get_view_angles || !g_pe->get_view_angles(ply, a)) {
         lua_pushnil(L);
@@ -503,7 +513,7 @@ static int l_view_angles(lua_State *L)
 
 static int l_set_view_angles(lua_State *L)
 {
-    void *ply = check_player(L, 1, "set_view_angles");
+    void *ply = check_player_or_demon(L, 1, "set_view_angles");
     float a[3] = { 0, 0, 0 };
     if (lua_type(L, 2) == LUA_TTABLE) {
         static const char *const keys[] = { "pitch", "yaw", "roll" };
@@ -521,8 +531,18 @@ static int l_set_view_angles(lua_State *L)
     /* The game's own setViewAngles turns the player controller, which every movement update takes the view from. */
     {
         sh_script_earg angles = sh_script_earg_vec(a);
+        int ok = 0;
         angles.type = 'a';
-        lua_pushboolean(L, ply ? sh_script_api_event(ply, "setViewAngles", &angles, 1, NULL) : 0);
+        if (ply) {
+            if (sh_script_api_kind(ply) == SH_SCRIPT_KIND_DEMON_PLAYER) {
+                void *owner = (g_pe && g_pe->demon_owner) ? g_pe->demon_owner(ply) : NULL;
+                if (g_pe && g_pe->set_view_angles && g_pe->set_view_angles(ply, a)) ok = 1;
+                if (owner && sh_script_api_event(owner, "setViewAngles", &angles, 1, NULL)) ok = 1;
+            } else {
+                ok = sh_script_api_event(ply, "setViewAngles", &angles, 1, NULL);
+            }
+        }
+        lua_pushboolean(L, ok);
     }
     return 1;
 }
@@ -1322,10 +1342,45 @@ int sh_script_player_throw_event(void *player, const char *item, int indexed_cou
 #include "script_player_lifecycle.h"
 #endif
 
+static uint32_t g_possessed_players[PLAYER_SLOTS];
+
+static void track_possessed_player(void *player, int active)
+{
+    uint32_t sid = spawn_id_of_player(player);
+    int i, free_idx = -1;
+    if (sid == SH_SCRIPT_SPAWN_ID_NONE) return;
+    for (i = 0; i < PLAYER_SLOTS; i++) {
+        if (g_possessed_players[i] == sid) {
+            if (!active) g_possessed_players[i] = 0;
+            return;
+        }
+        if (g_possessed_players[i] == 0 && free_idx < 0) free_idx = i;
+    }
+    if (active && free_idx >= 0) g_possessed_players[free_idx] = sid;
+}
+
+static void revert_possessed_players(void)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    int i;
+    for (i = 0; i < PLAYER_SLOTS; i++) {
+        uint32_t sid = g_possessed_players[i];
+        void *ply;
+        if (!sid) continue;
+        g_possessed_players[i] = 0;
+        if (e && e->resolve && g_pe && g_pe->revert_demon) {
+            ply = e->resolve(sid);
+            if (ply && sh_script_api_kind(ply) == SH_SCRIPT_KIND_PLAYER)
+                (void)g_pe->revert_demon(ply);
+        }
+    }
+}
+
 void sh_script_player_reset(void)
 {
     /* Clear all scripted 3P clip, root-motion, decoupled body-yaw, weapon-kick overrides,
-     * and per-player button-edge state unconditionally on map end / script stop. */
+     * active playable-demon possessions, and per-player button-edge state on map end / script stop. */
+    revert_possessed_players();
     restore_timers();
 #ifndef SH_SCRIPT_PURE
     memset(spawn_seen, 0, sizeof spawn_seen);
@@ -1374,6 +1429,236 @@ static int l_skins(lua_State *L)
         if (*s->salt) { lua_pushstring(L, s->salt); lua_setfield(L, -2, "mod"); }
         lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
+    return 1;
+}
+
+static int l_become_demon(lua_State *L)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    const char *def_raw = sh_script_api_check_text(L, 2, "become_demon", "an entityDef name", 255);
+    void *player;
+    sh_demon_become_opts opts;
+    char def_buf[320];
+    const char *salt;
+    void *demon;
+
+    if (!def_raw[0])
+        sh_script_refuse(L, "\"become_demon\" needs a non-empty entityDef name");
+    memset(&opts, 0, sizeof opts);
+    if (!lua_isnoneornil(L, 3)) {
+        if (!lua_istable(L, 3))
+            sh_script_refuse(L, "\"become_demon\" needs an options table");
+        lua_getfield(L, 3, "health");
+        if (!lua_isnil(L, -1)) {
+            double v = sh_script_api_check_number(L, -1, "become_demon", "health");
+            if (!(v >= 1.0)) sh_script_refuse(L, "\"become_demon\" needs health of 1 or more");
+            opts.has_health = 1;
+            opts.health = (float)v;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "duration");
+        if (!lua_isnil(L, -1)) {
+            double v = sh_script_api_check_number(L, -1, "become_demon", "duration");
+            if (v < 0.0) sh_script_refuse(L, "\"become_demon\" needs a non-negative duration");
+            opts.has_duration = 1;
+            opts.duration = (float)v;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "camera_distance");
+        if (!lua_isnil(L, -1)) {
+            double v = sh_script_api_check_number(L, -1, "become_demon", "camera_distance");
+            if (v < 0.0) sh_script_refuse(L, "\"become_demon\" needs a non-negative camera_distance");
+            opts.has_camera_distance = 1;
+            opts.camera_distance = (float)v;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "fov");
+        if (!lua_isnil(L, -1)) {
+            double v = sh_script_api_check_number(L, -1, "become_demon", "fov");
+            if (v < 30.0 || v > 140.0) sh_script_refuse(L, "\"become_demon\" needs fov between 30 and 140");
+            opts.has_fov = 1;
+            opts.fov = (float)v;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "spawn_state");
+        if (!lua_isnil(L, -1)) {
+            if (!lua_isboolean(L, -1))
+                sh_script_refuse(L, "\"become_demon\" needs spawn_state as a boolean");
+            opts.spawn_state = lua_toboolean(L, -1);
+        }
+        lua_pop(L, 1);
+    }
+
+    player = check_player(L, 1, "become_demon");
+    if (!player || !g_pe || !g_pe->become_demon) {
+        lua_pushnil(L);
+        return 1;
+    }
+
+    salt = sh_script_salt(L);
+    if (!_strnicmp(def_raw, "native:", 7)) {
+        _snprintf_s(def_buf, sizeof def_buf, _TRUNCATE, "%s", def_raw + 7);
+    } else if (!_strnicmp(def_raw, "mods/", 5)) {
+        _snprintf_s(def_buf, sizeof def_buf, _TRUNCATE, "%s", def_raw);
+    } else {
+        const char *tail = !_strnicmp(def_raw, "entities/", 9) ? def_raw + 9 : def_raw;
+        if (salt && salt[0])
+            _snprintf_s(def_buf, sizeof def_buf, _TRUNCATE, "mods/%s/%s", salt, tail);
+        else
+            _snprintf_s(def_buf, sizeof def_buf, _TRUNCATE, "%s", tail);
+    }
+
+    if (e && e->decl) {
+        const void *d = e->decl("entityDef", def_buf);
+        const char *refusal = d ? sh_script_api_spawn_refusal(d) : NULL;
+        if (refusal) sh_script_refuse(L, "\"become_demon\" cannot spawn \"%s\": %s", def_buf, refusal);
+    }
+    sh_script_api_check_room(L, "become_demon");
+
+    demon = g_pe->become_demon(player, def_buf, &opts);
+    if (!demon) {
+        lua_pushnil(L);
+        return 1;
+    }
+    track_possessed_player(player, 1);
+    sh_script_api_push_engine_entity(L, demon);
+    return 1;
+}
+
+static int l_revert_demon(lua_State *L)
+{
+    void *player = check_player(L, 1, "revert_demon");
+    int ok = 0;
+    if (player && g_pe && g_pe->revert_demon) {
+        ok = g_pe->revert_demon(player) != 0;
+        if (ok) track_possessed_player(player, 0);
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
+static int l_demon_entity(lua_State *L)
+{
+    void *player = check_player(L, 1, "demon_entity");
+    void *demon = (player && g_pe && g_pe->demon_entity) ? g_pe->demon_entity(player) : NULL;
+    if (demon) sh_script_api_push_engine_entity(L, demon);
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int l_is_demon_player(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "is_demon_player", NULL);
+    lua_pushboolean(L, ent && sh_script_api_kind(ent) == SH_SCRIPT_KIND_DEMON_PLAYER);
+    return 1;
+}
+
+static int l_demon_owner(lua_State *L)
+{
+    void *ent = sh_script_api_entity(L, 1, "demon_owner", NULL);
+    void *owner = NULL;
+    if (ent && sh_script_api_kind(ent) == SH_SCRIPT_KIND_DEMON_PLAYER && g_pe && g_pe->demon_owner)
+        owner = g_pe->demon_owner(ent);
+    if (owner) sh_script_api_push_engine_entity(L, owner);
+    else lua_pushnil(L);
+    return 1;
+}
+
+static int l_set_demon_camera(lua_State *L)
+{
+    double dist = sh_script_api_check_number(L, 2, "set_demon_camera", "distance");
+    int dur_ms = 0, fov_ms = 0, has_fov = 0;
+    float fov = 0.0f;
+    void *ent;
+    if (dist < 0.0) sh_script_refuse(L, "\"set_demon_camera\" needs a non-negative distance");
+    if (!lua_isnoneornil(L, 3)) {
+        if (!lua_istable(L, 3))
+            sh_script_refuse(L, "\"set_demon_camera\" needs an options table");
+        lua_getfield(L, 3, "duration");
+        if (!lua_isnil(L, -1)) {
+            double d = sh_script_api_check_number(L, -1, "set_demon_camera", "duration");
+            if (d < 0.0) sh_script_refuse(L, "\"set_demon_camera\" needs a non-negative duration");
+            dur_ms = (int)floor(d * 1000.0 + 0.5);
+            fov_ms = dur_ms;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "fov");
+        if (!lua_isnil(L, -1)) {
+            double f = sh_script_api_check_number(L, -1, "set_demon_camera", "fov");
+            if (f < 30.0 || f > 140.0)
+                sh_script_refuse(L, "\"set_demon_camera\" needs fov between 30 and 140");
+            has_fov = 1;
+            fov = (float)f;
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "fov_duration");
+        if (!lua_isnil(L, -1)) {
+            double d = sh_script_api_check_number(L, -1, "set_demon_camera", "fov_duration");
+            if (d < 0.0) sh_script_refuse(L, "\"set_demon_camera\" needs a non-negative fov_duration");
+            fov_ms = (int)floor(d * 1000.0 + 0.5);
+        }
+        lua_pop(L, 1);
+    }
+    ent = sh_script_api_entity(L, 1, "set_demon_camera", NULL);
+    if (!ent || sh_script_api_kind(ent) != SH_SCRIPT_KIND_DEMON_PLAYER || !g_pe || !g_pe->set_demon_camera) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushboolean(L, g_pe->set_demon_camera(ent, (float)dist, dur_ms, has_fov, fov, fov_ms) != 0);
+    return 1;
+}
+
+static int l_set_root_motion(lua_State *L)
+{
+    double power = sh_script_api_check_number(L, 2, "set_root_motion", "power");
+    void *ent;
+    if (power < 0.0) sh_script_refuse(L, "\"set_root_motion\" needs a non-negative power");
+    ent = sh_script_api_entity(L, 1, "set_root_motion", NULL);
+    if (!ent || sh_script_api_kind(ent) != SH_SCRIPT_KIND_DEMON_PLAYER || !g_pe || !g_pe->set_root_motion) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushboolean(L, g_pe->set_root_motion(ent, (float)power) != 0);
+    return 1;
+}
+
+static int l_play_torso_anim(lua_State *L)
+{
+    const char *anim = sh_script_api_check_text(L, 2, "play_torso_anim", "an animation alias", 255);
+    int blend_ms = 100, additive = 0;
+    void *ent;
+    if (!anim[0]) sh_script_refuse(L, "\"play_torso_anim\" needs a non-empty animation alias");
+    if (!lua_isnoneornil(L, 3)) {
+        if (!lua_istable(L, 3))
+            sh_script_refuse(L, "\"play_torso_anim\" needs an options table");
+        lua_getfield(L, 3, "blend");
+        if (!lua_isnil(L, -1)) {
+            double b = sh_script_api_check_number(L, -1, "play_torso_anim", "blend");
+            if (b < 0.0) sh_script_refuse(L, "\"play_torso_anim\" needs a non-negative blend");
+            blend_ms = (int)floor(b * 1000.0 + 0.5);
+        }
+        lua_pop(L, 1);
+
+        lua_getfield(L, 3, "additive");
+        if (!lua_isnil(L, -1)) {
+            if (!lua_isboolean(L, -1))
+                sh_script_refuse(L, "\"play_torso_anim\" needs additive as a boolean");
+            additive = lua_toboolean(L, -1);
+        }
+        lua_pop(L, 1);
+    }
+    ent = sh_script_api_entity(L, 1, "play_torso_anim", NULL);
+    if (!ent || sh_script_api_kind(ent) != SH_SCRIPT_KIND_DEMON_PLAYER || !g_pe || !g_pe->play_torso_anim) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    lua_pushboolean(L, g_pe->play_torso_anim(ent, anim, blend_ms, additive) != 0);
     return 1;
 }
 
@@ -1586,8 +1871,12 @@ static void *body_of(void *player)
 
 static uint8_t *phys_of(void *player)
 {
-    uint32_t off = player_phys_offset();
-    return (player && off) ? ((uint8_t *)player + off) : NULL;
+    uint32_t off;
+    if (!player) return NULL;
+    if (sh_script_api_kind(player) == SH_SCRIPT_KIND_DEMON_PLAYER)
+        return (uint8_t *)player + 0xBA90u;
+    off = player_phys_offset();
+    return off ? ((uint8_t *)player + off) : NULL;
 }
 
 static sh_script_handle handle_for_player(void *player)
@@ -2103,6 +2392,10 @@ static void (*g_move_command_observer)(void *, int);
 
 static int clamp_i8(int v) { return v < -127 ? -127 : (v > 127 ? 127 : v); }
 
+static void *pe_demon_entity(void *player);
+static void *g_demon_vt_raw[478];
+static int   g_demon_type_ready;
+
 static void detour_filter_ucmd(void *player, uint8_t *cmd)
 {
     ((filter_ucmd_fn)g_tramp_filter)(player, cmd);
@@ -2119,6 +2412,14 @@ static void detour_filter_ucmd(void *player, uint8_t *cmd)
         void *lp = sh_entity_local_player();
         if (!lp || player != lp) return;
         sh_script_player_sync_client_mods();
+    }
+    if (g_demon_type_ready) {
+        void *dm = pe_demon_entity(player);
+        if (dm) {
+            const void *vt = NULL;
+            __try { vt = *(const void *const *)dm; } __except (av_only(GetExceptionCode())) { vt = NULL; }
+            if (vt == (const void *)&g_demon_vt_raw[1]) return;
+        }
     }
     if (!sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_PLAYER_INPUT)) return;
     {
@@ -2268,6 +2569,352 @@ static int pe_set_invulnerability(void *player, float seconds, int enabled, int 
     } __except (av_only(GetExceptionCode())) { return 0; }
 }
 
+/* ---- Concrete base idDemonPlayer runtime (build 13954591, VK + GL) ---- */
+
+#define SH_DEMON_PLAYER_SIZE        0x2E7F0u
+#define SH_DEMON_FSM_OFF            0xB278u
+#define SH_DEMON_FSM_STATES_OFF     0xB288u
+#define SH_DEMON_CAM_FOV_OFF        0x17FB4u
+#define SH_DEMON_CAM_DIST_OFF       0x17FC0u
+#define SH_DEMON_CAM_DIST_END_OFF   0x17FFCu
+#define SH_DEMON_CAM_FOV_END_OFF    0x18038u
+#define SH_DEMON_OWNER_MPTR_OFF     0x19718u
+#define SH_DEMON_OWNER_PTR_OFF      0x19720u
+#define SH_PLAYER_GET_DEMON_VSLOT   111u
+
+typedef void   *(*demon_ctor_fn)(void *self);
+typedef void    (*demon_update_speed_fn)(void *self);
+typedef void    (*demon_set_and_hide_fn)(void *demon, void *player);
+typedef void    (*demon_return_fn)(void *demon);
+typedef uint64_t(*demon_fsm_set_state_fn)(void *fsm, int state);
+typedef uint8_t (*demon_torso_blend_fn)(void *demon, const uint16_t *alias_ptr, int blend_ms, uint8_t additive);
+typedef void   *(*engine_op_new_fn)(size_t sz);
+typedef void    (*demon_init_fsm_fn)(void *demon);
+typedef void    (*demon_process_input_fn)(void *demon, const uint8_t *prev_cmd, uint8_t *cur_cmd);
+
+static demon_ctor_fn          g_fn_demon_ctor;
+static demon_update_speed_fn  g_fn_demon_update_speed;
+static demon_set_and_hide_fn  g_fn_demon_set_and_hide;
+static demon_return_fn        g_fn_demon_return_to_player;
+static demon_fsm_set_state_fn g_fn_demon_fsm_set_state;
+static demon_torso_blend_fn   g_fn_demon_torso_blend;
+static engine_op_new_fn       g_fn_engine_new;
+static demon_init_fsm_fn      g_fn_rev_init_fsm;
+static demon_process_input_fn g_fn_demon_base_process_input;
+
+static void *pe_demon_owner(void *demon);
+
+static void custom_demon_init_fsm(void *demon)
+{
+    if (!demon || !g_fn_rev_init_fsm) return;
+    g_fn_rev_init_fsm(demon);
+    /* Destroy Revenant-specific attack state 6, keeping only the 8 universal base idDemonPlayer states. */
+    __try {
+        void **slot6 = (void **)((uint8_t *)demon + SH_DEMON_FSM_STATES_OFF + 6u * sizeof(void *));
+        void *st6 = *slot6;
+        if (st6) {
+            typedef void (*dtor_fn)(void *, uint64_t);
+            dtor_fn dtor = (*(dtor_fn **)st6)[0];
+            if (dtor) dtor(st6, 1u);
+            *slot6 = NULL;
+        }
+    } __except (av_only(GetExceptionCode())) { }
+}
+
+static void custom_demon_process_input(void *demon, const uint8_t *prev_cmd, uint8_t *cur_cmd)
+{
+    if (demon && cur_cmd && sh_script_hooks_on_game_thread() && sh_script_on_owner_thread()) {
+        void *owner = pe_demon_owner(demon);
+        if (owner) {
+            if (sh_script_realm() == SH_API_REALM_CLIENT) {
+                void *lp = sh_entity_local_player();
+                if (lp && owner == lp) sh_script_player_sync_client_mods();
+            }
+            if (sh_script_hook_active(SH_SCRIPT_HOOK_BEFORE_PLAYER_INPUT)) {
+                sh_script_handle ply_h = handle_for_player(owner);
+                if (ply_h) {
+                    int forward = 0, right = 0, up = 0, inhibited = 0;
+                    uint32_t buttons = 0;
+                    int ok_read = 0;
+                    __try {
+                        forward   = (int)(int8_t)cur_cmd[SH_UCMD_FORWARD_OFF];
+                        right     = (int)(int8_t)cur_cmd[SH_UCMD_RIGHT_OFF];
+                        up        = (int)(int8_t)cur_cmd[SH_UCMD_UP_OFF];
+                        buttons   = *(const uint32_t *)(cur_cmd + SH_UCMD_BUTTONS_OFF);
+                        inhibited = cur_cmd[SH_UCMD_INHIBITED_OFF] != 0;
+                        ok_read   = 1;
+                    } __except (av_only(GetExceptionCode())) { ok_read = 0; }
+                    if (ok_read) {
+                        sh_script_player_dispatch_ucmd(ply_h, &forward, &right, &up, &buttons, &inhibited);
+                        __try {
+                            cur_cmd[SH_UCMD_FORWARD_OFF]   = (uint8_t)(int8_t)clamp_i8(forward);
+                            cur_cmd[SH_UCMD_RIGHT_OFF]     = (uint8_t)(int8_t)clamp_i8(right);
+                            cur_cmd[SH_UCMD_UP_OFF]        = (uint8_t)(int8_t)clamp_i8(up);
+                            *(uint32_t *)(cur_cmd + SH_UCMD_BUTTONS_OFF) = buttons;
+                            cur_cmd[SH_UCMD_INHIBITED_OFF] = (uint8_t)(inhibited ? 1 : 0);
+                        } __except (av_only(GetExceptionCode())) { }
+                    }
+                }
+            }
+        }
+    }
+    if (g_fn_demon_base_process_input && pe_demon_owner(demon) != NULL)
+        g_fn_demon_base_process_input(demon, prev_cmd, cur_cmd);
+}
+
+static void *custom_demon_create_instance(void)
+{
+    void *obj;
+    if (!g_fn_engine_new || !g_fn_demon_ctor || !g_demon_type_ready) return NULL;
+    obj = g_fn_engine_new(SH_DEMON_PLAYER_SIZE);
+    if (!obj) return NULL;
+    g_fn_demon_ctor(obj);
+    *(void ***)obj = &g_demon_vt_raw[1];
+    return obj;
+}
+
+static void *custom_demon_placement_create(void *buf, size_t req_size)
+{
+    if (!buf || req_size > SH_DEMON_PLAYER_SIZE || !g_fn_demon_ctor || !g_demon_type_ready) return NULL;
+    g_fn_demon_ctor(buf);
+    *(void ***)buf = &g_demon_vt_raw[1];
+    return buf;
+}
+
+static void install_concrete_demon_player(const uint8_t *module_base)
+{
+    const void *const *vt_base;
+    const void *const *vt_rev;
+    typedef void *(*get_type_fn)(void);
+    uint8_t *ti = NULL;
+    const char *tname = NULL;
+    int32_t tsize = 0;
+    DWORD old_prot = 0;
+
+    if (g_demon_type_ready) return;
+    if (!g_fn_demon_ctor || !g_fn_demon_update_speed || !g_fn_engine_new) return;
+    if (!sh_rtti_classes()) sh_rtti_build(module_base, (uintptr_t)module_base);
+    vt_base = sh_rtti_vtable("idDemonPlayer");
+    vt_rev  = sh_rtti_vtable("idDemonPlayer_Revenant");
+    if (!vt_base || !vt_rev || sh_rtti_slots(vt_base) < 477u || sh_rtti_slots(vt_rev) < 477u) {
+        backend_log("SCRIPTS: idDemonPlayer RTTI vtable check failed; custom base idDemonPlayer disabled");
+        return;
+    }
+    __try {
+        g_fn_rev_init_fsm = (demon_init_fsm_fn)vt_rev[443];
+        g_fn_demon_base_process_input = (demon_process_input_fn)vt_base[440];
+        g_demon_vt_raw[0] = (void *)vt_base[-1];
+        memcpy(&g_demon_vt_raw[1], vt_base, 477u * sizeof(void *));
+        g_demon_vt_raw[1 + 440] = (void *)custom_demon_process_input;
+        g_demon_vt_raw[1 + 443] = (void *)custom_demon_init_fsm;
+        g_demon_vt_raw[1 + 465] = (void *)g_fn_demon_update_speed;
+
+        ti = (uint8_t *)((get_type_fn)vt_base[0])();
+        if (ti) {
+            tname = *(const char *const *)ti;
+            tsize = *(const int32_t *)(ti + 0x64u);
+        }
+    } __except (av_only(GetExceptionCode())) {
+        ti = NULL;
+    }
+    if (!ti || !tname || strcmp(tname, "idDemonPlayer") != 0 || tsize != (int32_t)SH_DEMON_PLAYER_SIZE) {
+        backend_log("SCRIPTS: idDemonPlayer::Type layout mismatch; custom base idDemonPlayer disabled");
+        return;
+    }
+    sh_script_api_register_demon_vtable(&g_demon_vt_raw[1]);
+    g_demon_type_ready = 1;
+    if (VirtualProtect(ti + 0x28u, 0x40u, PAGE_READWRITE, &old_prot)) {
+        *(void **)(ti + 0x28u)  = (void *)custom_demon_create_instance;
+        *(void **)(ti + 0x30u)  = (void *)custom_demon_create_instance;
+        *(void **)(ti + 0x38u)  = (void *)custom_demon_placement_create;
+        *(uint8_t *)(ti + 0x60u) = 0u;
+        VirtualProtect(ti + 0x28u, 0x40u, old_prot, &old_prot);
+        backend_log("SCRIPTS: concrete base idDemonPlayer::Type activated (sizeof=0x2E7F0)");
+    } else {
+        g_demon_type_ready = 0;
+        sh_script_api_register_demon_vtable(NULL);
+    }
+}
+
+static void *pe_demon_entity(void *player)
+{
+    typedef void *(*get_demon_fn)(void *);
+    void *dm = NULL;
+    if (!player || sh_script_api_kind(player) != SH_SCRIPT_KIND_PLAYER) return NULL;
+    __try {
+        get_demon_fn fn = ((get_demon_fn *const *)player)[0][SH_PLAYER_GET_DEMON_VSLOT];
+        if (fn) dm = fn(player);
+    } __except (av_only(GetExceptionCode())) { dm = NULL; }
+    if (dm && sh_script_api_kind(dm) == SH_SCRIPT_KIND_DEMON_PLAYER) return dm;
+    return NULL;
+}
+
+static void *pe_demon_owner(void *demon)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    void *ply = NULL;
+    uint32_t sid = SH_SCRIPT_SPAWN_ID_NONE;
+    if (!demon || sh_script_api_kind(demon) != SH_SCRIPT_KIND_DEMON_PLAYER) return NULL;
+    __try {
+        sid = *(const uint32_t *)((const uint8_t *)demon + SH_DEMON_OWNER_MPTR_OFF);
+        ply = *(void *const *)((const uint8_t *)demon + SH_DEMON_OWNER_PTR_OFF);
+    } __except (av_only(GetExceptionCode())) { sid = SH_SCRIPT_SPAWN_ID_NONE; ply = NULL; }
+    if (e && e->resolve && sid != SH_SCRIPT_SPAWN_ID_NONE) {
+        void *resolved = e->resolve(sid);
+        if (resolved) ply = resolved;
+    }
+    return (ply && sh_script_api_kind(ply) == SH_SCRIPT_KIND_PLAYER) ? ply : NULL;
+}
+
+static int pe_set_demon_camera(void *demon, float distance, int duration_ms, int has_fov, float fov, int fov_ms)
+{
+    sh_script_earg args[5];
+    int ok;
+    if (!demon || sh_script_api_kind(demon) != SH_SCRIPT_KIND_DEMON_PLAYER) return 0;
+    args[0] = sh_script_earg_no_anim();
+    args[1] = sh_script_earg_float(distance);
+    args[2] = sh_script_earg_int(duration_ms > 0 ? duration_ms : 0);
+    args[3] = sh_script_earg_int(0);
+    args[4] = sh_script_earg_int(0);
+    ok = sh_script_api_event(demon, "ae_slideCameraToDistance", args, 5, NULL);
+    if (duration_ms <= 0) {
+        __try {
+            *(float *)((uint8_t *)demon + SH_DEMON_CAM_DIST_OFF)     = distance;
+            *(float *)((uint8_t *)demon + SH_DEMON_CAM_DIST_END_OFF) = distance;
+            ok = 1;
+        } __except (av_only(GetExceptionCode())) { }
+    }
+    if (has_fov) {
+        (void)fov_ms;
+        __try {
+            *(float *)((uint8_t *)demon + SH_DEMON_CAM_FOV_OFF)     = fov;
+            *(float *)((uint8_t *)demon + SH_DEMON_CAM_FOV_END_OFF) = fov;
+        } __except (av_only(GetExceptionCode())) { }
+    }
+    return ok;
+}
+
+static int pe_set_root_motion(void *demon, float power)
+{
+    sh_script_earg args[3];
+    if (!demon || sh_script_api_kind(demon) != SH_SCRIPT_KIND_DEMON_PLAYER) return 0;
+    args[0] = sh_script_earg_no_anim();
+    args[1] = sh_script_earg_float(power);
+    args[2] = sh_script_earg_int(1);
+    return sh_script_api_event(demon, "ae_setAnimMotionPower", args, 3, NULL);
+}
+
+static int pe_play_torso_anim(void *demon, const char *anim, int blend_ms, int additive)
+{
+    uint16_t alias = 0xFFFFu;
+    uint8_t started = 0;
+    if (!demon || !anim || !anim[0] || !g_fn_demon_torso_blend || !g_fn_md6_lookup) return 0;
+    if (sh_script_api_kind(demon) != SH_SCRIPT_KIND_DEMON_PLAYER) return 0;
+    resolve_3p_layout();
+    __try {
+        void *animator = *(void *const *)((const uint8_t *)demon + g_3p_cached_anim_off);
+        void *md6_def  = animator ? *(void *const *)((const uint8_t *)animator + SH_ALIGNED_MODEL_DEF_OFF) : NULL;
+        if (md6_def) {
+            g_fn_md6_lookup(md6_def, &alias, anim);
+            if (alias == 0xFFFFu) {
+                const char *mname = *(const char *const *)((const uint8_t *)md6_def + 0x08u);
+                if (mname && !_strnicmp(mname, "mods/", 5)) {
+                    const char *sl = strchr(mname + 5, '/');
+                    if (sl && sl > mname + 5 && (size_t)(sl - (mname + 5)) < 32u) {
+                        char salt_buf[32], cand[384];
+                        const char *tail = !_strnicmp(anim, "animations/", 11) ? anim + 11 : anim;
+                        size_t sn = (size_t)(sl - (mname + 5));
+                        memcpy(salt_buf, mname + 5, sn);
+                        salt_buf[sn] = '\0';
+                        _snprintf_s(cand, sizeof cand, _TRUNCATE, "md6/mods/%s/%s", salt_buf, tail);
+                        g_fn_md6_lookup(md6_def, &alias, cand);
+                    }
+                }
+            }
+        }
+        if (alias != 0xFFFFu)
+            started = g_fn_demon_torso_blend(demon, &alias, blend_ms, (uint8_t)(additive != 0));
+    } __except (av_only(GetExceptionCode())) { started = 0; }
+    return started != 0;
+}
+
+#define SH_DEMON_RESTORE_PLAYER_ALIVE_OFF 0xECF4u
+#define SH_DEMON_DEATH_ANIM_STARTED_OFF   0x29B81u
+#define SH_PLAYER_POSSESSION_ANIM_OFF     0x45F8Du
+
+static int pe_revert_demon(void *player)
+{
+    void *demon = pe_demon_entity(player);
+    int reverted = 0;
+    if (!demon || !g_fn_demon_return_to_player) return 0;
+    __try {
+        *(uint8_t *)((uint8_t *)demon + SH_DEMON_RESTORE_PLAYER_ALIVE_OFF) = 1;
+        *(uint8_t *)((uint8_t *)demon + SH_DEMON_DEATH_ANIM_STARTED_OFF) = 1;
+        g_fn_demon_return_to_player(demon);
+        reverted = 1;
+    } __except (av_only(GetExceptionCode())) { reverted = 0; }
+    if (!reverted) return 0;
+    (void)sh_script_api_post(demon, "remove", NULL, 0);
+    return 1;
+}
+
+static void *pe_become_demon(void *player, const char *entity_def, const sh_demon_become_opts *opts)
+{
+    const sh_script_engine *e = sh_script_api_engine();
+    float pos[3] = { 0.0f, 0.0f, 0.0f };
+    float ang[3] = { 0.0f, 0.0f, 0.0f };
+    const char *why = NULL;
+    void *demon = NULL;
+    int ok = 0;
+
+    if (!player || !entity_def || !entity_def[0] || !e || !e->spawn || !g_fn_demon_set_and_hide) return NULL;
+    if (pe_demon_entity(player)) (void)pe_revert_demon(player);
+    if (e->origin) (void)e->origin(player, pos);
+    (void)pe_get_view_angles(player, ang);
+
+    demon = e->spawn(entity_def, pos, ang[1], &why);
+    if (!demon) return NULL;
+    if (sh_script_api_kind(demon) != SH_SCRIPT_KIND_DEMON_PLAYER) {
+        (void)sh_script_api_post(demon, "remove", NULL, 0);
+        return NULL;
+    }
+    if (e->place) {
+        double rad = (double)ang[1] * (3.14159265358979323846 / 180.0);
+        float c = (float)cos(rad), s = (float)sin(rad);
+        float axis[9] = { c, s, 0.0f, -s, c, 0.0f, 0.0f, 0.0f, 1.0f };
+        (void)e->place(demon, pos, axis);
+    }
+    __try {
+        int skip_spawn = !(opts && opts->spawn_state);
+        uint8_t prev_poss = 0;
+        if (skip_spawn) {
+            prev_poss = *(const uint8_t *)((const uint8_t *)player + SH_PLAYER_POSSESSION_ANIM_OFF);
+            *(uint8_t *)((uint8_t *)player + SH_PLAYER_POSSESSION_ANIM_OFF) = 1;
+        }
+        g_fn_demon_set_and_hide(demon, player);
+        if (skip_spawn) {
+            *(uint8_t *)((uint8_t *)player + SH_PLAYER_POSSESSION_ANIM_OFF) = prev_poss;
+            if (g_fn_demon_fsm_set_state)
+                (void)g_fn_demon_fsm_set_state((uint8_t *)demon + SH_DEMON_FSM_OFF, 0);
+        }
+        ok = 1;
+    } __except (av_only(GetExceptionCode())) { ok = 0; }
+    if (!ok) return NULL;
+
+    if (opts && opts->has_health && opts->health >= 1.0f && e->ai_set_health)
+        (void)e->ai_set_health(demon, opts->health);
+    if (opts && (opts->has_camera_distance || opts->has_fov)) {
+        float dist = opts->has_camera_distance ? opts->camera_distance : 140.0f;
+        (void)pe_set_demon_camera(demon, dist, 0, opts->has_fov, opts->fov, 0);
+    } else {
+        const void *vt = NULL;
+        __try { vt = *(const void *const *)demon; } __except (av_only(GetExceptionCode())) { vt = NULL; }
+        if (vt == (const void *)&g_demon_vt_raw[1])
+            (void)pe_set_demon_camera(demon, 140.0f, 0, 0, 0.0f, 0);
+    }
+    return demon;
+}
+
 static const sh_script_player_engine k_player_engine = {
     pe_add_impulse, pe_set_velocity, pe_get_velocity,
     pe_set_gravity_vec, pe_set_gravity_scale, pe_get_gravity,
@@ -2279,7 +2926,10 @@ static const sh_script_player_engine k_player_engine = {
     pe_set_body_yaw, pe_clear_body_yaw, pe_reset_3p,
     pe_set_view_kick, pe_get_view_kick, pe_reset_view_kick,
     pe_key_down, pe_invulnerability, pe_set_invulnerability,
-    sh_skin_current, sh_skin_apply, sh_skin_available
+    sh_skin_current, sh_skin_apply, sh_skin_available,
+    pe_become_demon, pe_revert_demon, pe_demon_entity, pe_demon_owner,
+    pe_set_demon_camera, pe_set_root_motion, pe_play_torso_anim,
+    pe_set_view_angles
 };
 
 int sh_script_player_install(const uint8_t *module_base)
@@ -2312,6 +2962,21 @@ int sh_script_player_install(const uint8_t *module_base)
         g_fn_md6_lookup = (md6_lookup_alias_fn)r.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_PlayerUpdateWeaponKick, &r) == SIG_OK)
         g_fn_update_kick = (update_kick_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_DemonPlayerCtor, &r) == SIG_OK)
+        g_fn_demon_ctor = (demon_ctor_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_DemonPlayerUpdateSpeed, &r) == SIG_OK)
+        g_fn_demon_update_speed = (demon_update_speed_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_DemonPlayerSetAndHide, &r) == SIG_OK)
+        g_fn_demon_set_and_hide = (demon_set_and_hide_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_DemonPlayerReturnToPlayer, &r) == SIG_OK)
+        g_fn_demon_return_to_player = (demon_return_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_DemonPlayerFsmSetState, &r) == SIG_OK)
+        g_fn_demon_fsm_set_state = (demon_fsm_set_state_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_DemonPlayerPlayTorsoBlend, &r) == SIG_OK)
+        g_fn_demon_torso_blend = (demon_torso_blend_fn)r.addr;
+    if (sh_sig_resolve_id(module_base, SH_SIG_AudioCookieNew, &r) == SIG_OK)
+        g_fn_engine_new = (engine_op_new_fn)r.addr;
+    install_concrete_demon_player(module_base);
     sh_script_player_set_engine(&k_player_engine);
     sh_script_player_register();
     sh_script_set_hook_wanted(SH_SCRIPT_HOOK_BEFORE_PLAYER_INPUT, want_input_hook);

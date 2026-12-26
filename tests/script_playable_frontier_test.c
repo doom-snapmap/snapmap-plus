@@ -188,6 +188,24 @@ static int l_pf_trace(lua_State *L)
 static int l_pf_noop_nil(lua_State *L) { lua_pushnil(L); return 1; }
 static int l_pf_noop_true(lua_State *L) { lua_pushboolean(L, 1); return 1; }
 
+static void *f_become_demon(void *player, const char *def_name, const sh_demon_become_opts *opts)
+{
+    (void)player; (void)def_name; (void)opts;
+    g_ents[2].alive = 1;
+    g_ents[2].kind = SH_SCRIPT_KIND_DEMON_PLAYER;
+    g_ents[2].cls = "idDemonPlayer";
+    return &g_ents[2];
+}
+
+static int f_revert_demon(void *player)
+{
+    (void)player;
+    g_ents[2].alive = 0;
+    return 1;
+}
+
+static sh_script_player_engine g_player_eng;
+
 static const sh_script_api_row k_pf_rows[] = {
     { "pf_ent",     l_pf_ent,       SH_SCRIPT_API_GLOBAL, 0,            SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
     { "pf_trace",   l_pf_trace,     SH_SCRIPT_API_GLOBAL, 0,            SH_API_REALM_SHARED, SH_API_TEARDOWN_NONE, SH_API_NO_UPVALUE, 1 },
@@ -268,9 +286,9 @@ static void setup_env(void)
     g_ents[1].id = 0x01000002u; g_ents[1].alive = 1; g_ents[1].kind = SH_SCRIPT_KIND_PLAYER;
     g_ents[1].cls = "idPlayer"; g_ents[1].is_local = 0; g_ents[1].peer_index = 1;
     g_ents[1].pos[0] = 128.0f; g_ents[1].pos[1] = 64.0f; g_ents[1].pos[2] = 0.0f;
-    /* [2]: Networked puppet / terminal prop */
-    g_ents[2].id = 0x01000020u; g_ents[2].alive = 1; g_ents[2].kind = SH_SCRIPT_KIND_AI;
-    g_ents[2].cls = "idAI2"; g_ents[2].is_local = 0; g_ents[2].peer_index = -1;
+    /* [2]: Networked native idDemonPlayer instance */
+    g_ents[2].id = 0x01000020u; g_ents[2].alive = 1; g_ents[2].kind = SH_SCRIPT_KIND_DEMON_PLAYER;
+    g_ents[2].cls = "idDemonPlayer"; g_ents[2].is_local = 0; g_ents[2].peer_index = -1;
     g_ents[2].pos[0] = 132.0f; g_ents[2].pos[1] = 64.0f; g_ents[2].pos[2] = 0.0f;
     /* [3]: Networked kiosk entity */
     g_ents[3].id = 0x01000030u; g_ents[3].alive = 1; g_ents[3].kind = SH_SCRIPT_KIND_OTHER;
@@ -292,6 +310,10 @@ static void setup_env(void)
 
     sh_script_handles_set_resolver(f_resolve);
     sh_script_api_set_engine(&g_script_eng);
+    memset(&g_player_eng, 0, sizeof g_player_eng);
+    g_player_eng.become_demon = f_become_demon;
+    g_player_eng.revert_demon = f_revert_demon;
+    sh_script_player_set_engine(&g_player_eng);
     sh_script_player_register();
     sh_script_ai_register();
     sh_script_api_register();
@@ -333,7 +355,7 @@ static void test_coop_wire_replication_and_rpc(void)
         "api = 1\n"
         "local playable = require('playable')\n"
         "local frontier = require('frontier')\n"
-        "local host_ply, peer1_ply, puppet, kiosk = pf_ent(0), pf_ent(1), pf_ent(2), pf_ent(3)\n"
+        "local host_ply, peer1_ply, kiosk = pf_ent(0), pf_ent(1), pf_ent(3)\n"
         "playable.register('marauder', {\n"
         "    kind = 'demon',\n"
         "    health = 600,\n"
@@ -345,8 +367,8 @@ static void test_coop_wire_replication_and_rpc(void)
         "        { id = 'argent_dash', label = 'DASH', button = 'ACTIVATE_ABILITY', modifier = 'SHIFT', cooldown = 1.6, charges = 2 },\n"
         "    },\n"
         "})\n"
-        "local sess = playable.transform(peer1_ply, 'marauder', { avatar_entity = puppet })\n"
-        "assert(sess ~= nil and playable.is_transformed(peer1_ply, 'marauder'))\n"
+        "local sess = playable.transform(peer1_ply, 'marauder')\n"
+        "assert(sess ~= nil and sess.native_demon == true and playable.is_transformed(peer1_ply, 'marauder'))\n"
         "assert(not playable.is_transformed(host_ply))\n"
         "frontier.register_terminal('armory_kiosk', {\n"
         "    entity = kiosk,\n"
@@ -428,9 +450,9 @@ static void test_coop_wire_replication_and_rpc(void)
         "api = 1\n"
         "local playable = require('playable')\n"
         "local frontier = require('frontier')\n"
-        "local peer1_ply, puppet, kiosk = pf_ent(1), pf_ent(2), pf_ent(3)\n"
+        "local peer1_ply, kiosk = pf_ent(1), pf_ent(3)\n"
         "playable.register('marauder', { health = 600, armor = 200 })\n"
-        "assert(playable.transform(peer1_ply, 'marauder', { avatar_entity = puppet }) ~= nil)\n"
+        "assert(playable.transform(peer1_ply, 'marauder') ~= nil)\n"
         "frontier.register_terminal('armory_kiosk', {\n"
         "    entity = kiosk,\n"
         "    max_distance = 260,\n"

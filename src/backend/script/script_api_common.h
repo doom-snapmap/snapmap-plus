@@ -40,10 +40,13 @@ struct sh_animation_sample;
 struct sh_pose_driver;
 
 /* What an entity is, for the calls whose engine path depends on it. */
-#define SH_SCRIPT_KIND_GONE   0
-#define SH_SCRIPT_KIND_OTHER  1
-#define SH_SCRIPT_KIND_AI     2     /* idAI2 */
-#define SH_SCRIPT_KIND_PLAYER 3     /* idPlayer */
+#define SH_SCRIPT_KIND_GONE         0
+#define SH_SCRIPT_KIND_OTHER        1
+#define SH_SCRIPT_KIND_AI           2     /* idAI2 */
+#define SH_SCRIPT_KIND_PLAYER       3     /* idPlayer */
+#define SH_SCRIPT_KIND_DEMON_PLAYER 4     /* idDemonPlayer and subclasses */
+
+void sh_script_api_register_demon_vtable(const void *vt);
 
 /* One engine event argument or return value. type is the engine's
  * idEventArg type character:

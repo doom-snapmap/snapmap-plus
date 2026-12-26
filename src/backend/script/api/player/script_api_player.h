@@ -62,6 +62,18 @@ typedef struct sh_player_3p_anim_state {
     char     anim[128];        /* active scripted clip/alias name, or "" */
 } sh_player_3p_anim_state;
 
+typedef struct sh_demon_become_opts {
+    int   has_health;
+    float health;
+    int   has_duration;
+    float duration;
+    int   has_camera_distance;
+    float camera_distance;
+    int   has_fov;
+    float fov;
+    int   spawn_state;
+} sh_demon_become_opts;
+
 struct sh_skin_list;
 typedef struct sh_script_player_engine {
     int (*add_impulse)(void *player, const float impulse[3], int body, const float *point);
@@ -97,6 +109,14 @@ typedef struct sh_script_player_engine {
     const char *(*skin_current)(void *);
     int (*skin_apply)(void *, const char *, const char *);
     const struct sh_skin_list *(*skin_available)(void);
+    void *(*become_demon)(void *player, const char *entity_def, const sh_demon_become_opts *opts);
+    int   (*revert_demon)(void *player);
+    void *(*demon_entity)(void *player);
+    void *(*demon_owner)(void *demon);
+    int   (*set_demon_camera)(void *demon, float distance, int duration_ms, int has_fov, float fov, int fov_ms);
+    int   (*set_root_motion)(void *demon, float power);
+    int   (*play_torso_anim)(void *demon, const char *anim, int blend_ms, int additive);
+    int   (*set_view_angles)(void *player, const float ang[3]);
 } sh_script_player_engine;
 
 void sh_script_player_observe_attack(void (*observer)(void *, int));

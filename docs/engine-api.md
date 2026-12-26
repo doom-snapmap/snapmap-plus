@@ -141,7 +141,7 @@ Each module's calls and hooks are on its own page. A part is one C file of the m
 | [`game`](api/game.md) | `rules`, `time` | 31 | 4 | 2 |
 | [`net`](api/net.md) | `net`, `peer` | 41 | 6 | 1 |
 | [`physics`](api/physics.md) | `bind`, `body`, `clip`, `math`, `world` | 91 | 2 | 52 |
-| [`player`](api/player.md) | `camera`, `player` | 51 | 14 | 20 |
+| [`player`](api/player.md) | `camera`, `player` | 59 | 14 | 23 |
 | [`render`](api/render.md) | `bind`, `combat`, `environment`, `hud`, `world` | 54 | 1 | 4 |
 | [`snapmap`](api/snapmap.md) | `node`, `snapmap`, `world` | 18 | 8 | 3 |
 | [`ui`](api/ui.md) | `hud`, `input`, `movie`, `player` | 64 | 4 | 0 |

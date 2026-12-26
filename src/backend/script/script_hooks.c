@@ -1107,7 +1107,12 @@ static int player_vitals_layout(void)
 static int player_vitality(const void *player, float *total)
 {
     const uint8_t *p = (const uint8_t *)player;
-    float health, armor;
+    float health, armor, max_hp;
+    if (sh_script_api_kind((void *)player) == SH_SCRIPT_KIND_DEMON_PLAYER) {
+        if (!sh_script_api_health((void *)player, &health, &max_hp)) return 0;
+        *total = health > 0 ? health : 0;
+        return 1;
+    }
     if (!g_player_armor) return 0;
     __try {
         health = *(const float *)(p + g_player_health);
@@ -1342,7 +1347,8 @@ static void after_damage_notify(void *victim, void *inflictor, void *attacker, v
         ctx.has_health = 1;
         ctx.health = cur;
         ctx.killed = cur <= 0.0f;
-    } else if (sh_script_api_kind(victim) == SH_SCRIPT_KIND_AI &&
+    } else if ((sh_script_api_kind(victim) == SH_SCRIPT_KIND_AI ||
+                sh_script_api_kind(victim) == SH_SCRIPT_KIND_DEMON_PLAYER) &&
                engine && engine->ai_health && engine->ai_health(victim, &cur, &max)) {
         ctx.has_health = 1;
         ctx.health = cur;

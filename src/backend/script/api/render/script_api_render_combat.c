@@ -2357,7 +2357,9 @@ static int l_launch(lua_State *L)
                          lua_isnoneornil(L, 4) ? "nothing" : luaL_typename(L, 4));
     sh_script_api_check_vec(L, 4, "launch", "the velocity", vel);
     if (!(vlen(vel) > 0)) sh_script_refuse(L, "\"launch\" needs a velocity that is not zero");
-    if (self && sh_script_api_kind(self) != SH_SCRIPT_KIND_AI && sh_script_api_kind(self) != SH_SCRIPT_KIND_PLAYER)
+    if (self && sh_script_api_kind(self) != SH_SCRIPT_KIND_AI &&
+        sh_script_api_kind(self) != SH_SCRIPT_KIND_PLAYER &&
+        sh_script_api_kind(self) != SH_SCRIPT_KIND_DEMON_PLAYER)
         sh_script_refuse(L, "\"launch\" needs a player or demon");
     how.velocity = vel;
     return launch_from(L, "launch", self, self_h, decl, joint, origin, &how);

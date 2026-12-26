@@ -163,7 +163,8 @@ static int l_velocity(lua_State *L)
     sh_script_earg r;
     void *ent = sh_script_api_entity(L, 1, "velocity", NULL);
     if (!ent) return nil1(L);
-    if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER) {
+    if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER ||
+        sh_script_api_kind(ent) == SH_SCRIPT_KIND_DEMON_PLAYER) {
         float v[3];
         if (sh_script_api_player_get_velocity(ent, v)) {
             sh_script_api_push_vec(L, v);
@@ -183,7 +184,8 @@ static int l_set_velocity(lua_State *L)
     sh_script_api_check_vec(L, 2, "set_velocity", "the new velocity", v);
     ent = sh_script_api_entity(L, 1, "set_velocity", NULL);
     if (!ent) return answer(L, 0);
-    if (sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER &&
+    if ((sh_script_api_kind(ent) == SH_SCRIPT_KIND_PLAYER ||
+         sh_script_api_kind(ent) == SH_SCRIPT_KIND_DEMON_PLAYER) &&
         sh_script_api_player_set_velocity(ent, v)) {
         return answer(L, 1);
     }
@@ -292,10 +294,12 @@ static int l_set_health(lua_State *L)
         a = sh_script_earg_float((float)(n - cur));
         return answer(L, sh_script_api_event(ent, "increaseHealth", &a, 1, NULL));
     }
-    if (kind != SH_SCRIPT_KIND_AI || !health_of(ent, &cur, &max))
+    if ((kind != SH_SCRIPT_KIND_AI && kind != SH_SCRIPT_KIND_DEMON_PLAYER) || !health_of(ent, &cur, &max))
         sh_script_refuse(L, "\"set_health\" was given an entity that has no health");
     if (n < 1)
         sh_script_refuse(L, "\"set_health\" cannot take health to 0; kill with damage(...) so the death plays");
+    if (kind == SH_SCRIPT_KIND_DEMON_PLAYER && n > max)
+        return answer(L, e->ai_set_health && e->ai_set_health(ent, (float)n));
     if (n > cur) return answer(L, e->ai_heal && e->ai_heal(ent, (float)(n - cur)));
     if (n < cur) return answer(L, e->ai_set_health && e->ai_set_health(ent, (float)n));
     return answer(L, 1);
@@ -325,7 +329,7 @@ static int l_alive(lua_State *L)
     void *ent = sh_script_api_entity(L, 1, "alive", NULL);
     int kind = sh_script_api_kind(ent);
     if (kind == SH_SCRIPT_KIND_GONE) lua_pushboolean(L, 0);
-    else if (kind == SH_SCRIPT_KIND_AI || kind == SH_SCRIPT_KIND_PLAYER)
+    else if (kind == SH_SCRIPT_KIND_AI || kind == SH_SCRIPT_KIND_PLAYER || kind == SH_SCRIPT_KIND_DEMON_PLAYER)
         lua_pushboolean(L, health_of(ent, &cur, &max) ? cur > 0 : 1);
     else lua_pushboolean(L, !projectile_exploded(eng(), ent));
     return 1;

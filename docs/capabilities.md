@@ -1266,13 +1266,17 @@ The backend carries the **Graphics SDK** ([the guide](graphics-sdk.md)) and **Ar
 effects (`effects/x.decl`, `type effect`: lights, decals, shakes, flashes, screen images, blurs, flares, trails,
 models, sounds, glows, environment changes, wind and particles in plain items), environments
 (`environments/x.decl`, `type environment`), wound sites (`decls/gorewounds/x.decl`, `type wound`),
-entity/weapon/enemy/logic-node archetypes (`entities/x.decl`: `type prop`, `light`, `trigger`, `volume`, `pickup`,
-`fx_emitter`, `door`, `hazard`, `entity`, `enemy`, `weapon`, `logic_node`), and baked speech lines (`sounds/` or
+entity/weapon/enemy/playable-demon/logic-node archetypes (`entities/x.decl`: `type prop`, `light`, `trigger`, `volume`, `pickup`,
+`fx_emitter`, `door`, `hazard`, `entity`, `enemy`, `weapon`, `playable_demon`, `logic_node`, plus the Frontier interactive world
+and powerup archetypes), and baked speech lines (`sounds/` or
 `audio/`, `type speech`) are written in plain fields. The build compiles each into the game's own decls (a mistake
-fails the build with one sentence) and the server serves what the game reads; scripts play effects at a point or on
+fails the build with one sentence) and the server serves what the game reads; `type playable_demon` synthesizes a concrete
+`idDemonPlayer` definition, locomotion `animWeb` and `goreGraph` so `ply:become_demon` and `require("playable")` hand over
+player control on the engine's own playable-demon movement, camera, collision, replication and revert lifecycle without
+inheriting a stock demon's attacks; scripts play effects at a point or on
 an entity (`play_effect`), lay an environment over the view (`set_environment`, `clear_environment`), recolour an
-entity's colour regions (`demon:recolour`), and use the 783 Engine API rows across 13 modules plus 15 embedded Lua
-Domain Kits (`world`, `hud`, `combat`, `player`, `weapon`, `enemy` and its `enemy_*` submodules; see
+entity's colour regions (`demon:recolour`), and use the 792 Engine API rows across 13 modules plus 18 embedded Lua
+Domain Kits (`world`, `hud`, `combat`, `player`, `weapon`, `playable`, `frontier`, `squad`, `enemy` and its `enemy_*` submodules; see
 [engine-api.md](engine-api.md)).
 
 The backend also carries **mod scripts**: a mod's `scripts\*.lua` run during Play,

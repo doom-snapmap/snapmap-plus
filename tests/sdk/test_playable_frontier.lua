@@ -42,6 +42,7 @@ local companion_decls = {
         ["mods/zjpq12lo/ai/superheavy/marauder_wolf"] = true,
         ["mods/zjpq12lo/ai/superheavy/marauder/shield_large_b"] = true,
         ["mods/zjpq12lo/projectile_ent/ai/marauder/axe"] = true,
+        ["mods/pmr8f7s2/playable/marauder_rune_demon"] = true,
     },
     sound = {
         ["mods/zjpq12lo/play_marauder_eyes_flare_zjpq12lo"] = true,
@@ -68,18 +69,13 @@ decl = setmetatable({
             return { name = function() return name end }
         end
         local stripped = tostring(name):gsub("^native:", "")
-        if stripped:find("^projectile/") or stripped:find("^ai/demon/") or stripped:find("^prop/") then
+        if stripped:find("^projectile/") or stripped:find("^ai/demon/") or stripped:find("^prop/")
+           or stripped:find("^player/") or stripped:find("_demon$") then
             return { name = function() return stripped end }
         end
         return nil
     end,
 })
-
-function create_decl(dtype, name, src)
-    assert(src:find("smp_scripted_combat", 1, true), "dynamic puppet must set smp_scripted_combat")
-    dynamic_decls[dtype .. "|" .. name] = src
-    return true
-end
 
 -- Hook registry supporting both Server and Client realms cleanly
 local hooks = { server = {}, client = {} }
@@ -120,6 +116,7 @@ for _, kind in ipairs({
     "before_player_equipment", "before_weapon_holster",
     "before_loot_drop", "player_use", "touch", "peer_leave",
     "peer_join", "kill", "player_spawn", "spawn",
+    "entity_created", "entity_removed",
 }) do
     on[kind] = function(key_or_fn, maybe_fn)
         local tbl = cur_hooks()[kind] or {}
@@ -162,8 +159,13 @@ local function make_entity(def_name, opts)
         _alive = true,
         _exists = true,
         _is_player = opts.is_player == true,
+        _is_demon_player = opts.is_demon_player == true,
+        _demon_owner = opts.demon_owner,
+        _demon_entity = nil,
         _slot = opts.slot,
         _pos = physics.vec3(opts.x or 0, opts.y or 0, opts.z or 0),
+        _vel = physics.vec3(0, 0, 0),
+        _set_pos_calls = 0,
         _yaw = opts.yaw or 0,
         _angles = { pitch = opts.pitch or 0, yaw = opts.yaw or 0, roll = 0 },
         _hp = opts.hp or 100,
@@ -193,22 +195,37 @@ local function make_entity(def_name, opts)
         _props = opts.sh_props or {},
         _bound_to = nil,
         _impulses = {},
+        _torso_anims = {},
+        _root_motion = { power = 0, enabled = false },
+        _demon_cam_dist = 0,
     }
     function e:exists() return self._exists end
     function e:alive() return self._exists and self._alive end
     function e:spawn_id() return self._sid end
     function e:slot() return self._slot end
     function e:is_player() return self._is_player end
+    function e:is_demon_player() return self._is_demon_player == true end
+    function e:demon_owner() return self._demon_owner end
+    function e:demon_entity() return (self._demon_entity and self._demon_entity:exists()) and self._demon_entity or nil end
     function e:definition() return self._def end
     function e:decl() return self._def end
     function e:position() return physics.vec3(self._pos.x, self._pos.y, self._pos.z) end
+    function e:velocity() return physics.vec3(self._vel.x, self._vel.y, self._vel.z) end
+    function e:set_velocity(v)
+        self._vel = physics.vec3(v.x or v[1] or 0, v.y or v[2] or 0, v.z or v[3] or 0)
+        return true
+    end
     function e:eye_position()
         if type(self.is_player) == "function" and self:is_player() then
             error('"eye_position" is a demon call; this is an idPlayer.')
         end
         return physics.vec3(self._pos.x, self._pos.y, self._pos.z + 74)
     end
-    function e:set_position(p) self._pos = physics.vec3(p.x or p[1], p.y or p[2], p.z or p[3]); return true end
+    function e:set_position(p)
+        self._set_pos_calls = self._set_pos_calls + 1
+        self._pos = physics.vec3(p.x or p[1], p.y or p[2], p.z or p[3])
+        return true
+    end
     function e:yaw() return self._yaw end
     function e:set_yaw(y) self._yaw = y; return true end
     function e:view_angles() return { pitch = self._angles.pitch, yaw = self._angles.yaw, roll = self._angles.roll } end
@@ -278,7 +295,42 @@ local function make_entity(def_name, opts)
     function e:play_animation() self._play_anim_calls = self._play_anim_calls + 1; error("play_animation forbidden on co-op puppet") end
     function e:bind_to_tag(parent, tag) self._bound_to = { parent = parent, tag = tag }; return true end
     function e:bind_to_joint(parent, joint) self._bound_to = { parent = parent, joint = joint }; return true end
-    function e:bind(parent) self._bound_to = { parent = parent }; return true end
+    function e:bind(parent, oriented) self._bound_to = { parent = parent, oriented = oriented ~= false }; return true end
+    function e:unbind() self._bound_to = nil; return true end
+    function e:set_demon_camera(dist) self._demon_cam_dist = dist; return true end
+    function e:set_root_motion(pwr) self._root_motion = { power = pwr, enabled = (tonumber(pwr) or 0) > 0 }; return true end
+    function e:play_torso_anim(alias, topts)
+        self._torso_anims[#self._torso_anims + 1] = { alias = alias, opts = topts }
+        return true
+    end
+    function e:become_demon(def_name, bopts)
+        assert(self._is_player, "become_demon requires an idPlayer")
+        bopts = bopts or {}
+        local dhp = tonumber(bopts.health) or 600
+        local d = make_entity(tostring(def_name), {
+            is_player = false,
+            is_demon_player = true,
+            demon_owner = self,
+            x = self._pos.x, y = self._pos.y, z = self._pos.z,
+            yaw = self._yaw, pitch = self._angles.pitch,
+            hp = dhp, max_hp = dhp,
+            team = self._team,
+        })
+        d._demon_cam_dist = tonumber(bopts.camera_distance) or 165
+        self._demon_entity = d
+        return d
+    end
+    function e:revert_demon()
+        local d = self._demon_entity
+        if not d or not d._exists then return false end
+        self._pos = physics.vec3(d._pos.x, d._pos.y, d._pos.z)
+        self._yaw = d._yaw
+        self._angles = { pitch = d._angles.pitch, yaw = d._angles.yaw, roll = 0 }
+        d._exists = false
+        d._alive = false
+        self._demon_entity = nil
+        return true
+    end
     function e:add_impulse(imp) self._impulses[#self._impulses + 1] = imp; return true end
     function e:damage(amt) self._hp = self._hp - (tonumber(amt) or 0); if self._hp <= 0 then self._alive = false end; return true end
     function e:sh_props() return self._props end
@@ -288,6 +340,7 @@ local function make_entity(def_name, opts)
         return true
     end
     function e:remove()
+        fire_hook("server", "entity_removed", self)
         self._exists = false
         self._alive = false
         return true
@@ -296,7 +349,6 @@ local function make_entity(def_name, opts)
     function e:set_net_var(k, v)
         assert(not realm_is_client, "client must never call set_net_var")
         self._net_vars[k] = v
-        -- Replicate 0x32 ENT_SET immediately to Client realm watchers
         local prev = realm_is_client
         realm_is_client = true
         for _, w in ipairs(net_var_watchers.client) do
@@ -308,6 +360,7 @@ local function make_entity(def_name, opts)
         return true
     end
     world_entities[#world_entities + 1] = e
+    fire_hook("server", "entity_created", e)
     return e
 end
 
@@ -337,6 +390,7 @@ player = {
     end,
 }
 
+local entity_all_calls = 0
 entity = {
     spawn = function(def_name, pos, yaw)
         local spawned = make_entity(tostring(def_name), {
@@ -350,6 +404,7 @@ entity = {
         return spawned
     end,
     all = function()
+        entity_all_calls = entity_all_calls + 1
         local out = {}
         for _, e in ipairs(world_entities) do
             if e._exists then out[#out + 1] = e end
@@ -537,13 +592,19 @@ local client_frontier = with_client_peer1(function()
 end)
 
 -- ============================================================================
--- 1. Playable Marauder Transform, Abilities, 2-Peer Sync & 11-Point Revert
+-- 1. Native idDemonPlayer Marauder Transform, Abilities, 2-Peer Sync & Revert
 -- ============================================================================
 do
     local axe_casts, ssg_casts, shield_state = 0, 0, false
+    local published_feeds = {}
+    hud_kit.publish_demon = function(id, feed)
+        published_feeds[id] = feed
+        return { remove = function() published_feeds[id] = nil end }
+    end
+
     playable.register("marauder", {
         kind = "demon",
-        puppet_def = "ai/demon/marauder",
+        demon_def = "playable/marauder_rune_demon",
         health = 600,
         armor = 200,
         duration = 45.0,
@@ -552,12 +613,7 @@ do
         hide_stock_hud = { "WEAPONINFO", "RETICLE", "EQUIPMENT" },
         sound_enter = "play_marauder_eyes_flare",
         sound_exit = "play_marauder_vox_pain",
-        camera = { distance = 145, right = 26, up = 74, fov = 96, wall_pad = 12 },
-        locomotion = {
-            web_prefix = "animweb/characters/monsters/marauder/",
-            idle_node = "combat/idle",
-            run_node = "combat/run",
-        },
+        camera = { distance = 175, right = 26, up = 74, fov = 98, wall_pad = 12 },
         attachments = {
             { entity_def = "ai/superheavy/marauder/shield_large_b", tag = "shield_3" },
         },
@@ -567,7 +623,7 @@ do
                 label = "AXE WAVE",
                 button = "PRIMARY",
                 cooldown = 0.85,
-                anim = "throw/axe_throw",
+                torso_anim = "animations/characters/monsters/marauder/base/motion/combat/axe_throw_01.md6anim",
                 projectile = "projectile_ent/ai/marauder/axe",
                 on_start = function(session)
                     axe_casts = axe_casts + 1
@@ -579,7 +635,7 @@ do
                 label = "SUPER SHOTGUN",
                 button = "MELEE",
                 cooldown = 2.5,
-                anim = "shoot/quickdraw",
+                torso_anim = "animations/characters/monsters/marauder/base/motion/combat/quickdraw.md6anim",
                 on_start = function() ssg_casts = ssg_casts + 1 end,
             },
             {
@@ -589,7 +645,7 @@ do
                 modifier = "SHIFT",
                 cooldown = 1.6,
                 charges = 2,
-                anim = "evade/canned_left",
+                anim = "evade_left",
                 on_start = function(session) session.dash(720, 35) end,
             },
             {
@@ -599,18 +655,20 @@ do
                 hold = true,
                 cooldown = 0.1,
                 frontal_block_deg = 65,
-                anim = "deflect/big_into",
+                torso_anim = "animations/characters/monsters/marauder/base/motion/combat/deflect_top_left.md6anim",
                 on_start = function() shield_state = true end,
                 on_release = function() shield_state = false end,
             },
         },
-        on_damage = function(session, hit)
+        on_damage = function(_, hit)
             if shield_state and hit.frontal == true then
                 return 0
             end
             return nil
         end,
     })
+    assert(published_feeds.marauder ~= nil and type(published_feeds.marauder.state) == "function",
+        "playable.register must publish demon HUD data feed to hud.publish_demon")
 
     -- Install client watcher on Peer 1 before transforming
     with_client_peer1(function()
@@ -618,11 +676,14 @@ do
         fire_hook("client", "tick")
     end)
 
-    local rune_pedestal = make_entity("mods/pmr8f7s2/playable/marauder_rune", { x = 200, y = 100, z = 0 })
     playable.bind_archetype("playable/marauder_rune", "marauder")
+    local rune_pedestal = make_entity("mods/pmr8f7s2/playable/marauder_rune", { x = 200, y = 100, z = 0 })
 
-    -- Peer 1 uses the Marauder Demon Rune pedestal while Host Marine stays untouched
-    fire_hook("server", "player_use", peer1_marine, rune_pedestal)
+    -- Peer 1 presses USE near the Marauder Demon Rune pedestal: must find tracked O(k) rune with ZERO entity.all() scans!
+    local all_before_use = entity_all_calls
+    fire_hook("server", "before_player_input", peer1_marine, make_usercmd({ pressed = { "USE" } }))
+    assert(entity_all_calls == all_before_use, "USE interaction must use O(k) tracked props, never entity.all()")
+    assert(rune_pedestal:exists())
 
     assert(playable.is_transformed(peer1_marine) == true, "Peer 1 should be transformed")
     assert(playable.is_transformed(peer1_marine, "marauder") == true)
@@ -630,36 +691,32 @@ do
     assert(playable.is_transformed(host_marine) == false, "Host Marine must remain untransformed")
 
     local sess = playable.session(peer1_marine)
-    assert(sess ~= nil and sess.avatar ~= nil)
-    local puppet = playable.avatar(peer1_marine)
-    assert(puppet == sess.avatar and puppet:exists())
-    assert(puppet._reclaimed == true and puppet._solid == false and puppet:team() == "TEAM_ONE")
+    assert(sess ~= nil and sess.native_demon == true and sess.avatar ~= nil)
+    local demon = playable.demon(peer1_marine)
+    assert(demon == sess.avatar and demon:exists() and demon:is_demon_player() == true)
+    assert(demon:demon_owner() == peer1_marine and peer1_marine:demon_entity() == demon)
+    assert(demon:health() == 600 and demon._demon_cam_dist == 175)
     assert(#sess.attachments == 1 and sess.attachments[1]._bound_to.tag == "shield_3")
 
-    -- Carrier state during transform
-    assert(peer1_marine:opacity() == 0.0, "Marine carrier must be hidden at opacity 0")
-    assert(peer1_marine:health() == 600 and peer1_marine:armor() == 200)
-    assert(math.abs(peer1_marine:speed_scale() - 1.22) < 1e-4)
+    -- Verify HUD state data feed on both Server and Client, and ZERO 2D hud_paint draws on Default HUD!
+    local srv_hud = playable.hud_state(peer1_marine, "marauder")
+    assert(srv_hud ~= nil and srv_hud.health == 600 and srv_hud.armor == 200 and #srv_hud.abilities == 4)
 
-    -- Peer 1 Client realm received sh_playable over 0x32 net_var!
     with_client_peer1(function()
         assert(client_playable.is_transformed(peer1_marine, "marauder") == true)
-        assert(peer1_marine._fp_hands == false, "Client Peer 1 1P hands must be hidden")
-        assert(peer1_marine._fp_hands_opts and peer1_marine._fp_hands_opts.reason == 4)
+        local cli_hud = published_feeds.marauder.state(peer1_marine)
+        assert(cli_hud ~= nil and cli_hud.health == 600 and cli_hud.armor == 200 and #cli_hud.abilities == 4)
 
-        -- Verify client wall-clip camera trace pulls camera forward cleanly with drawviewer = false
-        trace_fraction = 0.5
+        -- Native idDemonPlayer uses C++ idDemonPlayerCamera directly: no Lua on.camera override and zero 2D scratch HUD rects!
         local cam_view = fire_hook("client", "camera", peer1_marine, {
             origin = peer1_marine:position(),
             angles = { pitch = 0, yaw = 90, roll = 0 },
         })
-        trace_fraction = 1.0
-        assert(type(cam_view) == "table" and cam_view.drawviewer == false and cam_view.fov == 96)
-        assert(cam_view.origin.y < 100, "3P camera must pull behind player along yaw=90")
+        assert(cam_view == nil, "native idDemonPlayer must leave camera ownership to C++ idDemonPlayerCamera")
 
         local mh = make_mock_hud()
         fire_hook("client", "hud_paint", mh)
-        assert(mh.draws.rects > 0)
+        assert(mh.draws.rects == 0, "playable.lua must never draw 2D scratch rects on Default HUD")
     end)
     assert(host_marine._fp_hands == true, "Host Marine 1P hands must remain untouched")
 
@@ -671,77 +728,79 @@ do
     assert(fire_hook("server", "before_weapon_holster", peer1_marine) == false)
     assert(fire_hook("server", "weapon_fire", host_marine) == nil)
 
-    -- Primary Axe Wave + MELEE SSG + Dual-Charge SHIFT Dash (1 charge per tap!)
+    -- Input routed directly on the idDemonPlayer entity: Primary Axe Wave + MELEE SSG + Dual-Charge SHIFT Dash!
     local cmd1 = make_usercmd({ pressed = { "PRIMARY", "MELEE" }, keys = { "SHIFT" } })
-    fire_hook("server", "before_player_input", peer1_marine, cmd1)
-    assert(axe_casts == 1 and ssg_casts == 1, "abilities must read buttons before stock inhibition")
+    fire_hook("server", "before_player_input", demon, cmd1)
+    assert(axe_casts == 1 and ssg_casts == 1, "abilities must read buttons on idDemonPlayer input")
+    assert(#demon._torso_anims == 2, "upper-body abilities must blend via play_torso_anim")
     assert(cmd1.cleared.PRIMARY == true and cmd1.cleared.MELEE == true and cmd1.cleared.CHANGEWEAPON == true)
     assert(sess.ability_state.argent_dash.charges == 1, "single SHIFT press must consume exactly 1 of 2 charges")
-    assert(#peer1_marine._impulses == 1)
+    assert(demon:velocity():length() > 700, "dash must propel idDemonPlayer via native physics set_velocity")
 
     -- Holding SHIFT on next frame must NOT burn the 2nd dash charge
     sim_time = sim_time + 0.1
     local cmd_hold_shift = make_usercmd({ keys = { "SHIFT" } })
-    fire_hook("server", "before_player_input", peer1_marine, cmd_hold_shift)
+    fire_hook("server", "before_player_input", demon, cmd_hold_shift)
     assert(sess.ability_state.argent_dash.charges == 1, "held SHIFT must not double-consume charges")
 
-    -- Releasing and tapping SHIFT consumes the 2nd dash charge, then tick recharges both
-    fire_hook("server", "before_player_input", peer1_marine, make_usercmd({}))
+    -- Releasing and tapping SHIFT consumes the 2nd dash charge, then tick recharges with ZERO set_position & ZERO entity.all()!
+    fire_hook("server", "before_player_input", demon, make_usercmd({}))
     sim_time = sim_time + 0.1
-    fire_hook("server", "before_player_input", peer1_marine, make_usercmd({ keys = { "SHIFT" } }))
+    fire_hook("server", "before_player_input", demon, make_usercmd({ keys = { "SHIFT" } }))
     assert(sess.ability_state.argent_dash.charges == 0)
 
+    -- Simulate engine idPhysics_Player advancing demon to (240, 180, 0) natively
+    demon._pos = physics.vec3(240, 180, 0)
+    local all_before_tick = entity_all_calls
     sim_time = sim_time + 1.65
-    peer1_marine:set_position({ 240, 180, 0 })
     fire_hook("server", "tick")
     assert(sess.ability_state.argent_dash.charges == 1, "1st dash charge must recharge after 1.6s")
-    assert((puppet:position() - peer1_marine:position()):length() < 0.01, "puppet must track carrier position")
-    assert(puppet._play_anim_calls == 0, "puppet must never call play_animation")
+    assert(demon._set_pos_calls == 0 and peer1_marine._set_pos_calls == 0,
+        "native idDemonPlayer must execute ZERO set_position calls per tick")
+    assert(entity_all_calls == all_before_tick,
+        "server tick must execute ZERO entity.all() scans")
+    assert(demon._play_anim_calls == 0)
 
-    -- Directional Argent Shield blocks frontal hit (0 dmg) and releases cleanly
-    fire_hook("server", "before_player_input", peer1_marine, make_usercmd({ held = { "SECONDARY" } }))
+    -- Directional Argent Shield blocks frontal hit on demon (0 dmg) and releases cleanly
+    fire_hook("server", "before_player_input", demon, make_usercmd({ held = { "SECONDARY" } }))
     assert(shield_state == true)
     local pre_hp = sess.demon_hp
-    fire_hook("server", "before_damage", peer1_marine, { amount = 120, attacker = target_imp, frontal = true })
+    assert(fire_hook("server", "before_damage", demon, { amount = 120, attacker = target_imp, frontal = true }) == false)
     assert(sess.demon_hp == pre_hp, "frontal hit against raised Argent Shield must deal 0 damage")
 
-    fire_hook("server", "before_player_input", peer1_marine, make_usercmd({}))
+    fire_hook("server", "before_player_input", demon, make_usercmd({}))
     assert(shield_state == false)
 
-    -- Lethal hit under demount_on_zero intercepts Marine death and executes 11-Point Lossless Revert!
+    -- Lethal hit on idDemonPlayer under demount_on_zero calls revert_demon() and preserves the Slayer at demon's position!
     local attachment_ref = sess.attachments[1]
-    local cancel_verdict = fire_hook("server", "before_damage", peer1_marine, { amount = 950, attacker = target_imp })
-    assert(cancel_verdict == false, "demount_on_zero must intercept and cancel lethal Marine damage")
+    local cancel_verdict = fire_hook("server", "before_damage", demon, { amount = 950, attacker = target_imp })
+    assert(cancel_verdict == false, "demount_on_zero must intercept lethal idDemonPlayer damage before Killed forwards to Slayer")
     assert(playable.is_transformed(peer1_marine) == false)
 
-    -- Verify ALL 11 points of the Marine Revert Contract!
-    assert(peer1_marine:alive() == true, "Marine must survive lethal demon-form depletion")
-    assert(peer1_marine:skin() == "sentinel_praetor", "1. Skin restored")
-    assert(peer1_marine:opacity() == 1.0, "2. Opacity restored")
+    -- Verify clean ReturnToPlayer handover & Marine state preservation!
+    assert(peer1_marine:alive() == true, "Marine must survive demon-form depletion")
+    assert((peer1_marine:position() - physics.vec3(240, 180, 0)):length() < 0.01,
+        "ReturnToPlayer must hand position back from idDemonPlayer to Slayer")
+    assert(peer1_marine:skin() == "sentinel_praetor")
+    assert(peer1_marine:opacity() == 1.0)
     with_client_peer1(function()
         assert(client_playable.is_transformed(peer1_marine) == false)
-        assert(peer1_marine._fp_hands == true, "3. 1P Hands restored on client via sh_playable = nil")
+        assert(client_playable.hud_state(peer1_marine) == nil)
     end)
-    assert(peer1_marine:active_weapon() == "weapon/player/double_barrel", "4a. Active weapon restored")
+    assert(peer1_marine:active_weapon() == "weapon/player/double_barrel")
     local ml, mc, mr = peer1_marine:weapon_magazine()
-    assert(ml == 2 and mc == 2 and mr == 28, "4b. 0x12 magazine untouched")
-    assert(peer1_marine:health() == 135 and peer1_marine:max_health() == 150, "5a. Pre-rune HP restored")
-    assert(peer1_marine:armor() == 80 and peer1_marine:max_armor() == 100, "5b. Pre-rune Armor restored")
-    assert(peer1_marine:is_invulnerable() == false, "6. Invulnerability restored")
-    assert(peer1_marine:move_type() == "normal", "7a. Move type restored")
-    assert(math.abs(peer1_marine:speed_scale() - 1.0) < 1e-4, "7b. speedScalar restored")
-    local _, gs = peer1_marine:gravity()
-    assert(math.abs(gs - 1.0) < 1e-4, "7c. Gravity scale restored")
-    assert(peer1_marine._body_yaw_cleared == true and peer1_marine._tp_stopped == true, "8. Body yaw & 3P anim cleared")
-    assert(peer1_marine:net_var("sh_playable") == nil, "9 & 10. sh_playable cleared for camera & HUD")
-    assert(not puppet:exists() and not attachment_ref:exists(), "11. Puppet and bound attachments destroyed")
+    assert(ml == 2 and mc == 2 and mr == 28)
+    assert(peer1_marine:health() == 135 and peer1_marine:max_health() == 150)
+    assert(peer1_marine:armor() == 80 and peer1_marine:max_armor() == 100)
+    assert(peer1_marine:net_var("sh_playable") == nil)
+    assert(not demon:exists() and not attachment_ref:exists(), "idDemonPlayer and attachments must be cleaned up on revert")
 end
 
 -- ============================================================================
 -- 2. Peer 1 Disconnect Mid-Flight Cleanup, Possession & Turret Clamping/Heat
 -- ============================================================================
 do
-    -- Flying vehicle transform + sudden Peer 1 disconnect cleanup
+    -- Flying vehicle transform + sudden Peer 1 disconnect cleanup (zero per-tick set_position)
     playable.register_vehicle("cacodemon_flyer", {
         avatar = "ai/demon/imp_coop",
         flight = true,
@@ -753,20 +812,40 @@ do
     assert(vsess ~= nil and peer1_marine:move_type() == "noclip")
     local v_puppet = vsess.avatar
     local v_att = vsess.attachments[1]
+    assert(v_puppet._bound_to and v_puppet._bound_to.parent == peer1_marine,
+        "vehicle must bind once via idEntity::Bind")
+    with_client_peer1(function()
+        trace_fraction = 0.5
+        local cam_view = fire_hook("client", "camera", peer1_marine, {
+            origin = peer1_marine:position(),
+            angles = { pitch = 0, yaw = 90, roll = 0 },
+        })
+        trace_fraction = 1.0
+        assert(type(cam_view) == "table" and cam_view.drawviewer == false)
+    end)
+    sim_time = sim_time + 0.1
+    fire_hook("server", "tick")
+    assert(v_puppet._set_pos_calls == 0, "vehicle must execute ZERO per-tick set_position calls")
     fire_hook("server", "peer_leave", net.peer(1))
     assert(playable.is_transformed(peer1_marine) == false)
     assert(peer1_marine:move_type() == "normal")
-    assert(not v_puppet:exists() and not v_att:exists(), "peer_leave must destroy puppet & attachments")
+    assert(not v_puppet:exists() and not v_att:exists(), "peer_leave must destroy vehicle & attachments")
 
-    -- Mind-control playable.possess ("anchor" mode + safe demount on host AI death)
+    -- Mind-control playable.possess ("anchor" mode + zero set_position + safe demount on host AI death)
     local knight = make_entity("ai/demon/hellknight", { x = 500, y = 500, z = 0, hp = 400, max_hp = 400, team = "TEAM_TWO" })
     local anchor_start = host_marine:position()
+    host_marine._set_pos_calls = 0
     local psess = playable.possess(host_marine, knight, { mode = "anchor" })
     assert(psess ~= nil and host_marine:is_invulnerable() == true and host_marine:opacity() == 0.0)
+    assert(host_marine:move_type() == "freeze", "anchor carrier must freeze once without per-tick set_position")
     assert(knight:team() == "TEAM_ONE" and knight._reclaimed == true)
 
     fire_hook("server", "before_player_input", host_marine, make_usercmd({ forward = 127 }))
-    assert((knight:position() - physics.vec3(500, 500, 0)):length() > 1.0, "anchor mode input must steer possessed AI")
+    sim_time = sim_time + 0.05
+    fire_hook("server", "tick")
+    assert(knight:velocity():length() > 300.0, "anchor mode input must steer possessed AI via set_velocity")
+    assert(knight._set_pos_calls == 0 and host_marine._set_pos_calls == 0,
+        "anchor mode possession must execute ZERO set_position calls")
     assert((host_marine:position() - anchor_start):length() < 0.01, "anchor carrier must stay at anchor origin")
 
     -- Killing the possessed demon safely reverts the Marine without killing the Marine!
@@ -774,8 +853,9 @@ do
     fire_hook("server", "kill", knight)
     assert(playable.is_transformed(host_marine) == false)
     assert(host_marine:alive() == true and host_marine:is_invulnerable() == false and host_marine:opacity() == 1.0)
+    assert(host_marine:move_type() == "normal")
 
-    -- Mountable/Hybrid Turret: yaw/pitch clamping, heat -> overheat -> cool, dismount
+    -- Mountable/Hybrid Turret: bind once, yaw/pitch clamping on input, heat -> overheat -> cool, dismount
     playable.register_turret("frontier/sentinel_turret", {
         mode = "hybrid",
         yaw_limit = 75,
@@ -789,14 +869,20 @@ do
     local turret_ent = make_entity("mods/pmr8f7s2/frontier/sentinel_turret", { x = 100, y = 0, z = 0, yaw = 0 })
     local tsess = playable.mount_turret(host_marine, turret_ent)
     assert(tsess ~= nil)
+    assert(host_marine._bound_to and host_marine._bound_to.parent == turret_ent,
+        "mounted turret must bind player once via idEntity::Bind")
+    local pos_calls_after_mount = host_marine._set_pos_calls
     -- Peer 1 cannot mount an occupied turret
     local denied, reason = playable.mount_turret(peer1_marine, turret_ent)
     assert(denied == nil and reason == "occupied")
 
-    -- Aim outside +/-75 yaw and -30..50 pitch -> sync clamps angles cleanly
+    -- Aim outside +/-75 yaw and -30..50 pitch -> input clamps angles cleanly with ZERO per-tick set_position
     host_marine:set_view_angles(80, 130, 0)
     sim_time = sim_time + 0.1
+    fire_hook("server", "before_player_input", host_marine, make_usercmd({}))
     fire_hook("server", "tick")
+    assert(host_marine._set_pos_calls == pos_calls_after_mount,
+        "mounted turret must execute ZERO per-tick set_position calls")
     local clamped = host_marine:view_angles()
     assert(math.abs(clamped.yaw - 75) < 0.5 and math.abs(clamped.pitch - 50) < 0.5, "turret must clamp view cone")
 
@@ -806,11 +892,19 @@ do
     fire_hook("server", "before_player_input", host_marine, make_usercmd({ held = { "PRIMARY" } }))
     assert(tsess.overheated == true, "turret must overheat at heat >= 1.0")
 
-    -- Dismount via USE restores pre-mount Marine position
+    -- Dismount via USE unbinds and restores pre-mount Marine position, and a trailing USE+E frame
+    -- during the same physical keypress must NOT re-mount the turret.
     sim_time = sim_time + 0.35
-    fire_hook("server", "before_player_input", host_marine, make_usercmd({ pressed = { "USE" } }))
+    fire_hook("server", "before_player_input", host_marine, make_usercmd({ keys = { "E" } }))
     assert(playable.is_transformed(host_marine) == false)
+    sim_time = sim_time + 0.016
+    fire_hook("server", "before_player_input", host_marine, make_usercmd({ pressed = { "USE" }, keys = { "E" } }))
+    fire_hook("server", "player_use", host_marine, turret_ent)
+    assert(playable.is_transformed(host_marine) == false, "trailing USE frame on dismount must not re-mount turret")
+    assert(host_marine._bound_to == nil)
     assert((host_marine:position() - anchor_start):length() < 0.01)
+    sim_time = sim_time + 0.25
+    fire_hook("server", "before_player_input", host_marine, make_usercmd({}))
 end
 
 -- ============================================================================
@@ -905,7 +999,6 @@ do
     -- Peer 1 moves cursor onto button rect (420..860, 290..344 in 1280x720 virtual space -> 640, 310; screen is 1920x1080 -> scale 1.5 -> 960, 465)
     with_client_peer1(function()
         assert(cursor_state.on == true, "opening terminal must enable cursor on client")
-        -- Debounce frame with mouse up, then click frame with MOUSE1 down inside button hitbox
         cursor_state.x, cursor_state.y = 960, 465
         keys_down.MOUSE1 = false
         fire_hook("client", "hud_paint", make_mock_hud())
@@ -1002,7 +1095,6 @@ do
     assert(ally._enemy == target_imp)
 
     -- Wave Director: strictly enforces <= 12 active AI cap even when wave requests 20 demons!
-    -- Clear prior non-player AI from world_entities first so our count is exact.
     for _, e in ipairs(world_entities) do
         if not e._is_player then e:remove() end
     end
@@ -1025,36 +1117,30 @@ do
     wd:step(sim_time)
     assert(wd:active_count() == 12, "wave_director must cap concurrent spawned AI at 12, got " .. tostring(wd:active_count()))
 
-    -- Another tick while all 12 are alive must spawn 0 additional AI
     sim_time = sim_time + 1.0
     wd:step(sim_time)
     assert(wd:active_count() == 12)
 
-    -- Kill 5 demons -> next step spawns 5 replacements (bringing total spawned to 17, active = 12)
     for i = 1, 5 do wd.active_units[i]:remove() end
     sim_time = sim_time + 0.5
     wd:step(sim_time)
     assert(wd:active_count() == 12)
 
-    -- Kill 10 demons -> next step spawns remaining 3 (total spawned = 20, active = 5)
     for i = 1, 10 do wd.active_units[i]:remove() end
     sim_time = sim_time + 0.5
     wd:step(sim_time)
     assert(wd:active_count() == 5)
 
-    -- Kill final 5 demons -> wave clears and OnAllWavesComplete fires!
     for i = 1, #wd.active_units do wd.active_units[i]:remove() end
     sim_time = sim_time + 0.5
     wd:step(sim_time)
     assert(waves_cleared == 1 and all_done == true and wd.completed == true)
 
-    -- Regression: playable.register in scripts/*.lua must defer fallback HUD theme registration
-    -- so an authored scripts/huds/*.lua loading afterwards can register spec.hud_theme cleanly.
+    -- Regression: playable.register in scripts/*.lua must allow an authored scripts/huds/*.lua
+    -- loading afterwards to register spec.hud_theme cleanly.
     playable.register("authored_hud_demon", {
-        puppet_def = "ai/demon/marauder",
         hud_theme = "authored_sentinel_hud",
     })
-    local hud_kit = require("hud")
     local custom_th = hud_kit.register_theme("authored_sentinel_hud", {
         virtual_size = { 1280, 720 },
         slots = { vitals = function() end },
@@ -1063,7 +1149,7 @@ do
     custom_th.remove()
 
     -- Regression: idProp_Coop pedestals/kiosks/turrets in DOOM 2016 do not fire native on.touch
-    -- or on.player_use; server tick proximity + before_player_input E-edge must activate them cleanly.
+    -- or on.player_use; O(k) tracked server tick proximity + before_player_input E-edge must activate them cleanly.
     host_marine:set_position(physics.vec3(100, 200, 0))
     host_marine:set_view_angles(0, 0, 0)
     playable.bind_archetype("playable/prox_marauder_rune", "marauder")
@@ -1071,15 +1157,19 @@ do
         x = 148, y = 200, z = 0,
         class = "idProp_Coop",
     })
+    local all_before_prox = entity_all_calls
     sim_time = sim_time + 3.0
     for _, fn in pairs(hooks.server.tick) do fn() end
+    assert(entity_all_calls == all_before_prox, "proximity scan must use O(k) tracked props, never entity.all()")
     assert(playable.is_transformed(host_marine, "marauder") == true, "proximity contact on idProp_Coop rune must transform player")
+    local host_demon = playable.demon(host_marine)
+    assert(host_demon ~= nil and host_demon:is_demon_player() == true)
 
-    -- Hold-R manual revert + 2.0s post-revert cooldown prevents immediate re-transform loop
+    -- Hold-R manual revert on idDemonPlayer + 2.0s post-revert cooldown prevents immediate re-transform loop
     local hold_r = make_usercmd({ keys = { "R" } })
-    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, hold_r) end
+    for _, fn in pairs(hooks.server.before_player_input) do fn(host_demon, hold_r) end
     sim_time = sim_time + 0.70
-    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, hold_r) end
+    for _, fn in pairs(hooks.server.before_player_input) do fn(host_demon, hold_r) end
     assert(playable.is_transformed(host_marine) == false, "hold-R must revert Playable Marauder")
     sim_time = sim_time + 0.25
     for _, fn in pairs(hooks.server.tick) do fn() end

@@ -824,7 +824,7 @@ static int l_try_travel(lua_State *L)
         lua_pop(L,3);
     }
     void *actor=sh_script_api_entity(L,1,"try_travel",NULL);
-    int kind=sh_script_api_kind(actor),player=kind==SH_SCRIPT_KIND_PLAYER;
+    int kind=sh_script_api_kind(actor),player=kind==SH_SCRIPT_KIND_PLAYER || kind==SH_SCRIPT_KIND_DEMON_PLAYER;
     if (!actor) return travel_failure(L,"gone");
     if (!player && kind!=SH_SCRIPT_KIND_AI) return travel_failure(L,"not_actor");
     if (!sh_script_api_health(actor,&hp,&max_hp) || !(hp>0)) return travel_failure(L,"inactive");

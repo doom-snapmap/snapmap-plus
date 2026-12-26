@@ -69,10 +69,19 @@ end
 
 local function forward_from_entity(ent)
     if ent then
-        local view = ent:is_player() and ent:view_angles()
+        local is_ply = ent:is_player() or (type(ent.is_demon_player) == "function" and ent:is_demon_player())
+        local view = is_ply and type(ent.view_angles) == "function" and ent:view_angles()
         if view then return physics.angle_vectors(view) end
-        local axis = ent:axis()
-        if axis then return axis.forward end
+        if type(ent.axis) == "function" then
+            local axis = ent:axis()
+            if axis then return axis.forward end
+        end
+        if type(ent.yaw) == "function" then
+            local y = ent:yaw()
+            if type(y) == "number" then
+                return physics.angle_vectors({ pitch = 0, yaw = y, roll = 0 })
+            end
+        end
     end
     return physics.vec3(1, 0, 0)
 end

@@ -77,6 +77,14 @@ Player physics, movement mode, view angles and the input record that on.before_p
 | `ply:is_invulnerable()` | `boolean\|nil` | server (`client_callable`) | none | Returns whether the timer protects this player, false for a gone player or nil if the state cannot be read. |
 | `ply:set_invulnerable(duration)` | `boolean` | server | entity | Protects this player for a duration in seconds or until cleared with false or zero. |
 | `cmd:button(button)` | `integer` | server (`client_callable`) | none | Returns the selected button bits still set in this frame after preceding edits. |
+| `ply:become_demon(entity_def [, opts])` | `entity\|nil` | server | entity | Spawns an idDemonPlayer entityDef and hands control of this player to it on the native playable-demon lifecycle. Options: `health` (number) Initial and maximum demon health override; `duration` (number) Timed possession duration in seconds, or 0 for unlimited; `camera_distance` (number) Third-person camera orbit distance in game units, or 0 for first-person; `fov` (number) Demon camera field of view in degrees; `spawn_state` (boolean) Keep the stock spawning FSM state instead of entering ambient control at once. |
+| `ply:revert_demon()` | `boolean` | server | entity | Returns a possessed player from demon form back to human control and removes the demon entity. |
+| `ply:demon_entity()` | `entity\|nil` | server (`client_callable`) | none | Returns the active idDemonPlayer entity currently possessing this player, or nil when in human form. |
+| `e:is_demon_player()` | `boolean` | server (`client_callable`) | none | Returns true when this entity is an idDemonPlayer actor. |
+| `e:demon_owner()` | `player\|nil` | server (`client_callable`) | none | Returns the human player hidden inside an idDemonPlayer entity, or nil for other entities. |
+| `e:set_demon_camera(distance [, opts])` | `boolean` | server | entity | Slides an idDemonPlayer camera to a third-person orbit distance or back to first-person at distance zero. Options: `duration` (number) Slide duration in seconds, 0 by default; `fov` (number) Optional target field of view in degrees; `fov_duration` (number) FOV transition duration in seconds, defaulting to duration. |
+| `e:set_root_motion(power)` | `boolean` | server | entity | Sets animation root-motion power on an idDemonPlayer, engaging collision-swept root motion above zero and normal physics at zero. |
+| `e:play_torso_anim(anim [, opts])` | `boolean` | server | entity | Plays an upper-body animation alias on an idDemonPlayer torso channel while lower-body locomotion continues. Options: `blend` (number) Blend duration in seconds, 0.1 by default; `additive` (boolean) Play additively on the torso channel, false by default. |
 
 | Hook | Handler returns | Combines | Realm | What it does |
 |---|---|---|---|---|

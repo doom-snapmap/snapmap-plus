@@ -292,6 +292,9 @@
 "script_api_player.gen.h body_yaw l_body_yaw SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h is_invulnerable l_is_invulnerable SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 "script_api_player.gen.h button cmd_button SH_SCRIPT_API_FIELD SH_API_NS_CMD SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_player.gen.h demon_entity l_demon_entity SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_player.gen.h is_demon_player l_is_demon_player SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
+"script_api_player.gen.h demon_owner l_demon_owner SH_SCRIPT_API_METHOD SH_API_KIND_ENTITY SH_API_REALM_SERVER SH_API_NO_UPVALUE",
 
 /* player camera */
 "script_api_player_camera.gen.h third_person_body l_third_person_body SH_SCRIPT_API_METHOD SH_API_KIND_PLAYER SH_API_REALM_CLIENT SH_API_NO_UPVALUE",

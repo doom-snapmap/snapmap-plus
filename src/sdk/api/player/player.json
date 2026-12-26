@@ -671,6 +671,126 @@
       "covers": ["player.idPlayer.EndSync"],
       "probe": { "fixture": "arena_player", "frames": 8, "lua": "p=assert(player.local_player()); seen=false; on.sync_end('pevent',function(v,x,y) if v==p and (x==victim) then seen=true end end); if net.is_client() then return end; assert(p:set_move_type('normal')); local at=fixture_entity('sync_1'):position(); local best=math.huge; for _,a in ipairs(all('ai')) do if a:alive() then local v=a:position(); local dist=(v.x-at.x)^2+(v.y-at.y)^2; if dist<best then best=dist; victim=a end end end; local v=assert(victim):position(); assert(p:set_position({v.x-60,v.y,v.z+1}) and p:set_view_angles(10,0)); assert(victim:request_pain('STAGGER_VULNERABLE',1)); ", "expect": "(function() on.sync_end('pevent',nil); return seen end)()", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 }, "provoke": { "step": "keys", "params": { "seq": "hold:f:0.18", "settle_ms": 3800 } } },
       "doc": "Reports the end of a synchronized interaction before the partner is released."
+    },
+    {
+      "name": "become_demon", "form": "method", "on": "player", "c": "l_become_demon",
+      "args": [
+        { "name": "entity_def", "type": "string" },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "entity|nil", "doc": "The spawned idDemonPlayer entity handle, or nil when refused." }
+      ],
+      "opts": [
+        { "name": "health", "type": "number", "doc": "Initial and maximum demon health override." },
+        { "name": "duration", "type": "number", "doc": "Timed possession duration in seconds, or 0 for unlimited." },
+        { "name": "camera_distance", "type": "number", "doc": "Third-person camera orbit distance in game units, or 0 for first-person." },
+        { "name": "fov", "type": "number", "doc": "Demon camera field of view in degrees." },
+        { "name": "spawn_state", "type": "boolean", "doc": "Keep the stock spawning FSM state instead of entering ambient control at once." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["DemonPlayerCtor", "DemonPlayerUpdateSpeed", "DemonPlayerSetAndHide", "DemonPlayerReturnToPlayer", "DemonPlayerFsmSetState", "AudioCookieNew"],
+      "covers": ["player.idDemonPlayer.become", "player.idDemonPlayer.vtable_own", "player.idDemonPlayer.fsm_states"],
+      "probe": { "fixture": "arena_player", "frames": 12, "lua": "p=assert(player.local_player()); d=assert(p:become_demon('native:player/coop/demonplayer_revenant',{camera_distance=140,health=450})); ok_d=d:is_demon_player() and d:demon_owner()==p and p:demon_entity()==d; ok_c=d:set_demon_camera(140,{fov=96}) and d:set_root_motion(0); ok_r=p:revert_demon()", "expect": "ok_d and ok_c and ok_r and p:demon_entity()==nil", "observe": { "read": "player_state", "field": "cheat_tracker.total_count", "op": "eq", "value": 0 } },
+      "doc": "Spawns an idDemonPlayer entityDef and hands control of this player to it on the native playable-demon lifecycle."
+    },
+    {
+      "name": "revert_demon", "form": "method", "on": "player", "c": "l_revert_demon",
+      "args": [],
+      "returns": [
+        { "type": "boolean", "doc": "True when the player was in demon form and returned to human control." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["DemonPlayerReturnToPlayer"],
+      "covers": ["player.idDemonPlayer.become"],
+      "probe": "via player:become_demon",
+      "doc": "Returns a possessed player from demon form back to human control and removes the demon entity."
+    },
+    {
+      "name": "demon_entity", "form": "method", "on": "player", "c": "l_demon_entity",
+      "args": [],
+      "returns": [
+        { "type": "entity|nil", "doc": "The active idDemonPlayer controlling this player, or nil." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["player.idDemonPlayer.become"],
+      "probe": "via player:become_demon",
+      "doc": "Returns the active idDemonPlayer entity currently possessing this player, or nil when in human form."
+    },
+    {
+      "name": "is_demon_player", "form": "method", "on": "entity", "c": "l_is_demon_player",
+      "args": [],
+      "returns": [
+        { "type": "boolean" }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["player.idDemonPlayer.become"],
+      "probe": "via player:become_demon",
+      "doc": "Returns true when this entity is an idDemonPlayer actor."
+    },
+    {
+      "name": "demon_owner", "form": "method", "on": "entity", "c": "l_demon_owner",
+      "args": [],
+      "returns": [
+        { "type": "player|nil", "doc": "The human idPlayer hidden inside this demon, or nil." }
+      ],
+      "realm": "server", "client_callable": true, "teardown": "none",
+      "covers": ["player.idDemonPlayer.become"],
+      "probe": "via player:become_demon",
+      "doc": "Returns the human player hidden inside an idDemonPlayer entity, or nil for other entities."
+    },
+    {
+      "name": "set_demon_camera", "form": "method", "on": "entity", "c": "l_set_demon_camera",
+      "args": [
+        { "name": "distance", "type": "number", "doc": "Camera orbit distance in game units, or 0 for first-person." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the demon camera transition was queued." }
+      ],
+      "opts": [
+        { "name": "duration", "type": "number", "doc": "Slide duration in seconds, 0 by default." },
+        { "name": "fov", "type": "number", "doc": "Optional target field of view in degrees." },
+        { "name": "fov_duration", "type": "number", "doc": "FOV transition duration in seconds, defaulting to duration." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "write_only": "Camera distance and FOV interpolate over engine ticks via ae_slideCameraToDistance and ae_cameraLerpToFOV.",
+      "covers": ["player.idDemonPlayer.vtable_own"],
+      "probe": "via player:become_demon",
+      "doc": "Slides an idDemonPlayer camera to a third-person orbit distance or back to first-person at distance zero."
+    },
+    {
+      "name": "set_root_motion", "form": "method", "on": "entity", "c": "l_set_root_motion",
+      "args": [
+        { "name": "power", "type": "number", "doc": "Animation root-motion power scalar; 0 restores normal player physics." }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the root-motion power event was applied." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "write_only": "Animation motion power drives idDemonPlayer movement mode transitions via ae_setAnimMotionPower.",
+      "covers": ["player.idDemonPlayer.vtable_own"],
+      "probe": "via player:become_demon",
+      "doc": "Sets animation root-motion power on an idDemonPlayer, engaging collision-swept root motion above zero and normal physics at zero."
+    },
+    {
+      "name": "play_torso_anim", "form": "method", "on": "entity", "c": "l_play_torso_anim",
+      "args": [
+        { "name": "anim", "type": "string", "doc": "MD6 animation alias path on the demon model." },
+        { "name": "opts", "type": "table", "optional": true }
+      ],
+      "returns": [
+        { "type": "boolean", "doc": "True when the upper-body channel animation started." }
+      ],
+      "opts": [
+        { "name": "blend", "type": "number", "doc": "Blend duration in seconds, 0.1 by default." },
+        { "name": "additive", "type": "boolean", "doc": "Play additively on the torso channel, false by default." }
+      ],
+      "realm": "server", "teardown": "entity",
+      "needs": ["DemonPlayerPlayTorsoBlend", "Md6LookupAnimAlias"],
+      "covers": ["player.idDemonPlayer.vtable_own"],
+      "probe": "via player:become_demon",
+      "doc": "Plays an upper-body animation alias on an idDemonPlayer torso channel while lower-body locomotion continues."
     }
   ]
 }

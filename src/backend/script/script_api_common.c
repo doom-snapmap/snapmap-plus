@@ -179,6 +179,13 @@ int sh_script_api_kind(void *ent)
     return ENG(kind) ? g_engine.kind(ent) : SH_SCRIPT_KIND_OTHER;
 }
 
+static uintptr_t g_vt_demon_custom;
+
+void sh_script_api_register_demon_vtable(const void *vt)
+{
+    g_vt_demon_custom = (uintptr_t)vt;
+}
+
 static sh_script_player_vel_get_fn g_player_vel_get;
 static sh_script_player_vel_set_fn g_player_vel_set;
 
@@ -604,7 +611,8 @@ static float earg_number(const sh_script_earg *r, int *ok)
 int sh_script_api_health(void *ent, float *cur, float *max)
 {
     int kind = sh_script_api_kind(ent);
-    if (kind == SH_SCRIPT_KIND_AI) return ENG(ai_health) && g_engine.ai_health(ent, cur, max);
+    if (kind == SH_SCRIPT_KIND_AI || kind == SH_SCRIPT_KIND_DEMON_PLAYER)
+        return ENG(ai_health) && g_engine.ai_health(ent, cur, max);
     if (kind == SH_SCRIPT_KIND_PLAYER) {
         sh_script_earg r;
         int ok = 0, ok2 = 0;
@@ -1163,6 +1171,13 @@ static int e_kind(void *ent)
     if (!vt) return SH_SCRIPT_KIND_GONE;
     if (g_vt_ai && vt == g_vt_ai) return SH_SCRIPT_KIND_AI;
     if (g_vt_player && vt == g_vt_player) return SH_SCRIPT_KIND_PLAYER;
+    if (g_vt_demon_custom && vt == g_vt_demon_custom) return SH_SCRIPT_KIND_DEMON_PLAYER;
+    {
+        const char *cls = sh_rtti_class_of((const void *const *)vt);
+        if (!cls) cls = sh_script_reflect_class_of(ent);
+        if (cls && (!strcmp(cls, "idDemonPlayer") || !strncmp(cls, "idDemonPlayer_", 14)))
+            return SH_SCRIPT_KIND_DEMON_PLAYER;
+    }
     return SH_SCRIPT_KIND_OTHER;
 }
 
@@ -1245,9 +1260,10 @@ static tag_world_fn g_tag_world;
 static int e_tag_pose(void *ent, const char *name, float pos[3], float axis[9], int *parent_joint)
 {
     float p[3], m[9];
-    int ok = -1;
+    int ok = -1, k;
     if (!g_tag_find || !g_tag_world || !ent || !name) return -1;
-    if (e_kind(ent) != SH_SCRIPT_KIND_AI) return 0;
+    k = e_kind(ent);
+    if (k != SH_SCRIPT_KIND_AI && k != SH_SCRIPT_KIND_DEMON_PLAYER) return 0;
     __try {
         uint8_t *animator = *(uint8_t * const *)((const uint8_t *)ent + ENT_ANIMATOR);
         const uint8_t *model = animator ? *(const uint8_t * const *)(animator + ANIMATOR_MODEL) : NULL;
@@ -1544,6 +1560,18 @@ static int e_event(void *ent, const char *name, const sh_script_earg *args, int 
     return ok;
 }
 
+#define DEMON_HEALTH_EMBED 0x29988u
+#define DEMON_HEALTH_PTR   0x29A30u
+
+static uint8_t *demon_health_object(void *demon)
+{
+    uint8_t *h;
+    if (!demon || e_kind(demon) != SH_SCRIPT_KIND_DEMON_PLAYER) return NULL;
+    h = (uint8_t *)read_ptr(demon, DEMON_HEALTH_PTR);
+    if (!h) h = (uint8_t *)demon + DEMON_HEALTH_EMBED;
+    return read_ptr(h, 0) ? h : NULL;
+}
+
 static void *ai_health_object(void *ai)
 {
     uint8_t *h = (uint8_t *)ai + AI_HEALTH;
@@ -1552,7 +1580,8 @@ static void *ai_health_object(void *ai)
 
 static int e_ai_health(void *ai, float *cur, float *max)
 {
-    uint8_t *h = (uint8_t *)ai_health_object(ai);
+    uint8_t *h = (e_kind(ai) == SH_SCRIPT_KIND_DEMON_PLAYER)
+               ? demon_health_object(ai) : (uint8_t *)ai_health_object(ai);
     int ok = 0;
     if (!h) return 0;
     __try {
@@ -1565,31 +1594,65 @@ static int e_ai_health(void *ai, float *cur, float *max)
 
 static int e_ai_heal(void *ai, float amount)
 {
-    void *h = ai_health_object(ai);
-    heal_fn heal = (heal_fn)vfn(h, HEALTH_HEAL_SLOT);
-    int ok = 0;
-    if (!heal || !(amount >= 0)) return 0;
-    __try { heal(h, 0, amount, 0, 0); ok = 1; } __except (av_only(GetExceptionCode())) { ok = 0; }
-    return ok;
+    if (e_kind(ai) == SH_SCRIPT_KIND_DEMON_PLAYER) {
+        uint8_t *dh = demon_health_object(ai);
+        int ok = 0;
+        if (!dh || !(amount >= 0)) return 0;
+        __try {
+            float c = *(float *)(dh + HEALTH_CUR) + amount;
+            float m = *(const float *)(dh + HEALTH_MAX);
+            if (m > 0.0f && c > m) c = m;
+            *(float *)(dh + HEALTH_CUR) = c;
+            ok = 1;
+        } __except (av_only(GetExceptionCode())) { ok = 0; }
+        return ok;
+    }
+    {
+        void *h = ai_health_object(ai);
+        heal_fn heal = (heal_fn)vfn(h, HEALTH_HEAL_SLOT);
+        int ok = 0;
+        if (!heal || !(amount >= 0)) return 0;
+        __try { heal(h, 0, amount, 0, 0); ok = 1; } __except (av_only(GetExceptionCode())) { ok = 0; }
+        return ok;
+    }
 }
 
 static int e_ai_set_health(void *ai, float value)
 {
-    uint8_t *h = (uint8_t *)ai_health_object(ai);
-    int ok = 0;
-    if (!h || !(value >= 1.0f)) return 0;
-    __try {
-        if (value < *(float *)(h + HEALTH_CUR)) *(float *)(h + HEALTH_CUR) = value;
-        ok = 1;
-    } __except (av_only(GetExceptionCode())) { ok = 0; }
-    return ok;
+    if (e_kind(ai) == SH_SCRIPT_KIND_DEMON_PLAYER) {
+        uint8_t *dh = demon_health_object(ai);
+        int ok = 0;
+        if (!dh || !(value >= 1.0f)) return 0;
+        __try {
+            if (value > *(float *)(dh + HEALTH_MAX)) {
+                *(float *)(dh + HEALTH_MAX) = value;
+                *(float *)(dh + 0x18u) = value;
+                *(float *)(dh + 0x20u) = value;
+            }
+            *(float *)(dh + HEALTH_CUR) = value;
+            ok = 1;
+        } __except (av_only(GetExceptionCode())) { ok = 0; }
+        return ok;
+    }
+    {
+        uint8_t *h = (uint8_t *)ai_health_object(ai);
+        int ok = 0;
+        if (!h || !(value >= 1.0f)) return 0;
+        __try {
+            if (value < *(float *)(h + HEALTH_CUR)) *(float *)(h + HEALTH_CUR) = value;
+            ok = 1;
+        } __except (av_only(GetExceptionCode())) { ok = 0; }
+        return ok;
+    }
 }
 
 static char *e_anim_node(void *ai)
 {
-    void *web = read_ptr(ai, AI_ANIMWEB);
+    void *web;
     const char *sub_at = NULL, *state_at = NULL;
     char *sub, *state, *out = NULL;
+    if (!ai || e_kind(ai) != SH_SCRIPT_KIND_AI) return NULL;
+    web = read_ptr(ai, AI_ANIMWEB);
     if (!web) return NULL;
     __try {
         short index = *(const short *)((const uint8_t *)ai + AI_ANIM_NODE);

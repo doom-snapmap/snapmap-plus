@@ -366,6 +366,48 @@
       "detours": [
         { "in": "backend/script/api/player/script_api_player.c", "steal": 18 }
       ]
+    },
+    {
+      "name": "DemonPlayerCtor",
+      "pattern": [
+        "48 89 4C 24 08 55 56 57 41 54 41 55 41 56 41 57 48 8B EC 48 83 EC 30 48",
+        "C7 45 F0 FE FF FF FF"
+      ],
+      "rva_vk": "0xCE3CC0",
+      "rva_gl": "0xCE3150"
+    },
+    {
+      "name": "DemonPlayerUpdateSpeed",
+      "pattern": "40 53 48 83 EC 20 48 8B 01 48 8B D9 FF 90 40 0D 00 00",
+      "rva_vk": "0xD149D0",
+      "rva_gl": "0xD1A300"
+    },
+    {
+      "name": "DemonPlayerSetAndHide",
+      "pattern": "40 55 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 C0 B9 FF FF",
+      "rva_vk": "0xCF5580",
+      "rva_gl": "0xCF4A60"
+    },
+    {
+      "name": "DemonPlayerReturnToPlayer",
+      "pattern": [
+        "40 57 48 81 EC A0 00 00 00 48 C7 44 24 30 FE FF FF FF 48 89 9C 24 B8 00",
+        "00 00"
+      ],
+      "rva_vk": "0xCF4390",
+      "rva_gl": "0xCF3870"
+    },
+    {
+      "name": "DemonPlayerFsmSetState",
+      "pattern": "48 89 5C 24 18 48 89 6C 24 20 56 48 83 EC 30 48 63 F2",
+      "rva_vk": "0xD060F0",
+      "rva_gl": "0xD05650"
+    },
+    {
+      "name": "DemonPlayerPlayTorsoBlend",
+      "pattern": "48 89 5C 24 08 48 89 6C 24 18 48 89 74 24 20 57 48 81 EC 90 00 00 00",
+      "rva_vk": "0xCF2D00",
+      "rva_gl": "0xCF2200"
     }
   ]
 }
