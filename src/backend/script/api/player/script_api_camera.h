@@ -45,6 +45,7 @@ int  sh_script_camera_install(const uint8_t *module_base);
 int sh_script_camera_want_view(void);
 int sh_script_camera_local(uint32_t spawn_id, int activate);
 void *sh_script_camera_first_person_player(void);
+int sh_script_camera_hud_view_pose(const void *player, float out_origin[3], float out_axis[9]);
 #endif
 
 /* Verified build 13954591 detour windows (both renderers). */

@@ -265,6 +265,57 @@ local function same(a,b)
     return true
 end
 
+local function hash_channel(prefix, id)
+    local h = 0
+    local s = tostring(id or "")
+    for i = 1, #s do h = (h * 31 + s:byte(i)) & 0x3fffffff end
+    return prefix .. tostring(h)
+end
+
+local function replicate_player_state(key, spec, controller, build_fn, discrete_fn)
+    local channel = (spec.channel or key) .. "_state"
+    if net.is_client() then
+        local listener = net.on(channel, function(_, data, owner)
+            local viewer = player.local_player()
+            if not viewer or (owner and owner ~= viewer) then return end
+            controller.remote = (type(data) == "table" and data._active) and data or nil
+            controller.remote_owner = controller.remote and viewer
+        end, {from="host", args={"table","player?"}})
+        return function() listener:remove() end
+    end
+    local sent, times = {}, {}
+    on.tick(key, function()
+        if not net.is_multiplayer() then sent, times = {}, {}; return end
+        local current, latest, t = {}, {}, clock()
+        for _, p in ipairs(player.all()) do
+            if p ~= player.local_player() then
+                local alive = not p.alive or p:alive()
+                local data = (alive and controller:is_enabled()) and build_fn(p) or nil
+                local old = sent[p]
+                local last = times[p]
+                local age = last and t - last
+                local transition = not data or not old or (discrete_fn and discrete_fn(old, data))
+                if (transition or not age or age < 0 or age >= 0.1) and not same(old, data) then
+                    if net.send(p, channel, data or {}, p) then
+                        old, last = copy(data, 4), t
+                    end
+                end
+                current[p], latest[p] = old, last
+            end
+        end
+        sent, times = current, latest
+    end)
+    return function()
+        for p in pairs(sent) do if p:exists() then net.send(p, channel, {}, p) end end
+        on.unhook("tick", key)
+    end
+end
+
+function M.is_default_theme()
+    local cfg = ui and ui.player_hud and ui.player_hud()
+    return not cfg or not cfg.theme or cfg.theme == "" or cfg.theme == "default"
+end
+
 local function replicate(key, spec, controller, packet)
     local channel = (spec.channel or key) .. "_state"
     if net.is_client() then
@@ -940,16 +991,17 @@ end
 
 -- One collection pass precedes every paint. Lua states never share closures,
 -- userdata or mutable tables. The publisher resolves names in its own scope.
-local themes, publishers, abilities, overlays = {}, {}, {}, {}
+local themes, publishers, demon_publishers, equip_publishers, prompt_publishers, trans_publishers, abilities, overlays = {}, {}, {}, {}, {}, {}, {}, {}
 local pending, active_theme, local_cursor, installed = {},nil,nil,false
 local masks = {
-    vitals={"health","equipment","damage","enviro_dmg","security","perks"},
+    vitals={"health","demon_info","equipment","damage","enviro_dmg","security","perks"},
     weapon={"weaponinfo","quickinfo","ooa","ar_shot","repeater_ammo","plasma",
         "plasma_mod","rocket","rocket_ammo","gauss_ammo"},
     objectives={"objectives","progress","progress_bar"},
-    poi={"poi"}, match={"score","countdown"}, comms={"callouts","ticker","kill","vega_vo"}
+    poi={"poi"}, match={"score","countdown"}, comms={"callouts","ticker","kill","vega_vo"},
+    prompt={}
 }
-local order = {"vitals","weapon","abilities","objectives","poi","match","comms"}
+local order = {"vitals","weapon","abilities","objectives","poi","match","comms","prompt"}
 local modes = {none=true,pool=true,magazine=true,heat=true,charge=true}
 local fallback = {virtual_size={1280,720}}
 local function material(name)
@@ -970,22 +1022,156 @@ local function packet(spec,p,active,entry)
     if out.aux then out.aux.icon = material(data.aux.icon) end
     return out
 end
+local function demon_packet(id,spec,p)
+    local data = spec.state(p)
+    if not data then return end
+    local out = copy(data,4)
+    local hp = tonumber(out.health) or 0
+    local mhp = tonumber(out.health_max or out.max_health) or math.max(1,hp)
+    local ar = tonumber(out.armor) or 0
+    local mar = tonumber(out.armor_max or out.max_armor) or 0
+    out._active = true
+    out.id = tostring(out.id or id)
+    out.title = tostring(out.title or spec.title or out.id)
+    out.icon = material(data.icon or spec.icon)
+    out.health,out.health_max,out.max_health = hp,mhp,mhp
+    out.armor,out.armor_max,out.max_armor = ar,mar,mar
+    if type(out.meter)=="number" then out.meter = clamp(out.meter) else out.meter = nil end
+    local abs = {}
+    if type(data.abilities)=="table" then
+        for i,a in ipairs(data.abilities) do
+            if type(a)=="table" then
+                local ab = copy(a,3)
+                ab.id = tostring(a.id or (out.id.."_"..i))
+                ab.label = tostring(a.label or ab.id)
+                ab.icon = material(a.icon)
+                ab.slot = tonumber(a.slot) or i
+                ab.max_charges = math.max(1,math.floor(tonumber(a.max_charges) or 1))
+                local rdy = a.ready
+                if rdy==nil then rdy = (tonumber(a.charges) or 0)>0 or (tonumber(a.progress) or 0)>=0.999 end
+                ab.ready = not not rdy
+                ab.charges = math.max(0,math.floor(tonumber(a.charges) or (ab.ready and 1 or 0)))
+                ab.progress = clamp(a.progress==nil and (ab.ready and 1 or 0) or a.progress)
+                ab.active = not not a.active
+                abs[#abs+1] = ab
+            end
+        end
+    end
+    out.abilities = abs
+    return out
+end
+local function equip_packet(id,spec,p)
+    local data = spec.state(p)
+    if not data then return end
+    local out = copy(data,4)
+    out._active = true
+    out.id = tostring(out.id or id)
+    out.slot = tostring(out.slot or spec.slot or "throwable")
+    out.label = tostring(out.label or spec.label or out.id)
+    out.bind_hint = out.bind_hint or spec.bind_hint
+    out.icon = material(data.icon or spec.icon)
+    out.max_charges = math.max(1,math.floor(tonumber(out.max_charges) or 1))
+    local rdy = out.ready
+    if rdy==nil then rdy = (tonumber(out.charges) or 0)>0 or (tonumber(out.progress) or 0)>=0.999 end
+    out.ready = not not rdy
+    out.charges = math.max(0,math.floor(tonumber(out.charges) or (out.ready and 1 or 0)))
+    out.progress = clamp(out.progress==nil and (out.ready and 1 or 0) or out.progress)
+    out.active = not not out.active
+    return out
+end
+local function prompt_packet(id,spec,p)
+    local data = spec.state(p)
+    if not data then return end
+    local txt = tostring(data.text or data.prompt or "")
+    if txt == "" then return end
+    local out = copy(data,3)
+    out.id = tostring(out.id or id)
+    out.text = txt
+    out.bind_text = tostring(out.bind_text or spec.bind_text or "[USE]")
+    if type(out.progress) == "number" then out.progress = clamp(out.progress) else out.progress = nil end
+    return out
+end
+local function trans_packet(id,spec,p)
+    local data = spec.state(p)
+    if not data then return end
+    local sub = tostring(data.subtitle or data.text or "")
+    local spk = tostring(data.speaker or spec.speaker or "")
+    if sub == "" and spk == "" then return end
+    local out = copy(data,3)
+    out.id = tostring(out.id or id)
+    out.speaker = spk
+    out.subtitle = sub
+    out.text = sub
+    local dur = math.max(0.001, tonumber(out.duration_s or out.duration) or 4.5)
+    local rem = math.max(0, tonumber(out.remaining_s or out.remaining) or dur)
+    out.duration_s = dur
+    out.remaining_s = rem
+    out.progress = clamp(1.0 - rem / dur)
+    return out
+end
+local vm_tag = tostring({})
 local function merge(s,layers)
-    local stock, custom, theme, first = s.stock_weapon
-    local list = {}
+    local stock, custom, theme, first, demon_row, prompt_row, trans_row = s.stock_weapon
+    local list, eq_list, seen_ab = {}, {}, {}
+    local function push_ab(a)
+        if type(a)=="table" and type(a.id)=="string" and not seen_ab[a.id] then
+            seen_ab[a.id] = true
+            a.icon_path = type(a.icon)=="string" and a.icon or a.icon_path or ""
+            a.icon = type(a.icon)=="string" and image(a.icon) or a.icon
+            list[#list+1] = a
+        end
+    end
     for _,row in ipairs(layers) do
         if row.kit and type(row.abilities)=="table" then
             first = first or row
-            if row.theme and (s.active_hud.theme_salt=="" or row.salt==s.active_hud.theme_salt) then theme = theme or row end
-            if type(row.weapon)=="table" and modes[row.weapon.mode] and
-                (not custom or custom.automatic and not row.automatic) then custom = row end
-            for _,a in ipairs(row.abilities) do
-                if type(a)=="table" and type(a.id)=="string" then
-                    a.icon = image(a.icon)
-                    list[#list+1] = a
+            if row.theme and (s.active_hud.theme_salt=="" or row.salt==s.active_hud.theme_salt) then
+                if not theme or (not theme.sight and not theme.weapon_slot and (row.sight or row.weapon_slot)) then
+                    theme = row
                 end
             end
+            if type(row.weapon)=="table" and modes[row.weapon.mode] and
+                (not custom or custom.automatic and not row.automatic) then custom = row end
+            if not demon_row and type(row.demon)=="table" then demon_row = copy(row.demon,4) end
+            if not prompt_row and type(row.prompt)=="table" then prompt_row = copy(row.prompt,3) end
+            if not trans_row and type(row.transmission)=="table" then trans_row = copy(row.transmission,3) end
+            if type(row.equipments)=="table" then
+                for _,eq in ipairs(row.equipments) do
+                    if type(eq)=="table" and type(eq.id)=="string" then
+                        local ec = copy(eq,3)
+                        ec.icon_path = type(ec.icon)=="string" and ec.icon or ""
+                        ec.icon = image(ec.icon)
+                        eq_list[#eq_list+1] = ec
+                    end
+                end
+            end
+            for _,a in ipairs(row.abilities) do push_ab(copy(a,3)) end
         end
+    end
+    if demon_row then
+        demon_row.icon_path = type(demon_row.icon)=="string" and demon_row.icon or ""
+        demon_row.icon = image(demon_row.icon)
+        for _,ab in ipairs(demon_row.abilities or {}) do
+            ab.icon_path = type(ab.icon)=="string" and ab.icon or ""
+            ab.icon = image(ab.icon)
+            push_ab(copy(ab,3))
+        end
+    end
+    local primary_eq = nil
+    for _,eq in ipairs(eq_list) do
+        if not primary_eq or (primary_eq.slot~="throwable" and eq.slot=="throwable") then primary_eq = eq end
+        push_ab({
+            id = "eq_"..eq.id,
+            label = eq.label,
+            icon = eq.icon,
+            icon_path = eq.icon_path,
+            charges = eq.charges,
+            max_charges = eq.max_charges,
+            progress = eq.progress,
+            ready = eq.ready,
+            active = eq.active,
+            bind_hint = eq.bind_hint,
+            slot = eq.slot=="throwable" and 90 or 91,
+        })
     end
     table.sort(list,function(a,b)
         if a.slot ~= b.slot then return (a.slot or 9999)<(b.slot or 9999) end
@@ -1022,7 +1208,8 @@ local function merge(s,layers)
     for _,slot in ipairs(w.slots) do slot.icon=image(slot.icon) end
     for _,wedge in ipairs(w.wheel.wedges or {}) do wedge.icon=image(wedge.icon) end
     if w.aux then w.aux.icon = image(w.aux.icon) end
-    s.weapon,s.abilities = w,list
+    s.weapon,s.abilities,s.demon,s.equipment,s.equipment_list = w,list,demon_row,primary_eq,eq_list
+    s.interact_prompt,s.transmission = prompt_row,trans_row
     return theme or first, custom
 end
 -- The engine's per-mode fire counter advances on FinishFire. A local
@@ -1111,13 +1298,52 @@ local function collect(salt,publish)
     local player_local = player and player.local_player and player.local_player()
     local t = themes[cfg.theme]
     if cfg.theme_salt~="" and cfg.theme_salt~=salt then t=nil end
-    local row = {kit=true,abilities={}}
+    local row = {kit=true,vm=vm_tag,abilities={},equipments={}}
     if t then
         row.theme,row.tokens = true,t.tokens
         row.sight,row.weapon_slot = t.slots.crosshair~=nil,t.slots.weapon~=nil
     end
     local_cursor = nil
     collect_weapons(salt,s,row,player_local)
+    local client = net and net.is_client and net.is_client()
+    local alive = (player_local and (not player_local.alive or player_local:alive()))
+        or (not player_local and s.vitals and s.vitals.alive~=false)
+    if alive then
+        for _,pub in ipairs(demon_publishers) do
+            if pub:is_enabled() and not row.demon then
+                local d
+                if client and pub.spec.sync ~= false then
+                    d = pub.remote_owner == player_local and pub.remote and copy(pub.remote,4) or nil
+                else
+                    d = demon_packet(pub.id,pub.spec,player_local)
+                end
+                if d then row.demon = d end
+            end
+        end
+        for _,pub in ipairs(equip_publishers) do
+            if pub:is_enabled() then
+                local eq
+                if client and pub.spec.sync ~= false then
+                    eq = pub.remote_owner == player_local and pub.remote and copy(pub.remote,4) or nil
+                else
+                    eq = equip_packet(pub.id,pub.spec,player_local)
+                end
+                if eq then row.equipments[#row.equipments+1] = eq end
+            end
+        end
+        for _,pub in ipairs(prompt_publishers) do
+            if pub:is_enabled() and not row.prompt then
+                local pr = prompt_packet(pub.id,pub.spec,player_local)
+                if pr then row.prompt = pr end
+            end
+        end
+    end
+    for _,pub in ipairs(trans_publishers) do
+        if pub:is_enabled() and not row.transmission then
+            local tr = trans_packet(pub.id,pub.spec,player_local)
+            if tr then row.transmission = tr end
+        end
+    end
     for id,provider in pairs(abilities) do
         local a = provider(player_local,s)
         if a then
@@ -1133,11 +1359,38 @@ local function collect(salt,publish)
 end
 local owned = {}
 local native_visor_owned = false
+local native_demon_owned = false
+local native_equip_owned = false
+local native_prompt_owned = false
 local function release_native_visor()
     if native_visor_owned then
         native_visor_owned = false
         if ui.set_native_weapon_hud then ui.set_native_weapon_hud(nil) end
     end
+end
+local function release_native_demon()
+    if native_demon_owned then
+        native_demon_owned = false
+        if ui.set_native_demon_hud then ui.set_native_demon_hud(nil) end
+    end
+end
+local function release_native_equipment()
+    if native_equip_owned then
+        native_equip_owned = false
+        if ui.set_native_equipment_hud then ui.set_native_equipment_hud(nil) end
+    end
+end
+local function release_native_prompt()
+    if native_prompt_owned then
+        native_prompt_owned = false
+        if ui.set_native_prompt_hud then ui.set_native_prompt_hud(nil) end
+    end
+end
+local function release_all_native()
+    release_native_visor()
+    release_native_demon()
+    release_native_equipment()
+    release_native_prompt()
 end
 local function drive_native_visor(s)
     if not ui.set_native_weapon_hud then return false end
@@ -1197,6 +1450,97 @@ local function drive_native_visor(s)
     if ok then native_visor_owned = true end
     return ok
 end
+local function drive_native_demon(s)
+    if not ui.set_native_demon_hud or not s.demon then return false end
+    local d = s.demon
+    local a1 = d.abilities and d.abilities[1]
+    local header = d.title or ""
+    local primary, pct, show_visor, low, empty = "", 100, false, false, false
+    local icon_path = d.icon_path or ""
+    if a1 then
+        show_visor = true
+        local alabel = a1.label or a1.id or ""
+        if alabel ~= "" then
+            header = header ~= "" and (header .. "  [" .. alabel .. "]") or alabel
+        end
+        local max_c = math.max(1, a1.max_charges or 1)
+        if max_c > 1 then
+            primary = tostring(a1.charges or 0) .. " / " .. tostring(max_c)
+            local frac = ((a1.charges or 0) + ((a1.charges or 0) < max_c and clamp(a1.progress) or 0)) / max_c
+            pct = math.floor(clamp(frac) * 100 + 0.5)
+        else
+            primary = a1.ready and "READY" or (tostring(math.floor(clamp(a1.progress) * 100 + 0.5)) .. "%")
+            pct = math.floor(clamp(a1.ready and 1 or a1.progress) * 100 + 0.5)
+        end
+        empty = not a1.ready and (a1.charges or 0) <= 0
+        low = not empty and max_c > 1 and (a1.charges or 0) <= 1
+        if a1.icon_path and a1.icon_path ~= "" then icon_path = a1.icon_path end
+    elseif d.status_text and d.status_text ~= "" then
+        show_visor = true
+        primary = tostring(d.status_text)
+        pct = math.floor(clamp(d.meter == nil and 1 or d.meter) * 100 + 0.5)
+        empty = primary == "OVERHEAT"
+    end
+    local spec = {
+        title = header,
+        primary_text = primary,
+        health = tonumber(d.health) or 0,
+        max_health = math.max(1, tonumber(d.health_max or d.max_health) or 100),
+        armor = tonumber(d.armor) or 0,
+        max_armor = tonumber(d.armor_max or d.max_armor) or 0,
+        bar_pct = pct,
+        show_visor = show_visor,
+        low = low,
+        empty = empty,
+    }
+    if type(d.timer_remaining) == "number" and type(d.timer_duration) == "number" and d.timer_duration > 0 then
+        spec.timer_remaining = math.max(0, d.timer_remaining)
+        spec.timer_duration = d.timer_duration
+    end
+    if type(d.meter) == "number" then spec.meter = clamp(d.meter) end
+    if icon_path ~= "" then spec.icon = native(icon_path) end
+    local ok = ui.set_native_demon_hud(spec) == true
+    if ok then native_demon_owned = true end
+    return ok
+end
+local function drive_native_equipment(s)
+    if not ui.set_native_equipment_hud then return false end
+    local eq = s.equipment
+    if not eq and s.demon and s.demon.abilities and s.demon.abilities[2] then
+        eq = s.demon.abilities[2]
+    elseif not eq and not s.demon and #s.abilities > 0 then
+        eq = s.abilities[1]
+    end
+    if not eq then return false end
+    local ready = not not eq.ready
+    local prog = ready and 1.0 or clamp(eq.progress)
+    local spec = {
+        label = tostring(eq.label or eq.id or ""),
+        progress = prog,
+        charges = math.max(0, math.floor(tonumber(eq.charges) or (ready and 1 or 0))),
+        max_charges = math.max(1, math.floor(tonumber(eq.max_charges) or 1)),
+        ready = ready,
+    }
+    local ip = eq.icon_path or ""
+    if ip ~= "" then spec.icon = native(ip) end
+    local ok = ui.set_native_equipment_hud(spec) == true
+    if ok then native_equip_owned = true end
+    return ok
+end
+local function drive_native_prompt(s)
+    if not ui.set_native_prompt_hud or not s.interact_prompt then return false end
+    local pr = s.interact_prompt
+    local spec = {
+        text = tostring(pr.text or ""),
+        bind_text = tostring(pr.bind_text or "[USE]"),
+    }
+    if type(pr.progress) == "number" and pr.progress > 0 then
+        spec.progress = clamp(pr.progress)
+    end
+    local ok = ui.set_native_prompt_hud(spec) == true
+    if ok then native_prompt_owned = true end
+    return ok
+end
 local function claim(wanted)
     for name in pairs(owned) do
         if not wanted[name] then M.unsuppress(owned,name); owned[name]=nil end
@@ -1214,11 +1558,11 @@ local function paint(h)
     if not s and #publishers>0 then
         collect_weapons(h.salt,nil,{},player and player.local_player and player.local_player())
     end
-    if not s or s.active_hud.theme=="hidden" then release_native_visor(); claim({}); active_theme=nil; return end
+    if not s or s.active_hud.theme=="hidden" then release_all_native(); claim({}); active_theme=nil; return end
     local cfg = s.active_hud
     local owner,custom = merge(s,h.layers)
-    if not owner then release_native_visor(); claim({}); return end
-    local draw = owner.salt==h.salt
+    if not owner then release_all_native(); claim({}); return end
+    local draw = (owner.vm~=nil and owner.vm==vm_tag) or (owner.vm==nil and owner.salt==h.salt)
     local t = draw and owner.theme and themes[cfg.theme]
     local slots = t and t.slots or {}
     local small = cfg.theme=="minimal"
@@ -1235,8 +1579,15 @@ local function paint(h)
         if t.update then t.update(math.max(0,s.time_ms-t.time)/1000,s,t.state) end
         t.time = s.time_ms
     end
-    local use_native_visor = draw and not t and not small and s.weapon.is_custom and drive_native_visor(s) or false
+    local use_native_demon = draw and not t and not small and s.demon~=nil and drive_native_demon(s) or false
+    if not use_native_demon then release_native_demon() end
+    local use_native_visor = draw and not t and not small and not use_native_demon and s.weapon.is_custom and drive_native_visor(s) or false
     if not use_native_visor then release_native_visor() end
+    local want_native_equip = s.equipment~=nil or (s.demon and s.demon.abilities and s.demon.abilities[2]~=nil) or (not s.demon and #s.abilities>0)
+    local use_native_equip = draw and not t and not small and want_native_equip and drive_native_equipment(s) or false
+    if not use_native_equip then release_native_equipment() end
+    local use_native_prompt = draw and not t and not small and s.interact_prompt~=nil and drive_native_prompt(s) or false
+    if not use_native_prompt then release_native_prompt() end
     local wheel = slots.weapon_wheel and s.weapon.wheel.open
     local cursor = custom and custom.cursor and (custom.exclusive or not owner.sight)
     local forced = cfg.crosshair~="default"
@@ -1244,7 +1595,7 @@ local function paint(h)
     for name,group in pairs(masks) do
         if slots[name] then for _,k in ipairs(group) do wanted[k]=true end end
     end
-    if draw and s.weapon.is_custom and not use_native_visor then wanted.weaponinfo=true end
+    if draw and s.weapon.is_custom and not use_native_visor and not use_native_demon then wanted.weaponinfo=true end
     if wheel then wanted.weapon_sel=true end
     if not forced and (slots.crosshair or cursor and custom.salt==h.salt) then wanted.reticle=true end
     claim(wanted)
@@ -1253,14 +1604,14 @@ local function paint(h)
             if item.layer==layer then item.draw(c,s,tokens) end
         end
     end
-    if not small then overlay("world") end
+    if t then overlay("world") end
     if small then
         if draw then minimal(c,s) end
     elseif draw then
         for _,name in ipairs(order) do
             if slots[name] then slots[name](c,s,t.state)
-            elseif name=="weapon" and s.weapon.is_custom and not use_native_visor then praetor(M.canvas(h,fallback),s)
-            elseif name=="abilities" and #s.abilities>0 then gadgets(M.canvas(h,fallback),s) end
+            elseif name=="weapon" and s.weapon.is_custom and not use_native_visor and not use_native_demon then praetor(M.canvas(h,fallback),s)
+            elseif name=="abilities" and #s.abilities>0 and not use_native_equip and not use_native_demon then gadgets(M.canvas(h,fallback),s) end
         end
         if wheel then slots.weapon_wheel(c,s,t.state) end
     end
@@ -1268,7 +1619,7 @@ local function paint(h)
         if cursor then
             if custom.salt==h.salt and local_cursor then local_cursor.draw(local_cursor.ctx,c,tokens) end
         elseif slots.crosshair then slots.crosshair(c,s,t.state) end
-        if not small then overlay("reticle") end
+        if t then overlay("reticle") end
     end
     -- The stock reticle mask also owns hit_x. Forward only accepted local
     -- flashes, once per viewer even when the weapon owns the cursor.
@@ -1289,7 +1640,7 @@ local function install()
     on.hud_collect("sdk:collect",collect)
     on.hud_event("sdk:events",function(ev) pending[#pending+1]=ev end)
     on.hud_paint("sdk:theme",paint)
-    on.map_end(function() release_native_visor(); pending,owned,active_theme = {},{},nil end)
+    on.map_end(function() release_all_native(); pending,owned,active_theme = {},{},nil end)
 end
 local function register(map,id,item)
     assert(type(id)=="string" and id~="" and not map[id],"Duplicate or missing HUD id")
@@ -1344,6 +1695,116 @@ function M.publish_weapon(weapons,spec)
                 if stop then stop() end
                 return
             end
+        end
+    end
+    pub.unregister = pub.remove
+    return pub
+end
+function M.publish_demon(id,spec)
+    assert(type(id)=="string" and id~="","Expected demon publisher id")
+    assert(type(spec)=="table" and type(spec.state)=="function","Expected demon state provider")
+    for _,item in ipairs(demon_publishers) do assert(item.id~=id,"Duplicate demon publisher") end
+    local key = spec.channel or hash_channel("hd",id)
+    assert(type(key)=="string" and #key>0 and #key<=14,"HUD channel needs 1 to 14 characters")
+    install()
+    local pub = {id=id,spec={},enabled=true}
+    for k,v in pairs(spec) do pub.spec[k]=v end
+    pub.spec.channel = key
+    demon_publishers[#demon_publishers+1] = pub
+    function pub:is_enabled() return self.enabled end
+    function pub:set_enabled(value) self.enabled = not not value end
+    local stop
+    if spec.sync~=false and net and net.is_client then
+        stop = replicate_player_state("sdkd:"..key,pub.spec,pub,function(p)
+            return demon_packet(id,pub.spec,p)
+        end,function(old,cur)
+            if old.id~=cur.id or old.health~=cur.health or old.armor~=cur.armor then return true end
+            local oa,ca = old.abilities or {},cur.abilities or {}
+            if #oa~=#ca then return true end
+            for i=1,#ca do
+                if not oa[i] or oa[i].ready~=ca[i].ready or oa[i].charges~=ca[i].charges or oa[i].active~=ca[i].active then
+                    return true
+                end
+            end
+            return false
+        end)
+    end
+    function pub:remove()
+        for i,item in ipairs(demon_publishers) do
+            if item==self then
+                table.remove(demon_publishers,i)
+                if stop then stop() end
+                return
+            end
+        end
+    end
+    pub.unregister = pub.remove
+    return pub
+end
+function M.publish_equipment(id,spec)
+    assert(type(id)=="string" and id~="","Expected equipment publisher id")
+    assert(type(spec)=="table" and type(spec.state)=="function","Expected equipment state provider")
+    for _,item in ipairs(equip_publishers) do assert(item.id~=id,"Duplicate equipment publisher") end
+    local key = spec.channel or hash_channel("he",id)
+    assert(type(key)=="string" and #key>0 and #key<=14,"HUD channel needs 1 to 14 characters")
+    install()
+    local pub = {id=id,spec={},enabled=true}
+    for k,v in pairs(spec) do pub.spec[k]=v end
+    pub.spec.channel = key
+    equip_publishers[#equip_publishers+1] = pub
+    function pub:is_enabled() return self.enabled end
+    function pub:set_enabled(value) self.enabled = not not value end
+    local stop
+    if spec.sync~=false and net and net.is_client then
+        stop = replicate_player_state("sdke:"..key,pub.spec,pub,function(p)
+            return equip_packet(id,pub.spec,p)
+        end,function(old,cur)
+            return old.id~=cur.id or old.ready~=cur.ready or old.charges~=cur.charges or old.active~=cur.active
+        end)
+    end
+    function pub:remove()
+        for i,item in ipairs(equip_publishers) do
+            if item==self then
+                table.remove(equip_publishers,i)
+                if stop then stop() end
+                return
+            end
+        end
+    end
+    pub.unregister = pub.remove
+    return pub
+end
+function M.publish_prompt(id,spec)
+    assert(type(id)=="string" and id~="","Expected prompt publisher id")
+    assert(type(spec)=="table" and type(spec.state)=="function","Expected prompt state provider")
+    for _,item in ipairs(prompt_publishers) do assert(item.id~=id,"Duplicate prompt publisher") end
+    install()
+    local pub = {id=id,spec={},enabled=true}
+    for k,v in pairs(spec) do pub.spec[k]=v end
+    prompt_publishers[#prompt_publishers+1] = pub
+    function pub:is_enabled() return self.enabled end
+    function pub:set_enabled(value) self.enabled = not not value end
+    function pub:remove()
+        for i,item in ipairs(prompt_publishers) do
+            if item==self then table.remove(prompt_publishers,i); return end
+        end
+    end
+    pub.unregister = pub.remove
+    return pub
+end
+function M.publish_transmission(id,spec)
+    assert(type(id)=="string" and id~="","Expected transmission publisher id")
+    assert(type(spec)=="table" and type(spec.state)=="function","Expected transmission state provider")
+    for _,item in ipairs(trans_publishers) do assert(item.id~=id,"Duplicate transmission publisher") end
+    install()
+    local pub = {id=id,spec={},enabled=true}
+    for k,v in pairs(spec) do pub.spec[k]=v end
+    trans_publishers[#trans_publishers+1] = pub
+    function pub:is_enabled() return self.enabled end
+    function pub:set_enabled(value) self.enabled = not not value end
+    function pub:remove()
+        for i,item in ipairs(trans_publishers) do
+            if item==self then table.remove(trans_publishers,i); return end
         end
     end
     pub.unregister = pub.remove

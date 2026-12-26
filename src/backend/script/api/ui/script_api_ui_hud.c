@@ -108,15 +108,118 @@ typedef struct sh_hud_native_weapon {
     int  infinite;
 } sh_hud_native_weapon;
 
-static sh_hud_native_weapon g_native_weapon;
+typedef struct sh_hud_native_demon {
+    int   active;
+    char  owner[SH_SCRIPT_SALT_CAP];
+    char  title[128];
+    char  primary_text[64];
+    char  icon[SH_HUD_KEY_CAP];
+    float health;
+    float health_frac;
+    float armor_frac;
+    int   has_timer;
+    float timer_remaining;
+    float timer_duration;
+    int   has_meter;
+    float meter_frac;
+    int   show_visor;
+    int   bar_pct;
+    int   low;
+    int   empty;
+} sh_hud_native_demon;
+
+typedef struct sh_hud_native_equipment {
+    int   active;
+    char  owner[SH_SCRIPT_SALT_CAP];
+    char  label[128];
+    char  icon[SH_HUD_KEY_CAP];
+    float progress;
+    int   charges;
+    int   max_charges;
+    int   ready;
+} sh_hud_native_equipment;
+
+typedef struct sh_hud_native_prompt {
+    int   active;
+    char  owner[SH_SCRIPT_SALT_CAP];
+    char  text[256];
+    char  bind_text[32];
+    int   has_progress;
+    float progress;
+} sh_hud_native_prompt;
+
+static sh_hud_native_weapon    g_native_weapon;
+static sh_hud_native_demon     g_native_demon;
+static sh_hud_native_equipment g_native_equipment;
+static sh_hud_native_prompt    g_native_prompt;
 #ifdef SH_SCRIPT_PURE
 static int g_test_native_visor_ready;
+static int g_test_transmission_count;
+static int g_test_transmission_face;
+static float g_test_transmission_duration;
+static char g_test_transmission_speaker[128];
+static char g_test_transmission_text[256];
 void sh_script_hud_test_native_visor(int ready) { g_test_native_visor_ready = ready; }
+int sh_script_hud_test_native_demon_state(float *out_health, float *out_health_frac, float *out_timer_rem,
+                                          int *out_show_visor, char *out_title, size_t title_cap)
+{
+    int active;
+    AcquireSRWLockShared(&g_hud_lock);
+    active = g_native_demon.active;
+    if (out_health) *out_health = g_native_demon.health;
+    if (out_health_frac) *out_health_frac = g_native_demon.health_frac;
+    if (out_timer_rem) *out_timer_rem = g_native_demon.has_timer ? g_native_demon.timer_remaining : -1.0f;
+    if (out_show_visor) *out_show_visor = g_native_demon.show_visor;
+    if (out_title && title_cap > 0) strncpy_s(out_title, title_cap, g_native_demon.title, _TRUNCATE);
+    ReleaseSRWLockShared(&g_hud_lock);
+    return active;
+}
+int sh_script_hud_test_native_equipment_state(float *out_progress, int *out_ready, char *out_icon, size_t icon_cap)
+{
+    int active;
+    AcquireSRWLockShared(&g_hud_lock);
+    active = g_native_equipment.active;
+    if (out_progress) *out_progress = g_native_equipment.progress;
+    if (out_ready) *out_ready = g_native_equipment.ready;
+    if (out_icon && icon_cap > 0) strncpy_s(out_icon, icon_cap, g_native_equipment.icon, _TRUNCATE);
+    ReleaseSRWLockShared(&g_hud_lock);
+    return active;
+}
+int sh_script_hud_test_native_prompt_state(char *out_text, size_t text_cap, char *out_bind, size_t bind_cap,
+                                           float *out_progress)
+{
+    int active;
+    AcquireSRWLockShared(&g_hud_lock);
+    active = g_native_prompt.active;
+    if (out_text && text_cap > 0) strncpy_s(out_text, text_cap, g_native_prompt.text, _TRUNCATE);
+    if (out_bind && bind_cap > 0) strncpy_s(out_bind, bind_cap, g_native_prompt.bind_text, _TRUNCATE);
+    if (out_progress) *out_progress = g_native_prompt.has_progress ? g_native_prompt.progress : -1.0f;
+    ReleaseSRWLockShared(&g_hud_lock);
+    return active;
+}
+int sh_script_hud_test_native_transmission_state(char *out_speaker, size_t speaker_cap, char *out_text,
+                                                 size_t text_cap, int *out_face, float *out_duration)
+{
+    int count;
+    AcquireSRWLockShared(&g_hud_lock);
+    count = g_test_transmission_count;
+    if (out_speaker && speaker_cap > 0) strncpy_s(out_speaker, speaker_cap, g_test_transmission_speaker, _TRUNCATE);
+    if (out_text && text_cap > 0) strncpy_s(out_text, text_cap, g_test_transmission_text, _TRUNCATE);
+    if (out_face) *out_face = g_test_transmission_face;
+    if (out_duration) *out_duration = g_test_transmission_duration;
+    ReleaseSRWLockShared(&g_hud_lock);
+    return count;
+}
 #else
 static uint8_t g_coop_forced_mask;
 static uint8_t g_coop_left_forced_mask;
+static uint8_t g_bottom_left_forced_mask;
 static int     g_native_was_active;
+static int     g_native_quick_was_active;
 static int     g_swf_visor_ready;
+static int     g_swf_quick_ready;
+static int     g_swf_demon_ready;
+static int     g_swf_coop_ready;
 #endif
 
 /* Only the game thread touches the applied override. Keep the original
@@ -183,9 +286,20 @@ static void *local_hud(uint32_t *spawn)
 
 #ifndef SH_SCRIPT_PURE
 static int hud_suppressed_by_menu_or_pause(void);
+static void *local_rendered_hud(uint32_t *out_spawn, void **out_mgr, int *out_is_demon);
 static volatile LONG sample_requested;
 int sh_hud_observing(void) { return InterlockedCompareExchange(&sample_requested,0,0) != 0; }
 #endif
+
+static int is_local_target_hud(void *hud, uint32_t *out_spawn)
+{
+    if (!hud) return 0;
+    if (hud == local_hud(out_spawn)) return 1;
+#ifndef SH_SCRIPT_PURE
+    if (hud == local_rendered_hud(out_spawn, NULL, NULL)) return 1;
+#endif
+    return 0;
+}
 
 int sh_hud_local_spawn(uint32_t *spawn)
 {
@@ -204,7 +318,7 @@ static void restore_producer_bits(void *hud)
     if (!g_applied.mask && !g_applied.special_mask) return;
     __try {
         uint32_t spawn;
-        if (!hud || hud != local_hud(&spawn)) return;
+        if (!is_local_target_hud(hud, &spawn)) return;
         int32_t state = UI_FIELD(hud, SH_HUD_PLAYER_APPLIED_STATE_OFF, int32_t);
         if (spawn == g_applied.spawn && state == g_applied.hud_state) {
             uint32_t *el = &UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t);
@@ -224,6 +338,7 @@ static void hide_work_widgets(uint8_t *work, uint32_t hide, uint32_t special)
     static const struct { unsigned bit, offset; } flags[] = {
         {1,0x1b0}, {1,0x1b1}, {2,0x2c8}, {2,0x2c9}, {4,0x544}, {4,0x545},
         {8,0x100}, {0x800,0xe6c}, {0x1000,0x600}, {0x2000,0x107c},
+        {0x4000,0xda0}, {0x4000,0xda1}, {0x4000,0xde8},
         {0x8000,0x4d8}, {0x10000,0x718}, {0x80000,0x1090}, {0x80000,0x1091},
         {0x400000,0x10dc}, {0x800000,0x10e9}, {0x4000000,0xe88}, {0x8000000,0x5f0}
     };
@@ -236,11 +351,19 @@ static void hide_work_widgets(uint8_t *work, uint32_t hide, uint32_t special)
 
 static void apply_update_masks(void *hud, void *work)
 {
-    uint32_t hide, show, sp_hide, sp_show, spawn;
+    uint32_t hide, show, sp_hide, sp_show, spawn, demon_show = 0;
     sh_script_hud_stock_masks(&hide, &show, &sp_hide, &sp_show);
+    AcquireSRWLockShared(&g_hud_lock);
+    if (g_native_demon.active && hide != 0x7fffffffu) {
+        if (!(hide & 0x4000u)) demon_show |= 0x4000u;
+        if (!(hide & 0x8u))    demon_show |= 0x8u;
+        if (g_native_demon.show_visor && !(hide & 0x2u)) demon_show |= 0x2u;
+    }
+    ReleaseSRWLockShared(&g_hud_lock);
+    show |= demon_show;
     if (!(hide | show | sp_hide | sp_show)) return;
     __try {
-        if (!hud || hud != local_hud(&spawn)) return;
+        if (!is_local_target_hud(hud, &spawn)) return;
         int32_t state = UI_FIELD(hud, SH_HUD_PLAYER_APPLIED_STATE_OFF, int32_t);
         uint32_t *el = &UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t);
         uint32_t *sp = &UI_FIELD(hud, SH_HUD_PLAYER_SPECIAL_OFF, uint32_t);
@@ -395,6 +518,15 @@ void sh_script_hud_clear_owner(const char *salt)
         }
         if (g_native_weapon.active && salt && !_stricmp(g_native_weapon.owner, salt))
             memset(&g_native_weapon, 0, sizeof g_native_weapon);
+        if (g_native_demon.active && salt && !_stricmp(g_native_demon.owner, salt)) {
+            memset(&g_native_demon, 0, sizeof g_native_demon);
+            InterlockedExchange(&g_stock_restore_pending, 1);
+            cleared = 1;
+        }
+        if (g_native_equipment.active && salt && !_stricmp(g_native_equipment.owner, salt))
+            memset(&g_native_equipment, 0, sizeof g_native_equipment);
+        if (g_native_prompt.active && salt && !_stricmp(g_native_prompt.owner, salt))
+            memset(&g_native_prompt, 0, sizeof g_native_prompt);
     }
     ReleaseSRWLockExclusive(&g_hud_lock);
     if (cleared) restore_live_masks(NULL, 0);
@@ -482,6 +614,16 @@ void sh_script_hud_reset(void)
     g_nfront = 0;
     g_nd3d_front = 0;
     memset(&g_native_weapon, 0, sizeof g_native_weapon);
+    memset(&g_native_demon, 0, sizeof g_native_demon);
+    memset(&g_native_equipment, 0, sizeof g_native_equipment);
+    memset(&g_native_prompt, 0, sizeof g_native_prompt);
+#ifdef SH_SCRIPT_PURE
+    g_test_transmission_count = 0;
+    g_test_transmission_face = 0;
+    g_test_transmission_duration = 0.0f;
+    g_test_transmission_speaker[0] = '\0';
+    g_test_transmission_text[0] = '\0';
+#endif
     free(g_stock_owners);
     g_stock_owners = NULL;
     g_stock_capacity = 0;
@@ -494,7 +636,9 @@ void sh_script_hud_reset(void)
 #ifndef SH_SCRIPT_PURE
     g_coop_forced_mask = 0;
     g_coop_left_forced_mask = 0;
+    g_bottom_left_forced_mask = 0;
     g_native_was_active = 0;
+    g_native_quick_was_active = 0;
     sh_nav_preview_play_clear();
 #endif
 }
@@ -1621,6 +1765,257 @@ static int l_hud_set_native_weapon(lua_State *L)
     return ui_bool(L, 1);
 }
 
+static float clamp_unit_f(double v)
+{
+    if (!(v == v) || v < 0.0) return 0.0f;
+    if (v > 1.0) return 1.0f;
+    return (float)v;
+}
+
+static int l_hud_set_native_demon(lua_State *L)
+{
+    const char *owner = hud_owner_key(L);
+    if (lua_isnoneornil(L, 1)) {
+        int was_active = 0;
+        AcquireSRWLockExclusive(&g_hud_lock);
+        if (!g_native_demon.owner[0] || !_stricmp(g_native_demon.owner, owner)) {
+            was_active = g_native_demon.active;
+            memset(&g_native_demon, 0, sizeof g_native_demon);
+        }
+        ReleaseSRWLockExclusive(&g_hud_lock);
+        if (was_active) InterlockedExchange(&g_stock_restore_pending, 1);
+        return ui_bool(L, 1);
+    }
+    ui_opts(L, 1, SH_API_PART_UI_HUD, "set_native_demon_hud");
+    sh_hud_native_demon nd = {0};
+    nd.active = 1;
+    strncpy_s(nd.owner, sizeof nd.owner, owner, _TRUNCATE);
+    const char *title = ui_str(L, 1, "title", "");
+    const char *primary = ui_str(L, 1, "primary_text", "");
+    strncpy_s(nd.title, sizeof nd.title, title ? title : "", _TRUNCATE);
+    strncpy_s(nd.primary_text, sizeof nd.primary_text, primary ? primary : "", _TRUNCATE);
+    if (ui_field(L, 1, "icon")) {
+        const char *mat = image_material(L, -1, "ui.set_native_demon_hud");
+        if (mat && mat[0]) strncpy_s(nd.icon, sizeof nd.icon, mat, _TRUNCATE);
+        lua_pop(L, 1);
+    }
+    double hp = ui_num(L, 1, "health", 100.0);
+    double max_hp = ui_num(L, 1, "max_health", hp > 1.0 ? hp : 100.0);
+    if (!(hp == hp) || hp < 0.0) hp = 0.0;
+    if (!(max_hp == max_hp) || max_hp < 1.0) max_hp = 1.0;
+    nd.health = (float)hp;
+    nd.health_frac = clamp_unit_f(hp / max_hp);
+    double armor = ui_num(L, 1, "armor", 0.0);
+    double max_armor = ui_num(L, 1, "max_armor", armor > 0.0 ? armor : 0.0);
+    nd.armor_frac = (max_armor > 0.0) ? clamp_unit_f(armor / max_armor) : 0.0f;
+    double timer_rem = ui_num(L, 1, "timer_remaining", -1.0);
+    double timer_dur = ui_num(L, 1, "timer_duration", -1.0);
+    if (timer_rem >= 0.0 && timer_dur > 0.0) {
+        nd.has_timer = 1;
+        nd.timer_remaining = (float)timer_rem;
+        nd.timer_duration = (float)timer_dur;
+    }
+    if (ui_field(L, 1, "meter")) {
+        if (lua_isnumber(L, -1)) {
+            nd.has_meter = 1;
+            nd.meter_frac = clamp_unit_f(lua_tonumber(L, -1));
+        }
+        lua_pop(L, 1);
+    }
+    int pct = (int)(ui_num(L, 1, "bar_pct", 100.0) + 0.5);
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    nd.bar_pct = pct;
+    nd.show_visor = ui_flag(L, 1, "show_visor", (nd.primary_text[0] != '\0') ? 1 : 0);
+    nd.low = ui_flag(L, 1, "low", 0);
+    nd.empty = ui_flag(L, 1, "empty", 0);
+#ifdef SH_SCRIPT_PURE
+    if (!g_test_native_visor_ready) return ui_bool(L, 0);
+#else
+    want_stock_hud_hook();
+    if (!g_stock_hud_hooked || !g_swf_demon_ready || (nd.show_visor && !g_swf_visor_ready))
+        return ui_bool(L, 0);
+#endif
+    AcquireSRWLockExclusive(&g_hud_lock);
+    g_native_demon = nd;
+    ReleaseSRWLockExclusive(&g_hud_lock);
+    return ui_bool(L, 1);
+}
+
+static int l_hud_set_native_equipment(lua_State *L)
+{
+    const char *owner = hud_owner_key(L);
+    if (lua_isnoneornil(L, 1)) {
+        AcquireSRWLockExclusive(&g_hud_lock);
+        if (!g_native_equipment.owner[0] || !_stricmp(g_native_equipment.owner, owner))
+            memset(&g_native_equipment, 0, sizeof g_native_equipment);
+        ReleaseSRWLockExclusive(&g_hud_lock);
+        return ui_bool(L, 1);
+    }
+    ui_opts(L, 1, SH_API_PART_UI_HUD, "set_native_equipment_hud");
+    sh_hud_native_equipment ne = {0};
+    ne.active = 1;
+    strncpy_s(ne.owner, sizeof ne.owner, owner, _TRUNCATE);
+    const char *label = ui_str(L, 1, "label", "");
+    strncpy_s(ne.label, sizeof ne.label, label ? label : "", _TRUNCATE);
+    if (ui_field(L, 1, "icon")) {
+        const char *mat = image_material(L, -1, "ui.set_native_equipment_hud");
+        if (mat && mat[0]) strncpy_s(ne.icon, sizeof ne.icon, mat, _TRUNCATE);
+        lua_pop(L, 1);
+    }
+    ne.progress = clamp_unit_f(ui_num(L, 1, "progress", 1.0));
+    ne.charges = (int)ui_int(L, 1, "charges", ne.progress >= 1.0f ? 1 : 0);
+    ne.max_charges = (int)ui_int(L, 1, "max_charges", 1);
+    if (ne.max_charges < 1) ne.max_charges = 1;
+    ne.ready = ui_flag(L, 1, "ready", ne.progress >= 0.999f || ne.charges > 0);
+#ifdef SH_SCRIPT_PURE
+    if (!g_test_native_visor_ready) return ui_bool(L, 0);
+#else
+    want_stock_hud_hook();
+    if (!g_stock_hud_hooked || !g_swf_quick_ready) return ui_bool(L, 0);
+#endif
+    AcquireSRWLockExclusive(&g_hud_lock);
+    g_native_equipment = ne;
+    ReleaseSRWLockExclusive(&g_hud_lock);
+    return ui_bool(L, 1);
+}
+
+static int infer_transmission_face(const char *face_opt, const char *speaker)
+{
+    if (face_opt && face_opt[0]) {
+        if (!_stricmp(face_opt, "none")) return 0;
+        if (!_stricmp(face_opt, "samuel")) return 1;
+        if (!_stricmp(face_opt, "vega")) return 2;
+        if (!_stricmp(face_opt, "olivia")) return 3;
+        if (!_stricmp(face_opt, "doomguy")) return 4;
+        if (!_stricmp(face_opt, "scientist")) return 5;
+        return -1;
+    }
+    if (speaker && speaker[0]) {
+        char low[128];
+        size_t i;
+        strncpy_s(low, sizeof low, speaker, _TRUNCATE);
+        for (i = 0; low[i]; i++) if (low[i] >= 'A' && low[i] <= 'Z') low[i] = (char)(low[i] - 'A' + 'a');
+        if (strstr(low, "vega")) return 2;
+        if (strstr(low, "samuel") || strstr(low, "hayden")) return 1;
+        if (strstr(low, "olivia") || strstr(low, "pierce")) return 3;
+        if (strstr(low, "doomguy") || strstr(low, "slayer") || strstr(low, "marine")) return 4;
+        if (strstr(low, "scientist") || strstr(low, "uac") || strstr(low, "log") || strstr(low, "chronicler")) return 5;
+    }
+    return 0;
+}
+
+static int count_nonspace_words(const char *s)
+{
+    int words = 0, in_word = 0;
+    if (!s) return 0;
+    for (; *s; s++) {
+        if (*s == ' ') {
+            in_word = 0;
+        } else if (!in_word) {
+            in_word = 1;
+            words++;
+        }
+    }
+    return words;
+}
+
+#ifndef SH_SCRIPT_PURE
+static int enqueue_live_coop_transmission(const char *speaker, const char *text, double duration_s,
+                                          int face, int dec_mode, int intro, int encrypted, int replace);
+#endif
+
+static int l_hud_set_native_prompt(lua_State *L)
+{
+    const char *owner = hud_owner_key(L);
+    if (lua_isnoneornil(L, 1)) {
+        AcquireSRWLockExclusive(&g_hud_lock);
+        if (!g_native_prompt.owner[0] || !_stricmp(g_native_prompt.owner, owner))
+            memset(&g_native_prompt, 0, sizeof g_native_prompt);
+        ReleaseSRWLockExclusive(&g_hud_lock);
+        return ui_bool(L, 1);
+    }
+    ui_opts(L, 1, SH_API_PART_UI_HUD, "set_native_prompt_hud");
+    const char *text = ui_str(L, 1, "text", "");
+    if (!text || !text[0]) {
+        AcquireSRWLockExclusive(&g_hud_lock);
+        if (!g_native_prompt.owner[0] || !_stricmp(g_native_prompt.owner, owner))
+            memset(&g_native_prompt, 0, sizeof g_native_prompt);
+        ReleaseSRWLockExclusive(&g_hud_lock);
+        return ui_bool(L, 1);
+    }
+    sh_hud_native_prompt np = {0};
+    np.active = 1;
+    strncpy_s(np.owner, sizeof np.owner, owner, _TRUNCATE);
+    strncpy_s(np.text, sizeof np.text, text, _TRUNCATE);
+    const char *bind_txt = ui_str(L, 1, "bind_text", "[USE]");
+    strncpy_s(np.bind_text, sizeof np.bind_text, bind_txt ? bind_txt : "[USE]", _TRUNCATE);
+    if (ui_field(L, 1, "progress")) {
+        if (lua_isnumber(L, -1)) {
+            double pv = lua_tonumber(L, -1);
+            if (pv > 0.0) {
+                np.has_progress = 1;
+                np.progress = clamp_unit_f(pv);
+            }
+        }
+        lua_pop(L, 1);
+    }
+#ifdef SH_SCRIPT_PURE
+    if (!g_test_native_visor_ready) return ui_bool(L, 0);
+#else
+    want_stock_hud_hook();
+    if (!g_stock_hud_hooked || !g_swf_coop_ready) return ui_bool(L, 0);
+#endif
+    AcquireSRWLockExclusive(&g_hud_lock);
+    g_native_prompt = np;
+    ReleaseSRWLockExclusive(&g_hud_lock);
+    return ui_bool(L, 1);
+}
+
+static int l_hud_queue_native_transmission(lua_State *L)
+{
+    if (lua_isnoneornil(L, 1)) return ui_bool(L, 0);
+    luaL_checktype(L, 1, LUA_TTABLE);
+    ui_opts(L, 1, SH_API_PART_UI_HUD, "queue_native_transmission");
+    const char *text = ui_str(L, 1, "text", "");
+    const char *speaker = ui_str(L, 1, "speaker", "");
+    const char *face_str = ui_str(L, 1, "face", NULL);
+    const char *mode_str = ui_str(L, 1, "decryption_mode", "word");
+    double dur = ui_num(L, 1, "duration", 4.5);
+    int intro = ui_flag(L, 1, "intro", 0);
+    int encrypted = ui_flag(L, 1, "encrypted", 0);
+    int replace = ui_flag(L, 1, "replace", 1);
+    int face, dec_mode = 1;
+    if (!text || !text[0]) return ui_bool(L, 0);
+    if (!(dur == dur) || dur < 0.25 || dur > 120.0)
+        return sh_script_refuse(L, "queue_native_transmission needs a duration between 0.25 and 120 seconds");
+    face = infer_transmission_face(face_str, speaker);
+    if (face < 0)
+        return sh_script_refuse(L, "Choose face none, samuel, vega, olivia, doomguy or scientist");
+    if (mode_str && mode_str[0]) {
+        if (!_stricmp(mode_str, "letter")) dec_mode = 0;
+        else if (!_stricmp(mode_str, "word")) dec_mode = 1;
+        else if (!_stricmp(mode_str, "sentence")) dec_mode = 2;
+        else return sh_script_refuse(L, "Choose decryption_mode letter, word or sentence");
+    }
+#ifdef SH_SCRIPT_PURE
+    (void)dec_mode; (void)intro; (void)encrypted; (void)replace;
+    if (!g_test_native_visor_ready) return ui_bool(L, 0);
+    AcquireSRWLockExclusive(&g_hud_lock);
+    g_test_transmission_count++;
+    g_test_transmission_face = face;
+    g_test_transmission_duration = (float)dur;
+    strncpy_s(g_test_transmission_speaker, sizeof g_test_transmission_speaker, speaker ? speaker : "", _TRUNCATE);
+    strncpy_s(g_test_transmission_text, sizeof g_test_transmission_text, text, _TRUNCATE);
+    ReleaseSRWLockExclusive(&g_hud_lock);
+    return ui_bool(L, 1);
+#else
+    want_stock_hud_hook();
+    return ui_bool(L, enqueue_live_coop_transmission(speaker ? speaker : "", text, dur,
+                                                     face, dec_mode, intro, encrypted, replace));
+#endif
+}
+
 static int l_hud_set_cursor(lua_State *L)
 {
     int enabled;
@@ -2116,6 +2511,10 @@ typedef void *(*swf_inst_fn)(void *swf_val);
 typedef void (*swf_set_text_fn)(void *text_inst, const char *str);
 typedef void (*swf_dtor_fn)(void *swf_val);
 typedef void (*swf_vis_fn)(void *sprite, char visible, char update);
+typedef unsigned char (*swf_resolve_fn)(void *widget);
+typedef void (*coop_add_trans_fn)(void *screen, const void *msg);
+typedef void (*idstr_ctor_fn)(void *str, const char *cstr);
+typedef void (*idstr_dtor_fn)(void *str);
 typedef void (*swf_observe_fn)(void *obj);
 
 static debug_hud_render_fn      g_orig_hud_render;
@@ -2133,10 +2532,20 @@ static swf_inst_fn              g_fn_swf_text_inst;
 static swf_set_text_fn          g_fn_swf_set_text;
 static swf_dtor_fn              g_fn_swf_val_dtor;
 static swf_vis_fn               g_fn_swf_set_vis;
+static swf_resolve_fn           g_fn_swf_widget_resolve;
+static coop_add_trans_fn        g_fn_coop_add_transmission;
+static idstr_ctor_fn            g_fn_idstr_ctor;
+static idstr_dtor_fn            g_fn_idstr_dtor;
 static const uint8_t           *g_hud_module_base;
 static sh_site_patch            g_patch_weapon_widget;
+static sh_site_patch            g_patch_mp_quick_widget;
+static sh_site_patch            g_patch_bottom_left_screen;
 static sh_site_patch            g_patch_coop_screen;
 static sh_site_patch            g_patch_coop_left_screen;
+static sh_site_patch            g_patch_hud_screen;
+static sh_site_patch            g_patch_player_view_pos;
+static __declspec(thread) int   t_in_hud_screen_update;
+typedef void (*player_get_view_pos_fn)(void *player, float *out_origin, float *out_axis);
 
 static void **g_debug_hud_ptr_addr;
 static void  *g_expected_hud_render;
@@ -2669,6 +3078,34 @@ static int hud_local_player_dead_or_incap(void)
     return dead;
 }
 
+static void *local_rendered_hud(uint32_t *out_spawn, void **out_mgr, int *out_is_demon)
+{
+    uint32_t sp = SH_SCRIPT_SPAWN_ID_NONE;
+    if (out_spawn) *out_spawn = SH_SCRIPT_SPAWN_ID_NONE;
+    if (out_mgr) *out_mgr = NULL;
+    if (out_is_demon) *out_is_demon = 0;
+    void *base_hud = local_hud(&sp);
+    if (!base_hud) return NULL;
+    uint8_t *lp = (uint8_t *)base_hud - SH_HUD_PLAYER_HUD_OFF;
+    void *m_hud = UI_FIELD(lp, 0x14058u, void *);
+    if (!m_hud && hud_is(lp, "idDemonPlayer")) {
+        void *owner = VFN(lp, 0x560u, void *(*)(void *))(lp);
+        if (owner) m_hud = UI_FIELD(owner, 0x14058u, void *);
+    }
+    uint8_t *target = m_hud ? (uint8_t *)hud_ref((hud_ptr)m_hud + 0x8e0u, "idPlayer") : NULL;
+    if (!target) {
+        target = lp;
+    } else {
+        const sh_script_engine *e = sh_script_api_engine();
+        uint32_t tsp = (e && e->spawn_id) ? e->spawn_id(target) : SH_SCRIPT_SPAWN_ID_NONE;
+        if (tsp != SH_SCRIPT_SPAWN_ID_NONE) sp = tsp;
+    }
+    if (out_spawn) *out_spawn = sp;
+    if (out_mgr) *out_mgr = m_hud;
+    if (out_is_demon) *out_is_demon = hud_is(target, "idDemonPlayer") ? 1 : 0;
+    return target + SH_HUD_PLAYER_HUD_OFF;
+}
+
 static void detour_player_hud_internal_update(void *hud, void *render_state)
 {
     uint32_t hide;
@@ -2685,32 +3122,115 @@ static void detour_player_hud_internal_update(void *hud, void *render_state)
     } __except (UI_FAULT) { }
     if (hud && !suppress) {
         apply_update_masks(hud,render_state);
-        if (render_state && !(hide & 2u)) {
+        if (render_state) {
             sh_hud_native_weapon nw;
+            sh_hud_native_demon nd;
+            sh_hud_native_equipment ne;
+            sh_hud_native_prompt np;
             AcquireSRWLockShared(&g_hud_lock);
             nw = g_native_weapon;
+            nd = g_native_demon;
+            ne = g_native_equipment;
+            np = g_native_prompt;
             ReleaseSRWLockShared(&g_hud_lock);
-            if (nw.active) {
+            if (nw.active || nd.active || ne.active || (np.active && np.has_progress)) {
                 __try {
                     uint32_t spawn;
-                    if (hud == local_hud(&spawn) && (UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t) & 2u) != 0) {
+                    int is_demon_ent = 0;
+                    void *active_hud = local_rendered_hud(&spawn, NULL, &is_demon_ent);
+                    uint32_t elems = UI_FIELD(hud, SH_HUD_PLAYER_ELEMENTS_OFF, uint32_t);
+                    uint32_t sp_elems = UI_FIELD(hud, SH_HUD_PLAYER_SPECIAL_OFF, uint32_t);
+                    if (hud == active_hud && !(sp_elems & 1u) && (elems & (1u | 2u | 0x4000u)) != 0) {
                         uint8_t *rs = (uint8_t *)render_state;
-                        uint8_t *row = rs + 0x278u;
                         const sh_script_engine *e = sh_script_api_engine();
-                        rs[0x2c8u] = 1;
-                        rs[0x2c9u] = 1;
-                        UI_FIELD(rs, 0xe48u, void *) = NULL;
-                        UI_FIELD(row, 0x04u, int32_t) = nw.empty ? 0 : (nw.bar_pct > 0 ? nw.bar_pct : 1);
-                        UI_FIELD(row, 0x08u, int32_t) = 100;
-                        UI_FIELD(row, 0x0cu, int32_t) = 0;
-                        row[0x10u] = nw.low ? 1 : 0;
-                        row[0x11u] = nw.uses_ammo ? 1 : 0;
-                        row[0x12u] = 0;
-                        row[0x13u] = nw.empty ? 1 : 0;
-                        row[0x14u] = 0;
-                        if (nw.icon[0] && e && e->decl) {
-                            void *mat = e->decl("material", nw.icon);
-                            if (mat) UI_FIELD(row, 0x20u, void *) = mat;
+
+                        if (np.active && np.has_progress && !(hide & 0x4000000u) &&
+                            !rs[0xe88u] && !rs[0xe9cu] && !rs[0xec4u]) {
+                            rs[0xe88u] = 1;
+                            rs[0xe89u] = 0;
+                            UI_FIELD(rs, 0xe8cu, float) = np.progress;
+                        }
+
+                        if (nd.active && !(hide & 0x4000u) && !(hide & 1u)) {
+                            rs[0x1b0u] = 1;
+                            rs[0x1b1u] = 1;
+                            rs[0xda0u] = 1;
+                            UI_FIELD(rs, 0x1b4u, float) = nd.health_frac;
+                            UI_FIELD(rs, 0x1b8u, float) = 0.0f;
+                            UI_FIELD(rs, 0x1bcu, float) = nd.health;
+                            UI_FIELD(rs, 0x1c0u, float) = 0.0f;
+                            UI_FIELD(rs, 0x1c4u, float) = nd.armor_frac;
+                            if (nd.has_timer) {
+                                uint8_t *game = (hud_game && *hud_game) ? *hud_game : (uint8_t *)sh_entity_gamemgr();
+                                int32_t now_ticks = 0;
+                                if (game) VFN(game, 0x828u, void (*)(void *, int32_t *))(game, &now_ticks);
+                                int32_t rem_ticks = (int32_t)(nd.timer_remaining * 960.0f + 0.5f);
+                                int32_t dur_ticks = (int32_t)(nd.timer_duration * 960.0f + 0.5f);
+                                if (dur_ticks < 1) dur_ticks = 960;
+                                if (rem_ticks < 0) rem_ticks = 0;
+                                if (rem_ticks > dur_ticks) dur_ticks = rem_ticks;
+                                rs[0xda1u] = 1;
+                                UI_FIELD(rs, 0xdc8u, int32_t) = now_ticks + rem_ticks - dur_ticks;
+                                UI_FIELD(rs, 0xdccu, int32_t) = now_ticks + rem_ticks;
+                                UI_FIELD(rs, 0xdd0u, int32_t) = dur_ticks;
+                            } else if (!is_demon_ent) {
+                                rs[0xda1u] = 0;
+                            }
+                            if (nd.has_meter) {
+                                rs[0xde8u] = 1;
+                                UI_FIELD(rs, 0xdecu, float) = nd.meter_frac;
+                            }
+                        }
+                        if (nd.active && !(hide & 0x8u) && UI_FIELD(rs, 0x140u, void *) != NULL) {
+                            rs[0x100u] = 1;
+                        }
+
+                        if (!(hide & 2u)) {
+                            if (nd.active && nd.show_visor) {
+                                uint8_t *row = rs + 0x278u;
+                                rs[0x2c8u] = 1;
+                                rs[0x2c9u] = 1;
+                                UI_FIELD(rs, 0xe48u, void *) = NULL;
+                                UI_FIELD(row, 0x04u, int32_t) = nd.empty ? 0 : (nd.bar_pct > 0 ? nd.bar_pct : 1);
+                                UI_FIELD(row, 0x08u, int32_t) = 100;
+                                UI_FIELD(row, 0x0cu, int32_t) = 0;
+                                row[0x10u] = nd.low ? 1 : 0;
+                                row[0x11u] = 1;
+                                row[0x12u] = 0;
+                                row[0x13u] = nd.empty ? 1 : 0;
+                                row[0x14u] = 0;
+                                if (nd.icon[0] && e && e->decl) {
+                                    void *mat = e->decl("material", nd.icon);
+                                    if (mat) UI_FIELD(row, 0x20u, void *) = mat;
+                                }
+                            } else if (!nd.active && nw.active && (elems & 2u) != 0) {
+                                uint8_t *row = rs + 0x278u;
+                                rs[0x2c8u] = 1;
+                                rs[0x2c9u] = 1;
+                                UI_FIELD(rs, 0xe48u, void *) = NULL;
+                                UI_FIELD(row, 0x04u, int32_t) = nw.empty ? 0 : (nw.bar_pct > 0 ? nw.bar_pct : 1);
+                                UI_FIELD(row, 0x08u, int32_t) = 100;
+                                UI_FIELD(row, 0x0cu, int32_t) = 0;
+                                row[0x10u] = nw.low ? 1 : 0;
+                                row[0x11u] = nw.uses_ammo ? 1 : 0;
+                                row[0x12u] = 0;
+                                row[0x13u] = nw.empty ? 1 : 0;
+                                row[0x14u] = 0;
+                                if (nw.icon[0] && e && e->decl) {
+                                    void *mat = e->decl("material", nw.icon);
+                                    if (mat) UI_FIELD(row, 0x20u, void *) = mat;
+                                }
+                            } else if (nd.active && !nd.show_visor && !is_demon_ent) {
+                                rs[0x2c9u] = 0;
+                                if (!ne.active || (hide & 4u) || (hide & 0x40000000u))
+                                    rs[0x2c8u] = 0;
+                            }
+                        }
+
+                        if (ne.active && !(hide & 4u) && !(hide & 0x40000000u)) {
+                            rs[0x2c8u] = 1;
+                            rs[0x545u] = 1;
+                            UI_FIELD(rs, 0x4ecu, float) = ne.ready ? 1.0f : ne.progress;
                         }
                     }
                 } __except (UI_FAULT) { }
@@ -2737,12 +3257,9 @@ static int swf_write_nested_text(void *sprite, const char *c1, const char *c2,
 
 static void *local_weapon_info_screen(void)
 {
-    uint32_t spawn;
-    void *hud = local_hud(&spawn);
-    if (!hud || !g_fn_menu_screen_by_index) return NULL;
-    uint8_t *p = (uint8_t *)hud - SH_HUD_PLAYER_HUD_OFF;
-    void *m_hud = UI_FIELD(p, 0x14058u, void *);
-    void *m_weap = m_hud ? UI_FIELD(m_hud, 0x930u, void *) : NULL;
+    void *m_hud = NULL;
+    if (!g_fn_menu_screen_by_index || !local_rendered_hud(NULL, &m_hud, NULL) || !m_hud) return NULL;
+    void *m_weap = UI_FIELD(m_hud, 0x930u, void *);
     return m_weap ? g_fn_menu_screen_by_index(m_weap, 0) : NULL;
 }
 
@@ -2751,6 +3268,9 @@ static void detour_weapon_info_widget_observe(void *widget)
     swf_observe_fn orig = (swf_observe_fn)sh_site_patch_original(&g_patch_weapon_widget, widget);
     void *w_scr = NULL;
     sh_hud_native_weapon nw = {0};
+    sh_hud_native_demon nd = {0};
+    const char *title = "";
+    const char *primary = "";
     int is_equipped = 0, active = 0;
     __try {
         if (widget && !hud_suppressed_by_menu_or_pause()) {
@@ -2760,9 +3280,18 @@ static void detour_weapon_info_widget_observe(void *widget)
                 sh_script_hud_stock_masks(&hide, NULL, NULL, NULL);
                 AcquireSRWLockShared(&g_hud_lock);
                 nw = g_native_weapon;
+                nd = g_native_demon;
                 ReleaseSRWLockShared(&g_hud_lock);
                 is_equipped = 1;
-                active = nw.active && !(hide & 2u);
+                if (!(hide & 2u) && nd.active && nd.show_visor) {
+                    active = 1;
+                    title = nd.title;
+                    primary = nd.primary_text;
+                } else if (!(hide & 2u) && !nd.active && nw.active) {
+                    active = 1;
+                    title = nw.title;
+                    primary = nw.primary_text;
+                }
                 if (active || g_native_was_active)
                     ((uint8_t *)widget)[0x1b0u] = 1;
             }
@@ -2774,19 +3303,19 @@ static void detour_weapon_info_widget_observe(void *widget)
         if (active) {
             void *wsprite = UI_FIELD(widget, 0x08u, void *);
             if (wsprite) {
-                if (!swf_write_nested_text(wsprite, "display", "ammo", "info", "txtVal", nw.primary_text))
-                    swf_write_nested_text(wsprite, "display", "ammo", "txtVal", NULL, nw.primary_text);
-                if (!swf_write_nested_text(wsprite, "displayGhost", "ammo", "info", "txtVal", nw.primary_text))
-                    swf_write_nested_text(wsprite, "displayGhost", "ammo", "txtVal", NULL, nw.primary_text);
+                if (!swf_write_nested_text(wsprite, "display", "ammo", "info", "txtVal", primary))
+                    swf_write_nested_text(wsprite, "display", "ammo", "txtVal", NULL, primary);
+                if (!swf_write_nested_text(wsprite, "displayGhost", "ammo", "info", "txtVal", primary))
+                    swf_write_nested_text(wsprite, "displayGhost", "ammo", "txtVal", NULL, primary);
             }
             for (int g = 0; g < 2; g++) {
                 void *slot_w = UI_FIELD(w_scr, g ? 0x228u : 0x218u, void *);
                 void *ssprite = slot_w ? UI_FIELD(slot_w, 0x08u, void *) : NULL;
                 if (ssprite) {
-                    if (!swf_write_nested_text(ssprite, "txtVal", "text", NULL, NULL, nw.title))
-                        swf_write_nested_text(ssprite, "txtVal", NULL, NULL, NULL, nw.title);
-                    if (!swf_write_nested_text(ssprite, "txtValShadow", "text", NULL, NULL, nw.title))
-                        swf_write_nested_text(ssprite, "txtValShadow", NULL, NULL, NULL, nw.title);
+                    if (!swf_write_nested_text(ssprite, "txtVal", "text", NULL, NULL, title))
+                        swf_write_nested_text(ssprite, "txtVal", NULL, NULL, NULL, title);
+                    if (!swf_write_nested_text(ssprite, "txtValShadow", "text", NULL, NULL, title))
+                        swf_write_nested_text(ssprite, "txtValShadow", NULL, NULL, NULL, title);
                 }
             }
             g_native_was_active = 1;
@@ -2799,6 +3328,57 @@ static void detour_weapon_info_widget_observe(void *widget)
             }
         }
     } __except (UI_FAULT) { }
+}
+
+static void *resolve_fallback_quick_icon(const sh_script_engine *e)
+{
+    static const char *const k_fallbacks[] = {
+        "textures/guis/icons/equipment/frag_grenade",
+        "textures/guis/icons/perks/equipment_system",
+        "textures/guis/hud/icons/item_grenade",
+        "textures/guis/snapmaps/entity_icons/logic/input",
+        "_white"
+    };
+    if (!e || !e->decl) return NULL;
+    for (size_t i = 0; i < _countof(k_fallbacks); i++) {
+        void *m = e->decl("material", k_fallbacks[i]);
+        if (m) return m;
+    }
+    return NULL;
+}
+
+static void detour_mp_quick_use_widget_observe(void *widget)
+{
+    swf_observe_fn orig = (swf_observe_fn)sh_site_patch_original(&g_patch_mp_quick_widget, widget);
+    __try {
+        if (widget && !hud_suppressed_by_menu_or_pause()) {
+            void *w_scr = local_weapon_info_screen();
+            if (w_scr && widget == UI_FIELD(w_scr, 0x240u, void *)) {
+                uint32_t hide = 0;
+                sh_hud_native_equipment ne = {0};
+                sh_script_hud_stock_masks(&hide, NULL, NULL, NULL);
+                AcquireSRWLockShared(&g_hud_lock);
+                ne = g_native_equipment;
+                ReleaseSRWLockShared(&g_hud_lock);
+                if (ne.active && !(hide & 4u) && !(hide & 0x40000000u)) {
+                    const sh_script_engine *e = sh_script_api_engine();
+                    void *mat = (ne.icon[0] && e && e->decl) ? e->decl("material", ne.icon) : NULL;
+                    if (!mat) mat = UI_FIELD(widget, 0x1d0u, void *);
+                    if (!mat) mat = resolve_fallback_quick_icon(e);
+                    if (mat) {
+                        void *prev = UI_FIELD(widget, 0x1d8u, void *);
+                        UI_FIELD(widget, 0x1d0u, void *) = mat;
+                        ((uint8_t *)widget)[0x1c8u] = (mat != prev) ? 1 : 0;
+                    }
+                    g_native_quick_was_active = 1;
+                } else if (g_native_quick_was_active) {
+                    g_native_quick_was_active = 0;
+                    ((uint8_t *)widget)[0x1c8u] = 1;
+                }
+            }
+        }
+    } __except (UI_FAULT) { }
+    if (orig) orig(widget);
 }
 
 static void sync_swf_widget_hide(void *screen, unsigned off, int should_hide, int allow_restore,
@@ -2816,6 +3396,108 @@ static void sync_swf_widget_hide(void *screen, unsigned off, int should_hide, in
         *forced_mask &= (uint8_t)~bit;
         if (allow_restore) g_fn_swf_set_vis(sp, 1, 1);
     }
+}
+
+static int enqueue_live_coop_transmission(const char *speaker, const char *text, double duration_s,
+                                          int face, int dec_mode, int intro, int encrypted, int replace)
+{
+    typedef struct {
+        unsigned char message[0x30];
+        unsigned char speaker_name[0x30];
+        int32_t message_duration;
+        int32_t total_duration;
+        int32_t face;
+        uint32_t pad_6c;
+        void *play_sound;
+        void *stop_sound;
+        uint64_t sound_handle;
+        int32_t decryption_mode;
+        uint8_t incoming_intro;
+        uint8_t encrypted;
+        uint8_t pad_8e[2];
+    } snap_transmission_msg;
+    typedef char check_snap_trans_size[sizeof(snap_transmission_msg) == 0x90 ? 1 : -1];
+
+    uint32_t spawn = 0, hide = 0, sp_hide = 0;
+    void *hud;
+    uint8_t *p;
+    void *m_coop, *screen;
+    snap_transmission_msg msg;
+    int32_t base_ticks, extra_ms = 0;
+    int ok = 0;
+    (void)sizeof(check_snap_trans_size);
+    if (!g_fn_coop_add_transmission || !g_fn_idstr_ctor || !g_fn_idstr_dtor) return 0;
+    __try {
+        hud = local_hud(&spawn);
+        if (!hud) return 0;
+        p = (uint8_t *)hud - SH_HUD_PLAYER_HUD_OFF;
+        m_coop = UI_FIELD(p, 0x14060u, void *);
+        screen = m_coop ? UI_FIELD(m_coop, 0x908u, void *) : NULL;
+        if (!screen) return 0;
+        sh_script_hud_stock_masks(&hide, NULL, &sp_hide, NULL);
+        if (hide == 0x7fffffffu || (hide & 0x100u) || (sp_hide & 0x100u)) return 0;
+
+        memset(&msg, 0, sizeof msg);
+        g_fn_idstr_ctor(msg.message, text);
+        g_fn_idstr_ctor(msg.speaker_name, speaker);
+        base_ticks = (int32_t)(duration_s * 960.0 + 0.5);
+        if (base_ticks < 240) base_ticks = 240;
+        if (intro) extra_ms += 3250;
+        if (encrypted) {
+            if (dec_mode == 0) extra_ms += (int32_t)strlen(text) * 30;
+            else if (dec_mode == 1) extra_ms += count_nonspace_words(text) * 350;
+            else extra_ms += 1000;
+        }
+        msg.message_duration = base_ticks;
+        msg.total_duration = base_ticks + (int32_t)(((int64_t)extra_ms * 960LL) / 1000LL);
+        msg.face = face;
+        msg.decryption_mode = dec_mode;
+        msg.incoming_intro = (uint8_t)(intro ? 1 : 0);
+        msg.encrypted = (uint8_t)(encrypted ? 1 : 0);
+
+        if (replace) {
+            if (UI_FIELD(screen, 0x250u, int32_t) > 0)
+                UI_FIELD(screen, 0x250u, int32_t) = 1;
+            UI_FIELD(screen, 0x254u, int32_t) = 0;
+        }
+        g_fn_coop_add_transmission(screen, &msg);
+        g_fn_idstr_dtor(msg.speaker_name);
+        g_fn_idstr_dtor(msg.message);
+        ok = 1;
+    } __except (UI_FAULT) {
+        ok = 0;
+    }
+    return ok;
+}
+
+static void swf_write_coop_interact_prompt(void *screen, const sh_hud_native_prompt *np)
+{
+    union { uint64_t align; unsigned char bytes[16]; } val;
+    void *iw, *isp, *lbl, *info;
+    if (!screen || !np || !np->active || !g_fn_swf_widget_resolve ||
+        !g_fn_swf_nested || !g_fn_swf_text_inst || !g_fn_swf_set_text || !g_fn_swf_val_dtor)
+        return;
+    iw = UI_FIELD(screen, 0x1c8u, void *);
+    if (!iw || !g_fn_swf_widget_resolve(iw)) return;
+    isp = UI_FIELD(iw, 0x08u, void *);
+    if (!isp) return;
+    memset(&val, 0, sizeof val);
+    lbl = g_fn_swf_text_inst(g_fn_swf_nested(isp, &val, "txtLabel", "label_value", NULL, NULL, NULL, NULL));
+    g_fn_swf_val_dtor(&val);
+    if (lbl) {
+        g_fn_swf_set_text(lbl, np->bind_text);
+        ((uint8_t *)lbl)[0x118u] = 1;
+        ((uint8_t *)lbl)[0x141u] = 1;
+    }
+    memset(&val, 0, sizeof val);
+    info = g_fn_swf_text_inst(g_fn_swf_nested(isp, &val, "txtInfo", "txtInfo", NULL, NULL, NULL, NULL));
+    g_fn_swf_val_dtor(&val);
+    if (!info) return;
+    ((uint8_t *)info)[0x118u] = 1;
+    ((uint8_t *)info)[0x119u] = 1;
+    ((uint8_t *)info)[0x141u] = 1;
+    g_fn_swf_set_text(info, np->text);
+    VFN(iw, 0x28u, void (*)(void *))(iw);
 }
 
 static void detour_coop_screen_observe(void *screen)
@@ -2837,6 +3519,13 @@ static void detour_coop_screen_observe(void *screen)
         int hide_comms = all || ((hide & 0x100u) != 0) || ((sp_hide & 0x100u) != 0);
         int has_obj = !s || s->objectives.n_items > 0 || s->objectives.main.active ||
                       s->objectives.n_subs > 0 || s->objectives.capture.active;
+        if (!all && (uint32_t)(UI_FIELD(p, 0x12eb8u + 0x108u, int32_t) + 1) < 2u) {
+            sh_hud_native_prompt np = {0};
+            AcquireSRWLockShared(&g_hud_lock);
+            np = g_native_prompt;
+            ReleaseSRWLockShared(&g_hud_lock);
+            if (np.active) swf_write_coop_interact_prompt(screen, &np);
+        }
         sync_swf_widget_hide(screen, 0x1c8u, all, 1, &g_coop_forced_mask, 0x01u);
         sync_swf_widget_hide(screen, 0x1d0u, hide_obj, has_obj, &g_coop_forced_mask, 0x02u);
         sync_swf_widget_hide(screen, 0x1d8u, hide_comms, s && s->comms.popup.active, &g_coop_forced_mask, 0x04u);
@@ -2875,6 +3564,58 @@ static void detour_coop_left_screen_observe(void *screen)
     } __except (UI_FAULT) { }
 }
 
+static void detour_bottom_left_screen_observe(void *screen)
+{
+    swf_observe_fn orig = (swf_observe_fn)sh_site_patch_original(&g_patch_bottom_left_screen, screen);
+    if (orig) orig(screen);
+    if (!screen || !g_fn_swf_set_vis || !g_fn_menu_screen_by_index || hud_suppressed_by_menu_or_pause()) return;
+    __try {
+        void *m_hud = NULL;
+        int is_demon_ent = 0;
+        uint32_t hide = 0;
+        if (!local_rendered_hud(NULL, &m_hud, &is_demon_ent) || !m_hud) return;
+        void *m_bl = UI_FIELD(m_hud, 0x938u, void *);
+        if (!m_bl || screen != g_fn_menu_screen_by_index(m_bl, 0)) return;
+        sh_script_hud_stock_masks(&hide, NULL, NULL, NULL);
+        sh_hud_native_demon nd = {0};
+        AcquireSRWLockShared(&g_hud_lock);
+        nd = g_native_demon;
+        ReleaseSRWLockShared(&g_hud_lock);
+        int hide_human = !is_demon_ent && nd.active && !(hide & 0x4000u) && !(hide & 1u);
+        int allow_restore = !is_demon_ent && !(hide & 1u) && (hide != 0x7fffffffu);
+        sync_swf_widget_hide(screen, 0x1e8u, hide_human, allow_restore, &g_bottom_left_forced_mask, 0x01u);
+        sync_swf_widget_hide(screen, 0x1f0u, hide_human, allow_restore, &g_bottom_left_forced_mask, 0x02u);
+    } __except (UI_FAULT) { }
+}
+
+static void detour_hud_screen_update(void *screen)
+{
+    swf_observe_fn orig = (swf_observe_fn)sh_site_patch_original(&g_patch_hud_screen, screen);
+    t_in_hud_screen_update++;
+    if (orig) orig(screen);
+    t_in_hud_screen_update--;
+}
+
+static void detour_player_get_view_pos(void *player, float *out_origin, float *out_axis)
+{
+    player_get_view_pos_fn orig = (player_get_view_pos_fn)sh_site_patch_original(&g_patch_player_view_pos, player);
+    if (orig) orig(player, out_origin, out_axis);
+    if (t_in_hud_screen_update <= 0 || !player || !out_origin || !out_axis) return;
+    __try {
+        int demon_active = 0;
+        AcquireSRWLockShared(&g_hud_lock);
+        demon_active = g_native_demon.active;
+        ReleaseSRWLockShared(&g_hud_lock);
+        if (demon_active && !hud_is((hud_ptr)player, "idDemonPlayer")) {
+            float cam_org[3], cam_ax[9];
+            if (sh_script_camera_hud_view_pose(player, cam_org, cam_ax)) {
+                memcpy(out_origin, cam_org, sizeof cam_org);
+                memcpy(out_axis, cam_ax, sizeof cam_ax);
+            }
+        }
+    } __except (UI_FAULT) { }
+}
+
 static void want_swf_hud_hooks(void)
 {
     static int attempted;
@@ -2887,10 +3628,28 @@ static void want_swf_hud_hooks(void)
         g_fn_swf_set_text && g_fn_swf_val_dtor) {
         g_swf_visor_ready = 1;
     }
-    (void)sh_site_patch_vslot(&g_patch_coop_screen, "idMenuScreen_Hud_Coop", 7, 0, NULL,
-                              (void *)detour_coop_screen_observe);
+    if (sh_site_patch_vslot(&g_patch_mp_quick_widget, "idMenuWidget_Hud_MpQuickUse", 7, 0, NULL,
+                            (void *)detour_mp_quick_use_widget_observe) &&
+        g_fn_menu_screen_by_index) {
+        g_swf_quick_ready = 1;
+    }
+    if (sh_site_patch_vslot(&g_patch_bottom_left_screen, "idMenuScreen_Hud_BottomLeft", 7, 0, NULL,
+                            (void *)detour_bottom_left_screen_observe) &&
+        g_fn_menu_screen_by_index && g_fn_swf_set_vis) {
+        g_swf_demon_ready = 1;
+    }
+    if (sh_site_patch_vslot(&g_patch_coop_screen, "idMenuScreen_Hud_Coop", 7, 0, NULL,
+                            (void *)detour_coop_screen_observe) &&
+        g_fn_swf_widget_resolve && g_fn_swf_nested && g_fn_swf_text_inst &&
+        g_fn_swf_set_text && g_fn_swf_val_dtor && g_fn_swf_set_vis) {
+        g_swf_coop_ready = 1;
+    }
     (void)sh_site_patch_vslot(&g_patch_coop_left_screen, "idMenuScreen_Hud_Coop_Left", 7, 0, NULL,
                               (void *)detour_coop_left_screen_observe);
+    (void)sh_site_patch_vslot(&g_patch_hud_screen, "idMenuScreen_Hud", 7, 0, NULL,
+                              (void *)detour_hud_screen_update);
+    (void)sh_site_patch_vslot(&g_patch_player_view_pos, "idPlayer", 347, 0, NULL,
+                              (void *)detour_player_get_view_pos);
 }
 
 static unsigned char detour_player_is_in_game_menu(void *player)
@@ -2989,6 +3748,10 @@ int sh_script_hud_install(const uint8_t *module_base)
     g_fn_swf_set_text = (swf_set_text_fn)ui_sig(module_base, SH_SIG_SwfSetText);
     g_fn_swf_val_dtor = (swf_dtor_fn)ui_sig(module_base, SH_SIG_SwfValueDestroy);
     g_fn_swf_set_vis = (swf_vis_fn)ui_sig(module_base, SH_SIG_SwfSpriteSetVisible);
+    g_fn_swf_widget_resolve = (swf_resolve_fn)ui_sig(module_base, SH_SIG_SwfWidgetResolve);
+    g_fn_coop_add_transmission = (coop_add_trans_fn)ui_sig(module_base, SH_SIG_CoopAddTransmission);
+    g_fn_idstr_ctor = (idstr_ctor_fn)ui_sig(module_base, SH_SIG_IdStrCtor);
+    g_fn_idstr_dtor = (idstr_dtor_fn)ui_sig(module_base, SH_SIG_IdStrDtor);
     if (sh_sig_resolve_id(module_base, SH_SIG_GuiDrawStretchPic, &r_sp) == SIG_OK)
         g_fn_stretch_pic = (draw_stretch_pic_fn)r_sp.addr;
     if (sh_sig_resolve_id(module_base, SH_SIG_GuiDrawSmallStringExt, &r_ss) == SIG_OK)

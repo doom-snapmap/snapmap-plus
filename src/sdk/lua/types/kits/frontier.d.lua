@@ -9,6 +9,7 @@
 ---@field key? string
 ---@field modifier? string
 ---@field bind_hint? string
+---@field grant_on_spawn? boolean
 ---@field cooldown? number
 ---@field projectile? string
 ---@field damage? number|string
@@ -185,6 +186,9 @@
 ---@field LANGUAGES string[]
 ---@field spec_of fun(decl_or_ent:Entity|string):table?
 ---@field register_equipment fun(id:string, spec?:FrontierEquipmentSpec):FrontierEquipmentSpec
+---@field grant_equipment fun(player:Player, id:string):boolean,string?
+---@field revoke_equipment fun(player:Player, id:string):boolean
+---@field has_equipment fun(player:Player, id:string):boolean
 ---@field trigger_equipment fun(player:Player, id:string, opts?:table):boolean,string?
 ---@field register_status_effect fun(id:string, spec?:FrontierStatusEffectSpec):FrontierStatusEffectSpec
 ---@field apply_status_effect fun(target:Entity, id:string, opts?:table):boolean,string?

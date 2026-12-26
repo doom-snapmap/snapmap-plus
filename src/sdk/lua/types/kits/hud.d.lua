@@ -271,12 +271,37 @@
 ---@field exclusive_cursor? boolean|fun(ctx:table):boolean
 ---@field viewmodel? fun(ctx:table)
 
+---@class HudDemonPublisherSpec
+---@field title? string
+---@field icon? string
+---@field channel? string
+---@field sync? boolean
+---@field state fun(player:Player):table?
+
+---@class HudEquipmentPublisherSpec
+---@field label? string
+---@field icon? string
+---@field slot? "throwable"|"shoulder"|"aux"
+---@field bind_hint? string
+---@field channel? string
+---@field sync? boolean
+---@field state fun(player:Player):table?
+
+---@class HudPromptPublisherSpec
+---@field bind_text? string
+---@field state fun(player:Player):table?
+
+---@class HudTransmissionPublisherSpec
+---@field speaker? string
+---@field state fun(player:Player):table?
+
 ---@class HudPublisher: HudRegistration
 ---@field is_enabled fun(self:HudPublisher):boolean
 ---@field set_enabled fun(self:HudPublisher, enabled:boolean)
 
 ---@class HudKit
 ---@field WIDGETS HudWidgetMasks
+---@field is_default_theme fun():boolean
 ---@field suppress fun(owner:any, widgets:string|string[]):boolean
 ---@field unsuppress fun(owner:any, widgets?:string|string[])
 ---@field is_suppressed fun(widget:string|string[]):boolean
@@ -297,6 +322,10 @@
 ---@field register_ability fun(id:string, provider:fun(player:Player, hud:HudState):table?):HudRegistration
 ---@field register_overlay fun(id:string, spec:HudOverlaySpec):HudRegistration
 ---@field publish_weapon fun(weapons:string|table, spec:HudPublisherSpec):HudPublisher
+---@field publish_demon fun(id:string, spec:HudDemonPublisherSpec):HudPublisher
+---@field publish_equipment fun(id:string, spec:HudEquipmentPublisherSpec):HudPublisher
+---@field publish_prompt fun(id:string, spec:HudPromptPublisherSpec):HudPublisher
+---@field publish_transmission fun(id:string, spec:HudTransmissionPublisherSpec):HudPublisher
 
 ---@type HudKit
 local kit = {}

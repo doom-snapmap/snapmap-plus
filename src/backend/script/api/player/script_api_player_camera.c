@@ -19,6 +19,7 @@
 static const sh_script_camera_engine *g_ce_cam;
 static int g_cam_registered;
 static void *volatile g_drawviewer_player;
+static void *volatile g_cam_override_player;
 static void *volatile g_first_person_local_player;
 static SRWLOCK g_cam_snap_lock = SRWLOCK_INIT;
 static sh_camera_snapshot g_cam_snap, g_player_snap;
@@ -60,6 +61,7 @@ void sh_script_camera_reset(void)
     restore_hands_axis();
 #endif
     g_drawviewer_player = NULL;
+    g_cam_override_player = NULL;
     InterlockedExchangePointer(&g_first_person_local_player, NULL);
     AcquireSRWLockExclusive(&g_cam_snap_lock);
     memset(&g_cam_snap, 0, sizeof g_cam_snap);
@@ -772,6 +774,7 @@ static void *detour_calc_rv(void *player)
     if (!rv) return rv;
     if (!sh_script_hook_active(SH_SCRIPT_HOOK_CAMERA)) {
         if (g_drawviewer_player == player) g_drawviewer_player = NULL;
+        if (g_cam_override_player == player) g_cam_override_player = NULL;
         capture_render_view(player, rv);
         return rv;
     }
@@ -811,9 +814,11 @@ static void *detour_calc_rv(void *player)
                     *(int *)((uint8_t *)rv + SH_RV_VIEW_ID_OFF) = ctx.drawviewer ? 0 : (ent_num + 1);
                     g_drawviewer_player = ctx.drawviewer ? player : NULL;
                 }
+                g_cam_override_player = (ctx.has_origin || (ctx.has_drawviewer && ctx.drawviewer)) ? player : NULL;
             } __except (av_only(GetExceptionCode())) { /* ignore */ }
-        } else if (g_drawviewer_player == player) {
-            g_drawviewer_player = NULL;
+        } else {
+            if (g_drawviewer_player == player) g_drawviewer_player = NULL;
+            if (g_cam_override_player == player) g_cam_override_player = NULL;
         }
     }
     capture_render_view(player, rv);
@@ -902,6 +907,19 @@ int sh_script_camera_want_view(void) { want_cam_hooks(); return g_cam_hooked; }
 void *sh_script_camera_first_person_player(void)
 {
     return InterlockedCompareExchangePointer(&g_first_person_local_player, NULL, NULL);
+}
+
+int sh_script_camera_hud_view_pose(const void *player, float out_origin[3], float out_axis[9])
+{
+    sh_camera_snapshot cam;
+    if (!player || !out_origin || !out_axis) return 0;
+    if (!sh_script_hook_active(SH_SCRIPT_HOOK_CAMERA)) return 0;
+    if (player != sh_entity_local_player()) return 0;
+    if (g_drawviewer_player != player && g_cam_override_player != player) return 0;
+    if (!sh_script_camera_snapshot(&cam) || !cam.valid) return 0;
+    memcpy(out_origin, cam.origin, sizeof cam.origin);
+    memcpy(out_axis, cam.axis, sizeof cam.axis);
+    return 1;
 }
 
 static void want_anim_hook(void)

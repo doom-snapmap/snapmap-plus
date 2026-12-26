@@ -22,7 +22,7 @@ local sessions = {}          -- keyed by player key (spawn_id or handle)
 local puppet_to_key = {}     -- avatar/demon/turret key -> player session key
 local turret_states = {}     -- turret key -> runtime autonomous/hybrid/mounted state
 local bound_props = {}       -- ent key -> live tracked rune/turret/vehicle entity (O(k))
-local published_demons = {}  -- spec id -> true once published to hud.publish_demon
+local hud_installed = false
 local last_revert_at = {}    -- player key -> last revert timestamp (prevents instant re-touch loop)
 local prev_use_held = {}     -- player key -> previous frame E/USE key state
 local last_prox_scan_at = 0
@@ -43,6 +43,7 @@ local client_state = {
     payload = nil,
     reticle = nil,
     hud_owner = {},
+    registered_themes = {},
     watched_ply = nil,
     watched_key = nil,
     net_hook = nil,
@@ -829,33 +830,119 @@ local function replicate_session(sess, force_send)
     pcall(ply.set_net_var, ply, "sh_playable", payload)
 end
 
--- Publish playable demon / vehicle / turret state provider to native-hud (`hud.publish_demon`) without
--- drawing any 2D primitives directly on the Default HUD.
-local function publish_spec_to_hud(spec)
-    if not spec or not spec.id or published_demons[spec.id] then return end
-    if not hud or type(hud.publish_demon) ~= "function" then return end
-    local sid = spec.id
-    local ok = pcall(hud.publish_demon, sid, {
-        title = spec.label or sid,
-        icon = spec.icon,
-        kind = spec.kind,
-        state = function(p)
-            return M.hud_state(p, sid)
+-- ---- Client-Realm Camera, 1P Hands, and HUD Presentation ----
+
+local function resolve_client_spec(pid)
+    if not pid then return nil end
+    return specs[pid] or vehicle_specs[pid] or turret_specs[pid] or M.spec_of(pid)
+end
+
+local function ensure_client_demon_publisher()
+    if hud_installed or not hud or type(hud.publish_demon) ~= "function" then return end
+    local ok, pub = pcall(hud.publish_demon, "playable_active", {
+        sync = false,
+        state = function(ply)
+            local p = client_state.active and client_state.payload or nil
+            if (not p or not p.active) and not is_client_realm() and ply then
+                local psess = sessions[ent_key(ply)]
+                if psess then p = build_net_state(psess) end
+            end
+            if not p or not p.active then return nil end
+            local pid = p.id or p.archetype
+            local spec = resolve_client_spec(pid) or {}
+            local t = now_s()
+            local timer_rem, timer_dur = nil, nil
+            if (tonumber(p.ends_at) or 0) > 0 then
+                timer_rem = math.max(0, tonumber(p.ends_at) - t)
+                timer_dur = tonumber(p.duration or spec.duration) or math.max(1.0, timer_rem)
+            end
+            local meter, status_txt = nil, nil
+            if p.kind == "turret" then
+                local heat = clamp(tonumber(p.heat) or 0, 0, 1)
+                meter = 1.0 - heat
+                status_txt = p.overheated and "OVERHEAT"
+                    or ("HEAT " .. tostring(math.floor(heat * 100 + 0.5)) .. "%")
+            end
+            local abs = {}
+            if type(spec.abilities) == "table" then
+                for idx, ab in ipairs(spec.abilities) do
+                    local ab_id = tostring(ab.id or idx)
+                    local cd = p.cooldowns and p.cooldowns[ab.id or ab_id]
+                    local rem = cd and math.max(0, (tonumber(cd.ready_at) or 0) - t) or 0
+                    local dur = math.max(0.001, tonumber(ab.cooldown) or 1)
+                    local max_c = math.max(1, tonumber(cd and cd.max_charges or ab.charges) or 1)
+                    local cur_c = tonumber(cd and cd.charges)
+                    if cur_c == nil then cur_c = (rem <= 0.01) and max_c or 0 end
+                    local ready = (max_c > 1 and cur_c > 0) or (rem <= 0.01)
+                    abs[#abs + 1] = {
+                        id = ab_id,
+                        label = ab.label or ab_id,
+                        icon = ab.icon,
+                        slot = tonumber(ab.slot) or idx,
+                        bind_hint = ab.modifier or ab.button,
+                        charges = cur_c,
+                        max_charges = max_c,
+                        ready = ready,
+                        progress = (rem <= 0.01) and 1.0 or clamp(1.0 - (rem / dur), 0, 1),
+                    }
+                end
+            end
+            return {
+                id = tostring(pid or "demon"),
+                title = tostring(p.label or spec.label or pid or "DEMON"),
+                icon = spec.icon or (type(spec.hud) == "table" and spec.hud.icon) or nil,
+                health = tonumber(p.hp) or 0,
+                health_max = math.max(1, tonumber(p.max_hp) or 100),
+                armor = tonumber(p.armor) or 0,
+                armor_max = math.max(0, tonumber(p.max_armor) or 0),
+                timer_remaining = timer_rem,
+                timer_duration = timer_dur,
+                meter = meter,
+                status_text = status_txt,
+                abilities = abs,
+            }
         end,
     })
-    if ok then
-        published_demons[sid] = true
+    if ok and pub then
+        hud_installed = true
+        client_state.demon_publisher = pub
     end
 end
 
-local function publish_all_pending_to_hud()
-    if not hud or type(hud.publish_demon) ~= "function" then return end
-    for _, sp in pairs(specs) do publish_spec_to_hud(sp) end
-    for _, sp in pairs(turret_specs) do publish_spec_to_hud(sp) end
-    for _, sp in pairs(vehicle_specs) do publish_spec_to_hud(sp) end
+local function ensure_client_hud_theme(spec)
+    if not spec or not hud or type(hud.register_theme) ~= "function" then return end
+    local theme_id = spec.hud_theme
+    if not theme_id or theme_id == "default" or theme_id == "hidden" or theme_id == "minimal" then return end
+    if client_state.registered_themes[theme_id] then return end
+    local ok, h = pcall(hud.register_theme, theme_id, {
+        virtual_size = { 1280, 720 },
+        slots = {
+            vitals = function(c, s)
+                local d = s and s.demon
+                local p = client_state.payload
+                if not d and (not p or not p.active) then return end
+                local hp = d and d.health or (p and p.hp) or 0
+                local max_hp = d and d.health_max or (p and p.max_hp) or 100
+                local ar = d and d.armor or (p and p.armor) or 0
+                local max_ar = d and d.armor_max or (p and p.max_armor) or 0
+                local title = d and d.title or (p and (p.label or p.id)) or "DEMON"
+                local x, y = c:anchor("bottom_left", 28, -96)
+                local hp_frac = (max_hp > 0) and clamp(hp / max_hp, 0, 1) or 1
+                c:rect(x, y, 268, 64, { 0.05, 0.02, 0.02, 0.78 })
+                c:outline(x, y, 268, 64, 1.5, { 0.95, 0.24, 0.16, 0.92 })
+                c:text(x + 12, y + 8, tostring(title):upper(),
+                    { scale = 0.95, color = { 1.0, 0.42, 0.24, 0.96 } })
+                c:bar(x + 12, y + 32, 184, 14, hp_frac, { 0.92, 0.20, 0.14, 0.95 }, { 0.15, 0.05, 0.05, 0.75 })
+                c:text(x + 206, y + 29, tostring(math.ceil(hp)), { scale = 1.05, color = { 1, 1, 1, 0.95 } })
+                if max_ar > 0 then
+                    local ar_frac = clamp(ar / max_ar, 0, 1)
+                    c:bar(x + 12, y + 50, 184, 6, ar_frac, { 0.98, 0.68, 0.18, 0.92 }, { 0.12, 0.10, 0.04, 0.7 })
+                end
+            end,
+        },
+    })
+    if ok and h then client_state.registered_themes[theme_id] = h end
 end
-
--- ---- Client-Realm Camera, 1P Hands, and HUD Data Feed (Zero 2D Default-HUD Draws) ----
 
 local function teardown_client_presentation(ply)
     if not client_state.active then return end
@@ -870,16 +957,8 @@ local function teardown_client_presentation(ply)
     if on and type(on.unhook) == "function" then
         pcall(on.unhook, "camera", CLIENT_CAM_KEY)
     end
-    if client_state.reticle then
-        pcall(function() client_state.reticle:remove() end)
-        client_state.reticle = nil
-    end
-    for _, ah in ipairs(client_state.ability_handles) do
-        pcall(function() ah.remove() end)
-    end
-    client_state.ability_handles = {}
-    if hud and type(hud.unsuppress) == "function" then
-        pcall(hud.unsuppress, client_state.hud_owner)
+    if ui and type(ui.set_native_demon_hud) == "function" then
+        pcall(ui.set_native_demon_hud, nil)
     end
     if ui and type(ui.set_native_weapon_hud) == "function" then
         pcall(ui.set_native_weapon_hud, nil)
@@ -901,11 +980,11 @@ local function teardown_client_presentation(ply)
 end
 
 local function activate_client_presentation(ply, payload)
-    publish_all_pending_to_hud()
     client_state.payload = payload
     local pid = payload.id or payload.archetype
-    local spec = (pid and (specs[pid] or vehicle_specs[pid] or turret_specs[pid] or M.spec_of(pid))) or {}
-    if spec.id then publish_spec_to_hud(spec) end
+    local spec = resolve_client_spec(pid) or {}
+    ensure_client_demon_publisher()
+    if spec.id then ensure_client_hud_theme(spec) end
 
     if client_state.active and client_state.spec_id == pid then
         return
@@ -917,52 +996,10 @@ local function activate_client_presentation(ply, payload)
     client_state.spec_id = pid
     client_state.kind = payload.kind or payload.mode
     client_state.native_demon = is_native_demon
+    client_state.payload = payload
 
     if not is_native_demon and ent_exists(ply) and type(ply.set_fp_hands) == "function" then
         pcall(ply.set_fp_hands, ply, false, { reason = 4, transition = 0 })
-    end
-    if hud and type(hud.suppress) == "function" then
-        local hide = { "weaponinfo", "equipment" }
-        if type(spec.hide_stock_hud) == "table" and #spec.hide_stock_hud > 0 then
-            hide = {}
-            for _, w in ipairs(spec.hide_stock_hud) do
-                if type(w) == "string" then hide[#hide + 1] = w:lower() end
-            end
-        end
-        pcall(hud.suppress, client_state.hud_owner, hide)
-    end
-
-    if type(spec.hud) == "table" and type(spec.hud.reticle) == "table"
-       and hud and type(hud.reticle) == "function" and on and type(on.hud_paint) == "function" then
-        local rspec = copy_shallow(spec.hud.reticle)
-        rspec.key = "playable:reticle"
-        rspec.hide_stock = (rspec.hide_stock ~= false)
-        local ok_r, rh = pcall(hud.reticle, rspec)
-        if ok_r and rh then client_state.reticle = rh end
-    end
-
-    if hud and type(hud.register_ability) == "function" and type(spec.abilities) == "table" then
-        for _, ab in ipairs(spec.abilities) do
-            local ab_id = ab.id
-            local ok_a, ah = pcall(hud.register_ability, "playable_" .. tostring(payload.id) .. "_" .. tostring(ab_id), function()
-                local p = client_state.payload
-                if not p or not p.active then return nil end
-                local cd = p.cooldowns and p.cooldowns[ab_id]
-                local t = now_s()
-                local rem = cd and math.max(0, (cd.ready_at or 0) - t) or 0
-                local dur = math.max(0.001, tonumber(ab.cooldown) or 1)
-                return {
-                    label = ab.label or ab_id,
-                    icon = ab.icon,
-                    bind = ab.bind or ab.slot,
-                    charges = cd and cd.charges or ab.charges or 1,
-                    max_charges = cd and cd.max_charges or ab.charges or 1,
-                    ready = rem <= 0.01,
-                    progress = rem <= 0.01 and 1.0 or clamp(1.0 - (rem / dur), 0, 1),
-                }
-            end)
-            if ok_a and ah then client_state.ability_handles[#client_state.ability_handles + 1] = ah end
-        end
     end
 
     -- Native idDemonPlayer uses DOOM 2016's C++ idDemonPlayerCamera directly (gameViewEnt == demon).
@@ -1041,13 +1078,13 @@ local function handle_local_playable_var(ply, val)
 end
 
 local function install_client_watcher()
-    publish_all_pending_to_hud()
+    ensure_client_demon_publisher()
     if client_installed then return end
     if not on or type(on.tick) ~= "function" then return end
     client_installed = true
 
     on.tick(CLIENT_TICK_KEY, function()
-        publish_all_pending_to_hud()
+        ensure_client_demon_publisher()
         local lp = player and type(player.local_player) == "function" and player.local_player() or nil
         if not ent_exists(lp) then
             if client_state.active then teardown_client_presentation() end
@@ -2319,7 +2356,7 @@ function M.register(id, spec)
     local norm = normalize_spec(id, spec)
     specs[id] = norm
     specs[strip_folder_prefix(id)] = norm
-    publish_spec_to_hud(norm)
+    ensure_client_demon_publisher()
     install_client_watcher()
     return norm
 end
@@ -2332,7 +2369,7 @@ function M.register_vehicle(id, spec)
     vehicle_specs[strip_folder_prefix(id)] = norm
     specs[id] = norm
     specs[strip_folder_prefix(id)] = norm
-    publish_spec_to_hud(norm)
+    ensure_client_demon_publisher()
     install_client_watcher()
     return norm
 end
@@ -2353,7 +2390,7 @@ function M.register_turret(id, spec)
     local norm = normalize_spec(id, raw)
     turret_specs[id] = norm
     turret_specs[strip_folder_prefix(id)] = norm
-    publish_spec_to_hud(norm)
+    ensure_client_demon_publisher()
     install_server_hooks()
 
     local clean = strip_folder_prefix(id)

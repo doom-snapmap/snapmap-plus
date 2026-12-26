@@ -150,6 +150,13 @@ void sh_script_hud_test_font(void *list, sh_hud_load_font_fn load);
 void sh_script_hud_test_world(int error, int load, int recovery, int world, int session);
 void sh_script_hud_test_update(void *hud, void (*restore)(void *), int suppressed);
 void sh_script_hud_test_native_visor(int ready);
+int  sh_script_hud_test_native_demon_state(float *out_health, float *out_health_frac, float *out_timer_rem,
+                                           int *out_show_visor, char *out_title, size_t title_cap);
+int  sh_script_hud_test_native_equipment_state(float *out_progress, int *out_ready, char *out_icon, size_t icon_cap);
+int  sh_script_hud_test_native_prompt_state(char *out_text, size_t text_cap, char *out_bind, size_t bind_cap,
+                                            float *out_progress);
+int  sh_script_hud_test_native_transmission_state(char *out_speaker, size_t speaker_cap, char *out_text,
+                                                  size_t text_cap, int *out_face, float *out_duration);
 #else
 int sh_script_hud_install(const uint8_t *module_base);
 #endif

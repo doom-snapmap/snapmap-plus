@@ -409,6 +409,7 @@
 ---@field key? string
 ---@field modifier? string
 ---@field bind_hint? string
+---@field grant_on_spawn? boolean
 ---@field cooldown? number
 ---@field projectile? string
 ---@field damage? number|string
@@ -585,6 +586,9 @@
 ---@field LANGUAGES string[]
 ---@field spec_of fun(decl_or_ent:Entity|string):table?
 ---@field register_equipment fun(id:string, spec?:FrontierEquipmentSpec):FrontierEquipmentSpec
+---@field grant_equipment fun(player:Player, id:string):boolean,string?
+---@field revoke_equipment fun(player:Player, id:string):boolean
+---@field has_equipment fun(player:Player, id:string):boolean
 ---@field trigger_equipment fun(player:Player, id:string, opts?:table):boolean,string?
 ---@field register_status_effect fun(id:string, spec?:FrontierStatusEffectSpec):FrontierStatusEffectSpec
 ---@field apply_status_effect fun(target:Entity, id:string, opts?:table):boolean,string?
@@ -876,12 +880,37 @@
 ---@field exclusive_cursor? boolean|fun(ctx:table):boolean
 ---@field viewmodel? fun(ctx:table)
 
+---@class HudDemonPublisherSpec
+---@field title? string
+---@field icon? string
+---@field channel? string
+---@field sync? boolean
+---@field state fun(player:Player):table?
+
+---@class HudEquipmentPublisherSpec
+---@field label? string
+---@field icon? string
+---@field slot? "throwable"|"shoulder"|"aux"
+---@field bind_hint? string
+---@field channel? string
+---@field sync? boolean
+---@field state fun(player:Player):table?
+
+---@class HudPromptPublisherSpec
+---@field bind_text? string
+---@field state fun(player:Player):table?
+
+---@class HudTransmissionPublisherSpec
+---@field speaker? string
+---@field state fun(player:Player):table?
+
 ---@class HudPublisher: HudRegistration
 ---@field is_enabled fun(self:HudPublisher):boolean
 ---@field set_enabled fun(self:HudPublisher, enabled:boolean)
 
 ---@class HudKit
 ---@field WIDGETS HudWidgetMasks
+---@field is_default_theme fun():boolean
 ---@field suppress fun(owner:any, widgets:string|string[]):boolean
 ---@field unsuppress fun(owner:any, widgets?:string|string[])
 ---@field is_suppressed fun(widget:string|string[]):boolean
@@ -902,6 +931,10 @@
 ---@field register_ability fun(id:string, provider:fun(player:Player, hud:HudState):table?):HudRegistration
 ---@field register_overlay fun(id:string, spec:HudOverlaySpec):HudRegistration
 ---@field publish_weapon fun(weapons:string|table, spec:HudPublisherSpec):HudPublisher
+---@field publish_demon fun(id:string, spec:HudDemonPublisherSpec):HudPublisher
+---@field publish_equipment fun(id:string, spec:HudEquipmentPublisherSpec):HudPublisher
+---@field publish_prompt fun(id:string, spec:HudPromptPublisherSpec):HudPublisher
+---@field publish_transmission fun(id:string, spec:HudTransmissionPublisherSpec):HudPublisher
 
 ---@class PlayableCameraSpec
 ---@field mode? "third_person"|"first_person"|"cockpit"

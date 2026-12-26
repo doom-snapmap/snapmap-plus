@@ -467,6 +467,7 @@
         "key?": "string",
         "modifier?": "string",
         "bind_hint?": "string",
+        "grant_on_spawn?": "boolean",
         "cooldown?": "number",
         "projectile?": "string",
         "damage?": "number|string",
@@ -643,6 +644,9 @@
         "LANGUAGES": "string[]",
         "spec_of": "fun(decl_or_ent:Entity|string):table?",
         "register_equipment": "fun(id:string, spec?:FrontierEquipmentSpec):FrontierEquipmentSpec",
+        "grant_equipment": "fun(player:Player, id:string):boolean,string?",
+        "revoke_equipment": "fun(player:Player, id:string):boolean",
+        "has_equipment": "fun(player:Player, id:string):boolean",
         "trigger_equipment": "fun(player:Player, id:string, opts?:table):boolean,string?",
         "register_status_effect": "fun(id:string, spec?:FrontierStatusEffectSpec):FrontierStatusEffectSpec",
         "apply_status_effect": "fun(target:Entity, id:string, opts?:table):boolean,string?",
@@ -937,12 +941,37 @@
         "exclusive_cursor?": "boolean|fun(ctx:table):boolean",
         "viewmodel?": "fun(ctx:table)"
       },
+      "HudDemonPublisherSpec": {
+        "title?": "string",
+        "icon?": "string",
+        "channel?": "string",
+        "sync?": "boolean",
+        "state": "fun(player:Player):table?"
+      },
+      "HudEquipmentPublisherSpec": {
+        "label?": "string",
+        "icon?": "string",
+        "slot?": "\"throwable\"|\"shoulder\"|\"aux\"",
+        "bind_hint?": "string",
+        "channel?": "string",
+        "sync?": "boolean",
+        "state": "fun(player:Player):table?"
+      },
+      "HudPromptPublisherSpec": {
+        "bind_text?": "string",
+        "state": "fun(player:Player):table?"
+      },
+      "HudTransmissionPublisherSpec": {
+        "speaker?": "string",
+        "state": "fun(player:Player):table?"
+      },
       "HudPublisher: HudRegistration": {
         "is_enabled": "fun(self:HudPublisher):boolean",
         "set_enabled": "fun(self:HudPublisher, enabled:boolean)"
       },
       "HudKit": {
         "WIDGETS": "HudWidgetMasks",
+        "is_default_theme": "fun():boolean",
         "suppress": "fun(owner:any, widgets:string|string[]):boolean",
         "unsuppress": "fun(owner:any, widgets?:string|string[])",
         "is_suppressed": "fun(widget:string|string[]):boolean",
@@ -962,7 +991,11 @@
         "register_theme": "fun(id:string, spec:HudThemeSpec):HudRegistration",
         "register_ability": "fun(id:string, provider:fun(player:Player, hud:HudState):table?):HudRegistration",
         "register_overlay": "fun(id:string, spec:HudOverlaySpec):HudRegistration",
-        "publish_weapon": "fun(weapons:string|table, spec:HudPublisherSpec):HudPublisher"
+        "publish_weapon": "fun(weapons:string|table, spec:HudPublisherSpec):HudPublisher",
+        "publish_demon": "fun(id:string, spec:HudDemonPublisherSpec):HudPublisher",
+        "publish_equipment": "fun(id:string, spec:HudEquipmentPublisherSpec):HudPublisher",
+        "publish_prompt": "fun(id:string, spec:HudPromptPublisherSpec):HudPublisher",
+        "publish_transmission": "fun(id:string, spec:HudTransmissionPublisherSpec):HudPublisher"
       }
     }
   },

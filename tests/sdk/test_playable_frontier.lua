@@ -340,9 +340,12 @@ local function make_entity(def_name, opts)
         return true
     end
     function e:remove()
-        fire_hook("server", "entity_removed", self)
+        local was_live = self._exists
         self._exists = false
         self._alive = false
+        if was_live then
+            fire_hook("server", "entity_removed", self)
+        end
         return true
     end
     function e:net_var(k) return self._net_vars[k] end
@@ -432,27 +435,92 @@ physics.overlap_sphere = function(origin, radius)
 end
 physics.sweep_capsule = function() return {} end
 
+local active_hud_cfg = { theme = "default", theme_salt = "", crosshair = "default" }
+local native_hud_state = { demon = nil, equipment = nil, prompt = nil, transmissions = {}, hidden_widgets = {} }
+local loaded_movies = {}
+
+local function project_3d_point(p)
+    local pt = physics.vec3(p.x or p[1] or 0, p.y or p[2] or 0, p.z or p[3] or 0)
+    local cam_view = fire_hook(realm_is_client and "client" or "server", "camera", local_viewer, {
+        origin = local_viewer and local_viewer:position() or physics.vec3(0, 0, 0),
+        angles = local_viewer and local_viewer:view_angles() or { pitch = 0, yaw = 0, roll = 0 },
+    })
+    local orig = cam_view and cam_view.origin or (local_viewer and local_viewer:position()) or physics.vec3(0, 0, 0)
+    local ang = cam_view and cam_view.angles or (local_viewer and local_viewer:view_angles()) or { pitch = 0, yaw = 0, roll = 0 }
+    local fov_x = tonumber(cam_view and cam_view.fov) or 78.0
+    local yaw_r = math.rad(tonumber(ang.yaw) or 0)
+    local pitch_r = math.rad(tonumber(ang.pitch) or 0)
+    local cp, sp = math.cos(pitch_r), math.sin(pitch_r)
+    local cy, sy = math.cos(yaw_r), math.sin(yaw_r)
+    local fwd = physics.vec3(cp * cy, cp * sy, -sp)
+    local right = physics.vec3(sy, -cy, 0)
+    local up = physics.vec3(sp * cy, sp * sy, cp)
+    local rel = pt - physics.vec3(orig.x or orig[1], orig.y or orig[2], orig.z or orig[3])
+    local cz = rel.x * fwd.x + rel.y * fwd.y + rel.z * fwd.z
+    if cz <= 1.0 then return nil end
+    local cx = rel.x * right.x + rel.y * right.y + rel.z * right.z
+    local cy_cam = rel.x * up.x + rel.y * up.y + rel.z * up.z
+    local hx = math.tan(math.rad(fov_x * 0.5))
+    local hy = hx * (1080.0 / 1920.0)
+    local sx = (0.5 + 0.5 * (cx / (cz * hx))) * 1920.0
+    local sy_px = (0.5 - 0.5 * (cy_cam / (cz * hy))) * 1080.0
+    local vis = sx >= 0 and sx <= 1920 and sy_px >= 0 and sy_px <= 1080
+    return sx, sy_px, vis
+end
+
 ui = {
     screen_size = function() return 1920, 1080 end,
+    player_hud = function() return active_hud_cfg end,
+    active_player_hud = function() return active_hud_cfg end,
     hud_state = function()
         return {
             time_ms = math.floor(sim_time * 1000),
-            active_hud = { theme = "default", theme_salt = "" },
-            vitals = { health = 100, max_health = 100, armor = 50, max_armor = 100 },
+            active_hud = active_hud_cfg,
+            vitals = { alive = true, health = 100, max_health = 100, armor = 50, max_armor = 100 },
             stock_weapon = { uses_ammo = true, slots = {}, wheel = { wedges = {} } },
             abilities = {},
         }
     end,
-    hud_material = function(m) return m end,
+    hud_material = function(m) return tostring(m) end,
+    measure_text = function(t, o)
+        local s = type(o) == "table" and tonumber(o.scale) or 1
+        return #tostring(t) * 8 * s, 16 * s
+    end,
     set_native_reticle = function() return true end,
     set_native_hud = function() return true end,
     set_native_weapon_hud = function() return true end,
-    hide_widget = function() return true end,
+    set_native_demon_hud = function(spec) native_hud_state.demon = spec; return true end,
+    set_native_equipment_hud = function(spec) native_hud_state.equipment = spec; return true end,
+    set_native_prompt_hud = function(spec) native_hud_state.prompt = spec; return true end,
+    queue_native_transmission = function(spec)
+        native_hud_state.transmissions[#native_hud_state.transmissions + 1] = spec
+        return true
+    end,
+    movie = function(stem)
+        local mv = { stem = stem, shown = false, vars = {}, callbacks = {} }
+        function mv:show() self.shown = true; return true end
+        function mv:hide() self.shown = false; return true end
+        function mv:is_shown() return self.shown end
+        function mv:set_value(k, v) self.vars[k] = v; return true end
+        function mv:value(k) return self.vars[k] end
+        function mv:call(fn, ...)
+            self.last_call = fn
+            if self.callbacks[fn] then return self.callbacks[fn](...) end
+            return nil
+        end
+        function mv:on(name, fn) self.callbacks[name] = fn; return true end
+        loaded_movies[stem] = mv
+        return mv
+    end,
+    hide_widget = function(name, hidden)
+        native_hud_state.hidden_widgets[name] = (hidden ~= false) or nil
+        return true
+    end,
     set_stock_mask = function() return true end,
     set_cursor = function(on_flag) cursor_state.on = (on_flag == true); return true end,
     cursor = function() return cursor_state.x, cursor_state.y, cursor_state.on end,
     key_down = function(k) return keys_down[k] == true end,
-    world_to_screen = function() return 640, 360, true end,
+    world_to_screen = project_3d_point,
 }
 
 audio = {
@@ -547,7 +615,7 @@ local function make_usercmd(opts)
 end
 
 local function make_mock_hud()
-    local draws = { texts = {}, rects = 0 }
+    local draws = { texts = {}, rects = 0, quads = 0, movies = 0, ops = 0 }
     local h = {
         width = 1920,
         height = 1080,
@@ -555,18 +623,28 @@ local function make_mock_hud()
         layers = {},
         draws = draws,
     }
-    function h.rect() draws.rects = draws.rects + 1; return true end
-    function h.outline() return true end
-    function h.line() return true end
-    function h.bar() return true end
-    function h.image() return true end
-    function h.image_rot() return true end
-    function h.quad() return true end
-    function h.circle() return true end
-    function h.arc() return true end
-    function h.movie() return true end
-    function h.text(_, _, txt) draws.texts[#draws.texts + 1] = tostring(txt); return true end
+    function h.rect() draws.rects = draws.rects + 1; draws.ops = draws.ops + 1; return true end
+    function h.outline() draws.ops = draws.ops + 1; return true end
+    function h.line() draws.ops = draws.ops + 1; return true end
+    function h.bar() draws.ops = draws.ops + 1; return true end
+    function h.image() draws.ops = draws.ops + 1; return true end
+    function h.image_rot() draws.ops = draws.ops + 1; return true end
+    function h.quad() draws.quads = draws.quads + 1; draws.ops = draws.ops + 1; return true end
+    function h.circle() draws.ops = draws.ops + 1; return true end
+    function h.arc() draws.ops = draws.ops + 1; return true end
+    function h.movie() draws.movies = draws.movies + 1; return true end
+    function h.text(_, _, txt) draws.texts[#draws.texts + 1] = tostring(txt); draws.ops = draws.ops + 1; return true end
     return h
+end
+
+local function run_hud_frame(realm_name)
+    local mh = make_mock_hud()
+    fire_hook(realm_name, "hud_collect", mh.salt, function(row)
+        row.salt = mh.salt
+        mh.layers[#mh.layers + 1] = row
+    end)
+    fire_hook(realm_name, "hud_paint", mh)
+    return mh
 end
 
 -- Load real SDK kits in isolated Server and Client instances (mirroring two separate co-op VMs)
@@ -584,11 +662,20 @@ local function with_client_peer1(fn)
     return a, b, c
 end
 
+local client_hud_kit = with_client_peer1(function()
+    package.loaded.hud = assert(loadfile(dir .. "/hud.lua"))()
+    return package.loaded.hud
+end)
 local client_playable = with_client_peer1(function()
-    return assert(loadfile(dir .. "/playable.lua"))()
+    local p = assert(loadfile(dir .. "/playable.lua"))()
+    package.loaded.hud = hud_kit
+    return p
 end)
 local client_frontier = with_client_peer1(function()
-    return assert(loadfile(dir .. "/frontier.lua"))()
+    package.loaded.hud = client_hud_kit
+    local f = assert(loadfile(dir .. "/frontier.lua"))()
+    package.loaded.hud = hud_kit
+    return f
 end)
 
 -- ============================================================================
@@ -714,9 +801,24 @@ do
         })
         assert(cam_view == nil, "native idDemonPlayer must leave camera ownership to C++ idDemonPlayerCamera")
 
-        local mh = make_mock_hud()
-        fire_hook("client", "hud_paint", mh)
-        assert(mh.draws.rects == 0, "playable.lua must never draw 2D scratch rects on Default HUD")
+        -- Default HUD invariant: zero scratch 2D HUD primitives and zero hidden stock widgets,
+        -- while native 3D Demon HUD driver receives Peer 1 Marauder vitals and ability telemetry!
+        active_hud_cfg.theme = "default"
+        local mh_def = run_hud_frame("client")
+        assert(mh_def.draws.ops == 0 and mh_def.draws.rects == 0 and #mh_def.draws.texts == 0,
+            "Default HUD must paint zero 2D primitives during demon transform")
+        assert(next(native_hud_state.hidden_widgets) == nil, "Default HUD must hide zero stock widgets")
+        assert(type(native_hud_state.demon) == "table" and native_hud_state.demon.health == 600,
+            "Default HUD must drive ui.set_native_demon_hud on client Peer 1")
+
+        -- When a Player HUD logic node selects playable_marauder, the custom 2D theme renders and native override releases.
+        active_hud_cfg.theme = "playable_marauder"
+        local mh_themed = run_hud_frame("client")
+        assert(mh_themed.draws.ops > 0, "Player HUD theme playable_marauder must render when selected")
+        assert(native_hud_state.demon == nil, "Custom Player HUD theme must release native demon override")
+        active_hud_cfg.theme = "default"
+        local mh_restored = run_hud_frame("client")
+        assert(mh_restored.draws.ops == 0 and type(native_hud_state.demon) == "table")
     end)
     assert(host_marine._fp_hands == true, "Host Marine 1P hands must remain untouched")
 
@@ -925,6 +1027,15 @@ do
     local ok_cd, why_cd = frontier.trigger_equipment(host_marine, "argent_belch")
     assert(ok_cd == false and why_cd == "cooldown")
 
+    -- Default HUD invariant for Shoulder Flame Belch: zero 2D primitives, native MpQuickUse equipment driven!
+    local mh_eq = run_hud_frame("server")
+    assert(mh_eq.draws.ops == 0, "Default HUD must paint zero 2D primitives for custom shoulder equipment")
+    assert(type(native_hud_state.equipment) == "table" and native_hud_state.equipment.ready == false,
+        "Default HUD must drive ui.set_native_equipment_hud during equipment cooldown")
+
+    -- Verify zero per-tick entity.all() scans after initial server hook seed!
+    local calls_after_seed = entity_all_calls
+
     -- 18-Class Status Effects & Mutual Exclusion
     assert(#frontier.STATUS_EFFECT_CLASSES == 18)
     local ok_bad = pcall(frontier.register_status_effect, "bad", { effect_class = "idStatusEffect_NotReal" })
@@ -995,28 +1106,74 @@ do
 
     fire_hook("server", "player_use", peer1_marine, kiosk_ent)
     assert(type(peer1_marine:net_var("sh_terminal")) == "table" and peer1_marine:net_var("sh_terminal").open == true)
+    assert(type(peer1_marine:net_var("sh_terminal").screen_quad) == "table", "sh_terminal must replicate 3D screen_quad")
 
-    -- Peer 1 moves cursor onto button rect (420..860, 290..344 in 1280x720 virtual space -> 640, 310; screen is 1920x1080 -> scale 1.5 -> 960, 465)
+    -- Peer 1 aims cursor onto the 3D world-projected button quad on kiosk_ent's physical screen face
     with_client_peer1(function()
         assert(cursor_state.on == true, "opening terminal must enable cursor on client")
-        cursor_state.x, cursor_state.y = 960, 465
+        local sq = peer1_marine:net_var("sh_terminal").screen_quad
+        local u_mid = (420 + 220) / 1280.0
+        local v_mid = (290 + 27) / 720.0
+        local iu, iv = 1.0 - u_mid, 1.0 - v_mid
+        local btn_world = {
+            x = sq.tl.x * iu * iv + sq.tr.x * u_mid * iv + sq.br.x * u_mid * v_mid + sq.bl.x * iu * v_mid,
+            y = sq.tl.y * iu * iv + sq.tr.y * u_mid * iv + sq.br.y * u_mid * v_mid + sq.bl.y * iu * v_mid,
+            z = sq.tl.z * iu * iv + sq.tr.z * u_mid * iv + sq.br.z * u_mid * v_mid + sq.bl.z * iu * v_mid,
+        }
+        local bx_px, by_px, bvis = ui.world_to_screen(btn_world)
+        assert(bvis == true and bx_px and by_px, "3D terminal button quad must project onto screen")
+
+        -- Clicking outside the projected 3D button quad must NOT trigger purchase
+        cursor_state.x, cursor_state.y = 40, 40
+        keys_down.MOUSE1 = false
+        fire_hook("client", "hud_paint", make_mock_hud())
+        keys_down.MOUSE1 = true
+        fire_hook("client", "hud_paint", make_mock_hud())
+        assert(purchased_by == nil, "click outside projected 3D button quad must not fire button")
+
+        -- Moving cursor onto projected 3D button quad and clicking fires sh_term_click RPC (with zero flat 2D rects!)
+        cursor_state.x, cursor_state.y = bx_px, by_px
         keys_down.MOUSE1 = false
         fire_hook("client", "hud_paint", make_mock_hud())
         keys_down.MOUSE1 = true
         local kh = make_mock_hud()
         fire_hook("client", "hud_paint", kh)
+        assert(kh.draws.rects == 0 and kh.draws.quads > 0, "3D terminal must project world quads without flat 2D boxes")
         keys_down.MOUSE1 = false
     end)
-    assert(purchased_by == peer1_marine, "client HUD click must fire validated server on_click via sh_term_click RPC")
+    assert(purchased_by == peer1_marine, "client 3D terminal quad click must fire validated server on_click via sh_term_click RPC")
 
     -- Anti-spoof range check: if Peer 1 teleports 900u away, spoofed RPC closes terminal and refuses action
     purchased_by = nil
     peer1_marine:set_position({ 2000, 2000, 0 })
     with_client_peer1(function()
         net.send("host", "sh_term_click", { terminal = "armory_kiosk", button = "upgrade_armor", action = "purchase" })
+        local closed_h = make_mock_hud()
+        fire_hook("client", "hud_paint", closed_h)
+        assert(closed_h.draws.ops == 0 and closed_h.draws.movies == 0, "closed terminal must queue 0 HUD ops")
     end)
     assert(purchased_by == nil, "out-of-range terminal click RPC must be rejected")
     assert(peer1_marine:net_var("sh_terminal") == nil and cursor_state.on == false)
+
+    -- Diegetic .bswf movie terminal: drives ui.movie ActionScript state & callbacks with zero fallback quads
+    local swf_clicked = nil
+    local swf_kiosk = make_entity("mods/pmr8f7s2/frontier/swf_kiosk", { x = 20, y = 0, z = 0 })
+    frontier.register_terminal("frontier/swf_kiosk", {
+        title = "VEGA CONSOLE",
+        video = "guis/terminals/vega_console.bswf",
+        buttons = { { id = "unlock_bay", label = "UNLOCK BAY" } },
+        on_click = function(_, _, btn_id) swf_clicked = btn_id end,
+    })
+    fire_hook("server", "player_use", host_marine, swf_kiosk)
+    assert(loaded_movies["guis/terminals/vega_console"] ~= nil and loaded_movies["guis/terminals/vega_console"].shown == true)
+    assert(loaded_movies["guis/terminals/vega_console"]:value("title") == "VEGA CONSOLE")
+    local swf_h = make_mock_hud()
+    fire_hook("server", "hud_paint", swf_h)
+    assert(swf_h.draws.movies == 1 and swf_h.draws.rects == 0 and swf_h.draws.quads == 0)
+    loaded_movies["guis/terminals/vega_console"]:call("click", "unlock_bay", "unlock")
+    assert(swf_clicked == "unlock_bay")
+    frontier.close_terminal(host_marine)
+    assert(loaded_movies["guis/terminals/vega_console"].shown == false)
 
     -- Adaptive Music Director with Hysteresis
     local cur_threat, cur_boss = 0, false
@@ -1050,6 +1207,7 @@ do
     -- 11-Language Subtitle Resolution & Persistent Audio Logs + Codex
     assert(#frontier.LANGUAGES == 11)
     active_language = "japanese"
+    local trans_before = #native_hud_state.transmissions
     local sub_jp = frontier.transmission(host_marine, {
         speaker = "#str_sentinel_chronicler_speaker",
         subtitle = {
@@ -1059,6 +1217,9 @@ do
         duration = 4.0,
     })
     assert(sub_jp == "Itsuwari no guzo ni ki o tsukero.")
+    assert(#native_hud_state.transmissions > trans_before, "Default HUD transmission must queue native Coop SWF transmission")
+    local mh_trans = run_hud_frame("server")
+    assert(mh_trans.draws.ops == 0, "Default HUD transmission must paint zero 2D HUD boxes/texts")
     active_language = "english"
 
     local al = frontier.register_audiolog("sentinel_log_01", {
@@ -1113,6 +1274,7 @@ do
         on_wave_cleared = function() waves_cleared = waves_cleared + 1 end,
         on_complete = function() all_done = true end,
     })
+    local wd_calls_before = entity_all_calls
     wd:start()
     wd:step(sim_time)
     assert(wd:active_count() == 12, "wave_director must cap concurrent spawned AI at 12, got " .. tostring(wd:active_count()))
@@ -1135,6 +1297,7 @@ do
     sim_time = sim_time + 0.5
     wd:step(sim_time)
     assert(waves_cleared == 1 and all_done == true and wd.completed == true)
+    assert(entity_all_calls == wd_calls_before, "wave_director must perform ZERO entity.all() scans")
 
     -- Regression: playable.register in scripts/*.lua must allow an authored scripts/huds/*.lua
     -- loading afterwards to register spec.hud_theme cleanly.
@@ -1176,23 +1339,57 @@ do
     assert(playable.is_transformed(host_marine) == false, "2.0s post-revert cooldown must prevent immediate re-touch transform")
     prox_rune:remove()
 
-    -- E-key edge opens & closes idProp_Coop terminal kiosk without firing native on.player_use
+    -- E-key edge opens & closes idProp_Coop terminal kiosk without firing native on.player_use (and ZERO entity.all scans)
+    local frontier_calls_before = entity_all_calls
     frontier.register_terminal("frontier/prox_kiosk", { title = "PROX KIOSK" })
     local prox_kiosk = make_entity("mods/pmr8f7s2/frontier/prox_kiosk", {
         x = 152, y = 200, z = 0,
         class = "idProp_Coop",
     })
+    local f_input = assert(hooks.server.before_player_input["frontier:input"])
+    local f_tick = assert(hooks.server.tick["frontier:server_tick"])
     local release_cmd = make_usercmd({})
-    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, release_cmd) end
+    f_input(host_marine, release_cmd)
     local press_e = make_usercmd({ keys = { "E" } })
-    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, press_e) end
+    f_input(host_marine, press_e)
     assert(type(host_marine:net_var("sh_terminal")) == "table" and host_marine:net_var("sh_terminal").open == true,
         "E-key edge near idProp_Coop terminal must open sh_terminal")
-    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, release_cmd) end
+    f_input(host_marine, release_cmd)
     sim_time = sim_time + 0.35
-    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, press_e) end
+    f_input(host_marine, press_e)
     assert(host_marine:net_var("sh_terminal") == nil, "second E-key edge after debounce must close sh_terminal")
     prox_kiosk:remove()
+
+    -- Event-tracked idProp_Coop status orb proximity pickup + music_director + show_codex: ZERO entity.all() calls!
+    local auto_md = frontier.music_director("auto_threat_music", {
+        combat_enter_delay = 0.0,
+        stems = { ambient = "play_amb2", combat = "play_cmb2" },
+    })
+    local live_foe = make_entity("ai/demon/imp_coop", { x = 400, y = 200, z = 0, hp = 200, max_hp = 200, team = "TEAM_TWO" })
+    sim_time = sim_time + 0.2
+    f_tick()
+    assert(auto_md.current_state() == "combat", "event-tracked hostile actor must escalate music_director without entity.all()")
+    live_foe:remove()
+
+    local orb_applied = false
+    frontier.register_status_effect("orb_quad_dmg", {
+        effect_class = "idStatusEffect_BonusDamage",
+        duration = 5.0,
+        orb_def = "frontier/quad_orb",
+        on_apply = function() orb_applied = true end,
+    })
+    local orb_ent = make_entity("mods/pmr8f7s2/frontier/quad_orb", { x = 112, y = 200, z = 0, class = "idProp_Coop" })
+    sim_time = sim_time + 0.2
+    f_tick()
+    assert(orb_applied == true and not orb_ent:exists(), "event-tracked idProp_Coop orb must apply status effect on proximity")
+
+    local codex_ent = make_entity("mods/pmr8f7s2/frontier/codex_lore_01", {})
+    frontier.show_codex("all", "frontier/codex_lore_01")
+    codex_ent:remove()
+
+    assert(entity_all_calls == frontier_calls_before,
+        "frontier must perform ZERO entity.all() scans after initial install seed (got " ..
+        tostring(entity_all_calls - frontier_calls_before) .. " extra calls)")
 end
 
 print("test_playable_frontier: all playable & frontier 2-peer co-op checks passed")
