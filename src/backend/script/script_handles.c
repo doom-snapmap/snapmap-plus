@@ -238,9 +238,11 @@ sh_script_handle sh_script_handles_claim(int mod, uint32_t spawn_id, const char 
         spawn_id == SH_SCRIPT_SPAWN_ID_NONE || spawn_id == SH_SCRIPT_SPAWN_ID_WORLD) return 0;
     AcquireSRWLockExclusive(&g_lock);
     i = find_locked(spawn_id);
-    if (i >= 0 && g_e[i].mod == SH_SCRIPT_HANDLE_FOREIGN) {
-        g_e[i].names = _strdup(names);
-        if (g_e[i].names) {
+    if (i >= 0 && (g_e[i].mod == SH_SCRIPT_HANDLE_FOREIGN || g_e[i].state == ST_PENDING)) {
+        char *copy = _strdup(names);
+        if (copy) {
+            free(g_e[i].names);
+            g_e[i].names = copy;
             g_e[i].mod = (int16_t)mod;
             g_e[i].state = ST_PENDING;
             h = handle_of(i);

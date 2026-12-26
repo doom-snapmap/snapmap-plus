@@ -23,6 +23,9 @@ local vehicle_specs = {}
 local sessions = {}          -- keyed by player key (spawn_id or handle)
 local puppet_to_key = {}     -- puppet key -> player session key
 local turret_states = {}     -- turret key -> runtime autonomous/hybrid/mounted state
+local last_revert_at = {}    -- player key -> last revert timestamp (prevents instant re-touch loop)
+local prev_use_held = {}     -- player key -> previous frame E/USE key state
+local last_prox_scan_at = 0
 local server_installed = false
 local client_installed = false
 local hud_installed = false
@@ -116,6 +119,13 @@ local function ent_key(e)
         if ok and sl ~= nil then return "slot:" .. tostring(sl) end
     end
     return e
+end
+
+local function same_ent(a, b)
+    if a == nil or b == nil then return false end
+    if a == b then return true end
+    local ka, kb = ent_key(a), ent_key(b)
+    return ka ~= nil and ka == kb
 end
 
 local function vec3(x, y, z)
@@ -482,14 +492,14 @@ local function play_cue_fx(raw_fx, pos_or_ent)
     return false
 end
 
--- Safe reflected health, armor, and speedScalar readers/writers (works on live DOOM + mock players).
+-- Safe reflected health, armor, and speedScalar readers/writers (works on live DOOM 1-based reflection + mock players).
 local function get_player_armor(ply)
     if type(ply) == "table" and type(ply.armor) == "function" then
         local ok, v = pcall(ply.armor, ply)
         if ok and type(v) == "number" then return v end
     end
     if type(ply.get) == "function" then
-        local ok, v = pcall(ply.get, ply, "playerHealth.components[1].cur")
+        local ok, v = pcall(ply.get, ply, "playerHealth.components[2].cur")
         if ok and type(v) == "number" then return v end
     end
     return 0
@@ -501,22 +511,37 @@ local function get_player_max_armor(ply)
         if ok and type(v) == "number" then return v end
     end
     if type(ply.get) == "function" then
-        local ok, v = pcall(ply.get, ply, "playerHealth.components[1].max")
+        local ok, v = pcall(ply.get, ply, "playerHealth.components[2].max")
         if ok and type(v) == "number" then return v end
     end
     return 100
+end
+
+local function get_player_drain_limits(ply)
+    if type(ply.get) ~= "function" then return nil, nil end
+    local ok_h, dh = pcall(ply.get, ply, "playerHealth.components[1].drainLimit")
+    local ok_a, da = pcall(ply.get, ply, "playerHealth.components[2].drainLimit")
+    return (ok_h and type(dh) == "number") and dh or nil, (ok_a and type(da) == "number") and da or nil
+end
+
+-- The engine drains health/armor above drainLimit (stock 100) back down each second; a demon pool
+-- keeps its own ceiling as the drain limit so a 600 HP Marauder stays at 600.
+local function set_player_drain_limits(ply, hp_limit, ar_limit)
+    if type(ply.set) ~= "function" then return end
+    if hp_limit ~= nil then pcall(ply.set, ply, "playerHealth.components[1].drainLimit", hp_limit) end
+    if ar_limit ~= nil then pcall(ply.set, ply, "playerHealth.components[2].drainLimit", ar_limit) end
 end
 
 local function set_player_health_pool(ply, hp, max_hp, ar, max_ar)
     local is_tbl = (type(ply) == "table")
     if max_hp and max_hp > 0 then
         if is_tbl and type(ply.set_max_health) == "function" then pcall(ply.set_max_health, ply, max_hp) end
-        if type(ply.set) == "function" then pcall(ply.set, ply, "playerHealth.components[0].max", max_hp) end
+        if type(ply.set) == "function" then pcall(ply.set, ply, "playerHealth.components[1].max", max_hp) end
     end
     if hp ~= nil then
         local clamped_hp = math.max(1, hp)
         if type(ply.set) == "function" then
-            local ok = pcall(ply.set, ply, "playerHealth.components[0].cur", clamped_hp)
+            local ok = pcall(ply.set, ply, "playerHealth.components[1].cur", clamped_hp)
             if not ok and type(ply.set_health) == "function" then pcall(ply.set_health, ply, clamped_hp) end
         elseif type(ply.set_health) == "function" then
             pcall(ply.set_health, ply, clamped_hp)
@@ -524,11 +549,11 @@ local function set_player_health_pool(ply, hp, max_hp, ar, max_ar)
     end
     if max_ar ~= nil then
         if is_tbl and type(ply.set_max_armor) == "function" then pcall(ply.set_max_armor, ply, max_ar) end
-        if type(ply.set) == "function" then pcall(ply.set, ply, "playerHealth.components[1].max", math.max(0, max_ar)) end
+        if type(ply.set) == "function" then pcall(ply.set, ply, "playerHealth.components[2].max", math.max(0, max_ar)) end
     end
     if ar ~= nil then
         if is_tbl and type(ply.set_armor) == "function" then pcall(ply.set_armor, ply, ar) end
-        if type(ply.set) == "function" then pcall(ply.set, ply, "playerHealth.components[1].cur", math.max(0, ar)) end
+        if type(ply.set) == "function" then pcall(ply.set, ply, "playerHealth.components[2].cur", math.max(0, ar)) end
     end
 end
 
@@ -635,16 +660,18 @@ local function normalize_spec(id, raw)
     return spec
 end
 
--- Spawn or synthesize a scripted-combat puppet actor cleanly across own, companion, or stock mods.
+-- Spawn a scripted-combat puppet actor cleanly across own, companion, or stock mods (no runtime create_decl).
 local dynamic_puppets = {}
 local function spawn_puppet_actor(spec, pos, yaw)
     if not entity or type(entity.spawn) ~= "function" then return nil end
     local avatar_ref = spec.avatar or "ai/demon/imp_coop"
-    local puppet_candidates = {}
+    local puppet_candidates = { strip_folder_prefix(spec.id) .. "_puppet" }
     if type(spec.puppet_def) == "string" and spec.puppet_def ~= "" then
-        puppet_candidates[#puppet_candidates + 1] = strip_folder_prefix(spec.puppet_def)
+        local pclean = strip_folder_prefix(spec.puppet_def)
+        if pclean ~= puppet_candidates[1] then
+            puppet_candidates[#puppet_candidates + 1] = pclean
+        end
     end
-    puppet_candidates[#puppet_candidates + 1] = strip_folder_prefix(spec.id) .. "_puppet"
 
     for _, pdef in ipairs(puppet_candidates) do
         local ok_d, found = pcall(decl, "entityDef", pdef)
@@ -654,20 +681,7 @@ local function spawn_puppet_actor(spec, pos, yaw)
         end
     end
 
-    local resolved_arg, _, donor_full = resolve_runtime_decl("entityDef", avatar_ref)
-    local dyn_name = "sh_dyn_puppet_" .. strip_folder_prefix(spec.id):gsub("[^%w_]", "_")
-    if not dynamic_puppets[dyn_name] and type(create_decl) == "function" and type(donor_full) == "string" and donor_full ~= "" then
-        local decl_src = string.format(
-            "{\n\tinherit = %q;\n\tedit = {\n\t\taiEditable = {\n\t\t\ttempMemoryData = {\n\t\t\t\tnum = 1;\n\t\t\t\titem[0] = { key = \"smp_scripted_combat\"; value = 1; }\n\t\t\t}\n\t\t}\n\t\tlootDropComponent = { maxDroppedItems = 0; droppableItems = { num = 0; } }\n\t}\n}\n",
-            donor_full)
-        local ok_c = pcall(create_decl, "entityDef", dyn_name, decl_src)
-        if ok_c then dynamic_puppets[dyn_name] = true end
-    end
-    if dynamic_puppets[dyn_name] then
-        local ok_s, spawned = pcall(entity.spawn, dyn_name, pos, yaw)
-        if ok_s and spawned then return spawned end
-    end
-
+    local resolved_arg = resolve_runtime_decl("entityDef", avatar_ref)
     local ok_direct, ent = pcall(entity.spawn, resolved_arg or avatar_ref, pos, yaw)
     if ok_direct and ent then return ent end
     return nil
@@ -735,7 +749,7 @@ local function build_net_state(sess)
         local ok, sid = pcall(sess.avatar.spawn_id, sess.avatar)
         if ok then avatar_sid = sid end
     end
-    return {
+    local payload = {
         active = true,
         id = sess.spec.id,
         kind = sess.kind,
@@ -752,6 +766,14 @@ local function build_net_state(sess)
         camera = sess.spec.camera,
         cooldowns = cd,
     }
+    if type(sess.custom_net) == "table" then
+        for k, v in pairs(sess.custom_net) do
+            if k ~= "active" and k ~= "id" and k ~= "kind" and type(v) ~= "userdata" and type(v) ~= "function" then
+                payload[k] = v
+            end
+        end
+    end
+    return payload
 end
 
 local function replicate_session(sess, force_send)
@@ -837,17 +859,18 @@ end
 
 local function activate_client_presentation(ply, payload)
     client_state.payload = payload
-    local spec = specs[payload.id] or vehicle_specs[payload.id] or turret_specs[payload.id] or M.spec_of(payload.id) or {}
+    local pid = payload.id or payload.archetype
+    local spec = (pid and (specs[pid] or vehicle_specs[pid] or turret_specs[pid] or M.spec_of(pid))) or {}
     if spec.id then ensure_client_hud_theme(spec) end
 
-    if client_state.active and client_state.spec_id == payload.id then
+    if client_state.active and client_state.spec_id == pid then
         return
     end
     teardown_client_presentation()
 
     client_state.active = true
-    client_state.spec_id = payload.id
-    client_state.kind = payload.kind
+    client_state.spec_id = pid
+    client_state.kind = payload.kind or payload.mode
 
     if ent_exists(ply) and type(ply.set_fp_hands) == "function" then
         pcall(ply.set_fp_hands, ply, false, { reason = 4, transition = 0 })
@@ -928,11 +951,11 @@ local function activate_client_presentation(ply, payload)
     end
 
     if on and type(on.camera) == "function" then
-        on.camera(CLIENT_CAM_KEY, function(cam_ply, view)
+        pcall(on.camera, CLIENT_CAM_KEY, function(cam_ply, view)
             local p = client_state.payload
             if not p or not p.active then return nil end
             local lp = player and type(player.local_player) == "function" and player.local_player() or cam_ply
-            if lp and cam_ply and cam_ply ~= lp then return nil end
+            if lp and cam_ply and not same_ent(cam_ply, lp) then return nil end
 
             local cam = p.camera or (spec and spec.camera) or { distance = 165, right = 26, up = 44, fov = 96, clip_padding = 14 }
             local base_pos = (view and view.origin)
@@ -1011,14 +1034,27 @@ local function install_client_watcher()
             if client_state.active then teardown_client_presentation() end
             return
         end
-        if client_state.watched_ply ~= lp and type(on.net_var) == "function" then
+        local lp_key = ent_key(lp)
+        if not is_client_realm() then
+            client_state.watched_ply = lp
+            client_state.watched_key = lp_key
+            local psess = lp_key and sessions[lp_key] or nil
+            if psess then
+                handle_local_playable_var(lp, build_net_state(psess))
+            elseif client_state.active then
+                teardown_client_presentation(lp)
+            end
+            return
+        end
+        if client_state.watched_key ~= lp_key and type(on.net_var) == "function" then
             if client_state.net_hook then
                 pcall(function() client_state.net_hook:remove() end)
                 client_state.net_hook = nil
             end
             client_state.watched_ply = lp
+            client_state.watched_key = lp_key
             local ok_h, nh = pcall(on.net_var, lp, "sh_playable", function(ent, val)
-                if ent == lp then handle_local_playable_var(lp, val) end
+                if same_ent(ent, lp) then handle_local_playable_var(lp, val) end
             end)
             if ok_h and nh then client_state.net_hook = nh end
         end
@@ -1036,6 +1072,7 @@ local function install_client_watcher()
                 client_state.net_hook = nil
             end
             client_state.watched_ply = nil
+            client_state.watched_key = nil
         end)
     end
 end
@@ -1143,7 +1180,8 @@ local function check_slot_name(cmd, slot_name)
     elseif s == "equipment" or s == "quick_use" or s == "grenade" then
         local pr = cmd:pressed("EQUIPMENT") or cmd:pressed("QUICK_USE")
         local hl = cmd:held("EQUIPMENT") or cmd:held("QUICK_USE")
-        if not pr and not hl and type(cmd.key_held) == "function" and cmd:key_held("G") then
+        if not pr and not hl and type(cmd.key_held) == "function"
+           and (cmd:key_held("G") or cmd:key_held("CTRL")) then
             return false, true
         end
         return pr, hl
@@ -1238,8 +1276,8 @@ local function trigger_ability(sess, ab, st, t, cmd)
         ctx.dash(ab.speed or 820, ab.up_boost or 40)
     elseif ab.projectile and entity and type(entity.spawn) == "function" then
         local ply = sess.player
-        local eye = (type(ply) == "table" and type(ply.eye_position) == "function" and ply:eye_position()) or nil
-        if not eye and type(ply.position) == "function" then
+        local eye = nil
+        if type(ply.position) == "function" then
             local p = ply:position()
             if p then eye = vec3((p.x or 0), (p.y or 0), (p.z or 0) + 68) end
         end
@@ -1279,9 +1317,13 @@ local function process_session_input(sess, cmd)
     local ply = sess.player
     local t = now_s()
 
-    -- Turret dismount on USE press (after 0.25s debounce) or primary fire with heat & overheat gating.
+    -- Turret dismount on USE/E press (after 0.25s debounce) or primary fire with heat & overheat gating.
     if sess.kind == "turret" then
-        if (t - sess.started_at) > 0.25 and cmd:pressed("USE") then
+        local use_pr = cmd:pressed("USE")
+        local e_down = type(cmd.key_held) == "function" and cmd:key_held("E") == true or false
+        local use_edge = use_pr or (e_down and not sess.use_was_held)
+        sess.use_was_held = use_pr or e_down
+        if (t - sess.started_at) > 0.25 and use_edge then
             if type(cmd.clear_button) == "function" then cmd:clear_button("USE") end
             inhibit_stock_weapons(cmd)
             M.revert(ply, "dismount")
@@ -1315,9 +1357,10 @@ local function process_session_input(sess, cmd)
         return
     end
 
-    -- Hold-RELOAD manual revert (default 0.45s).
+    -- Hold-RELOAD/R manual revert (default 0.45s).
     if sess.spec.allow_manual_revert then
-        if cmd:held("RELOAD") then
+        local rel_held = cmd:held("RELOAD") or (type(cmd.key_held) == "function" and cmd:key_held("R") == true)
+        if rel_held then
             if type(cmd.clear_button) == "function" then cmd:clear_button("RELOAD") end
             sess.reload_hold_start = sess.reload_hold_start or t
             if (t - sess.reload_hold_start) >= (sess.spec.revert_hold_s or 0.45) then
@@ -1405,6 +1448,8 @@ function M.revert(ply, reason)
     if not sess then return false end
 
     sessions[key] = nil
+    last_revert_at[key] = now_s()
+    prev_use_held[key] = true
     if sess.puppet_key then puppet_to_key[sess.puppet_key] = nil end
     if sess.turret_state then sess.turret_state.occupant = nil end
 
@@ -1425,7 +1470,7 @@ function M.revert(ply, reason)
         end
         -- 3. 1P Hands & viewmodel restoration (local host/solo viewer + replicated net_var nil for clients)
         local lp = player and type(player.local_player) == "function" and player.local_player() or nil
-        if (not lp or lp == ply) and type(ply.set_fp_hands) == "function" then
+        if (not lp or same_ent(lp, ply)) and type(ply.set_fp_hands) == "function" then
             pcall(ply.set_fp_hands, ply, true, { reason = 4, transition = 0 })
         end
         -- 4. Active weapon & untouched 0x12 magazine restoration
@@ -1443,6 +1488,7 @@ function M.revert(ply, reason)
                 snap.armor or 0,
                 snap.max_armor or 100)
         end
+        set_player_drain_limits(ply, snap.drain_hp, snap.drain_ar)
         -- 6. Invulnerability timer restoration
         if not snap.invulnerable and type(ply.set_invulnerable) == "function" then
             pcall(ply.set_invulnerable, ply, false)
@@ -1463,13 +1509,13 @@ function M.revert(ply, reason)
         if type(ply.clear_body_yaw) == "function" then pcall(ply.clear_body_yaw, ply) end
         if type(ply.stop_third_person_anim) == "function" then pcall(ply.stop_third_person_anim, ply, 0) end
         -- 9 & 10. Camera & HUD restoration (clear sh_playable net var + local client teardown)
-        if (not lp or lp == ply) and type(ply.release_camera) == "function" then
+        if (not lp or same_ent(lp, ply)) and type(ply.release_camera) == "function" then
             pcall(ply.release_camera, ply)
         end
         if type(ply.set_net_var) == "function" then
             pcall(ply.set_net_var, ply, "sh_playable", nil)
         end
-        if not lp or lp == ply then
+        if not lp or same_ent(lp, ply) then
             teardown_client_presentation(ply)
         end
     end
@@ -1644,11 +1690,94 @@ local function install_server_hooks()
         on.before_weapon_holster("playable:inhibit_holster", function(ply) return block_if_transformed(ply) end)
     end
 
+    local function find_bound_playable(ent)
+        if not ent_exists(ent) then return nil, nil end
+        local raw_def = ent_def_name(ent) or ""
+        if raw_def == "" then return nil, nil end
+        local clean = strip_folder_prefix(raw_def)
+        local ts = turret_specs[raw_def] or turret_specs[clean]
+        if not ts then
+            for k, v in pairs(turret_specs) do
+                local kc = strip_folder_prefix(k)
+                if kc ~= "" and (clean == kc or raw_def:find(kc, 1, true)) then
+                    ts = v
+                    break
+                end
+            end
+        end
+        if ts and (ts.mode == "mountable" or ts.mode == "hybrid") then
+            return "turret", ts
+        end
+        local ab = archetype_bindings[clean]
+        if not ab then
+            for k, v in pairs(archetype_bindings) do
+                if k ~= "" and (clean == k or raw_def:find(k, 1, true)) then
+                    ab = v
+                    break
+                end
+            end
+        end
+        if ab then
+            return (ab.kind == "turret" and "turret" or "transform"), ab
+        end
+        return nil, nil
+    end
+
+    local function try_use_playable_prop(ply)
+        if not ent_exists(ply) or not entity or type(entity.all) ~= "function" then return false end
+        if not next(turret_specs) and not next(archetype_bindings) then return false end
+        local ppos = type(ply.position) == "function" and ply:position() or nil
+        if not ppos then return false end
+        local ang = (type(ply.view_angles) == "function" and ply:view_angles())
+            or { pitch = 0, yaw = (type(ply.yaw) == "function" and ply:yaw()) or 0 }
+        local yr = math.rad(tonumber(ang.yaw) or 0)
+        local fx, fy = math.cos(yr), math.sin(yr)
+
+        local best_ent, best_action, best_spec, best_score = nil, nil, nil, 1e9
+        for _, cand in ipairs(entity.all()) do
+            if not same_ent(cand, ply) then
+                local act, sp = find_bound_playable(cand)
+                if act and sp and type(cand.position) == "function" then
+                    local cpos = cand:position()
+                    if cpos then
+                        local dx, dy, dz = (cpos.x or 0) - (ppos.x or 0), (cpos.y or 0) - (ppos.y or 0), (cpos.z or 0) - (ppos.z or 0)
+                        local planar = math.sqrt(dx * dx + dy * dy)
+                        if planar <= 140.0 and math.abs(dz) <= 110.0 then
+                            local cos_a = (planar > 1e-3) and ((dx * fx + dy * fy) / planar) or 1.0
+                            if planar <= 78.0 or cos_a >= 0.30 then
+                                local score = planar - (cos_a * 24.0)
+                                if score < best_score then
+                                    best_ent, best_action, best_spec, best_score = cand, act, sp, score
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if not best_ent then return false end
+        if best_action == "turret" then
+            return M.mount_turret(ply, best_ent, merge_tables(best_spec, { source_node = best_ent })) ~= nil
+        end
+        return M.transform(ply, best_spec.id, { source_node = best_ent }) ~= nil
+    end
+
     if type(on.before_player_input) == "function" then
         on.before_player_input(SERVER_INPUT_KEY, function(ply, cmd)
             local key = ent_key(ply)
             local sess = key and sessions[key] or nil
-            if sess then process_session_input(sess, cmd) end
+            if sess then
+                prev_use_held[key] = cmd:pressed("USE") or (type(cmd.key_held) == "function" and cmd:key_held("E") == true)
+                process_session_input(sess, cmd)
+            elseif key then
+                local use_pr = cmd:pressed("USE")
+                local e_down = type(cmd.key_held) == "function" and cmd:key_held("E") == true or false
+                local use_edge = use_pr or (e_down and not prev_use_held[key])
+                prev_use_held[key] = use_pr or e_down
+                if use_edge and try_use_playable_prop(ply) then
+                    if type(cmd.clear_button) == "function" then cmd:clear_button("USE") end
+                end
+            end
         end)
     end
 
@@ -1666,7 +1795,7 @@ local function install_server_hooks()
 
             local amt = (type(info) == "table" and tonumber(info.amount or info.damage)) or tonumber(info) or 0
             local attacker = type(info) == "table" and info.attacker or nil
-            if attacker and (attacker == sess.player or attacker == sess.avatar) then
+            if attacker and (same_ent(attacker, sess.player) or same_ent(attacker, sess.avatar)) then
                 return false
             end
             apply_demon_damage(sess, amt, info, attacker)
@@ -1731,6 +1860,9 @@ local function install_server_hooks()
             sessions = {}
             puppet_to_key = {}
             turret_states = {}
+            last_revert_at = {}
+            prev_use_held = {}
+            last_prox_scan_at = 0
             dynamic_puppets = {}
             resolved_decl_cache = {}
         end)
@@ -1779,6 +1911,42 @@ local function install_server_hooks()
                 if sess.dirty_net then
                     sess.dirty_net = false
                     replicate_session(sess, false)
+                end
+            end
+        end
+
+        -- Generalized idProp_Coop proximity contact scan (~10 Hz) for bound demon runes & vehicles.
+        if next(archetype_bindings) ~= nil and (t - last_prox_scan_at) >= 0.10
+           and player and type(player.all) == "function"
+           and entity and type(entity.all) == "function" then
+            last_prox_scan_at = t
+            local world_ents = nil
+            for _, ply in ipairs(player.all()) do
+                local pkey = ent_key(ply)
+                if pkey and not sessions[pkey] and ent_alive(ply)
+                   and (t - (last_revert_at[pkey] or -99.0)) >= 2.0
+                   and type(ply.position) == "function" then
+                    local ppos = ply:position()
+                    if ppos then
+                        world_ents = world_ents or entity.all()
+                        for _, cand in ipairs(world_ents) do
+                            if not same_ent(cand, ply) and ent_exists(cand) and type(cand.position) == "function" then
+                                local act, sp = find_bound_playable(cand)
+                                if act == "transform" and sp and sp.kind ~= "turret" then
+                                    local cpos = cand:position()
+                                    if cpos then
+                                        local dx = (cpos.x or 0) - (ppos.x or 0)
+                                        local dy = (cpos.y or 0) - (ppos.y or 0)
+                                        local dz = math.abs((cpos.z or 0) - (ppos.z or 0))
+                                        if (dx * dx + dy * dy) <= (80.0 * 80.0) and dz <= 96.0 then
+                                            M.transform(ply, sp.id, { source_node = cand })
+                                            break
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
                 end
             end
         end
@@ -2013,6 +2181,8 @@ local function capture_marine_snapshot(ply)
         speed_scale = get_player_speed_scale(ply),
         grav_vec = gvec,
         grav_scale = gscale,
+        drain_hp = select(1, get_player_drain_limits(ply)),
+        drain_ar = select(2, get_player_drain_limits(ply)),
     }
 end
 
@@ -2062,6 +2232,7 @@ function M.transform(ply, id, opts)
     local hp = tonumber(opts.health) or spec.health
     local ar = tonumber(opts.armor) or spec.armor
     set_player_health_pool(ply, hp, hp, ar, ar)
+    set_player_drain_limits(ply, hp, ar)
 
     if spec.flight or spec.move_type == "noclip" then
         if type(ply.set_move_type) == "function" then pcall(ply.set_move_type, ply, "noclip") end
@@ -2123,7 +2294,7 @@ function M.transform(ply, id, opts)
 
     replicate_session(sess, true)
     local lp = player and type(player.local_player) == "function" and player.local_player() or nil
-    if lp and lp == ply then
+    if not lp or same_ent(lp, ply) then
         handle_local_playable_var(ply, build_net_state(sess))
     end
 
@@ -2216,7 +2387,7 @@ function M.possess(ply, target_ai, opts)
 
     replicate_session(sess, true)
     local lp = player and type(player.local_player) == "function" and player.local_player() or nil
-    if lp and lp == ply then
+    if not lp or same_ent(lp, ply) then
         handle_local_playable_var(ply, build_net_state(sess))
     end
     return sess
@@ -2229,12 +2400,12 @@ function M.mount_turret(ply, turret_ent, opts)
 
     local tkey = ent_key(turret_ent)
     local ts = tkey and turret_states[tkey] or nil
-    if ts and ts.occupant and ent_exists(ts.occupant) and ts.occupant ~= ply then
+    if ts and ts.occupant and ent_exists(ts.occupant) and not same_ent(ts.occupant, ply) then
         return nil, "occupied"
     end
     if tkey and puppet_to_key[tkey] then
         local occ = sessions[puppet_to_key[tkey]]
-        if occ and occ.player ~= ply and ent_exists(occ.player) then
+        if occ and not same_ent(occ.player, ply) and ent_exists(occ.player) then
             return nil, "occupied"
         end
     end
@@ -2309,6 +2480,7 @@ function M.mount_turret(ply, turret_ent, opts)
         demon_armor = 0,
         demon_max_armor = 0,
         ability_state = {},
+        use_was_held = true,
         source_node = raw_spec.source_node or turret_ent,
     }
     sessions[key] = sess
@@ -2316,7 +2488,7 @@ function M.mount_turret(ply, turret_ent, opts)
 
     replicate_session(sess, true)
     local lp = player and type(player.local_player) == "function" and player.local_player() or nil
-    if lp and lp == ply then
+    if not lp or same_ent(lp, ply) then
         handle_local_playable_var(ply, build_net_state(sess))
     end
     if type(turret_ent.fire_output) == "function" then

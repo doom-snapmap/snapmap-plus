@@ -202,7 +202,12 @@ local function make_entity(def_name, opts)
     function e:definition() return self._def end
     function e:decl() return self._def end
     function e:position() return physics.vec3(self._pos.x, self._pos.y, self._pos.z) end
-    function e:eye_position() return physics.vec3(self._pos.x, self._pos.y, self._pos.z + 74) end
+    function e:eye_position()
+        if type(self.is_player) == "function" and self:is_player() then
+            error('"eye_position" is a demon call; this is an idPlayer.')
+        end
+        return physics.vec3(self._pos.x, self._pos.y, self._pos.z + 74)
+    end
     function e:set_position(p) self._pos = physics.vec3(p.x or p[1], p.y or p[2], p.z or p[3]); return true end
     function e:yaw() return self._yaw end
     function e:set_yaw(y) self._yaw = y; return true end
@@ -238,18 +243,18 @@ local function make_entity(def_name, opts)
     function e:set_speed_scale(s) self._speed_scale = s; return true end
     function e:get(field)
         if field == "speedScalar" then return self._speed_scale end
-        if field == "playerHealth.components[0].cur" then return self._hp end
-        if field == "playerHealth.components[0].max" then return self._max_hp end
-        if field == "playerHealth.components[1].cur" then return self._armor end
-        if field == "playerHealth.components[1].max" then return self._max_armor end
+        if field == "playerHealth.components[1].cur" then return self._hp end
+        if field == "playerHealth.components[1].max" then return self._max_hp end
+        if field == "playerHealth.components[2].cur" then return self._armor end
+        if field == "playerHealth.components[2].max" then return self._max_armor end
         return nil
     end
     function e:set(field, val)
         if field == "speedScalar" then self._speed_scale = val; return true end
-        if field == "playerHealth.components[0].cur" then self._hp = val; return true end
-        if field == "playerHealth.components[0].max" then self._max_hp = val; return true end
-        if field == "playerHealth.components[1].cur" then self._armor = val; return true end
-        if field == "playerHealth.components[1].max" then self._max_armor = val; return true end
+        if field == "playerHealth.components[1].cur" then self._hp = val; return true end
+        if field == "playerHealth.components[1].max" then self._max_hp = val; return true end
+        if field == "playerHealth.components[2].cur" then self._armor = val; return true end
+        if field == "playerHealth.components[2].max" then self._max_armor = val; return true end
         return false
     end
     function e:gravity() return self._grav_vec, self._grav_scale end
@@ -1056,6 +1061,48 @@ do
     })
     assert(custom_th ~= nil and type(custom_th.remove) == "function")
     custom_th.remove()
+
+    -- Regression: idProp_Coop pedestals/kiosks/turrets in DOOM 2016 do not fire native on.touch
+    -- or on.player_use; server tick proximity + before_player_input E-edge must activate them cleanly.
+    host_marine:set_position(physics.vec3(100, 200, 0))
+    host_marine:set_view_angles(0, 0, 0)
+    playable.bind_archetype("playable/prox_marauder_rune", "marauder")
+    local prox_rune = make_entity("mods/pmr8f7s2/playable/prox_marauder_rune", {
+        x = 148, y = 200, z = 0,
+        class = "idProp_Coop",
+    })
+    sim_time = sim_time + 3.0
+    for _, fn in pairs(hooks.server.tick) do fn() end
+    assert(playable.is_transformed(host_marine, "marauder") == true, "proximity contact on idProp_Coop rune must transform player")
+
+    -- Hold-R manual revert + 2.0s post-revert cooldown prevents immediate re-transform loop
+    local hold_r = make_usercmd({ keys = { "R" } })
+    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, hold_r) end
+    sim_time = sim_time + 0.70
+    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, hold_r) end
+    assert(playable.is_transformed(host_marine) == false, "hold-R must revert Playable Marauder")
+    sim_time = sim_time + 0.25
+    for _, fn in pairs(hooks.server.tick) do fn() end
+    assert(playable.is_transformed(host_marine) == false, "2.0s post-revert cooldown must prevent immediate re-touch transform")
+    prox_rune:remove()
+
+    -- E-key edge opens & closes idProp_Coop terminal kiosk without firing native on.player_use
+    frontier.register_terminal("frontier/prox_kiosk", { title = "PROX KIOSK" })
+    local prox_kiosk = make_entity("mods/pmr8f7s2/frontier/prox_kiosk", {
+        x = 152, y = 200, z = 0,
+        class = "idProp_Coop",
+    })
+    local release_cmd = make_usercmd({})
+    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, release_cmd) end
+    local press_e = make_usercmd({ keys = { "E" } })
+    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, press_e) end
+    assert(type(host_marine:net_var("sh_terminal")) == "table" and host_marine:net_var("sh_terminal").open == true,
+        "E-key edge near idProp_Coop terminal must open sh_terminal")
+    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, release_cmd) end
+    sim_time = sim_time + 0.35
+    for _, fn in pairs(hooks.server.before_player_input) do fn(host_marine, press_e) end
+    assert(host_marine:net_var("sh_terminal") == nil, "second E-key edge after debounce must close sh_terminal")
+    prox_kiosk:remove()
 end
 
 print("test_playable_frontier: all playable & frontier 2-peer co-op checks passed")

@@ -25,12 +25,46 @@ unsigned sh_policy_access(const sh_policy_table *t, const void *entry)
     return *((const unsigned char *)entry + t->access_at);
 }
 
+/* Normalize runtime C++ template/scoped class names (e.g. "idHealthT < T , N >::component_t")
+ * to the ledger's identifier spelling ("idHealthT_T_N__component_t"). */
+static size_t norm_class_name(const char *raw, char *out, size_t cap)
+{
+    size_t w = 0;
+    const char *p = raw;
+    if (!raw || !cap) return 0;
+    while (*p) {
+        unsigned char c = (unsigned char)*p;
+        if (c == ' ' || c == '\t') {
+            p++;
+            continue;
+        }
+        if (c == ':' && p[1] == ':') {
+            if (w + 1 >= cap) return 0;
+            out[w++] = '_';
+            p += 2;
+            continue;
+        }
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_')) {
+            if (w + 1 >= cap) return 0;
+            out[w++] = '_';
+            p++;
+            continue;
+        }
+        if (w + 1 >= cap) return 0;
+        out[w++] = (char)c;
+        p++;
+    }
+    out[w] = '\0';
+    return w;
+}
+
 /* "<name>.<first n bytes of path>" into buf, or 0 when it does not fit. */
 static int key_of(char *buf, size_t cap, const char *name, const char *path, size_t n)
 {
-    size_t a = strlen(name);
+    char norm[160];
+    size_t a = norm_class_name(name, norm, sizeof norm);
     if (!a || a > 127 || a + 1 + n + 1 > cap) return 0;
-    memcpy(buf, name, a);
+    memcpy(buf, norm, a);
     if (n) {
         buf[a] = '.';
         memcpy(buf + a + 1, path, n);
@@ -65,8 +99,12 @@ static const void *class_default(const sh_policy_context *c)
 {
     unsigned i;
     for (i = 0; i < c->count; i++) {
+        char norm[160];
+        size_t a;
         const void *e;
-        if (c->names[i] && strlen(c->names[i]) <= 127 && (e = sh_policy_find(c->table, c->names[i])) != NULL) return e;
+        if (c->names[i] && (a = norm_class_name(c->names[i], norm, sizeof norm)) > 0 && a <= 127 &&
+            (e = sh_policy_find(c->table, norm)) != NULL)
+            return e;
     }
     return NULL;
 }

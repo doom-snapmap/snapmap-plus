@@ -56,11 +56,14 @@ local player_perks = {}        -- player_key -> { [id] = state }
 local pinata_rules = {}
 local terminals = {}           -- id -> terminal spec & runtime state
 local terminal_sessions = {}   -- player_key -> { id, entity, player }
+local terminal_closed_at = {}  -- player_key -> close timestamp (suppresses tail of LMB click)
 local audiologs = {}
 local squadmate_defs = {}
 local active_squadmates = {}   -- unit_key -> squadmate runtime
 local wave_directors = {}      -- director_id -> wave director controller
 local music_directors = {}
+local prev_use_held = {}       -- player_key -> previous frame E/USE key state
+local last_orb_scan_at = 0
 
 local server_installed = false
 local client_installed = false
@@ -149,6 +152,13 @@ local function ent_key(e)
         if ok and sl ~= nil then return "slot:" .. tostring(sl) end
     end
     return e
+end
+
+local function same_ent(a, b)
+    if a == nil or b == nil then return false end
+    if a == b then return true end
+    local ka, kb = ent_key(a), ent_key(b)
+    return ka ~= nil and ka == kb
 end
 
 local function vec3(x, y, z)
@@ -462,7 +472,7 @@ local function open_client_terminal_ui(data)
             end
         end
         if data.cam_origin and on and type(on.camera) == "function" then
-            on.camera("frontier:terminal_cam", function(_, view)
+            pcall(on.camera, "frontier:terminal_cam", function(_, view)
                 local d = client_terminal.data
                 if not client_terminal.active or not d or not d.cam_origin then return nil end
                 return {
@@ -527,24 +537,37 @@ local function install_client_hooks()
         on.tick("frontier:client_tick", function()
             local lp = player and type(player.local_player) == "function" and player.local_player() or nil
             if ent_exists(lp) then
-                if client_terminal.watched_ply ~= lp and type(on.net_var) == "function" then
-                    if client_terminal.net_hook then
-                        pcall(function() client_terminal.net_hook:remove() end)
-                        client_terminal.net_hook = nil
-                    end
+                local lp_key = ent_key(lp)
+                if not is_client_realm() then
                     client_terminal.watched_ply = lp
-                    local ok_h, nh = pcall(on.net_var, lp, "sh_terminal", function(ent, val)
-                        if ent ~= lp then return end
-                        if type(val) == "table" and val.open == true then open_client_terminal_ui(val)
-                        else close_client_terminal_ui() end
-                    end)
-                    if ok_h and nh then client_terminal.net_hook = nh end
-                end
-                if type(lp.net_var) == "function" then
-                    local ok_v, val = pcall(lp.net_var, lp, "sh_terminal")
-                    if ok_v then
-                        if type(val) == "table" and val.open == true then open_client_terminal_ui(val)
-                        elseif client_terminal.active then close_client_terminal_ui() end
+                    client_terminal.watched_key = lp_key
+                    local tsess = lp_key and terminal_sessions[lp_key] or nil
+                    if tsess and type(tsess.net_payload) == "table" and tsess.net_payload.open == true then
+                        open_client_terminal_ui(tsess.net_payload)
+                    elseif client_terminal.active then
+                        close_client_terminal_ui()
+                    end
+                else
+                    if client_terminal.watched_key ~= lp_key and type(on.net_var) == "function" then
+                        if client_terminal.net_hook then
+                            pcall(function() client_terminal.net_hook:remove() end)
+                            client_terminal.net_hook = nil
+                        end
+                        client_terminal.watched_ply = lp
+                        client_terminal.watched_key = lp_key
+                        local ok_h, nh = pcall(on.net_var, lp, "sh_terminal", function(ent, val)
+                            if not same_ent(ent, lp) then return end
+                            if type(val) == "table" and val.open == true then open_client_terminal_ui(val)
+                            else close_client_terminal_ui() end
+                        end)
+                        if ok_h and nh then client_terminal.net_hook = nh end
+                    end
+                    if type(lp.net_var) == "function" then
+                        local ok_v, val = pcall(lp.net_var, lp, "sh_terminal")
+                        if ok_v then
+                            if type(val) == "table" and val.open == true then open_client_terminal_ui(val)
+                            elseif client_terminal.active then close_client_terminal_ui() end
+                        end
                     end
                 end
             elseif client_terminal.active then
@@ -643,6 +666,7 @@ local function install_client_hooks()
             close_client_terminal_ui()
             active_transmission = nil
             client_terminal.watched_ply = nil
+            client_terminal.watched_key = nil
             if client_terminal.net_hook then
                 pcall(function() client_terminal.net_hook:remove() end)
                 client_terminal.net_hook = nil
@@ -1029,17 +1053,108 @@ local function install_server_hooks()
         end, { from = "any", args = { "table" } })
     end
 
+    local function try_use_world_prop(ply)
+        if not ent_exists(ply) or not entity or type(entity.all) ~= "function" then return false end
+        if not next(terminals) and not next(audiologs) then return false end
+        local ppos = type(ply.position) == "function" and ply:position() or nil
+        if not ppos then return false end
+        local ang = (type(ply.view_angles) == "function" and ply:view_angles())
+            or { pitch = 0, yaw = (type(ply.yaw) == "function" and ply:yaw()) or 0 }
+        local yr = math.rad(tonumber(ang.yaw) or 0)
+        local fx, fy = math.cos(yr), math.sin(yr)
+
+        local best_kind, best_ent, best_def, best_score = nil, nil, nil, 1e9
+        for _, cand in ipairs(entity.all()) do
+            if not same_ent(cand, ply) and ent_exists(cand) and type(cand.position) == "function" then
+                local raw_def = ent_def_name(cand) or ""
+                local clean = strip_prefix(raw_def)
+                local kind, def = nil, nil
+
+                for tid, td in pairs(terminals) do
+                    if not td.locked and ((td.entity and same_ent(td.entity, cand))
+                       or (raw_def ~= "" and (clean == tid or raw_def:find(tid, 1, true)))) then
+                        kind, def = "terminal", td
+                        break
+                    end
+                end
+                if not kind and raw_def ~= "" then
+                    for aid, al in pairs(audiologs) do
+                        if clean == aid or raw_def:find(aid, 1, true) then
+                            kind, def = "audiolog", al
+                            break
+                        end
+                    end
+                end
+
+                if kind and def then
+                    local cpos = cand:position()
+                    if cpos then
+                        local dx, dy, dz = (cpos.x or 0) - (ppos.x or 0), (cpos.y or 0) - (ppos.y or 0), (cpos.z or 0) - (ppos.z or 0)
+                        local planar = math.sqrt(dx * dx + dy * dy)
+                        local max_d = tonumber(def.use_distance or def.max_distance) or 140.0
+                        if planar <= max_d and math.abs(dz) <= 110.0 then
+                            local cos_a = (planar > 1e-3) and ((dx * fx + dy * fy) / planar) or 1.0
+                            if planar <= 78.0 or cos_a >= 0.30 then
+                                local score = planar - (cos_a * 24.0)
+                                if score < best_score then
+                                    best_kind, best_ent, best_def, best_score = kind, cand, def, score
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        if not best_ent then return false end
+        if best_kind == "terminal" then
+            return M.open_terminal(ply, best_ent, best_def) == true
+        elseif best_kind == "audiolog" and type(best_def.play) == "function" then
+            best_def.play(ply, best_ent)
+            return true
+        end
+        return false
+    end
+
+    if type(on.weapon_fire) == "function" then
+        on.weapon_fire("frontier:terminal_inhibit_fire", function(ply)
+            local pkey = ent_key(ply)
+            if not pkey then return nil end
+            if terminal_sessions[pkey] then return false end
+            if terminal_closed_at[pkey] and (now_s() - terminal_closed_at[pkey]) < 0.25 then return false end
+            return nil
+        end)
+    end
+
     if type(on.before_player_input) == "function" then
         on.before_player_input("frontier:input", function(ply, cmd)
             local pkey = ent_key(ply)
             if not pkey then return end
 
-            -- Close open terminal if player presses RELOAD or moves away.
-            if terminal_sessions[pkey] then
+            local use_pr = cmd:pressed("USE")
+            local e_down = type(cmd.key_held) == "function" and cmd:key_held("E") == true or false
+            local use_edge = use_pr or (e_down and not prev_use_held[pkey])
+            prev_use_held[pkey] = use_pr or e_down
+
+            -- Close open terminal if player presses USE/E (after 0.25s debounce), or inhibit primary weapon fire while open / just closed.
+            local tsess = terminal_sessions[pkey]
+            local recent_close = terminal_closed_at[pkey] and ((now_s() - terminal_closed_at[pkey]) < 0.25)
+            if tsess or recent_close then
+                cmd.inhibited = true
                 if type(cmd.clear_button) == "function" then
                     cmd:clear_button("PRIMARY")
                     cmd:clear_button("ATTACK1")
+                    cmd:clear_button("SECONDARY")
+                    cmd:clear_button("ALTFIRE")
                 end
+            end
+            if tsess then
+                if use_edge and (now_s() - (tsess.opened_at or 0)) > 0.25 then
+                    if type(cmd.clear_button) == "function" then cmd:clear_button("USE") end
+                    M.close_terminal(ply)
+                end
+            elseif use_edge and try_use_world_prop(ply) then
+                if type(cmd.clear_button) == "function" then cmd:clear_button("USE") end
             end
 
             -- Custom throwable / shoulder equipment trigger (deduplicated across id + path aliases).
@@ -1131,6 +1246,55 @@ local function install_server_hooks()
             tick_music_directors(t)
             tick_squadmates()
             tick_status_effects(t)
+
+            -- Generalized idProp_Coop proximity pickup scan (~10 Hz) for powerup status orbs.
+            if next(status_defs) ~= nil and (t - last_orb_scan_at) >= 0.10
+               and player and type(player.all) == "function"
+               and entity and type(entity.all) == "function" then
+                last_orb_scan_at = t
+                local seen_se = {}
+                local has_orbs = false
+                for _, se in pairs(status_defs) do
+                    if se.orb_def and not seen_se[se] then
+                        seen_se[se] = strip_prefix(se.orb_def)
+                        has_orbs = true
+                    end
+                end
+                if has_orbs then
+                    local world_ents = entity.all()
+                    for _, ply in ipairs(player.all()) do
+                        if ent_alive(ply) and type(ply.position) == "function" then
+                            local ppos = ply:position()
+                            if ppos then
+                                for _, cand in ipairs(world_ents) do
+                                    if not same_ent(cand, ply) and ent_exists(cand) and type(cand.position) == "function" then
+                                        local edef = ent_def_name(cand) or ""
+                                        if edef ~= "" then
+                                            local eclean = strip_prefix(edef)
+                                            for se, orb_clean in pairs(seen_se) do
+                                                if eclean == orb_clean or edef:find(orb_clean, 1, true) then
+                                                    local cpos = cand:position()
+                                                    if cpos then
+                                                        local dx = (cpos.x or 0) - (ppos.x or 0)
+                                                        local dy = (cpos.y or 0) - (ppos.y or 0)
+                                                        local dz = math.abs((cpos.z or 0) - (ppos.z or 0))
+                                                        if (dx * dx + dy * dy) <= (76.0 * 76.0) and dz <= 92.0 then
+                                                            if M.apply_status_effect(ply, se.id) and type(cand.remove) == "function" then
+                                                                pcall(cand.remove, cand)
+                                                            end
+                                                        end
+                                                    end
+                                                    break
+                                                end
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
         end)
     end
 
@@ -1141,6 +1305,8 @@ local function install_server_hooks()
             active_effects = {}
             player_perks = {}
             active_squadmates = {}
+            prev_use_held = {}
+            last_orb_scan_at = 0
             for _, md in pairs(music_directors) do
                 if md.stop then pcall(md.stop) end
             end
@@ -1250,8 +1416,8 @@ function M.trigger_equipment(ply, id, opts)
     end
     equipment_cd[pkey][eq.id] = t + eq.cooldown
 
-    local pos = (type(ply) == "table" and type(ply.eye_position) == "function" and ply:eye_position()) or nil
-    if not pos and type(ply.position) == "function" then
+    local pos = nil
+    if type(ply.position) == "function" then
         local p = ply:position()
         if p then pos = vec3((p.x or 0), (p.y or 0), (p.z or 0) + 68) end
     end
@@ -1458,7 +1624,7 @@ function M.register_terminal(id_or_ent, spec)
                 if not ent_exists(used_ent) then return end
                 local raw_def = ent_def_name(used_ent) or ""
                 local udef = strip_prefix(raw_def)
-                if (tdef.entity and used_ent == tdef.entity) or udef == id or raw_def:find(id, 1, true) then
+                if (tdef.entity and same_ent(used_ent, tdef.entity)) or udef == id or raw_def:find(id, 1, true) then
                     if not tdef.locked then M.open_terminal(ply, used_ent, tdef) end
                 end
             end)
@@ -1481,7 +1647,7 @@ function M.open_terminal(ply, id_or_ent, explicit_spec)
     local matched_tdef = nil
     if tent then
         for _, td in pairs(terminals) do
-            if td.entity == tent then
+            if same_ent(td.entity, tent) then
                 matched_tdef = td
                 break
             end
@@ -1525,13 +1691,14 @@ function M.open_terminal(ply, id_or_ent, explicit_spec)
         entity = tent,
         player = ply,
         page = 1,
+        opened_at = now_s(),
         net_payload = net_payload,
     }
     if type(ply.set_net_var) == "function" then
         pcall(ply.set_net_var, ply, "sh_terminal", net_payload)
     end
     local lp = player and type(player.local_player) == "function" and player.local_player() or nil
-    if lp and lp == ply then
+    if not lp or same_ent(lp, ply) then
         open_client_terminal_ui(net_payload)
     end
     return true
@@ -1543,11 +1710,12 @@ function M.close_terminal(ply)
     local sess = pkey and terminal_sessions[pkey] or nil
     if not sess then return false end
     terminal_sessions[pkey] = nil
+    terminal_closed_at[pkey] = now_s()
     if ent_exists(ply) and type(ply.set_net_var) == "function" then
         pcall(ply.set_net_var, ply, "sh_terminal", nil)
     end
     local lp = player and type(player.local_player) == "function" and player.local_player() or nil
-    if not lp or lp == ply then
+    if not lp or same_ent(lp, ply) then
         close_client_terminal_ui()
     end
     if ent_exists(sess.entity) and type(sess.entity.fire_output) == "function" then
@@ -1659,12 +1827,18 @@ function M.transmission(target_or_spec, maybe_spec)
         ends_at = now_s() + dur,
     }
     if spec.sound and audio then
-        if tostring(spec.sound):find("%.wav$") and type(audio.play_wav) == "function" then
-            pcall(audio.play_wav, spec.sound)
-        elseif type(audio.play_speech) == "function" and tostring(spec.sound):find("^audio/") then
-            pcall(audio.play_speech, spec.sound)
-        elseif type(audio.post_event) == "function" then
-            local ev = strip_prefix(tostring(spec.sound))
+        local s = tostring(spec.sound)
+        local played = false
+        if s:find("%.wav$") and type(audio.play_wav) == "function" then
+            local ok, vid = pcall(audio.play_wav, s)
+            played = ok and vid ~= nil and vid ~= false and vid ~= 0
+        end
+        if not played and type(audio.play_speech) == "function" then
+            local ok, vid = pcall(audio.play_speech, s)
+            played = ok and vid ~= nil and vid ~= false and vid ~= 0
+        end
+        if not played and type(audio.post_event) == "function" then
+            local ev = strip_prefix(s)
             if not ev:find("^play_") then ev = "play_" .. ev end
             pcall(audio.post_event, ev)
         end

@@ -1262,20 +1262,24 @@ static int ms_add_generated_needs(ms_index *x, ms_bundle *b, const char *request
         free(path);
         return 0;
     }
-    f = &x->files[x->nfiles];
-    memset(f, 0, sizeof *f);
-    f->bundle = (int)(b - x->bundles);
-    f->request = ms_strdup(x, request);
-    f->disk = ms_strdup(x, path);
-    free(path);
-    f->blob = ms_strdup(x, blob);
-    f->size = (uint64_t)len;
-    type = sh_mb_decl_type(rest, (size_t)(slash - rest));
-    f->ptype = type ? type : ms_strndup(x, rest, (size_t)(slash - rest));
-    f->pname = ms_strndup(x, slash + 1, n - (size_t)(slash - rest) - 6);
-    if (!f->request || !f->disk || !f->blob || !f->ptype || !f->pname) return 0;
-    ms_lower(f->request);
-    ms_lower(f->pname);
+    {
+        char *req_dup = ms_strdup(x, request);
+        char *pname_dup = ms_strndup(x, slash + 1, n - (size_t)(slash - rest) - 6);
+        f = &x->files[x->nfiles];
+        memset(f, 0, sizeof *f);
+        f->bundle = (int)(b - x->bundles);
+        f->disk = ms_strdup(x, path);
+        free(path);
+        f->blob = ms_strdup(x, blob);
+        f->size = (uint64_t)len;
+        type = sh_mb_decl_type(rest, (size_t)(slash - rest));
+        f->ptype = type ? type : ms_strndup(x, rest, (size_t)(slash - rest));
+        if (!req_dup || !f->disk || !f->blob || !f->ptype || !pname_dup) return 0;
+        ms_lower(req_dup);
+        ms_lower(pname_dup);
+        f->request = req_dup;
+        f->pname = pname_dup;
+    }
     f->reg = f->request + 16;
     f->is_decl = 1;
     f->rank = ms_rank(f->ptype);
