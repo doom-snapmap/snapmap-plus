@@ -637,6 +637,8 @@ local function close_client_terminal_ui()
     client_terminal.data = nil
     client_terminal.mouse_was_down = false
     client_terminal.esc_was_down = false
+    client_terminal.e_was_down = false
+    client_terminal.opened_at = 0
     if client_terminal.paint_hooked and on and type(on.unhook) == "function" then
         pcall(on.unhook, "hud_paint", "frontier:terminal_gui")
         client_terminal.paint_hooked = false
@@ -660,6 +662,8 @@ local function open_client_terminal_ui(data)
     if not client_terminal.active then
         client_terminal.active = true
         client_terminal.mouse_was_down = true -- debounce initial click
+        client_terminal.e_was_down = true     -- debounce opening E press
+        client_terminal.opened_at = now_s()
         if ui and type(ui.set_cursor) == "function" then
             pcall(ui.set_cursor, true)
         end
@@ -854,6 +858,13 @@ local function install_client_hooks()
                     send_terminal_rpc(client_terminal.data.id, "__close", "close")
                 end
                 client_terminal.esc_was_down = esc
+                local e_key = ui.key_down("E") == true
+                if e_key and not client_terminal.e_was_down
+                   and (now_s() - (client_terminal.opened_at or 0)) > 0.25
+                   and client_terminal.data then
+                    send_terminal_rpc(client_terminal.data.id, "__close", "close")
+                end
+                client_terminal.e_was_down = e_key
             end
         end)
     end
