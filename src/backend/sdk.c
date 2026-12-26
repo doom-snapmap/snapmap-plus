@@ -13,6 +13,7 @@
 #include "modenemy.h"
 #include "enemy_placement.h"
 #include "sdk_archetypes.h"
+#include "sdk_frontier.h"
 #include "sdk_logic_node.h"
 #include "sdk_weapon.h"
 #include "sdkparse.h"
@@ -41,6 +42,12 @@ static const char *sh_sdk_decl_type(const char *path)
     if (!_strnicmp(t, "gorewounds/", 11)) return "gorewounds";
     if (!_strnicmp(t, "entitydef/", 10)) return "entitydef";
     if (!_strnicmp(t, "weapon/", 7)) return "weapon";
+    if (!_strnicmp(t, "statuseffect/", 13)) return "statuseffect";
+    if (!_strnicmp(t, "perks/", 6) || !_strnicmp(t, "perk/", 5)) return "perks";
+    if (!_strnicmp(t, "jumpboots/", 10)) return "jumpboots";
+    if (!_strnicmp(t, "lootdrop/", 9)) return "lootdrop";
+    if (!_strnicmp(t, "throwable/", 10)) return "throwable";
+    if (!_strnicmp(t, "sound/", 6)) return "sound";
     return NULL;
 }
 
@@ -90,16 +97,26 @@ static int sdk_compile(const char *path, const char *text, size_t len, char **ou
     if (why && why_len) why[0] = 0;
     if (!type) return SH_LOOK_SAME;
     if (!strcmp(type, "fx")) return sh_effect_compile(path, text, len, out, out_len, why, why_len, notes, needs);
-    if (!strcmp(type, "env")) return sh_env_compile(path, text, len, out, out_len, why, why_len, needs, notes);
+    if (!strcmp(type, "env")) {
+        int fr = sh_sdk_frontier_compile(path, text, len, out, out_len, why, why_len, notes, needs);
+        if (fr != SH_LOOK_SAME) return fr;
+        return sh_env_compile(path, text, len, out, out_len, why, why_len, needs, notes);
+    }
     if (!strcmp(type, "gorewounds")) return sh_wound_compile(path, text, len, out, out_len, why, why_len);
     if (!strcmp(type, "weapon")) return sh_sdk_weapon_compile(path, text, len, out, out_len, why, why_len, needs);
+    if (!strcmp(type, "statuseffect") || !strcmp(type, "perks") || !strcmp(type, "jumpboots") ||
+        !strcmp(type, "lootdrop") || !strcmp(type, "throwable") || !strcmp(type, "sound")) {
+        return sh_sdk_frontier_compile(path, text, len, out, out_len, why, why_len, notes, needs);
+    }
     if (!strcmp(type, "entitydef")) {
-        char kind[32];
+        char kind[64];
         if (sdk_first_type(text, len, kind, sizeof kind)) {
             if (!strcmp(kind, "logic_node"))
                 return sh_sdk_logic_node_compile(path, text, len, out, out_len, why, why_len, needs);
             if (!strcmp(kind, "weapon"))
                 return sh_sdk_weapon_compile(path, text, len, out, out_len, why, why_len, needs);
+            if (sh_sdk_frontier_is_kind(kind))
+                return sh_sdk_frontier_compile(path, text, len, out, out_len, why, why_len, notes, needs);
         }
         {
             int ar = sh_sdk_archetypes_compile(path, text, len, out, out_len, why, why_len, needs);
@@ -416,6 +433,12 @@ void sh_sdk_entity_rows(const char *salt, const char *mod_name, const char *defa
             }
         }
         sh_sdk_weapon_free(&res);
+        return;
+    }
+
+    if (sh_sdk_frontier_is_kind(kind)) {
+        (void)sh_sdk_frontier_entity_rows(salt, mod_name, default_category_tag, request, text, len,
+                                          add_decl, add_string, ctx);
         return;
     }
 

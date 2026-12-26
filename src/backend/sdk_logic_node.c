@@ -333,6 +333,17 @@ void sh_sdk_logic_node_registry_reset(void)
     ReleaseSRWLockExclusive(&g_reg_lock);
 }
 
+void sh_sdk_logic_node_add_runtime_pin(const char *def_name, const char *node_type,
+                                       const char *pin_name, int is_output)
+{
+    reg_add_pin(def_name, node_type, pin_name, is_output);
+}
+
+void sh_sdk_logic_node_set_runtime_schema(const char *node_type, const char *json)
+{
+    reg_set_schema(node_type, json);
+}
+
 /* ---- cleanup ------------------------------------------------------------ */
 
 void sh_sdk_logic_node_free(sh_logic_node_result *res)

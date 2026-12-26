@@ -3131,7 +3131,7 @@ static int ms_install_locked(const char *folder, int to_root, const char *as,
     if (ms_exists(staging)) ms_rmtree(staging, root);
     if (!ms_mkdirs(staging)) { ms_cause(cause, "cannot create the folder %s in your mods folder: %s", name, ms_why(GetLastError(), name, 1, 0)); goto done; }
     /* These author files become descriptor rows, so b.files has no entry for them. */
-    static const wchar_t *const catalogs[] = { L"editor", L"player", L"gameplay", NULL };
+    static const wchar_t *const catalogs[] = { L"editor", L"player", L"gameplay", L"strings", NULL };
     for (int j = 0; catalogs[j]; ++j) {
         wchar_t *from = ms_wjoin(src, catalogs[j]), *dest = ms_wjoin(staging, catalogs[j]);
         int copied = from && dest && (!ms_exists(from) || ms_copy_tree(from, dest, cause));

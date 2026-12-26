@@ -1038,6 +1038,8 @@ int sh_entity_props_read(void *entity, const char *salt, const char *def, const 
         (void)sh_script_node_entity_props(entity, &raw);
         ok = sh_entity_props_snapshot(&reader.catalog, tile, &raw, out);
         sh_node_prop_bag_free(&raw);
+    } else if (ok) {
+        (void)sh_script_node_entity_props(entity, out);
     }
     sh_entity_prop_catalog_free(&reader.catalog);
     return ok;

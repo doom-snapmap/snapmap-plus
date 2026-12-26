@@ -34,6 +34,7 @@ backend/script/script_reason.c
 backend/script/script_sdk_lua.c
 backend/sdk.c
 backend/sdk_archetypes.c
+backend/sdk_frontier.c
 backend/sdk_logic_node.c
 backend/sdk_weapon.c
 backend/sdkparse.c

@@ -147,7 +147,7 @@ int sh_ma_folder(const char *name, size_t n)
 {
     static const char *const top[] = { "materials", "images", "meshes", "collision", "animations", "effects", "environments", "particles",
                                        "entities", "sounds", "audio", "movies", "scripts", "fonts", "map-modules", "virtual-textures",
-                                       "atlases", "programs", "decls", "native", "player", "gameplay", NULL };
+                                       "atlases", "programs", "decls", "native", "player", "gameplay", "strings", NULL };
     size_t i;
     for (i = 0; top[i]; ++i)
         if (strlen(top[i]) == n && _strnicmp(top[i], name, n) == 0) return 1;

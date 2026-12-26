@@ -1250,7 +1250,7 @@ static void mb_walk_top(mb_walk *w)
             mb_error(w->b, "%s is a link to another folder; make it a real folder and press Refresh", name);
         } else if (!_stricmp(name, "rules")) {
             mb_error(w->b, "%s", sh_ma_retired_rules);
-        } else if (_stricmp(name, "editor") && _stricmp(name, "player") && _stricmp(name, "gameplay")) {
+        } else if (_stricmp(name, "editor") && _stricmp(name, "player") && _stricmp(name, "gameplay") && _stricmp(name, "strings")) {
             wchar_t *sub = mb_wjoin(w->root, fd.cFileName);
             char *rel = sh_text(name);
             if (rel) mb_lower(rel);

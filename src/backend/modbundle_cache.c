@@ -68,7 +68,9 @@ int mb_compiled_type(const char *ptype)
 {
     return !_stricmp(ptype, "material") || !_stricmp(ptype, "material2") || !_stricmp(ptype, "fx") ||
            !_stricmp(ptype, "env") || !_stricmp(ptype, "gorewounds") || !_stricmp(ptype, "entitydef") ||
-           !_stricmp(ptype, "weapon");
+           !_stricmp(ptype, "weapon") || !_stricmp(ptype, "statuseffect") || !_stricmp(ptype, "perks") ||
+           !_stricmp(ptype, "perk") || !_stricmp(ptype, "jumpboots") || !_stricmp(ptype, "lootdrop") ||
+           !_stricmp(ptype, "throwable") || !_stricmp(ptype, "sound");
 }
 
 int mb_time_cmp(const void *a, const void *b) { return strcmp(((const mb_time *)a)->path, ((const mb_time *)b)->path); }

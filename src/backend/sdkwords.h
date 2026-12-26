@@ -9,6 +9,12 @@
     /* the first key of every SDK file, and its kinds */                                                           \
     X(TYPE, "type") X(KIND_EFFECT, "effect") X(KIND_ENVIRONMENT, "environment") X(KIND_WOUND, "wound")             \
     X(KIND_ENEMY, "enemy") X(KIND_ENTITY, "entity") X(KIND_WEAPON, "weapon")                                       \
+    /* frontier SDK kinds (Phase 8 additive archetypes) */                                                         \
+    X(KIND_PLAYABLE_DEMON, "playable_demon") X(KIND_VEHICLE, "vehicle") X(KIND_TURRET, "turret")                   \
+    X(KIND_EQUIPMENT, "equipment") X(KIND_POWERUP, "powerup") X(KIND_STATUS_EFFECT, "status_effect")               \
+    X(KIND_PERK, "perk") X(KIND_LOOT_DROP, "loot_drop") X(KIND_GUI_TERMINAL, "gui_terminal")                       \
+    X(KIND_MUSIC_PACK, "music_pack") X(KIND_AUDIOLOG, "audiolog") X(KIND_CODEX_ENTRY, "codex_entry")               \
+    X(KIND_ATMOSPHERE_THEME, "atmosphere_theme") X(KIND_SQUADMATE, "squadmate") X(KIND_WAVE_DIRECTOR, "wave_director") \
     /* enemy / entity / weapon archetypes */                                                                       \
     X(A_NAME, "name") X(A_STANDIN, "standin") X(A_HEALTH, "health") X(A_ANIMWEB, "animweb") X(A_FX, "fx")          \
     X(A_GORE, "gore") X(A_DAMAGE, "damage") X(A_BEHAVIOR, "behavior") X(A_TARGETING, "targeting")                  \
@@ -16,6 +22,18 @@
     X(A_TELEPORT_IN, "teleport_in") X(A_HEIGHT, "height") X(A_STAGGER, "stagger")                                  \
     X(A_SCRIPTED_COMBAT, "scripted_combat") X(A_BASE, "base") X(A_SCALE, "scale")                                  \
     X(A_VIEWMODEL, "viewmodel") X(A_WORLDMODEL, "worldmodel") X(A_AMMO, "ammo") X(A_SLOT, "slot")                  \
+    /* frontier archetype fields */                                                                                \
+    X(A_AVATAR, "avatar") X(A_CAMERA_DISTANCE, "camera_distance") X(A_CAMERA_UP, "camera_up")                      \
+    X(A_CAMERA_RIGHT, "camera_right") X(A_HUD_THEME, "hud_theme") X(A_DURATION, "duration")                        \
+    X(A_COOLDOWN, "cooldown") X(A_ARMOR, "armor") X(A_SPEED_SCALE, "speed_scale")                                  \
+    X(A_GRAVITY_SCALE, "gravity_scale") X(A_FLIGHT, "flight") X(A_ABILITIES, "abilities")                          \
+    X(A_YAW_LIMIT, "yaw_limit") X(A_PITCH_LIMIT, "pitch_limit") X(A_MUZZLE_TAG, "muzzle_tag")                      \
+    X(A_SEAT_OFFSET, "seat_offset") X(A_PROJECTILE, "projectile") X(A_EFFECT_CLASS, "effect_class")                \
+    X(A_RESTRICT, "restrict") X(A_SCREEN_ANCHOR, "screen_anchor") X(A_VIDEO, "video") X(A_STEMS, "stems")          \
+    X(A_SPEAKER, "speaker") X(A_SUBTITLE, "subtitle") X(A_PAGES, "pages") X(A_REVERB_BUS, "reverb_bus")            \
+    X(A_SKYBOX, "skybox") X(A_WEATHER_FX, "weather_fx") X(A_TEAM, "team") X(A_FOLLOW_RADIUS, "follow_radius")      \
+    X(A_WAVES, "waves") X(A_MAX_ALIVE, "max_alive") X(A_SOUND_ENTER, "sound_enter") X(A_SOUND_EXIT, "sound_exit")  \
+    X(A_FX_ENTER, "fx_enter") X(A_FX_EXIT, "fx_exit") X(A_MODE, "mode")                                            \
     /* a wound */                                                                                                  \
     X(W_KIND, "kind") X(W_PARTS, "parts") X(W_OPENS, "opens") X(W_INONEHIT, "inonehit") X(W_SHOWS, "shows")         \
     X(W_CUTS, "cuts") X(W_BLOOD, "blood") X(W_THROWS, "throws") X(W_WHILEALIVE, "whilealive") X(W_RAGDOLL, "ragdoll") \

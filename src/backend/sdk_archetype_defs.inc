@@ -1,6 +1,8 @@
-/* sdk_archetype_defs.inc -- Declarative table of Snapmap+ Level 1 entityDef archetypes.
- * Included exclusively by sdk_archetypes.c. Every row maps concise author fields to verified
- * DOOM 2016 entityDef `edit` paths and a SnapMap Toybox (`snapEditorEntityDef`) template. */
+/* sdk_archetype_defs.inc -- Declarative table of Snapmap+ Level 1 and Frontier archetypes.
+ * Included by sdk_archetypes.c (Level 1 zero-Lua world tiles) and by sdk_frontier.c
+ * (with SH_SDK_FRONTIER_DEFS_ONLY defined) for the 15 Phase 8 Frontier domain archetypes. */
+
+#ifndef SH_SDK_FRONTIER_DEFS_ONLY
 
 static const sh_sdk_archetype_field k_arch_prop_fields[] = {
     { "name",      "displayName",                    NULL, SH_ARCH_FT_STRING, NULL,              NULL,       SH_ARCH_FF_META_TITLE,    0, 0 },
@@ -279,3 +281,175 @@ static const sh_sdk_archetype k_sdk_archetypes[] = {
 };
 
 #undef ARCH_FIELDS
+
+#else /* SH_SDK_FRONTIER_DEFS_ONLY */
+
+static const sh_sdk_frontier_def k_sdk_frontier_defs[] = {
+    {
+        "playable_demon",
+        "snapmaps/props/new/barrel01",
+        "idProp_Coop",
+        "prop/prop_base",
+        "#str_snapentity_metacategory_toybox",
+        "Playable Demons",
+        "textures/guis/snapmaps/entity_icons/pickups/ammo_box",
+        "SNAP_ENTITY_PLACE_FLOOR",
+        1
+    },
+    {
+        "vehicle",
+        "snapmaps/props/new/barrel01",
+        "idProp_Coop",
+        "prop/prop_base",
+        "#str_snapentity_metacategory_toybox",
+        "Vehicles",
+        "textures/guis/snapmaps/entity_icons/prop/prop_base",
+        "SNAP_ENTITY_PLACE_FLOOR",
+        1
+    },
+    {
+        "turret",
+        "snapmaps/props/new/barrel01",
+        "idProp_Coop",
+        "prop/prop_base",
+        "#str_snapentity_metacategory_toybox",
+        "Turrets",
+        "textures/guis/snapmaps/entity_icons/prop/prop_base",
+        "SNAP_ENTITY_PLACE_FLOOR",
+        1
+    },
+    {
+        "equipment",
+        "snapmaps/props/new/barrel01",
+        "idProp_Coop",
+        "prop/prop_base",
+        "#str_snapentity_metacategory_toybox",
+        "Equipment",
+        "textures/guis/snapmaps/entity_icons/pickups/ammo_box",
+        "SNAP_ENTITY_PLACE_FLOOR",
+        1
+    },
+    {
+        "powerup",
+        "snapmaps/props/new/barrel01",
+        "idProp_Coop",
+        "prop/prop_base",
+        "#str_snapentity_metacategory_toybox",
+        "Powerups",
+        "textures/guis/snapmaps/entity_icons/pickups/ammo_box",
+        "SNAP_ENTITY_PLACE_FLOOR",
+        1
+    },
+    {
+        "status_effect",
+        "snapmaps/logic/relay",
+        "idSnapMapLogic_Relay",
+        "logic/relay",
+        "#str_snapentity_metacategory_mechanics",
+        "Status Effects",
+        "textures/guis/snapmaps/entity_icons/logic/relay",
+        "SNAP_ENTITY_PLACE_AIR",
+        1
+    },
+    {
+        "perk",
+        "snapmaps/props/new/barrel01",
+        "idProp_Coop",
+        "prop/prop_base",
+        "#str_snapentity_metacategory_toybox",
+        "Perks and Runes",
+        "textures/guis/snapmaps/entity_icons/pickups/ammo_box",
+        "SNAP_ENTITY_PLACE_FLOOR",
+        1
+    },
+    {
+        "loot_drop",
+        "snapmaps/logic/relay",
+        "idSnapMapLogic_Relay",
+        "logic/relay",
+        "#str_snapentity_metacategory_mechanics",
+        "Loot and Pinata",
+        "textures/guis/snapmaps/entity_icons/logic/relay",
+        "SNAP_ENTITY_PLACE_AIR",
+        1
+    },
+    {
+        "gui_terminal",
+        "snapmaps/props/new/barrel01",
+        "idProp_Coop",
+        "prop/prop_base",
+        "#str_snapentity_metacategory_toybox",
+        "Terminals and Kiosks",
+        "textures/guis/snapmaps/entity_icons/prop/prop_base",
+        "SNAP_ENTITY_PLACE_FLOOR",
+        1
+    },
+    {
+        "music_pack",
+        "snapmaps/logic/relay",
+        "idSnapMapLogic_Relay",
+        "logic/relay",
+        "#str_snapentity_metacategory_toybox",
+        "Music Directors",
+        "textures/guis/snapmaps/entity_icons/logic/relay",
+        "SNAP_ENTITY_PLACE_AIR",
+        1
+    },
+    {
+        "audiolog",
+        "snapmaps/props/new/barrel01",
+        "idProp_Coop",
+        "prop/prop_base",
+        "#str_snapentity_metacategory_toybox",
+        "Audio Logs",
+        "textures/guis/snapmaps/entity_icons/prop/prop_base",
+        "SNAP_ENTITY_PLACE_FLOOR",
+        1
+    },
+    {
+        "codex_entry",
+        "snapmaps/message/codex_message",
+        "idSnapMapGameEntity_CodexMessage",
+        "logic/relay",
+        "#str_snapentity_metacategory_toybox",
+        "Codex Entries",
+        "textures/guis/snapmaps/entity_icons/logic/relay",
+        "SNAP_ENTITY_PLACE_AIR",
+        1
+    },
+    {
+        "atmosphere_theme",
+        "snapmaps/logic/relay",
+        "idSnapMapLogic_Relay",
+        "logic/relay",
+        "#str_snapentity_metacategory_toybox",
+        "Atmosphere Themes",
+        "textures/guis/snapmaps/entity_icons/hazards/ambient_embers",
+        "SNAP_ENTITY_PLACE_AIR",
+        1
+    },
+    {
+        "squadmate",
+        "ai/demon/imp_coop",
+        "idAI2",
+        "prop/prop_base",
+        "#str_snapentity_metacategory_toybox",
+        "Allies and Squadmates",
+        "textures/guis/snapmaps/entity_icons/prop/prop_base",
+        "SNAP_ENTITY_PLACE_FLOOR",
+        1
+    },
+    {
+        "wave_director",
+        "snapmaps/logic/relay",
+        "idSnapMapLogic_Relay",
+        "logic/relay",
+        "#str_snapentity_metacategory_mechanics",
+        "Encounter Directors",
+        "textures/guis/snapmaps/entity_icons/logic/relay",
+        "SNAP_ENTITY_PLACE_AIR",
+        1
+    }
+};
+
+#endif /* SH_SDK_FRONTIER_DEFS_ONLY */

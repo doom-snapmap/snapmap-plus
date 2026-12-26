@@ -79,6 +79,7 @@ typedef struct strids_tab {
 typedef struct strids_bundle {
     char *id, *hash;
     sh_json_object pairs;
+    sh_json_object i18n_pairs;
     unsigned char *edit;
     int has_edits;
     mpj *player_catalogs;
@@ -802,6 +803,7 @@ static void free_bundles(void)
         free(b->hash);
         free(b->edit);
         sh_json_object_free(&b->pairs);
+        sh_json_object_free(&b->i18n_pairs);
         for (size_t j = 0; j < b->ntabs; ++j) free(b->tabs[j].tag);
         mpj_free(b->player_catalogs);
         free(b->tabs);
@@ -926,6 +928,18 @@ static void prepare_bundle(void *context, const char *id, const char *hash, int 
     }
     b->pairs = pairs;
     memset(&pairs, 0, sizeof pairs);
+    {
+        const char *locale = sh_strids_locale();
+        const char *i18n_doc = (locale && strcmp(locale, "en") != 0) ? sh_json_object_get(&root, "strings_i18n") : NULL;
+        if (i18n_doc) {
+            sh_json_object i18n_map = {0};
+            if (sh_json_parse_object(i18n_doc, strlen(i18n_doc), STRIDS_BUNDLE_JSON_DEPTH, &i18n_map)) {
+                const char *loc_table = sh_json_object_get(&i18n_map, locale);
+                if (loc_table) (void)decode_pairs(loc_table, strlen(loc_table), &b->i18n_pairs);
+            }
+            sh_json_object_free(&i18n_map);
+        }
+    }
     if (!place) strids_tab_labels(b, &root);
     b->player_catalogs = hud_has_catalog(extra) ? hud_extra(extra) : sh_skin_extra(extra);
     for (int k = 0; k <= HUD_KINDS; k++) {
@@ -968,9 +982,17 @@ static void inject_bundle(int owner, strids_scoped *s, int debug)
     }
     for (size_t i = 0; i < b->pairs.count; ++i) {
         const sh_json_member *member = &b->pairs.members[i];
+        const char *val = member->value_json;
         size_t at = g_want_n;
         if (b->edit[i] ? !s->edits_live : !s->own_live) continue;
-        want_row(member->key, member->value_json, strlen(member->value_json), owner, STRIDS_LAYER_BUNDLE, 0);
+        if (b->i18n_pairs.count) {
+            const char *loc_val = sh_strkey_value(&b->i18n_pairs, member->key);
+            if (!loc_val && salt_len && member->key_length > salt_len + 1 &&
+                !_strnicmp(member->key, b->id, salt_len) && member->key[salt_len] == '_')
+                loc_val = sh_strkey_value(&b->i18n_pairs, member->key + salt_len + 1);
+            if (loc_val) val = loc_val;
+        }
+        want_row(member->key, val, strlen(val), owner, STRIDS_LAYER_BUNDLE, 0);
         if (g_want_n > at && !b->edit[i] && s->named_live && salt_len && member->key_length > salt_len + 1 &&
             !_strnicmp(member->key, b->id, salt_len) && member->key[salt_len] == '_') {
             g_want[at].alias_offset = salt_len + 1;

@@ -111,6 +111,11 @@ char *sh_sdk_logic_node_all_schemas_json(void);
 /* Clear the in-memory pin/schema registry (for tests / reset). */
 void sh_sdk_logic_node_registry_reset(void);
 
+/* Register a single pin or node schema from another SDK archetype compiler (e.g. sdk_frontier). */
+void sh_sdk_logic_node_add_runtime_pin(const char *def_name, const char *node_type,
+                                       const char *pin_name, int is_output);
+void sh_sdk_logic_node_set_runtime_schema(const char *node_type, const char *json);
+
 #ifdef __cplusplus
 }
 #endif

@@ -401,6 +401,211 @@
 ---@field clear fun(actor:AI)
 ---@field tick fun(actor:AI, dt:number)
 
+---@class FrontierEquipmentSpec
+---@field def? string
+---@field slot? "throwable"|"shoulder"|"aux"
+---@field label? string
+---@field icon? string
+---@field key? string
+---@field modifier? string
+---@field bind_hint? string
+---@field cooldown? number
+---@field projectile? string
+---@field damage? number|string
+---@field range? number
+---@field on_use? fun(player:Player, spec:FrontierEquipmentSpec, origin:Vec3, angles:Angles)
+---@field on_fire? fun(player:Player, spec:FrontierEquipmentSpec, origin:Vec3, angles:Angles)
+
+---@class FrontierStatusEffectSpec
+---@field effect_class? string
+---@field decl_name? string
+---@field orb_def? string
+---@field duration? number
+---@field speed_scale? number
+---@field restrict? string[]
+---@field on_apply? fun(target:Entity, spec:FrontierStatusEffectSpec)
+---@field on_tick? fun(target:Entity, spec:FrontierStatusEffectSpec)
+---@field on_expire? fun(target:Entity, spec:FrontierStatusEffectSpec)
+
+---@class FrontierPerkSpec
+---@field decl? string
+---@field grant_on_spawn? boolean
+---@field speed_scale? number
+---@field gravity_scale? number
+---@field air_jumps? integer
+---@field air_impulse? number
+---@field cooldown? number
+---@field on_grant? fun(player:Player, state:table)
+---@field on_revoke? fun(player:Player, state:table)
+---@field on_input? fun(player:Player, cmd:UserCmd, state:table)
+---@field on_kill? fun(attacker:Player, victim:Entity, info:table, state:table)
+
+---@class FrontierPinataSpec
+---@field loot_decl? string
+---@field enabled? boolean
+---@field when_burning? boolean
+---@field when_chainsaw? boolean
+---@field when_glory_kill? boolean
+---@field when_frozen? boolean
+---@field drops? table
+---@field predicate? fun(victim:Entity, info:table):boolean
+---@field on_drop? fun(victim:Entity, info:table, spec:FrontierPinataSpec):boolean?
+
+---@class FrontierTerminalButton
+---@field id string
+---@field label? string
+---@field action? string
+---@field output_pin? string
+---@field next_page? integer
+---@field close_on_click? boolean
+---@field rect? number[]
+---@field on_click? fun(player:Player, terminal:Entity|nil, button:FrontierTerminalButton)
+
+---@class FrontierTerminalSpec
+---@field title? string
+---@field subtitle? string|table<string,string>
+---@field video? string
+---@field fov? number
+---@field camera_distance? number
+---@field max_distance? number
+---@field use_distance? number
+---@field screen_anchor? Vec3|table
+---@field locked? boolean
+---@field pages? table[]
+---@field buttons? FrontierTerminalButton[]
+---@field on_click? fun(player:Player, terminal:Entity|table, button_id:string, payload:table)
+
+---@class FrontierMusicDirectorSpec
+---@field pack? string
+---@field auto_start? boolean
+---@field combat_enter_delay? number
+---@field combat_exit_delay? number
+---@field heavy_threshold? number
+---@field boss_threshold? number
+---@field fade_s? number
+---@field stems? table<string,string>
+---@field threat_fn? fun():number,boolean?
+
+---@class FrontierMusicDirector
+---@field id string
+---@field state string
+---@field running boolean
+---@field start fun():boolean
+---@field stop fun():boolean
+---@field set_state fun(state_name:string):boolean
+---@field current_state fun():string
+
+---@class FrontierTransmissionSpec
+---@field target? Player|string|integer
+---@field speaker? string
+---@field subtitle? string|table<string,string>
+---@field sound? string
+---@field duration? number
+---@field language? string
+
+---@class FrontierAudiologSpec
+---@field speaker? string
+---@field subtitle? string|table<string,string>
+---@field sound? string
+---@field duration? number
+---@field codex? Entity|string
+---@field store_key? string
+---@field on_collect? fun(player:Player|nil, node:Entity|nil)
+
+---@class FrontierAtmosphereOptions
+---@field env? string
+---@field environment? string
+---@field mins? WorldPoint
+---@field maxs? WorldPoint
+---@field area? integer
+---@field reverb_bus? string
+---@field weather_fx? string
+---@field origin? WorldPoint
+
+---@class FrontierAtmosphereHandle
+---@field reverb? string
+---@field global_env? boolean
+---@field env_area? EnvironmentArea
+---@field clear fun():boolean
+
+---@class FrontierSquadmateSpec
+---@field avatar? string
+---@field actor? string
+---@field label? string
+---@field team? gameTeam_t|string
+---@field mode? "ai_actor"|"player_bot"
+---@field bot_def? string
+---@field follow_radius? number
+
+---@class FrontierWaveEntry
+---@field id? string
+---@field actor? string
+---@field def? string
+---@field count? integer
+---@field budget? integer
+---@field interval? number
+---@field boss? boolean
+---@field elite_effect? string
+---@field mutators? string[]
+---@field pool? table[]
+
+---@class FrontierWaveDirectorSpec
+---@field def? string
+---@field max_alive? integer
+---@field cooldown? number
+---@field auto_start? boolean
+---@field default_actor? string
+---@field team? gameTeam_t|string
+---@field spawn_points? WorldPoint[]
+---@field waves? FrontierWaveEntry[]
+---@field spawn_fn? fun(actor_def:string, pos:WorldPoint, wave:FrontierWaveEntry, director:FrontierWaveDirector):Entity?
+---@field on_wave_start? fun(director:FrontierWaveDirector, index:integer, wave:FrontierWaveEntry)
+---@field on_wave_cleared? fun(director:FrontierWaveDirector, index:integer, wave:FrontierWaveEntry)
+---@field on_complete? fun(director:FrontierWaveDirector)
+
+---@class FrontierWaveDirector
+---@field id string
+---@field max_alive integer
+---@field wave_index integer
+---@field running boolean
+---@field paused boolean
+---@field completed boolean
+---@field start fun(self:FrontierWaveDirector):boolean
+---@field pause fun(self:FrontierWaveDirector):boolean
+---@field resume fun(self:FrontierWaveDirector):boolean
+---@field next_wave fun(self:FrontierWaveDirector):boolean
+---@field reset fun(self:FrontierWaveDirector):boolean
+---@field add_budget fun(self:FrontierWaveDirector, amount?:number):number
+---@field step fun(self:FrontierWaveDirector, sim_time?:number):integer
+---@field active_count fun(self:FrontierWaveDirector):integer
+
+---@class FrontierKit
+---@field MAX_ACTIVE_AI number
+---@field STATUS_EFFECT_CLASSES string[]
+---@field LANGUAGES string[]
+---@field spec_of fun(decl_or_ent:Entity|string):table?
+---@field register_equipment fun(id:string, spec?:FrontierEquipmentSpec):FrontierEquipmentSpec
+---@field trigger_equipment fun(player:Player, id:string, opts?:table):boolean,string?
+---@field register_status_effect fun(id:string, spec?:FrontierStatusEffectSpec):FrontierStatusEffectSpec
+---@field apply_status_effect fun(target:Entity, id:string, opts?:table):boolean,string?
+---@field register_perk fun(id:string, spec?:FrontierPerkSpec):FrontierPerkSpec
+---@field grant_perk fun(player:Player, id:string, opts?:table):boolean,string?
+---@field revoke_perk fun(player:Player, id:string):boolean
+---@field has_perk fun(player:Player, id:string):boolean
+---@field register_pinata fun(id:string, spec?:FrontierPinataSpec):FrontierPinataSpec
+---@field register_terminal fun(id_or_ent:Entity|string, spec?:FrontierTerminalSpec):FrontierTerminalSpec
+---@field open_terminal fun(player:Player, id_or_ent:Entity|string, spec?:FrontierTerminalSpec):boolean,string?
+---@field close_terminal fun(player:Player):boolean
+---@field music_director fun(id_or_spec:string|FrontierMusicDirectorSpec, spec?:FrontierMusicDirectorSpec):FrontierMusicDirector
+---@field transmission fun(target_or_spec:Player|string|integer|FrontierTransmissionSpec, spec?:FrontierTransmissionSpec):string
+---@field register_audiolog fun(id_or_ent:Entity|string, spec?:FrontierAudiologSpec):FrontierAudiologSpec
+---@field show_codex fun(target_player:Player|string|nil, codex_ent_or_decl:Entity|string):boolean
+---@field apply_atmosphere fun(theme_or_box:string|table, opts?:FrontierAtmosphereOptions):FrontierAtmosphereHandle
+---@field register_squadmate fun(id:string, spec?:FrontierSquadmateSpec):FrontierSquadmateSpec
+---@field spawn_squadmate fun(id:string, pos?:WorldPoint, opts?:table):Entity|table|nil,table|string|nil
+---@field order_squadmate fun(unit_or_id:Entity|string, order:"follow"|"hold"|"focus_target"|"revive_cover", target?:Entity|WorldPoint):boolean
+---@field wave_director fun(node_or_id_or_spec:Entity|string|FrontierWaveDirectorSpec, spec?:FrontierWaveDirectorSpec):FrontierWaveDirector
+
 ---@alias HudAnchor "top_left"|"top_center"|"top_right"|"center_left"|"center"|"center_right"|"bottom_left"|"bottom_center"|"bottom_right"
 
 ---@alias HudDraw fun(ctx:HudDrawContext, canvas:HudCanvas, hud:Hud)
@@ -697,6 +902,160 @@
 ---@field register_ability fun(id:string, provider:fun(player:Player, hud:HudState):table?):HudRegistration
 ---@field register_overlay fun(id:string, spec:HudOverlaySpec):HudRegistration
 ---@field publish_weapon fun(weapons:string|table, spec:HudPublisherSpec):HudPublisher
+
+---@class PlayableCameraSpec
+---@field mode? "third_person"|"first_person"|"cockpit"
+---@field distance? number
+---@field dist? number
+---@field right? number
+---@field up? number
+---@field fov? number
+---@field clip_padding? number
+---@field wall_pad? number
+---@field tag? string
+---@field pitch_min? number
+---@field pitch_max? number
+---@field yaw_limit? number
+
+---@class PlayableAbilitySpec
+---@field id? string
+---@field label? string
+---@field icon? string
+---@field slot? string
+---@field button? string
+---@field modifier? "SHIFT"|"CTRL"|"ALT"|string
+---@field hold? boolean
+---@field cooldown? number
+---@field charges? integer
+---@field anim? string
+---@field sound? string
+---@field fx? string
+---@field projectile? string
+---@field damage? number
+---@field range? number
+---@field duration? number
+---@field frontal_block_deg? number
+---@field can_cast? fun(session:PlayableSession, cmd:UserCmd):boolean
+---@field on_start? fun(session:PlayableSession, cmd?:UserCmd)
+---@field on_fire? fun(session:PlayableSession, cmd?:UserCmd)
+---@field on_trigger? fun(session:PlayableSession, cmd?:UserCmd)
+---@field on_release? fun(session:PlayableSession)
+---@field on_stop? fun(session:PlayableSession)
+---@field on_tick? fun(session:PlayableSession, dt:number, cmd:UserCmd)
+---@field on_damage? fun(session:PlayableSession, amount:number, hit:table, attacker?:Entity):number|boolean|nil
+
+---@class PlayableLocomotionSpec
+---@field web_prefix? string
+---@field idle_node? string
+---@field walk_node? string
+---@field run_node? string
+---@field sprint_node? string
+---@field block_idle_node? string
+---@field block_move_node? string
+---@field walk_speed? number
+---@field run_speed? number
+---@field flight? boolean
+---@field gravity_scale? number
+
+---@class PlayableAttachmentSpec
+---@field entity_def? string
+---@field model? string
+---@field tag? string
+---@field joint? string
+---@field oriented? boolean
+
+---@class PlayableSpec
+---@field id? string
+---@field kind? "demon"|"vehicle"|"possess"|"turret"
+---@field label? string
+---@field avatar? string
+---@field puppet_def? string
+---@field rune_def? string
+---@field health? number
+---@field max_health? number
+---@field armor? number
+---@field max_armor? number
+---@field duration? number
+---@field speed_scale? number
+---@field gravity_scale? number
+---@field flight? boolean
+---@field demount_on_zero? boolean
+---@field health_policy? "restore_prior"|"keep_fraction"|"demount_on_zero"|"kill_player"
+---@field allow_manual_revert? boolean
+---@field revert_hold_s? number
+---@field camera? PlayableCameraSpec
+---@field locomotion? PlayableLocomotionSpec
+---@field animations? table<string,string>
+---@field abilities? PlayableAbilitySpec[]|table<string,PlayableAbilitySpec>
+---@field attachments? PlayableAttachmentSpec[]
+---@field hud_theme? HudThemeSpec|string
+---@field hud? table
+---@field reticle? ReticleOptions
+---@field hide_stock_hud? string[]
+---@field sound_enter? string
+---@field sound_exit? string
+---@field fx_enter? string
+---@field fx_exit? string
+---@field on_enter? fun(session:PlayableSession)
+---@field on_transform? fun(player:Player, session:PlayableSession)
+---@field on_tick? fun(session:PlayableSession, dt:number)
+---@field on_damage? fun(session:PlayableSession, hit:table, attacker?:Entity):number|boolean|nil
+---@field on_exit? fun(session:PlayableSession, reason:string)
+---@field on_revert? fun(player:Player, reason:string, session:PlayableSession)
+
+---@class PlayablePossessOptions
+---@field id? string
+---@field label? string
+---@field mode? "tether"|"anchor"
+---@field duration? number
+---@field demount_on_zero? boolean
+---@field camera? PlayableCameraSpec
+---@field abilities? PlayableAbilitySpec[]
+
+---@class PlayableTurretSpec: PlayableSpec
+---@field mode? "mountable"|"autonomous"|"hybrid"
+---@field team? gameTeam_t|string
+---@field yaw_limit? number
+---@field pitch_limit? number|number[]
+---@field muzzle_tag? string
+---@field seat_offset? Vec3|table
+---@field projectile? string
+---@field cooldown? number
+---@field fire_interval? number
+---@field heat_per_shot? number
+---@field cool_rate? number
+---@field cool_per_sec? number
+---@field fire_sound? string
+---@field range? number
+
+---@class PlayableSession
+---@field kind string
+---@field player Player
+---@field avatar? Entity
+---@field spec PlayableSpec
+---@field demon_hp number
+---@field demon_max_hp number
+---@field demon_armor number
+---@field demon_max_armor number
+---@field started_at number
+---@field ends_at number
+---@field heat? number
+---@field overheated? boolean
+---@field ability_state table<string,table>
+
+---@class PlayableKit
+---@field spec_of fun(decl_or_ent:Entity|string):table?
+---@field register fun(id:string, spec:PlayableSpec):PlayableSpec
+---@field register_vehicle fun(id:string, spec?:PlayableSpec):PlayableSpec
+---@field register_turret fun(id:string, spec?:PlayableTurretSpec):PlayableTurretSpec
+---@field bind_archetype fun(decl_name:string, target_or_overrides?:string|PlayableSpec):PlayableSpec
+---@field transform fun(player:Player, id:string|PlayableSpec, opts?:table):PlayableSession?,string?
+---@field possess fun(player:Player, target_ai:AI|Entity, opts?:PlayablePossessOptions):PlayableSession?,string?
+---@field mount_turret fun(player:Player, turret_ent:Entity, opts?:PlayableTurretSpec):PlayableSession?,string?
+---@field revert fun(player:Player, reason?:string):boolean
+---@field session fun(player:Player):PlayableSession?
+---@field is_transformed fun(player:Player, id?:string):boolean
+---@field avatar fun(player:Player):Entity?
 
 ---@class CameraOptions
 ---@field key? string
@@ -1293,7 +1652,9 @@
 ---@overload fun(name: "enemy_status"): EnemyStatus
 ---@overload fun(name: "enemy_target"): EnemyTarget
 ---@overload fun(name: "enemy_weapon"): EnemyWeapon
+---@overload fun(name: "frontier"): FrontierKit
 ---@overload fun(name: "hud"): HudKit
+---@overload fun(name: "playable"): PlayableKit
 ---@overload fun(name: "player"): PlayerKit
 ---@overload fun(name: "weapon"): WeaponKit
 ---@overload fun(name: "world"): World

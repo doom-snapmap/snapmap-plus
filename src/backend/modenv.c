@@ -46,7 +46,7 @@ static int skipped(const sdk_atom *a, const char *const *skip)
 int sdk_env_parms(const sdk_doc *d, const sdk_group *g, const char *what, const char *const *skip, sdk_env_parm *out,
                   char *why, size_t why_len)
 {
-    const char *names[NFIELDS + 8];
+    const char *names[NFIELDS + 24];
     size_t i, k, nn = 0;
     int n = 0;
     for (k = 0; k < NFIELDS; k++) names[nn++] = sdk_word(FIELDS[k].word);
