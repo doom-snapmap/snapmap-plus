@@ -643,6 +643,10 @@ local function close_client_terminal_ui()
         pcall(on.unhook, "hud_paint", "frontier:terminal_gui")
         client_terminal.paint_hooked = false
     end
+    if client_terminal.input_hooked and on and type(on.unhook) == "function" then
+        pcall(on.unhook, "before_input_event", "frontier:terminal_input")
+        client_terminal.input_hooked = false
+    end
     if client_terminal.movie then
         pcall(function() client_terminal.movie:hide() end)
         client_terminal.movie = nil
@@ -693,6 +697,20 @@ local function open_client_terminal_ui(data)
         if on and type(on.hud_paint) == "function" and not client_terminal.paint_hooked then
             on.hud_paint("frontier:terminal_gui", paint_active_terminal)
             client_terminal.paint_hooked = true
+        end
+        if on and type(on.before_input_event) == "function" and not client_terminal.input_hooked then
+            on.before_input_event("frontier:terminal_input", function(ev)
+                if not client_terminal.active or not client_terminal.data then return true end
+                if type(ev) == "table" and ev.kind == "key" and ev.down == true then
+                    local k = type(ev.key) == "string" and ev.key:lower() or ""
+                    if k == "escape" or (k == "e" and (now_s() - (client_terminal.opened_at or 0)) > 0.25) then
+                        send_terminal_rpc(client_terminal.data.id, "__close", "close")
+                        return false
+                    end
+                end
+                return true
+            end)
+            client_terminal.input_hooked = true
         end
         if data.cam_origin and on and type(on.camera) == "function" then
             pcall(on.camera, "frontier:terminal_cam", function(_, view)
