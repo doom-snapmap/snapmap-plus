@@ -1840,7 +1840,6 @@ function M.register(id, spec)
     specs[id] = norm
     specs[strip_folder_prefix(id)] = norm
     install_client_watcher()
-    ensure_client_hud_theme(norm)
     return norm
 end
 
@@ -1852,7 +1851,6 @@ function M.register_vehicle(id, spec)
     vehicle_specs[strip_folder_prefix(id)] = norm
     specs[id] = norm
     install_client_watcher()
-    ensure_client_hud_theme(norm)
     return norm
 end
 
@@ -1873,7 +1871,6 @@ function M.register_turret(id, spec)
     turret_specs[id] = norm
     turret_specs[strip_folder_prefix(id)] = norm
     install_server_hooks()
-    ensure_client_hud_theme(norm)
 
     local clean = strip_folder_prefix(id)
     if not is_client_realm() and on and type(on.spawn) == "function" then

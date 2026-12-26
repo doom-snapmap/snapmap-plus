@@ -374,7 +374,15 @@ physics.sweep_capsule = function() return {} end
 
 ui = {
     screen_size = function() return 1920, 1080 end,
-    hud_state = function() return { active_hud = { theme = "default", theme_salt = "" } } end,
+    hud_state = function()
+        return {
+            time_ms = math.floor(sim_time * 1000),
+            active_hud = { theme = "default", theme_salt = "" },
+            vitals = { health = 100, max_health = 100, armor = 50, max_armor = 100 },
+            stock_weapon = { uses_ammo = true, slots = {}, wheel = { wedges = {} } },
+            abilities = {},
+        }
+    end,
     hud_material = function(m) return m end,
     set_native_reticle = function() return true end,
     set_native_hud = function() return true end,
@@ -1034,6 +1042,20 @@ do
     sim_time = sim_time + 0.5
     wd:step(sim_time)
     assert(waves_cleared == 1 and all_done == true and wd.completed == true)
+
+    -- Regression: playable.register in scripts/*.lua must defer fallback HUD theme registration
+    -- so an authored scripts/huds/*.lua loading afterwards can register spec.hud_theme cleanly.
+    playable.register("authored_hud_demon", {
+        puppet_def = "ai/demon/marauder",
+        hud_theme = "authored_sentinel_hud",
+    })
+    local hud_kit = require("hud")
+    local custom_th = hud_kit.register_theme("authored_sentinel_hud", {
+        virtual_size = { 1280, 720 },
+        slots = { vitals = function() end },
+    })
+    assert(custom_th ~= nil and type(custom_th.remove) == "function")
+    custom_th.remove()
 end
 
 print("test_playable_frontier: all playable & frontier 2-peer co-op checks passed")

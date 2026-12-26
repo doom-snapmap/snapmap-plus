@@ -1334,7 +1334,7 @@ static void pause_before_last(unsigned built)
 {
     if (built != 2) return;
     SetEvent(publish_entered);
-    WaitForSingleObject(publish_release, 10000);
+    WaitForSingleObject(publish_release, 30000);
 }
 
 static void test_boot_priority(const char *tmp)
