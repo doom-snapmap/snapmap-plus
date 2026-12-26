@@ -1,4 +1,4 @@
-/* Static world geometry carries baked linear RGB irradiance in vertex.color even when GPU ambient probes are active for dynamic actors. */
+/* Static world geometry carries baked linear RGB irradiance in vertex.color (Basis 0 / isotropic) and optional directional RNM irradiance in vertex.color2 even when GPU ambient probes are active for dynamic actors. */
 static char *wl_decl(const char *text, size_t len, size_t *out_len)
 {
     static const char anchor[] = "COMMON_VERTEX_OUTPUT;";
@@ -6,7 +6,7 @@ static char *wl_decl(const char *text, size_t len, size_t *out_len)
         "COMMON_VERTEX_OUTPUT;\n"
         "\t\tif ( $hardwareSkinning.x == 0.0 ) {\n"
         "\t\t\tresult.texcoord8 = float4( vertex.color.xyz * vertex.color.xyz * ( vertex.color.w * vertex.color.w * 4.0 ), 0.0 );\n"
-        "\t\t\tresult.texcoord9 = float4( 0.0, 0.0, 0.0, 0.0 );\n"
+        "\t\t\tresult.texcoord9 = float4( vertex.color2.xyz * vertex.color2.xyz * ( vertex.color2.w * vertex.color2.w * 4.0 ), 0.0 );\n"
         "\t\t\tresult.texcoord10 = float4( 0.0, 0.0, 0.0, 0.0 );\n"
         "\t\t}";
     char *inherited = NULL, *out;
@@ -37,10 +37,36 @@ static char *wl_decl(const char *text, size_t len, size_t *out_len)
     return out;
 }
 
+static int wl_has_ident(const char *text, size_t len, const char *ident)
+{
+    size_t n = strlen(ident), at = 0;
+    while (at + n <= len) {
+        const char *hit = mp_find(text + at, len - at, ident);
+        if (!hit) return 0;
+        size_t pos = (size_t)(hit - text);
+        int before_ok = pos == 0 || (!isalnum((unsigned char)text[pos - 1]) && text[pos - 1] != '_');
+        int after_ok = pos + n == len || (!isalnum((unsigned char)text[pos + n]) && text[pos + n] != '_');
+        if (before_ok && after_ok) return 1;
+        at = pos + 1;
+    }
+    return 0;
+}
+
 static char *wl_glsl(const char *text, size_t len, unsigned tex_end, unsigned shift, size_t *out_len)
 {
     (void)tex_end;
     (void)shift;
+    if (wl_has_ident(text, len, "in_Color2")) {
+        return mp_replace_once(text, len,
+            "\tgl_Position.y = -gl_Position.y;",
+            "\tif ( freqHigh_vertexUniforms.hardwareskinning.x == 0.0 ) {\n"
+            "\t\tvofi_TexCoord8 = vec4( in_Color.xyz * in_Color.xyz * ( in_Color.w * in_Color.w * 4.0 ), 0.0 );\n"
+            "\t\tvofi_TexCoord9 = vec4( in_Color2.xyz * in_Color2.xyz * ( in_Color2.w * in_Color2.w * 4.0 ), 0.0 );\n"
+            "\t\tvofi_TexCoord10 = vec4( 0.0 );\n"
+            "\t}\n"
+            "\tgl_Position.y = -gl_Position.y;",
+            out_len);
+    }
     return mp_replace_once(text, len,
         "\tgl_Position.y = -gl_Position.y;",
         "\tif ( freqHigh_vertexUniforms.hardwareskinning.x == 0.0 ) {\n"
@@ -80,6 +106,7 @@ static uint32_t *wl_splice(const uint32_t *stock, size_t words, unsigned tex_end
     mp_list code = { 0 }, empty = { 0 };
     size_t first = 0, last = 0, store_at = 0, ret_at = 0;
     uint32_t *out = NULL;
+    int has_color2 = 0;
     (void)tex_end;
     (void)shift;
     if (!mp_parse(&c.S, stock, words) || !mp_main(&c, &first, &last))
@@ -88,6 +115,7 @@ static uint32_t *wl_splice(const uint32_t *stock, size_t words, unsigned tex_end
         MP_FAIL(&c, "its world vertex main does not end with OpReturn");
     ret_at = last - 1;
     uint32_t color = mp_named(&c.S, "in_Color", 0);
+    uint32_t color2 = mp_named(&c.S, "in_Color2", 0);
     uint32_t tc8 = mp_named(&c.S, "vofi_TexCoord8", 0);
     uint32_t tc9 = mp_named(&c.S, "vofi_TexCoord9", 0);
     uint32_t tc10 = mp_named(&c.S, "vofi_TexCoord10", 0);
@@ -115,6 +143,14 @@ static uint32_t *wl_splice(const uint32_t *stock, size_t words, unsigned tex_end
     }
     if (!store_at) MP_FAIL(&c, "its world vertex lacks the fallback irradiance store");
     if (!wl_ensure_entry_input(&c, color)) MP_FAIL(&c, "out of memory");
+    if (color2) {
+        const mp_ins *cv2 = mp_def(&c.S, color2), *cp2 = cv2 ? mp_def(&c.S, cv2->w[1]) : NULL;
+        if (cv2 && MP_OP(cv2) == OpVariable && cv2->w[3] == 1 &&
+            cp2 && MP_OP(cp2) == OpTypePointer && cp2->w[3] == vec4) {
+            if (!wl_ensure_entry_input(&c, color2)) MP_FAIL(&c, "out of memory");
+            has_color2 = 1;
+        }
+    }
     uint32_t bool_ops[1] = { 0 }, t_bool = mp_find_or_add(&c, OpTypeBool, bool_ops, 1, 1);
     uint32_t vec3_ops[3] = { 0, scalar, 3 }, vec3 = mp_find_or_add(&c, OpTypeVector, vec3_ops, 3, 1);
     uint32_t z_ops[3] = { scalar, 0, 0u }, fzero = mp_find_or_add(&c, OpConstant, z_ops, 3, 2);
@@ -148,7 +184,25 @@ static uint32_t *wl_splice(const uint32_t *stock, size_t words, unsigned tex_end
     WL_OP(&code, OpCompositeExtract, scalar, lz, lit, 2);
     WL_OP(&code, OpCompositeConstruct, vec4, chosen, lx, ly, lz, fzero);
     WL_OP(&code, OpStore, tc8, chosen);
-    WL_OP(&code, OpStore, tc9, zero4);
+    if (has_color2) {
+        uint32_t rgba2 = c.S.bound++, rgb2 = c.S.bound++, alpha2 = c.S.bound++, rgb2_sq = c.S.bound++;
+        uint32_t a2_sq = c.S.bound++, scale2 = c.S.bound++, lit2 = c.S.bound++;
+        uint32_t lx2 = c.S.bound++, ly2 = c.S.bound++, lz2 = c.S.bound++, chosen9 = c.S.bound++;
+        WL_OP(&code, OpLoad, vec4, rgba2, color2);
+        WL_OP(&code, OpVectorShuffle, vec3, rgb2, rgba2, rgba2, 0, 1, 2);
+        WL_OP(&code, OpCompositeExtract, scalar, alpha2, rgba2, 3);
+        WL_OP(&code, WL_FMUL, vec3, rgb2_sq, rgb2, rgb2);
+        WL_OP(&code, WL_FMUL, scalar, a2_sq, alpha2, alpha2);
+        WL_OP(&code, WL_FMUL, scalar, scale2, a2_sq, ffour);
+        WL_OP(&code, WL_VEC_TIMES_SCALAR, vec3, lit2, rgb2_sq, scale2);
+        WL_OP(&code, OpCompositeExtract, scalar, lx2, lit2, 0);
+        WL_OP(&code, OpCompositeExtract, scalar, ly2, lit2, 1);
+        WL_OP(&code, OpCompositeExtract, scalar, lz2, lit2, 2);
+        WL_OP(&code, OpCompositeConstruct, vec4, chosen9, lx2, ly2, lz2, fzero);
+        WL_OP(&code, OpStore, tc9, chosen9);
+    } else {
+        WL_OP(&code, OpStore, tc9, zero4);
+    }
     WL_OP(&code, OpStore, tc10, zero4);
     WL_OP(&code, OpBranch, lbl_done);
     WL_OP(&code, OpLabel, lbl_done);

@@ -41,7 +41,7 @@ param(
                            "modnet.c", "modtransfer.c", "snappack.c", "snappack_mega2.c", "snappack_vlc.c", "snappack_hdp.c", "snappack_pyramid.c",
                            "snappack_bimage.c", "snappack_geom.c", "snappack_anim.c", "snappack_audio.c", "../third_party/zstd/zstd.c", "modexport.c", "modzip.c",
                            # Mod virtual-texture families, and the sh_vt diagnostic.
-                           "modvt.c", "modvt_resident.c", "vt_harness.c",
+                           "modvt.c", "modvt_resident.c", "livelink.c", "modvideo.c", "vt_harness.c",
                            # Owner-bound companions a mod declares for its tiles.
                            "companion.c", "companion_engine.c",
                            # Mod scripts: the sandboxed Lua runtime and the vendored Lua 5.4 core

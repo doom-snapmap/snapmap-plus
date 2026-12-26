@@ -45,6 +45,9 @@
 #include "modserve.h"
 #include "modbundle.h"
 #include "backend_log.h"
+#ifndef SH_MODVT_PURE
+#include "livelink.h"
+#endif
 
 /* The editor has already allocated these buffers. Keeping them does not
  * consume the same bytes again. Taper retention over the last quarter of
@@ -1926,6 +1929,12 @@ static int mv_quiesce(void)
     __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
+int sh_modvt_quiesce(void)
+{
+    if (!g_bound || !g_waitall || sh_modvt_engine_on_main() != 1) return 0;
+    return mv_quiesce();
+}
+
 int sh_modvt_engine_set_source(int k, const char *name, const char *path, int flavor, int *result, double *ms,
                                unsigned *fault)
 {
@@ -2391,10 +2400,21 @@ void sh_modvt_before_pass(const char *phase)
 
 /* The VT frame update, in EndFrame right after the render-thread sync: the
  * point the engine changes VT state itself. A queued sync runs first. */
+void sh_modvt_livelink_refresh(void)
+{
+    if (!g_bound || sh_modvt_engine_on_main() != 1) return;
+    mv_sync_now("livelink", 1);
+    (void)sh_modvt_bind_pending(&g_ops);
+    InterlockedExchange(&g_pending, 0);
+    InterlockedExchange(&g_scan, 0);
+}
+
 static void mv_frame_detour(void *sys)
 {
     static ULONGLONG next_check;
     ULONGLONG now = GetTickCount64();
+    if (g_bound && sh_modvt_engine_on_main() == 1)
+        sh_livelink_end_frame();
     if (g_bound && (sh_modvt_owned_count() || sh_modserve_vt_idle_bytes()) && now >= next_check &&
         sh_modvt_engine_on_main() == 1) {
         next_check = now + 1000;

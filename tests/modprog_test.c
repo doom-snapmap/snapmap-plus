@@ -1071,7 +1071,7 @@ static void test_real_world_irradiance(void)
             CHECK(strstr((const char *)d, "if ( $hardwareSkinning.x == 0.0 ) {") != NULL &&
                   !strstr((const char *)d, "!( $gpuAmbientParms.x > 0.0"));
             CHECK(strstr((const char *)d, "vertex.color.xyz * vertex.color.xyz * ( vertex.color.w * vertex.color.w * 4.0 )") != NULL);
-            CHECK(strstr((const char *)d, "result.texcoord9 = float4( 0.0, 0.0, 0.0, 0.0 );") != NULL &&
+            CHECK(strstr((const char *)d, "result.texcoord9 = float4( vertex.color2.xyz * vertex.color2.xyz * ( vertex.color2.w * vertex.color2.w * 4.0 ), 0.0 );") != NULL &&
                   strstr((const char *)d, "result.texcoord10 = float4( 0.0, 0.0, 0.0, 0.0 );") != NULL);
             CHECK(amb && ovr && yflip && amb < ovr && ovr < yflip);
             CHECK(rd_be32(v) == 4 && rd_be32(v + 4) == sh_mb_md5fold(b + off[0], len[0]) && rd_be32(v + 12) == vn - 16);

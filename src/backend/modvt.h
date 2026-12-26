@@ -424,6 +424,10 @@ void sh_modvt_before_pass(const char *phase);
 /* Queue a VT sync for the next EndFrame boundary (safe from any thread). */
 void sh_modvt_request_sync(void);
 
+/* Quiesce render/VT jobs (JobsWaitAll) and run an immediate EndFrame VT sync/rebind for Live-Link. Main thread. */
+int  sh_modvt_quiesce(void);
+void sh_modvt_livelink_refresh(void);
+
 /* One status line through sh_printf (sh_mods status, sh_vt status). */
 void sh_modvt_print_status(void);
 

@@ -700,9 +700,9 @@ test('details: calm flat sections, quiet ready state, hoisted warnings, collapse
   assert.equal(desc.title, desc.textContent);
   assert.match(css, /\.mods-detail-desc \{ white-space: nowrap; overflow: hidden; text-overflow: ellipsis;/);
   const actions = h.nodes.modsDetailActions.tags('button');
-  assert.deepEqual(actions.map(b => b.textContent), ['Open folder', 'Uninstall']);
-  assert.ok(actions.every(b => b.tags('svg').length === 1));
-  assert.match(actions[1].className, /danger/);
+  assert.deepEqual(actions.map(b => b.textContent), ['Open folder', 'Open in Doomforge', 'Uninstall']);
+  assert.deepEqual(actions.map(b => b.tags('svg').length), [1, 0, 1], 'Open in Doomforge is plain text without icon clutter');
+  assert.match(actions[2].className, /danger/);
   assert.equal(section(h, 'adds').all('mods-tile').length, 2);
   assert.equal(section(h, 'technical').all('mods-section-head')[0].textContent, 'Capabilities & technical details');
   const ch = section(h, 'changes');
@@ -799,17 +799,20 @@ test('a folder refused before anything was built says Not built, never a count o
   assert.ok(meta.indexOf('Not built') >= 0, 'the details say Not built');
   assert.ok(!/0 files|0 B/.test(d.textContent + h.nodes.modsList.textContent), 'no "0 files (0 B)" and no "0 B" for a folder that is only not built');
   const btns = h.nodes.modsDetailActions.tags('button');
-  assert.deepEqual(btns.map(b => b.textContent), ['Open folder', 'Remove folder']);
-  assert.ok(btns.every(b => b.tags('svg').length === 1));
-  assert.match(btns[1].className, /danger/);
+  assert.deepEqual(btns.map(b => b.textContent), ['Open folder', 'Open in Doomforge', 'Remove folder']);
+  assert.deepEqual(btns.map(b => b.tags('svg').length), [1, 0, 1]);
+  assert.match(btns[2].className, /danger/);
   btns[0].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'openFolder', arg: 'Broken Barrels'});
+  btns[1].click();
+  assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'openDoomforge', arg: 'Broken Barrels'});
+  assert.equal(h.ui.state().busy, '', 'Open in Doomforge does not lock busy');
   /* its progress lines speak of the folder too; a built mod's keep the uninstall wording */
   assert.equal(h.ui.busyText('uninstallPreview', 'Broken Barrels'), 'Reading what removing it changes...');
   assert.equal(h.ui.busyText('uninstall', 'Broken Barrels'), 'Removing the folder...');
   assert.equal(h.ui.busyText('uninstall', 'bare-hands'), 'Uninstalling...');
   assert.equal(h.ui.busyText('rescan', 'Broken Barrels'), 'Reading your mods and building what changed...');
-  btns[1].click();
+  btns[2].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'uninstallPreview', arg: 'Broken Barrels'});
   assert.equal(h.nodes.modsMapHost.all('modal-title')[0].textContent, 'Remove Broken Barrels from this computer?');
   /* the confirmation speaks of a folder throughout: nothing is installed, so nothing is uninstalled */
@@ -832,11 +835,11 @@ test('a folder refused before anything was built says Not built, never a count o
   assert.equal(modsTab.carriedText(N({key: 'a', state: 'attention', files: 3, size: 900})), '3 files (900 B)');
   assert.equal(modsTab.subText(N({key: 'a', state: 'attention', files: 3, size: 900})), '900 B');
   assert.equal(modsTab.carriedText(N({key: 'a', state: 'ready', files: 1, size: 2100})), '1 file (2.1 KB)');
-  /* a ready mod keeps Uninstall */
+  /* a ready mod keeps Open folder, Open in Doomforge, Uninstall */
   h.ui.select('Arena Gates');
-  assert.deepEqual(h.nodes.modsDetailActions.tags('button').map(b => b.textContent).slice(-2), ['Open folder', 'Uninstall']);
+  assert.deepEqual(h.nodes.modsDetailActions.tags('button').map(b => b.textContent).slice(-3), ['Open folder', 'Open in Doomforge', 'Uninstall']);
 });
-test('a folder with no mod in it and no file says it is empty, and offers the same two folder actions', () => {
+test('a folder with no mod in it and no file says it is empty, and offers the local folder actions', () => {
   const doc = clone(v4);
   doc.mods.push({key: 'leftover', salt: '', name: '', folder: 'leftover', group: '', state: 'attention', cause: 'This folder is empty.',
                  size: 0, files: 0});
@@ -848,7 +851,8 @@ test('a folder with no mod in it and no file says it is empty, and offers the sa
   assert.equal(d.all('mods-detail-sentence')[0].textContent, 'This folder is empty.');
   assert.ok(d.textContent.indexOf('Run the Snapmap+ installer') < 0);
   assert.ok(d.all('mods-hero-meta')[0].textContent.indexOf('Not built') >= 0);
-  assert.deepEqual(h.nodes.modsDetailActions.tags('button').map(b => b.textContent).slice(-2), ['Open folder', 'Remove folder']);
+  assert.deepEqual(d.all('mods-detail-actions').length ? [] : h.nodes.modsDetailActions.tags('button').map(b => b.textContent).slice(-3),
+                   ['Open folder', 'Open in Doomforge', 'Remove folder']);
 });
 test('a notice is about the map it was raised on: another map, or the map closing, clears the status line', () => {
   const h = harness();
@@ -2289,11 +2293,13 @@ test('only visible mod information subscribes to external changes', () => {
 test('host and interface contract', () => {
   assert.ok(hostFixture.hasRoute(host, 'modsAction'));
   assert.ok(host.includes('SH_IFACE_HAS_SLOT(g_iface, mods)'), 'an older backend is never called past its table');
-  for (const a of modsTab.ACTIONS.filter((x) => x !== 'openFolder' && x !== 'openFile'))
+  for (const a of modsTab.ACTIONS.filter((x) => x !== 'openFolder' && x !== 'openFile' && x !== 'openDoomforge'))
     assert.ok(hostMessage.includes('return L"' + a + '";'), 'every page action reaches the backend: ' + a);
   assert.ok(host.includes('sh_mods_message::parse_action(json, act, arg);') &&
             host.includes('return sh_mods_message::action_code(name);'), 'the host routes through mods_message.h');
   assert.ok(host.includes('if (act == L"openFolder") ui_mods_open_folder(arg);'), 'openFolder opens the named mod folder');
+  assert.ok(host.includes('else if (act == L"openDoomforge") ui_mods_open_doomforge(arg);'), 'openDoomforge forwards local mod workspaces to Doomforge pipe');
+  assert.ok(host.includes('\\\\\\\\.\\\\pipe\\\\doomforge-studio') && host.includes('openWorkspace'), 'openDoomforge uses the doomforge-studio named pipe');
   assert.ok(host.includes('else if (act == L"openFile") ui_mods_open_file(arg);'), 'openFile opens one file of a mod folder');
   assert.ok(host.includes('ui_mods_relative_file(rel)'), 'openFile takes a path below the mod folder');
   assert.ok(host.includes('ui_mods_relative_folder(folder)'), 'openFolder takes a folder under the mods folder by its relative path');
@@ -2565,7 +2571,7 @@ test('Workshop mods section appears after Your mods with Open folder and Unsubsc
   assert.equal(btns[0].disabled, false);
   assert.equal(btns[1].disabled, false);
   assert.match(btns[1].className, /\bdanger\b/);
-  assert.ok(!/copy|publish|uninstall|remove folder|edit this mod/i.test(h.nodes.modsDetailActions.textContent + ' ' + h.nodes.modsDetail.textContent));
+  assert.ok(!/copy|publish|uninstall|remove folder|edit this mod|doomforge/i.test(h.nodes.modsDetailActions.textContent + ' ' + h.nodes.modsDetail.textContent));
   btns[0].click();
   assert.deepEqual(h.sent.slice(-1)[0], {cmd: 'modsAction', action: 'openFolder', arg: 'workshop/wkcrates'});
   btns[1].click();

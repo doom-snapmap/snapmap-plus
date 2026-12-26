@@ -468,6 +468,77 @@ void ui_mods_open_folder(const std::wstring &folder)
     ui_mods_post_result(L"openFolder", ok, ok ? L"" : L"The mods folder could not be opened.", nullptr);
 }
 
+void ui_mods_open_doomforge(const std::wstring &folder)
+{
+    static const wchar_t *const kLaunchMsg =
+        L"Launch Doomforge first, then click Open in Doomforge to switch directly to this mod.";
+    sh_mods_call call;
+    std::string root;
+    std::wstring ws_id;
+    if (folder.empty() || ui_mods_workshop_folder(folder, ws_id) || !ui_mods_relative_folder(folder)) {
+        ui_mods_post_result(L"openDoomforge", false, L"That folder is not a local mod folder.", nullptr);
+        return;
+    }
+    memset(&call, 0, sizeof call);
+    call.op = SH_MODS_ROOT;
+    if (ui_mods_slot(&call, &root) != 1) {
+        ui_mods_post_result(L"openDoomforge", false, L"The mods folder could not be resolved.", nullptr);
+        return;
+    }
+    std::wstring w = ui_widen(root.c_str());
+    if (w.empty()) {
+        ui_mods_post_result(L"openDoomforge", false, L"The mods folder could not be resolved.", nullptr);
+        return;
+    }
+    w += L"\\";
+    w += folder;
+    DWORD at = GetFileAttributesW(w.c_str());
+    if (at == INVALID_FILE_ATTRIBUTES || !(at & FILE_ATTRIBUTE_DIRECTORY)) {
+        ui_mods_post_result(L"openDoomforge", false, L"That mod folder is no longer there.", nullptr);
+        return;
+    }
+    wchar_t full_buf[4096];
+    DWORD full_len = GetFullPathNameW(w.c_str(), (DWORD)(sizeof full_buf / sizeof full_buf[0]), full_buf, nullptr);
+    std::wstring abs_w = (full_len > 0 && full_len < (sizeof full_buf / sizeof full_buf[0]))
+                             ? std::wstring(full_buf, full_len)
+                             : w;
+    if (abs_w.compare(0, 4, L"\\\\?\\") == 0) {
+        if (abs_w.compare(4, 4, L"UNC\\") == 0) abs_w = L"\\\\" + abs_w.substr(8);
+        else abs_w = abs_w.substr(4);
+    }
+    std::string utf8_dir = sh_webview_json::to_utf8(abs_w);
+    std::string payload = "{\"cmd\":\"openWorkspace\",\"modDir\":\"";
+    for (unsigned char c : utf8_dir) {
+        if (c == '"' || c == '\\') {
+            payload.push_back('\\');
+            payload.push_back((char)c);
+        } else if (c < 0x20) {
+            char esc[7];
+            _snprintf_s(esc, sizeof esc, _TRUNCATE, "\\u%04x", (unsigned)c);
+            payload += esc;
+        } else {
+            payload.push_back((char)c);
+        }
+    }
+    payload += "\"}\n";
+
+    const wchar_t *pipe_name = L"\\\\.\\pipe\\doomforge-studio";
+    HANDLE h = CreateFileW(pipe_name, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY) {
+        if (WaitNamedPipeW(pipe_name, 250))
+            h = CreateFileW(pipe_name, GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    }
+    if (h == INVALID_HANDLE_VALUE) {
+        ui_mods_post_result(L"openDoomforge", false, kLaunchMsg, nullptr);
+        return;
+    }
+    DWORD written = 0;
+    BOOL ok = WriteFile(h, payload.data(), (DWORD)payload.size(), &written, nullptr) &&
+              written == (DWORD)payload.size();
+    CloseHandle(h);
+    ui_mods_post_result(L"openDoomforge", ok != FALSE, ok ? L"" : kLaunchMsg, nullptr);
+}
+
 /* A file's path below its mod folder for Open in editor: '/'-separated plain names, no drive, no "."
  * or ".." part. */
 static bool ui_mods_relative_file(const std::wstring &path)

@@ -1,0 +1,22 @@
+{
+  "doc": [
+    "Build 13954591 dual-renderer signature for Bink2 idCinematic::InitFromBinkFile",
+    "(modvideo.c): materializes mod-served videoMap .bik/.bk2 assets into the local",
+    "content-addressed video cache before BinkOpen resolves the OS file path."
+  ],
+  "signatures": [
+    {
+      "name": "CinematicInitFromBinkFile",
+      "doc": "bool(idCinematic *this): reads this->fileName.data at +0x18, calls fileSystem->RelativePathToOSPath, and passes the resolved OS path to BinkOpen. 15-byte position-independent prologue on both renderers.",
+      "pattern": [
+        "48 8B C4 55 41 56 41 57 48 8D A8 08 FA FF FF 48 81 EC E0 06 00 00 48 C7",
+        "44 24 20 FE FF FF FF"
+      ],
+      "rva_vk": "0x17EF9E0",
+      "rva_gl": "0x17F0660",
+      "detours": [
+        { "in": "backend/modvideo.c", "steal": 15 }
+      ]
+    }
+  ]
+}

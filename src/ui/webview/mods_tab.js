@@ -41,9 +41,9 @@ var modsTab = (function () {
   var EMPTY_TEXT = 'No mods yet. Add a mod folder or ZIP you have with Install.';
   /* The two *Preview actions are dry runs that answer with the confirmation's consequence list; mapAddMod has the
      whole open map use the selected mod (its row names the map root) and removes nothing, so it has none. */
-  var ACTIONS = ['enableMod', 'disableMod', 'install', 'rescan', 'openFolder', 'openFile', 'mapAddMod',
-                 'mapRemoveModPreview', 'mapRemoveMod', 'uninstallPreview', 'uninstall', 'chooseRegistry',
-                 'modFiles', 'modFileText', 'modMesh', 'content'];
+  var ACTIONS = ['enableMod', 'disableMod', 'install', 'rescan', 'openFolder', 'openFile', 'openDoomforge',
+                 'mapAddMod', 'mapRemoveModPreview', 'mapRemoveMod', 'uninstallPreview', 'uninstall',
+                 'chooseRegistry', 'modFiles', 'modFileText', 'modMesh', 'content'];
   /* The Files view's two reads change nothing: the host answers them without a fresh document. */
   var READS = {modFiles: true, modFileText: true};
   var FILE_CLASSES = ['descriptor', 'add', 'script', 'borrow', 'edit', 'replace', 'editor', 'surface'];
@@ -1898,6 +1898,10 @@ var modsTab = (function () {
       ob.id = 'modsOpenFolderBtn';
       ob.addEventListener('click', function () { act('openFolder', folderArg(b)); });
       bar.appendChild(ob);
+      var df = textButton('btn st-btn mods-open-doomforge', 'Open in Doomforge', 'Open this mod folder in Doomforge');
+      df.id = 'modsOpenDoomforgeBtn';
+      df.addEventListener('click', function () { act('openDoomforge', folderArg(b)); });
+      bar.appendChild(df);
       var ub = textButton('btn st-btn danger ' + (needsAttention(b) ? 'mods-remove-folder' : 'mods-uninstall'),
         needsAttention(b) ? REMOVE_FOLDER.button : 'Uninstall', needsAttention(b) ? REMOVE_FOLDER.title : 'Uninstall this mod', 'trash-2');
       ub.id = 'modsUninstallBtn'; ub.disabled = !!busy;
@@ -2704,7 +2708,7 @@ var modsTab = (function () {
       var m = actionMessage(action, arg);
       if (!m) return false;
       quiet = false;
-      if (action !== 'openFolder' && action !== 'openFile') setBusy(action, arg);
+      if (action !== 'openFolder' && action !== 'openFile' && action !== 'openDoomforge') setBusy(action, arg);
       env.post(m);
       return true;
     }

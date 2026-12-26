@@ -150,6 +150,7 @@ typedef enum sh_sig_id {
     SH_SIG_CacheMapForLobby,
     SH_SIG_CampaignBossSpawnFactor,
     SH_SIG_CancelMapChange,
+    SH_SIG_CinematicInitFromBinkFile,
     SH_SIG_ClearDialogWrapper,
     SH_SIG_ClearSelection,
     SH_SIG_ClipContents,
@@ -942,6 +943,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_BrowserCopyToMyMaps 16
 #define SH_SIG_STEAL_CacheMapForLobby 20
 #define SH_SIG_STEAL_CancelMapChange 15
+#define SH_SIG_STEAL_CinematicInitFromBinkFile 15
 #define SH_SIG_STEAL_CloudSaveChanged 16
 #define SH_SIG_STEAL_CompanionCallSpawn 14
 #define SH_SIG_STEAL_CompileAnimGraph 15
