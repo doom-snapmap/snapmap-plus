@@ -10,8 +10,10 @@
 #include "script_hooks.h"
 #include "script_source.h"
 #ifndef SH_SCRIPT_PURE
+#include "../budget_virtualize.h"
 #include "../commands.h"
 #include "../feature_health.h"
+#include "script_debug.h"
 #endif
 
 typedef struct {
@@ -213,6 +215,17 @@ void sh_script_console(int argc, const char *const *argv, sh_script_console_line
         reload(&c);
         return;
     }
+#ifndef SH_SCRIPT_PURE
+    if (!_stricmp(argv[0], "debug")) {
+        sh_script_debug_init();
+        sh_script_debug_console(argc - 1, argv + 1, line, context);
+        return;
+    }
+    if (!_stricmp(argv[0], "budget")) {
+        sh_budget_profile_console(argc - 1, argv + 1, line, context);
+        return;
+    }
+#endif
     say(&c, "sh_scripts does not know \"%s\". Use sh_scripts, sh_scripts log [mod], sh_scripts reload or sh_scripts realm client|auto.", argv[0]);
 }
 

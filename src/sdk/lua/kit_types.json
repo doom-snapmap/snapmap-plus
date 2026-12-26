@@ -1,4 +1,62 @@
 {
+  "campaign": {
+    "module": "CampaignKit",
+    "types": {
+      "CampaignSlotSummary": {
+        "slot": "integer",
+        "empty": "boolean",
+        "episode_id": "string",
+        "chapter_id": "string",
+        "anchor_id": "string"
+      },
+      "CampaignCheckpoint": {
+        "slot": "integer",
+        "episode_id": "string",
+        "chapter_id": "string",
+        "anchor_id": "string",
+        "state": "table"
+      },
+      "CampaignLoadoutReport": {
+        "clamped": "boolean",
+        "rejected_weapons": "string[]",
+        "rejected_perks": "string[]",
+        "rejected_flags": "string[]"
+      },
+      "CampaignHandoff": {
+        "episode_id": "string",
+        "chapter_id": "string",
+        "spawn": "string",
+        "slot": "integer",
+        "map": "string",
+        "checkpoint": "boolean"
+      },
+      "CampaignTransitionOptions": {
+        "episode_id?": "string",
+        "spawn?": "string",
+        "spawn_tag?": "string",
+        "slot?": "integer",
+        "map?": "string",
+        "checkpoint?": "boolean",
+        "state?": "table"
+      },
+      "CampaignKit": {
+        "MIN_SLOT": "number",
+        "MAX_SLOT": "number",
+        "configure": "fun(spec:table):boolean",
+        "get_slot": "fun():integer",
+        "set_slot": "fun(slot:integer):integer",
+        "clear_slot": "fun(slot?:integer):boolean",
+        "list_slots": "fun():CampaignSlotSummary[]",
+        "checkpoint": "fun(anchor_id:string, state_tbl?:table):boolean,CampaignCheckpoint|string|nil",
+        "load_checkpoint": "fun(slot?:integer):CampaignCheckpoint?",
+        "validate_loadout": "fun(claim?:table, progression_schema?:table):table,CampaignLoadoutReport",
+        "save_loadout": "fun(player:Player|string|integer|nil, data:table):boolean,table|string|nil",
+        "restore_loadout": "fun(player?:Player|string|integer|nil, schema?:table):table?,CampaignLoadoutReport?",
+        "transition": "fun(chapter_id:string, opts?:CampaignTransitionOptions):boolean,CampaignHandoff|string|nil",
+        "pending_spawn": "fun(opts?:table):string?,CampaignHandoff?"
+      }
+    }
+  },
   "combat": {
     "module": "CombatKit",
     "types": {

@@ -64,7 +64,7 @@ param(
                            "script/script_api_game.c",
                            "script/script_event_bus.c",
                            # Mod scripts: a mod's saved data (store.mod, store.map, store.player) and its writer.
-                           "script/script_store.c",
+                           "script/script_store.c", "budget_virtualize.c", "episode_transition.c", "script/script_debug.c",
                            "audio_decode.c", "audio_sysbank.c", "audio_mixer.c",
                            "../third_party/lua/lapi.c", "../third_party/lua/lauxlib.c", "../third_party/lua/lbaselib.c", "../third_party/lua/lcode.c", "../third_party/lua/lcorolib.c", "../third_party/lua/lctype.c", "../third_party/lua/ldebug.c", "../third_party/lua/ldo.c", "../third_party/lua/ldump.c", "../third_party/lua/lfunc.c", "../third_party/lua/lgc.c", "../third_party/lua/llex.c", "../third_party/lua/lmathlib.c", "../third_party/lua/lmem.c", "../third_party/lua/lobject.c", "../third_party/lua/lopcodes.c", "../third_party/lua/lparser.c", "../third_party/lua/lstate.c", "../third_party/lua/lstring.c", "../third_party/lua/ltable.c", "../third_party/lua/ltablib.c", "../third_party/lua/ltm.c", "../third_party/lua/lundump.c", "../third_party/lua/lutf8lib.c", "../third_party/lua/lvm.c", "../third_party/lua/lzio.c"),
     [string]$Out = "XINPUT1_4.dll",

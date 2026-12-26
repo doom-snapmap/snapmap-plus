@@ -16,6 +16,10 @@
 #include "module_prefab.h"
 #include "timeline_tile.h"
 #include "budget_table.h"
+#ifndef SH_SAVED_MAP_FIXTURE
+#include "budget_virtualize.h"
+#include "episode_transition.h"
+#endif
 #include "editor_zoom.h"
 #include "modpublish.h"   /* a publish held at FINISH resumes in the editor's frame */
 #include "modpublished.h"
@@ -293,10 +297,18 @@ static void sh_editor_frame_detour(void *editor, void *arg)
     sh_module_prefab_tick(editor);
     /* The Timeline tile's prototype record, and entity rows after list changes. */
     sh_timeline_tile_tick(editor);
+#ifndef SH_SAVED_MAP_FIXTURE
+    /* Profiled 5-meter budget virtualization on editor + 0x23670 (Vanilla 100% vs Snapmap+ PC Expanded). */
+    sh_budget_virtualize_editor_tick(editor, map_context);
+#endif
     /* The budget usage snapshot, and the Prefabs tab's table after a palette build. */
     sh_budget_table_tick(editor);
     /* Whether the editor camera forces the Blueprint far plane this frame. */
     sh_editor_zoom_tick();
+#ifndef SH_SAVED_MAP_FIXTURE
+    /* Service any staged local .rawmap chapter transition from require("campaign"). */
+    sh_episode_transition_editor_tick(editor);
+#endif
 
     /* Service only explicit save requests after the engine has settled this frame. */
     if (InterlockedCompareExchange(&g_save_pending, 0, 0) != 0) ef_service_rawmap_save(editor);

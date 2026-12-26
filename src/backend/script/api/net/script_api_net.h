@@ -67,6 +67,7 @@ struct lua_State;
 #define SH_NET_MAX_PEERS             16
 #define SH_NET_MAX_PLAYERS           12     /* player slots, entity numbers 0..11 */
 #define SH_NET_MAX_ARGS              16     /* values in one net.send, types in one net.on args list */
+#define SH_NET_MAX_GLOBAL_VARS       512    /* replicated map variables held across mods */
 #define SH_NET_MAX_ENT_VARS          1024   /* entity net vars held at once, every mod together */
 #define SH_NET_MAX_USERS             32     /* lobby users read at once */
 #define SH_NET_NAME_MAX              64     /* a person's name, bytes */
@@ -335,6 +336,39 @@ uint32_t sh_script_net_queued_bytes(int target);
 int  sh_script_net_effective_unacked(int queued_bytes, int queued_count, int queue_cap);
 /* The receive cap: 1 when `len` more bytes from `peer` fit its window (and are charged), else 0. */
 int  sh_script_net_rx_admit(int peer, size_t len);
+
+/* Read-only snapshot of live 0x32 co-op wire backpressure, batch coalescing, and replicated variable counts. */
+typedef struct sh_net_peer_wire_stats {
+    int      peer;
+    int      connected;
+    uint32_t tx_queue_bytes;
+    uint32_t tx_queue_frames;
+    int      unacked_bytes;
+    uint32_t rx_window_bytes;
+    int      sync_pending;
+} sh_net_peer_wire_stats;
+
+typedef struct sh_net_wire_stats {
+    uint32_t tx_queue_cap;
+    uint32_t unacked_throttle;
+    uint32_t unacked_drop_cliff;
+    uint32_t rx_budget_cap;
+    uint32_t max_global_vars;
+    uint32_t max_entity_vars;
+    uint32_t active_global_vars;
+    uint32_t active_entity_vars;
+    uint32_t active_listeners;
+    uint32_t rx_queue_frames;
+    uint32_t batch_packets;
+    uint32_t batch_coalesced_frames;
+    uint32_t host_tx_queue_bytes;
+    uint32_t host_tx_queue_frames;
+    int      host_unacked_bytes;
+    int      connected_peers;
+    sh_net_peer_wire_stats peers[SH_NET_MAX_PEERS];
+} sh_net_wire_stats;
+
+void sh_script_net_get_wire_stats(sh_net_wire_stats *out);
 
 /* Product control frames (scope 0). The frame is 'S','H',1,SH_NET_SUBOP_PRODUCT,0, then the body. */
 size_t sh_net_product_frame(uint8_t *out, size_t cap, const uint8_t *body, size_t len);

@@ -487,6 +487,8 @@ $luaCore = @('lapi', 'lauxlib', 'lbaselib', 'lcode', 'lcorolib', 'lctype', 'ldeb
              'lmem', 'lobject', 'lopcodes', 'lparser', 'lstate', 'lstring', 'ltable', 'ltablib', 'ltm', 'lundump', 'lutf8lib', 'lvm',
              'lzio') | ForEach-Object { "..\src\third_party\lua\$_.c" }
 $tests += @{ name = "script_api_world_test"; src = (@('script_api_world_test.c','..\src\backend\script\api\audio\script_api_audio_world.c') + $scriptCore + $luaCore -join ' '); defs = '/DSH_SCRIPT_PURE'; arg = (Join-Path $here 'world_sdk_test.lua') }
+$tests += @{ name = "script_debug_dap_test"; src = (@('script_debug_dap_test.c','..\src\backend\script\script_debug.c','..\src\backend\script\api\net\script_api_net.c','..\src\backend\script\api\net\script_api_net_peer.c','..\src\backend\script\api\net\script_net_hooks.c') + $scriptCore + $luaCore -join ' '); defs = '/DSH_SCRIPT_PURE'; arg = "" }
+$tests += @{ name = "budget_virtualize_episode_test"; src = (@('budget_virtualize_episode_test.c','..\src\backend\budget_virtualize.c','..\src\backend\episode_transition.c','..\src\backend\script\script_store.c','..\src\backend\script\api\net\script_api_net.c','..\src\backend\script\api\net\script_api_net_peer.c','..\src\backend\script\api\net\script_net_hooks.c') + $scriptCore + $luaCore -join ' '); defs = '/DSH_SCRIPT_PURE /DSH_BUDGET_VIRTUALIZE_PURE /DSH_EPISODE_TRANSITION_PURE'; arg = (Join-Path $here 'campaign_sdk_test.lua') }
 foreach ($file in @(Get-ChildItem -Path $here -Filter 'script_api_*_*_test.c' -File | Sort-Object Name)) {
     $name = $file.BaseName
     $module = @($apiModules | Where-Object { $name.StartsWith("script_api_$($_)_") })[0]

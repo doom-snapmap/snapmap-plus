@@ -21,8 +21,10 @@
 #include <string.h>
 #include <stdarg.h>
 
+#include "script_debug.h"
 #ifndef SH_SCRIPT_PURE
 #include "../backend_log.h"
+#include "../episode_transition.h"
 #ifdef SH_DIAG
 #include "../diag_status.h"
 #endif
@@ -404,9 +406,16 @@ static const char *src_name(const lua_Debug *ar)
     return ar->source && ar->source[0] == '=' ? ar->source + 1 : ar->short_src;
 }
 
+static const sh_script_debug_runtime_ops *g_dbg_ops;
+
+void shs_debug_bind_runtime(const sh_script_debug_runtime_ops *ops)
+{
+    g_dbg_ops = ops;
+}
+
 /* The count hook, run every SH_SCRIPT_HOOK_STRIDE instructions in every coroutine of the state: it notes the
  * running script line and checks the wall clock. */
-static void shs_hook(lua_State *L, lua_Debug *ar)
+void shs_count_hook_step(lua_State *L, lua_Debug *ar)
 {
     shs_mod *m = shs_mod_of(L);
     if (m->stop < 0 && lua_getinfo(L, "Sl", ar)) {
@@ -418,6 +427,16 @@ static void shs_hook(lua_State *L, lua_Debug *ar)
         m->last_line = ar->currentline;
     }
     if (over_bound(m)) shs_raise_stop(L, 0);
+}
+
+static void shs_hook(lua_State *L, lua_Debug *ar)
+{
+    shs_count_hook_step(L, ar);
+}
+
+lua_Hook shs_default_hook(void)
+{
+    return shs_hook;
 }
 
 void shs_call_reset(shs_mod *m)
@@ -563,6 +582,7 @@ static int run_job(shs_mod *m, lua_CFunction job, void *ud)
     int base, status, outer;
     long long t0;
     if (!L || m->status != SH_SCRIPT_RUNNING) return 0;
+    if (g_dbg_ops && g_dbg_ops->before_job) g_dbg_ops->before_job(m);
     base = lua_gettop(L);
     lua_pushcfunction(L, shs_msgh);
     lua_pushcfunction(L, job);
@@ -3696,6 +3716,7 @@ static void close_mod(shs_mod *m, int status)
 {
     int had_state = m->L != NULL;
     if (m->L) {
+        if (g_dbg_ops && g_dbg_ops->on_mod_close) g_dbg_ops->on_mod_close(m);
         lua_sethook(m->L, NULL, 0, 0);
         lua_close(m->L);
         m->L = NULL;
@@ -3761,6 +3782,7 @@ static void open_mod(shs_mod *m)
     m->opened = 1;
     *(shs_mod **)lua_getextraspace(m->L) = m;
     lua_sethook(m->L, shs_hook, LUA_MASKCOUNT, SH_SCRIPT_HOOK_STRIDE);
+    if (g_dbg_ops && g_dbg_ops->on_mod_open) g_dbg_ops->on_mod_open(m);
     set_status(m, SH_SCRIPT_RUNNING);
     if (!run_job(m, job_open, &m->seed)) return;
     for (i = 0; i < m->nfiles; i++) {
@@ -3910,6 +3932,10 @@ int sh_script_map_prepare(const sh_script_mod_desc *mods, int n, const sh_script
     if (!on_map_thread()) return 0;
     if (!g_qpf) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); g_qpf = f.QuadPart ? f.QuadPart : 1; }
     runtime_owners();
+#ifndef SH_SCRIPT_PURE
+    sh_episode_transition_register();
+    sh_script_debug_init();
+#endif
     if (!enter_run()) return 0;
     end_all(1);
     sh_script_hooks_mods_reset();
@@ -4688,6 +4714,17 @@ int sh_script_fsm_call(const char *salt, sh_script_fsm_request *rq)
 
 int shs_run_job(shs_mod *m, lua_CFunction job, void *ud) { return run_job(m, job, ud); }
 void shs_call_handler(lua_State *L, int nargs) { call_handler(L, nargs); }
+
+void shs_for_each_mod(void (*fn)(shs_mod *m, void *ctx), void *ctx)
+{
+    int i;
+    if (!fn) return;
+    for (i = 0; i < g_nmods; i++) {
+        shs_mod *m = g_modv[i];
+        if (m && m->in_map && m->status == SH_SCRIPT_RUNNING && m->L)
+            fn(m, ctx);
+    }
+}
 
 /* ------------------------------------------------------------ queries */
 

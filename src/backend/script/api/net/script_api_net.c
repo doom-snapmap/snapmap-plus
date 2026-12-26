@@ -161,6 +161,8 @@ static SRWLOCK         g_net_lock = SRWLOCK_INIT;
 
 /* Sends held per target (the peers, then the host) while its reliable queue is full. */
 static net_tx_queue    g_tx[NET_TX_TARGETS];
+static uint32_t        g_batch_packets = 0;
+static uint32_t        g_batch_coalesced_frames = 0;
 /* Received 0x32 bytes per sending peer in the current window. */
 static net_rate_bucket g_rx_rate[SH_NET_MAX_PEERS];
 static sh_net_product_fn g_product_fn;
@@ -248,6 +250,8 @@ void sh_script_net_reset(void)
     memset(g_sync_wants, 0, sizeof g_sync_wants);
     g_nsync_wants = 0;
     for (int t = 0; t < NET_TX_TARGETS; t++) tx_clear_locked(t);
+    g_batch_packets = 0;
+    g_batch_coalesced_frames = 0;
     memset(g_rx_rate, 0, sizeof g_rx_rate);
     memset(g_peer_input_mods, 0, sizeof g_peer_input_mods);
 
@@ -589,22 +593,28 @@ static void tx_drain_locked(void)
             if (first->len > room) break;
             const uint8_t *data = first->data;
             uint32_t len = first->len;
+            uint32_t coalesced_frames = 0;
             uint8_t batch[SH_NET_CUSTOM_MAX_PACKET] = {
                 SH_NET_CUSTOM_MAGIC_0, SH_NET_CUSTOM_MAGIC_1, SH_NET_CUSTOM_VERSION, SH_NET_SUBOP_BATCH, 0
             };
             if (g_ne->batch_custom && !first->stock && stop && !stop->stock) {
-                uint32_t pos = 5;
+                uint32_t pos = 5, packed = 0;
                 for (net_tx_node *n = first; n && !n->stock; n = n->next) {
                     if (pos + 2 + n->len > sizeof batch || pos + 2 + n->len > room) break;
                     batch[pos++] = (uint8_t)n->len;
                     batch[pos++] = (uint8_t)(n->len >> 8);
                     memcpy(batch + pos, n->data, n->len);
                     pos += n->len;
-                    if (n != first) { data = batch; len = pos; stop = n->next; }
+                    packed++;
+                    if (n != first) { data = batch; len = pos; stop = n->next; coalesced_frames = packed; }
                 }
             }
             if (!tx_wire(first->stock, first->msg_id, data, len, 0, t == NET_TX_HOST,
                          t == NET_TX_HOST ? 0 : (uint16_t)(1u << (unsigned)t))) break;
+            if (data == batch) {
+                g_batch_packets++;
+                g_batch_coalesced_frames += coalesced_frames;
+            }
             while (g_tx[t].head != stop) {
                 net_tx_node *n = g_tx[t].head;
                 g_tx[t].head = n->next;
@@ -631,6 +641,63 @@ uint32_t sh_script_net_queued_bytes(int target)
     bytes = g_tx[target].bytes;
     ReleaseSRWLockShared(&g_net_lock);
     return bytes;
+}
+
+static uint32_t tx_count_frames_locked(int target)
+{
+    uint32_t count = 0;
+    const net_tx_node *n;
+    if (target < 0 || target >= NET_TX_TARGETS) return 0;
+    for (n = g_tx[target].head; n != NULL; n = n->next) count++;
+    return count;
+}
+
+void sh_script_net_get_wire_stats(sh_net_wire_stats *out)
+{
+    int i, p;
+    if (!out) return;
+    memset(out, 0, sizeof *out);
+    out->tx_queue_cap       = SH_NET_TX_QUEUE_BYTES;
+    out->unacked_throttle   = SH_NET_UNACKED_LIMIT;
+    out->unacked_drop_cliff = SH_NET_ENGINE_MAX_MSG;
+    out->rx_budget_cap      = SH_NET_RX_BUDGET_BYTES;
+    out->max_global_vars    = SH_NET_MAX_GLOBAL_VARS;
+    out->max_entity_vars    = SH_NET_MAX_ENT_VARS;
+
+    AcquireSRWLockShared(&g_net_lock);
+    for (i = 0; i < g_nvars; i++) {
+        if (g_vars[i].used) out->active_global_vars++;
+    }
+    for (i = 0; i < g_nevars; i++) {
+        if (g_evars[i].used) out->active_entity_vars++;
+    }
+    if (g_nlisteners > 0) out->active_listeners = (uint32_t)g_nlisteners;
+    if (g_rx_count > 0) out->rx_queue_frames = (uint32_t)g_rx_count;
+    out->batch_packets          = g_batch_packets;
+    out->batch_coalesced_frames = g_batch_coalesced_frames;
+    out->host_tx_queue_bytes    = g_tx[NET_TX_HOST].bytes;
+    out->host_tx_queue_frames   = tx_count_frames_locked(NET_TX_HOST);
+    out->host_unacked_bytes     = tx_unacked(NET_TX_HOST);
+
+    for (p = 0; p < SH_NET_MAX_PEERS; p++) {
+        int unacked = tx_unacked(p);
+        int sync_pend = 0;
+        for (i = 0; i < NET_SYNC_JOBS; i++) {
+            if (g_sync_jobs[i].used && g_sync_jobs[i].peer == p && g_sync_jobs[i].phase < 2) {
+                sync_pend = 1;
+                break;
+            }
+        }
+        out->peers[p].peer            = p;
+        out->peers[p].unacked_bytes   = unacked;
+        out->peers[p].tx_queue_bytes  = g_tx[p].bytes;
+        out->peers[p].tx_queue_frames = tx_count_frames_locked(p);
+        out->peers[p].rx_window_bytes = g_rx_rate[p].bytes;
+        out->peers[p].sync_pending    = sync_pend;
+        out->peers[p].connected       = (unacked >= 0 || g_tx[p].bytes > 0 || sync_pend) ? 1 : 0;
+        if (out->peers[p].connected) out->connected_peers++;
+    }
+    ReleaseSRWLockShared(&g_net_lock);
 }
 
 int sh_script_net_effective_unacked(int queued_bytes, int queued_count, int queue_cap)

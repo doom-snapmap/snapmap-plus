@@ -60,7 +60,7 @@ for name, class in aggregate:gmatch('%-%-%-@overload fun%(name: "([%w_]+)"%): (%
     classes[name] = class
     count = count + 1
 end
-assert(count == 15, "expected all 15 embedded kits")
+assert(count == 16, "expected all 16 embedded kits")
 -- weapon.class rejects unknown fields and type mismatches. Each option offered by the
 -- editor must be accepted by the real constructor. Binding is covered by test_weapon_class.
 local weapon = require("weapon")
