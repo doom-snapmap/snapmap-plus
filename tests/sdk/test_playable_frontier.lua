@@ -683,10 +683,19 @@ end)
 -- ============================================================================
 do
     local axe_casts, ssg_casts, shield_state = 0, 0, false
-    local published_feeds = {}
+    local srv_published_feeds = {}
+    local cli_published_feeds = {}
+    local orig_srv_pub = hud_kit.publish_demon
+    local orig_cli_pub = client_hud_kit.publish_demon
     hud_kit.publish_demon = function(id, feed)
-        published_feeds[id] = feed
-        return { remove = function() published_feeds[id] = nil end }
+        srv_published_feeds[id] = feed
+        local h = orig_srv_pub(id, feed)
+        return { remove = function() srv_published_feeds[id] = nil; if h and h.remove then h:remove() end end }
+    end
+    client_hud_kit.publish_demon = function(id, feed)
+        cli_published_feeds[id] = feed
+        local h = orig_cli_pub(id, feed)
+        return { remove = function() cli_published_feeds[id] = nil; if h and h.remove then h:remove() end end }
     end
 
     playable.register("marauder", {
@@ -754,7 +763,7 @@ do
             return nil
         end,
     })
-    assert(published_feeds.marauder ~= nil and type(published_feeds.marauder.state) == "function",
+    assert(srv_published_feeds.playable_active ~= nil and type(srv_published_feeds.playable_active.state) == "function",
         "playable.register must publish demon HUD data feed to hud.publish_demon")
 
     -- Install client watcher on Peer 1 before transforming
@@ -791,7 +800,7 @@ do
 
     with_client_peer1(function()
         assert(client_playable.is_transformed(peer1_marine, "marauder") == true)
-        local cli_hud = published_feeds.marauder.state(peer1_marine)
+        local cli_hud = cli_published_feeds.playable_active and cli_published_feeds.playable_active.state(peer1_marine)
         assert(cli_hud ~= nil and cli_hud.health == 600 and cli_hud.armor == 200 and #cli_hud.abilities == 4)
 
         -- Native idDemonPlayer uses C++ idDemonPlayerCamera directly: no Lua on.camera override and zero 2D scratch HUD rects!

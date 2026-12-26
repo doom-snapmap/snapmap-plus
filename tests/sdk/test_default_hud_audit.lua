@@ -107,6 +107,34 @@ function local_ply:set_gravity() return true end
 function local_ply:clear_body_yaw() return true end
 function local_ply:stop_third_person_anim() return true end
 function local_ply:release_camera() return true end
+function local_ply:become_demon(def_name, opts)
+    local d = entity.spawn(def_name, self._pos or { 0, 0, 0 })
+    d._hp = (opts and opts.health) or 600
+    d._max_hp = d._hp
+    d._armor = (opts and opts.armor) or 0
+    function d:is_demon_player() return true end
+    function d:demon_owner() return local_ply end
+    function d:health() return self._hp end
+    function d:max_health() return self._max_hp end
+    function d:set_health(v) self._hp = v; return true end
+    function d:armor() return self._armor end
+    function d:set_armor(v) self._armor = v; return true end
+    function d:set_demon_camera() return true end
+    function d:set_root_motion() return true end
+    function d:play_torso_anim() return true end
+    function d:launch() return true end
+    function d:set_view_angles() return true end
+    function d:view_angles() return { pitch = 0, yaw = 0, roll = 0 } end
+    self._demon = d
+    return d
+end
+function local_ply:revert_demon()
+    local d = self._demon
+    self._demon = nil
+    if d then d:remove() end
+    return true
+end
+function local_ply:demon_entity() return self._demon end
 function local_ply:set_net_var() return true end
 function local_ply:net_var() return nil end
 
