@@ -313,6 +313,14 @@ void sh_sdk_entity_rows(const char *salt, const char *mod_name, const char *defa
             d.text = res.weapon_text;
             (void)add_decl(ctx, &d);
 
+            if (res.weaponent_text && res.weaponent_name[0]) {
+                snprintf(req_buf, sizeof req_buf, "generated/decls/entitydef/%s.decl", res.weaponent_name);
+                memset(&d, 0, sizeof d);
+                d.request = req_buf;
+                d.text = res.weaponent_text;
+                (void)add_decl(ctx, &d);
+            }
+
             /* 2. Companion pickup chain + Toybox row when `toybox` is enabled. */
             if (res.toybox) {
                 const char *prop_nt = "weapon", *prop_nn = res.weapon_name;

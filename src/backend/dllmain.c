@@ -103,6 +103,7 @@
 #include "phase_sync.h"
 #include "pose_driver.h"
 #include "ai_gore.h"
+#include "coop_model_sync.h"
 #include "actor_cleanup.h"
 #include "typeinfo.h"
 #include "megapreview.h"
@@ -684,6 +685,8 @@ static void install_features(const sig_result *results, size_t db)
     if (overrides_installed) (void)sh_pose_driver_install(g_doom_base);
     /* Null-goreGraph serialization guards and generic-demon spawn gore init (ai_gore.h). */
     if (overrides_installed) (void)sh_ai_gore_install();
+    /* Main-thread hydration for co-op entities receiving a dynamic render model (coop_model_sync.h). */
+    (void)sh_coop_model_sync_install(g_doom_base);
 
     /* Mod scripts (script/script_hooks.h): the frame hook (committed only at a Play whose mods carry
      * scripts), the CallSpawn-chain spawn subscriber and the map-end subscriber. A failed install records

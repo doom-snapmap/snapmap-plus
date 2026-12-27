@@ -194,6 +194,13 @@ static void test_full_weapon_family_and_mods(void)
     CHECK(has(wpn, "entityDef = \"mods/abcd1234/arc_lance_drop\";"));
     CHECK(has(wpn, "handsModelMD6 = \"mods/abcd1234/arc_lance_1p.md6\";"));
     CHECK(has(wpn, "thirdPersonMD6 = \"mods/abcd1234/arc_lance_3p.md6\";"));
+    CHECK(has(wpn, "weaponEntityDef = \"mods/abcd1234/arc_lance_3p\";"));
+    {
+        const char *went = rec_find_decl(&rc, "generated/decls/entitydef/mods/abcd1234/arc_lance_3p.decl");
+        CHECK(went != NULL);
+        CHECK(has(went, "inherit = \"weapons/weaponent\";"));
+        CHECK(has(went, "model = \"mods/abcd1234/arc_lance_3p.md6\";"));
+    }
     CHECK(has(wpn, "subweb_normal = \"arc_lance\";"));
     CHECK(has(wpn, "initialAmmoDecl = \"ammo/player/coop/loadout/pistol_mp_base\";"));
     CHECK(has(wpn, "validAmmoDecl = \"ammo/player/coop/loadout/pistol_mp_base\";"));

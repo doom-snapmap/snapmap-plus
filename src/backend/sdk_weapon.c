@@ -166,6 +166,17 @@ static int wnode_set_quoted_path(wpn_node *root, const char *path, const char *r
     return ok;
 }
 
+static int wnode_has_key(const wpn_node *parent, const char *key)
+{
+    size_t i;
+    if (!parent || !key) return 0;
+    for (i = 0; i < parent->count; i++) {
+        if (parent->kids[i]->key && strcmp(parent->kids[i]->key, key) == 0)
+            return 1;
+    }
+    return 0;
+}
+
 static void wnode_emit_tabs(sdk_buf *out, int depth)
 {
     int i;
@@ -743,6 +754,18 @@ static char *emit_pickup_entitydef(const char *inherit_base, const char *propite
     sdk_printf(&b, "\t\tuseableComponentDecl = ");
     emit_escaped_str(&b, propitem_name);
     sdk_printf(&b, ";\n\t}\n}\n");
+    if (b.oom || !b.p) { free(b.p); return NULL; }
+    return b.p;
+}
+
+static char *emit_weaponent_decl(const char *worldmodel)
+{
+    sdk_buf b = { 0 };
+    sdk_printf(&b, "// Snapmap+ co-op weapon entity wrapper\n{\n");
+    sdk_printf(&b, "\tinherit = \"weapons/weaponent\";\n");
+    sdk_printf(&b, "\tedit = {\n\t\trenderModelInfo = {\n\t\t\tmodel = ");
+    emit_escaped_str(&b, worldmodel);
+    sdk_printf(&b, ";\n\t\t};\n\t};\n}\n");
     if (b.oom || !b.p) { free(b.p); return NULL; }
     return b.p;
 }
@@ -1411,6 +1434,16 @@ int sh_sdk_weapon_build(const char *path, const char *text, size_t len,
         }
     }
 
+    /* Ensure co-op guests spawn weapons/weaponent with a matching static model. */
+    if (w_wm[0] && !wnode_has_key(root, "weaponEntityDef")) {
+        snprintf(out->weaponent_name, sizeof out->weaponent_name, "%s_3p", out->weapon_name);
+        if (!wnode_set_quoted_path(root, "weaponEntityDef", out->weaponent_name)) goto oom;
+        out->weaponent_text = emit_weaponent_decl(w_wm);
+        if (!out->weaponent_text) goto oom;
+        append_need(&nb, "entityDef", "weapons/weaponent");
+        append_provide(&nb, "entityDef", out->weaponent_name);
+    }
+
     out->weapon_text = emit_weapon_decl(base_decl, root, &out->weapon_len);
     if (!out->weapon_text) goto oom;
     append_provide(&nb, "weapon", out->weapon_name);
@@ -1487,6 +1520,7 @@ void sh_sdk_weapon_free(sh_weapon_result *res)
     size_t i;
     if (!res) return;
     free(res->weapon_text);
+    free(res->weaponent_text);
     free(res->spawner_text);
     free(res->propitem_text);
     free(res->pickup_text);

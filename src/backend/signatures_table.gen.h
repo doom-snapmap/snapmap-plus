@@ -867,6 +867,18 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "CoopAddTransmission",
       "48 89 5C 24 10 57 48 83 EC 20 48 8D 99 38 02 00 00",
       0xC3AC90u, 0xC3A580u },
+    /* idGameLocal::DeserializeEntity: routes first snapshot of a model-less client entity off worker jobs onto the main thread. */
+    { "CoopDeserializeEntity",
+      "48 89 5C 24 10 48 89 6C 24 18 56 57 41 54 41 55 41 56 48 83 EC 60",
+      0x3C8670u, 0x3C8010u },
+    /* idEntity::PostSerializeRead anchor exposing the MD6 and particle resource manager globals and lookup calls at fixed offsets. */
+    { "CoopEntityPostSerializeRead",
+      "40 53 56 41 57 48 83 EC 70 45 33 FF 48 8B F1 44 89 B9 70 0B 00 00",
+      0x8250C0u, 0x824280u },
+    /* idEntity::Serialize hot-path model parity check; cold Error6 site at +0x80F is detoured to hydrate missing render models on the main thread. */
+    { "CoopEntitySerializeModelCheck",
+      "41 80 BF 85 09 00 00 00 0F 84 C8 01 00 00 48 85 FF",
+      0x8298D6u, 0x828A96u },
     /* idDeclManager::CreateNewDecl, slot 14 of the decl manager's vtable: makes a decl of a registered type at run time (decl.create). The route calls it through vt[14] after checking that slot holds this address. */
     { "CreateNewDecl",
       "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 C8 DC FF FF",
@@ -4022,7 +4034,7 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { NULL, NULL, 0u, 0u }
 };
 
-const char *const SH_SIGNATURE_FILES[33] = {
+const char *const SH_SIGNATURE_FILES[34] = {
     "src/sdk/sigs/ai.json",
     "src/sdk/sigs/anim.json",
     "src/sdk/sigs/audio.json",
@@ -4032,6 +4044,7 @@ const char *const SH_SIGNATURE_FILES[33] = {
     "src/sdk/sigs/backend/campaign_boss_compat.json",
     "src/sdk/sigs/backend/clip_events.json",
     "src/sdk/sigs/backend/companion.json",
+    "src/sdk/sigs/backend/coop_model_sync.json",
     "src/sdk/sigs/backend/engine.json",
     "src/sdk/sigs/backend/entity_relink.json",
     "src/sdk/sigs/backend/kill_score.json",
@@ -4059,48 +4072,49 @@ const char *const SH_SIGNATURE_FILES[33] = {
 };
 
 const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
-    9, 9, 12, 9, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 30, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    10, 10, 13, 10, 0, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 31, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 2,
-    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 9, 9, 9, 9, 28, 28, 32, 17, 1,
-    1, 1, 1, 20, 1, 1, 1, 1, 1, 32, 32, 32, 28, 0, 28, 18, 5, 9, 9, 9, 9, 9, 9, 9,
-    9, 27, 27, 27, 9, 9, 9, 9, 9, 9, 9, 6, 6, 6, 6, 0, 0, 9, 9, 9, 9, 9, 9, 9,
-    15, 9, 9, 27, 27, 27, 27, 9, 9, 9, 9, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29,
-    29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 29, 8, 8, 8, 18, 9, 9, 32, 31, 23, 9, 9,
-    9, 9, 9, 6, 6, 6, 6, 6, 6, 6, 9, 9, 9, 31, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    28, 28, 28, 28, 28, 28, 28, 28, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 30, 30, 9, 9, 9, 9, 24, 24, 27, 2, 9, 18, 9, 9, 9, 9, 18, 9, 9, 31, 9,
-    9, 25, 9, 9, 9, 9, 32, 3, 3, 3, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 6, 6, 6, 31, 31, 31, 31, 31, 28, 32, 32, 32, 32, 32, 32, 32, 28, 32, 32,
-    32, 32, 32, 32, 32, 32, 32, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 27, 9, 9, 9, 32, 32, 9, 9, 9, 9, 32, 9, 9, 30, 22,
-    22, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 30, 32, 9, 9, 9, 9, 9, 9, 9, 9, 9, 7, 7,
-    7, 7, 7, 7, 28, 9, 9, 9, 9, 9, 9, 9, 32, 27, 9, 14, 14, 14, 14, 14, 14, 14, 14, 14,
-    14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 14, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26, 26,
-    26, 26, 26, 9, 30, 30, 30, 30, 30, 30, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 27, 22, 9,
-    9, 9, 16, 16, 16, 9, 28, 27, 27, 27, 28, 27, 28, 28, 27, 27, 9, 9, 9, 28, 28, 28, 32, 28,
-    28, 32, 28, 28, 28, 32, 31, 31, 32, 31, 28, 28, 28, 32, 32, 28, 28, 28, 28, 28, 28, 28, 32, 32,
-    28, 28, 31, 28, 28, 28, 32, 28, 32, 28, 28, 28, 28, 32, 23, 9, 9, 9, 9, 9, 23, 9, 9, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 29, 29, 29, 29, 29, 29,
-    9, 32, 31, 9, 29, 9, 9, 9, 9, 9, 9, 28, 9, 9, 9, 9, 9, 9, 9, 10, 9, 9, 19, 19,
-    19, 19, 19, 13, 13, 9, 13, 23, 23, 29, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23, 23,
-    23, 23, 23, 23, 23, 23, 23, 9, 9, 9, 9, 9, 9, 9, 28, 18, 9, 9, 9, 9, 9, 30, 11, 30,
-    30, 9, 30, 10, 9, 9, 9, 30, 9, 9, 9, 9, 9, 9, 9, 9, 30, 9, 9, 9, 9, 9, 9, 9,
-    11, 30, 30, 30, 9, 9, 9, 9, 12, 12, 9, 9, 2, 2, 9, 2, 9, 6, 6, 6, 6, 9, 9, 9,
-    9, 6, 9, 6, 6, 6, 6, 6, 6, 9, 9, 9, 9, 9, 9, 9, 26, 9, 9, 32, 32, 32, 32, 9,
-    9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 4, 9, 30, 30, 30, 30,
-    9, 9, 9, 9, 9, 9, 9, 23, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31, 31,
-    31, 31, 31, 31, 31, 31, 31, 31, 31, 27, 32, 32, 32, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21,
-    21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21,
-    21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21,
-    21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21, 21,
-    21, 21, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 32, 32, 32, 32, 32, 32, 9, 9, 32,
-    32, 32, 32, 32, 32, 32, 32, 32, 32, 9, 9, 9, 25, 25, 25, 25,
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 10, 10, 10, 10, 29, 29, 33, 18, 1,
+    1, 1, 1, 21, 1, 1, 1, 1, 1, 33, 33, 33, 29, 0, 29, 19, 5, 10, 10, 10, 10, 10, 10, 10,
+    10, 28, 28, 28, 10, 10, 10, 10, 10, 10, 10, 6, 6, 6, 6, 0, 0, 10, 10, 10, 10, 10, 10, 10,
+    16, 10, 10, 28, 28, 28, 28, 10, 10, 10, 10, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30,
+    30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 8, 8, 8, 19, 10, 10, 33, 32, 9, 9, 9,
+    24, 10, 10, 10, 10, 10, 6, 6, 6, 6, 6, 6, 6, 10, 10, 10, 32, 10, 10, 10, 10, 10, 10, 10,
+    10, 10, 10, 29, 29, 29, 29, 29, 29, 29, 29, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
+    10, 10, 10, 10, 10, 10, 31, 31, 10, 10, 10, 10, 25, 25, 28, 2, 10, 19, 10, 10, 10, 10, 19, 10,
+    10, 32, 10, 10, 26, 10, 10, 10, 10, 33, 3, 3, 3, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
+    10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
+    10, 10, 10, 10, 10, 10, 10, 10, 6, 6, 6, 32, 32, 32, 32, 32, 29, 33, 33, 33, 33, 33, 33, 33,
+    29, 33, 33, 33, 33, 33, 33, 33, 33, 33, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32,
+    10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 28, 10, 10, 10, 33, 33, 10, 10, 10, 10, 33, 10,
+    10, 31, 23, 23, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 31, 33, 10, 10, 10, 10, 10, 10, 10, 10,
+    10, 7, 7, 7, 7, 7, 7, 29, 10, 10, 10, 10, 10, 10, 10, 33, 28, 10, 15, 15, 15, 15, 15, 15,
+    15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 10, 10, 10, 10, 10, 10, 10,
+    10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27, 27,
+    27, 27, 27, 27, 27, 27, 10, 31, 31, 31, 31, 31, 31, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
+    28, 23, 10, 10, 10, 17, 17, 17, 10, 29, 28, 28, 28, 29, 28, 29, 29, 28, 28, 10, 10, 10, 29, 29,
+    29, 33, 29, 29, 33, 29, 29, 29, 33, 32, 32, 33, 32, 29, 29, 29, 33, 33, 29, 29, 29, 29, 29, 29,
+    29, 33, 33, 29, 29, 32, 29, 29, 29, 33, 29, 33, 29, 29, 29, 29, 33, 24, 10, 10, 10, 10, 10, 24,
+    10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 30, 30, 30,
+    30, 30, 30, 10, 33, 32, 10, 30, 10, 10, 10, 10, 10, 10, 29, 10, 10, 10, 10, 10, 10, 10, 11, 10,
+    10, 20, 20, 20, 20, 20, 14, 14, 10, 14, 24, 24, 30, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 24,
+    24, 24, 24, 24, 24, 24, 24, 24, 24, 24, 10, 10, 10, 10, 10, 10, 10, 29, 19, 10, 10, 10, 10, 10,
+    31, 12, 31, 31, 10, 31, 11, 10, 10, 10, 31, 10, 10, 10, 10, 10, 10, 10, 10, 31, 10, 10, 10, 10,
+    10, 10, 10, 12, 31, 31, 31, 10, 10, 10, 10, 13, 13, 10, 10, 2, 2, 10, 2, 10, 6, 6, 6, 6,
+    10, 10, 10, 10, 6, 10, 6, 6, 6, 6, 6, 6, 10, 10, 10, 10, 10, 10, 10, 27, 10, 10, 33, 33,
+    33, 33, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 4, 10, 31,
+    31, 31, 31, 10, 10, 10, 10, 10, 10, 10, 24, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32,
+    32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 32, 28, 33, 33, 33, 22, 22, 22, 22, 22, 22, 22, 22,
+    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
+    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
+    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
+    22, 22, 22, 22, 22, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 33, 33, 33, 33, 33, 33,
+    10, 10, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 10, 10, 10, 26, 26, 26, 26,
 };
 
-const sh_sig_check SH_SIGNATURE_CHECKS[24] = {
+const sh_sig_check SH_SIGNATURE_CHECKS[25] = {
+    { SH_SIG_CoopEntitySerializeModelCheck, SH_SIG_CHECK_CALL, 0x81Du, SH_SIG_Error6, NULL },
     { SH_SIG_IsBranchMap, SH_SIG_CHECK_CALLEE_LEA_STRING, 0x10u, SH_SIG_NONE, "map:branch" },
     { SH_SIG_Md6EventsInWindow, SH_SIG_CHECK_CALL, 0xB3u, SH_SIG_Md6EventsQueryWindow, NULL },
     { SH_SIG_Md6EventsOfType, SH_SIG_CHECK_CALL, 0xC3u, SH_SIG_Md6EventsQueryType, NULL },
@@ -4126,9 +4140,9 @@ const sh_sig_check SH_SIGNATURE_CHECKS[24] = {
     { SH_SIG_VfWorldDestroy, SH_SIG_CHECK_CALL, 0x7D0u, SH_SIG_VfStateClear, NULL },
     { SH_SIG_VfWorldDestroy, SH_SIG_CHECK_CALL, 0x826u, SH_SIG_RenderEntityUpdate, NULL },
 };
-const size_t SH_SIGNATURE_CHECK_COUNT = 24;
+const size_t SH_SIGNATURE_CHECK_COUNT = 25;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[257] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[259] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AddTemplatesForNewObjects, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/level_templates.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
@@ -4149,6 +4163,8 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[257] = {
     { SH_SIG_CompanionCallSpawn, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/companion_engine.c" },
     { SH_SIG_CompileAnimGraph, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/pose_driver.c" },
     { SH_SIG_ConnectOutputCreator, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
+    { SH_SIG_CoopDeserializeEntity, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/coop_model_sync.c" },
+    { SH_SIG_CoopEntitySerializeModelCheck, 0x80Fu, -1, 19, SH_SIG_NEVER_REPLAYED, 0x0u, "backend/coop_model_sync.c" },
     { SH_SIG_CursorWorldMatch, 0x0u, -1, 16, SH_SIG_NEVER_REPLAYED, 0x0u, "backend/cursor_pick.c" },
     { SH_SIG_CyberSwarmUpdate, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/campaign_boss_compat.c" },
     { SH_SIG_CyberdemonDamage, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/campaign_boss_compat.c" },
@@ -4387,4 +4403,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[257] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 257;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 259;

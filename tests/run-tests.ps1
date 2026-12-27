@@ -358,6 +358,7 @@ $tests += @{ name = "phase_sync_sigs_test"; src = 'phase_sync_sigs_test.c ..\src
 $tests += @{ name = "pose_driver_test"; src = 'pose_driver_test.c ..\src\backend\pose_driver_rule.c'; arg = "" }
 $tests += @{ name = "pose_driver_sigs_test"; src = 'pose_driver_sigs_test.c ..\src\backend\x64_len.c ..\src\backend\signatures.c ..\src\backend\host_image.c'; defs = '/DSH_HOST_IMAGE_TESTING'; arg = $identityImages }
 $tests += @{ name = "ai_gore_test"; src = 'ai_gore_test.c ..\src\backend\ai_gore_rule.c'; arg = "" }
+$tests += @{ name = "coop_model_sync_test"; src = 'coop_model_sync_test.c ..\src\backend\coop_model_sync.c'; defs = '/DSH_COOP_MODEL_SYNC_TESTING'; arg = "" }
 # Owner-bound companions: the grammar and transform; with images, the private
 # signatures, CallSpawn's stolen bytes, the idEntity cast and Bind's error text.
 # The engine side of companions against a faked engine table: the serving build, rebuilds at a safe point.

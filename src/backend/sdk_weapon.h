@@ -42,11 +42,13 @@ typedef struct sh_wpn_variant {
 
 typedef struct sh_weapon_result {
     char            weapon_name[192]; /* logical decl name, e.g. "mods/<salt>/<id>" */
+    char            weaponent_name[208]; /* "<weapon_name>_3p" when synthesized */
     char            pickup_name[208]; /* "<weapon_name>_pickup" */
     char            drop_name[208];   /* "<weapon_name>_drop" */
     int             toybox;           /* 1 if companion pickup chain + Toybox row emitted */
     char           *weapon_text;      /* malloc'd primary `weapon` decl text */
     size_t          weapon_len;
+    char           *weaponent_text;   /* malloc'd `weapons/weaponent` child when worldmodel lacks weaponEntityDef */
     char           *spawner_text;     /* malloc'd primary spawner `entityDef` text */
     size_t          spawner_len;
     char           *propitem_text;    /* malloc'd `propItem` decl text (when toybox) */
