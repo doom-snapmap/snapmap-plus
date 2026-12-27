@@ -197,6 +197,7 @@ typedef enum sh_sig_id {
     SH_SIG_CoopAddTransmission,
     SH_SIG_CoopDeserializeEntity,
     SH_SIG_CoopEntityPostSerializeRead,
+    SH_SIG_CoopEntitySerializeColdError,
     SH_SIG_CoopEntitySerializeModelCheck,
     SH_SIG_CreateNewDecl,
     SH_SIG_CursorWorldMatch,
@@ -959,7 +960,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_CompileAnimGraph 15
 #define SH_SIG_STEAL_ConnectOutputCreator 15
 #define SH_SIG_STEAL_CoopDeserializeEntity 14
-#define SH_SIG_STEAL_CoopEntitySerializeModelCheck 19
+#define SH_SIG_STEAL_CoopEntitySerializeColdError 19
 #define SH_SIG_STEAL_CursorWorldMatch 16
 #define SH_SIG_STEAL_CyberSwarmUpdate 16
 #define SH_SIG_STEAL_CyberdemonDamage 16

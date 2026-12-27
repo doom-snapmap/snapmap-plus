@@ -306,6 +306,7 @@ int sh_coop_model_sync_install(const uint8_t *module_base)
 
     if (!sh_sig_available(SH_SIG_CoopDeserializeEntity) ||
         !sh_sig_available(SH_SIG_CoopEntitySerializeModelCheck) ||
+        !sh_sig_available(SH_SIG_CoopEntitySerializeColdError) ||
         !sh_sig_available(SH_SIG_CoopEntityPostSerializeRead) ||
         !sh_sig_available(SH_SIG_Error6)) {
         backend_log("COOP: model-sync unavailable (required signature missing)");
@@ -314,10 +315,14 @@ int sh_coop_model_sync_install(const uint8_t *module_base)
 
     deser_site = (const uint8_t *)sh_sig_address(SH_SIG_CoopDeserializeEntity);
     check_site = (const uint8_t *)sh_sig_address(SH_SIG_CoopEntitySerializeModelCheck);
+    cold_site  = (const uint8_t *)sh_sig_address(SH_SIG_CoopEntitySerializeColdError);
     post_site  = (const uint8_t *)sh_sig_address(SH_SIG_CoopEntityPostSerializeRead);
     error6_addr = sh_sig_address(SH_SIG_Error6);
-    cold_site  = check_site + CMS_CHECK_COLD_OFF;
-    fmt_lea    = check_site + CMS_CHECK_FMT_LEA_OFF;
+    if ((uintptr_t)(cold_site - check_site) != CMS_CHECK_COLD_OFF) {
+        backend_log("COOP: model-sync cold Error6 offset mismatch");
+        return 0;
+    }
+    fmt_lea    = cold_site + 7;
 
     /* Verify exact instruction anchors before decoding RIP-relative operands. */
     if (deser_site[CMS_DESER_GAME_SLOT_OFF] != 0x48 ||
@@ -373,7 +378,7 @@ int sh_coop_model_sync_install(const uint8_t *module_base)
     g_orig_deserialize = (cms_deserialize_fn)g_tramp_deserialize;
 
     g_tramp_cold = hook_prepare((void *)cold_site, (void *)g_cold_thunk,
-                                SH_SIG_STEAL_CoopEntitySerializeModelCheck);
+                                SH_SIG_STEAL_CoopEntitySerializeColdError);
     if (!g_tramp_cold) {
         cms_logf("COOP: model-sync cold-block hook_prepare failed: %s", hook_last_failure());
         (void)hook_unpatch(g_tramp_deserialize);

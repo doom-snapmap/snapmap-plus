@@ -16,17 +16,24 @@
       ]
     },
     {
-      "name": "CoopEntitySerializeModelCheck",
-      "doc": "idEntity::Serialize hot-path model parity check; cold Error6 site at +0x80F is detoured to hydrate missing render models on the main thread.",
-      "pattern": "41 80 BF 85 09 00 00 00 0F 84 C8 01 00 00 48 85 FF",
-      "rva_vk": "0x8298D6",
-      "rva_gl": "0x828A96",
+      "name": "CoopEntitySerializeColdError",
+      "doc": "idEntity::Serialize cold Error6 block (+0x80F from model parity check), detoured to hydrate missing render models on the main thread.",
+      "pattern": "49 8B 97 88 03 00 00 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? CC CC CC CC CC CC CC CC",
+      "rva_vk": "0x82A0E5",
+      "rva_gl": "0x8292A5",
       "detours": [
-        { "in": "backend/coop_model_sync.c", "steal": 19, "at": "0x80F", "replay": "never" }
+        { "in": "backend/coop_model_sync.c", "steal": 19, "replay": "never" }
       ],
       "checks": [
-        { "call_at": "0x81D", "target": "Error6" }
+        { "call_at": "0xE", "target": "Error6" }
       ]
+    },
+    {
+      "name": "CoopEntitySerializeModelCheck",
+      "doc": "idEntity::Serialize hot-path model parity check anchor (+0x17 is resume continuation after cold-path hydration).",
+      "pattern": "41 80 BF 85 09 00 00 00 0F 84 C8 01 00 00 48 85 FF",
+      "rva_vk": "0x8298D6",
+      "rva_gl": "0x828A96"
     },
     {
       "name": "CoopEntityPostSerializeRead",

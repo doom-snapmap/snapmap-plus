@@ -186,6 +186,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\player_skin.c", 5 },
     { "backend\\weapon_family.c", 3 }, { "backend\\encounter_spawn.c", 2 },
     { "backend\\campaign_boss_compat.c", 1 }, /* one preparation per entry in the component tables */
+    { "backend\\coop_model_sync.c", 2 },
     { "backend\\particlemotion.c", 2 }, { "backend\\ribbonmotion.c", 2 }, { "backend\\cachewrites.c", 1 },
     { "backend\\entity_relink.c", 1 },   /* one preparation, called for the purge and for the activation */
 };
