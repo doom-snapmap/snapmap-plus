@@ -1119,8 +1119,8 @@ limits is reported: the product fits every mod into them.
 
 ## For converters
 
-A converter (Doomforge) writes this same folder: it composes the game's own layout and translates it as its last
-step (snaphak-re `doomforge/doom2016/modfolder/authoring.py`), checking that the product's reading of every text gives
+An outside authoring tool such as Doomforge writes this same folder format: it composes the game's own layout and
+checks that the product's reading of every text gives
 back the bytes the converter meant the game to read.
 
 ## A weapon with a magazine

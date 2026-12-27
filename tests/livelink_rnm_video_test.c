@@ -1,7 +1,6 @@
 /* livelink_rnm_video_test.c -- offline verification for:
- *   1. \\.\pipe\snapmap-plus-livelink.<pid> overlapped named-pipe EndFrame hot-reload server
- *   2. Dual-renderer Bink2 videoMap mod-serving detour and atomic <cache>\video\<sha256>.bk2/.bik materializer
- *   3. Backward-compatible 3-basis directional RNM in world_irradiance.inc (HLSL .decl, GLSL, and SPIR-V) */
+ *   1. Dual-renderer Bink2 videoMap mod-serving detour and atomic <cache>\video\<sha256>.bk2/.bik materializer
+ *   2. Backward-compatible 3-basis directional RNM in world_irradiance.inc (HLSL .decl, GLSL, and SPIR-V) */
 #define WIN32_LEAN_AND_MEAN
 #include "heap_out.h"
 #include <windows.h>
@@ -12,7 +11,6 @@
 #include <math.h>
 
 #include "text.h"
-#include "livelink.h"
 #include "modvideo.h"
 #include "mp_json.h"
 #include "sha256.h"
@@ -32,170 +30,7 @@ static int g_failed = 0, g_checks = 0;
 void backend_log(const char *message) { (void)message; }
 
 /* =========================================================================
- * 1. Live-Link Pipe Server & EndFrame Batch Queue Test (< 20 ms offline)
- * ========================================================================= */
-
-typedef struct test_drain_state {
-    volatile LONG       stop_pump;
-    volatile LONG       calls;
-    DWORD               pump_tid;
-    DWORD               last_drain_tid;
-    sh_livelink_request last_req;
-    int                 fail_next;
-} test_drain_state;
-
-static int test_drain_cb(const sh_livelink_request *req, void *ctx, char *err_out, size_t err_cap)
-{
-    test_drain_state *st = (test_drain_state *)ctx;
-    st->last_drain_tid = GetCurrentThreadId();
-    st->last_req = *req;
-    InterlockedIncrement(&st->calls);
-    if (st->fail_next) {
-        st->fail_next = 0;
-        strncpy_s(err_out, err_cap, "simulated EndFrame fault", _TRUNCATE);
-        return 0;
-    }
-    return 1;
-}
-
-static DWORD WINAPI test_endframe_pump(LPVOID param)
-{
-    test_drain_state *st = (test_drain_state *)param;
-    st->pump_tid = GetCurrentThreadId();
-    while (!InterlockedCompareExchange(&st->stop_pump, 0, 0)) {
-        sh_livelink_end_frame();
-        SwitchToThread();
-    }
-    return 0;
-}
-
-static int pipe_send_recv(HANDLE h, const char *req_line, char *resp_out, size_t resp_cap)
-{
-    size_t n = strlen(req_line);
-    DWORD wr = 0, total = 0;
-    if (!WriteFile(h, req_line, (DWORD)n, &wr, NULL) || wr != (DWORD)n) return 0;
-    while (total + 1 < (DWORD)resp_cap) {
-        DWORD got = 0;
-        if (!ReadFile(h, resp_out + total, 1, &got, NULL) || got == 0) break;
-        total += got;
-        if (resp_out[total - 1] == '\n') break;
-    }
-    resp_out[total] = '\0';
-    return total > 0 && resp_out[total - 1] == '\n';
-}
-
-static void test_livelink_pipe(void)
-{
-    wchar_t pipe_name[128];
-    test_drain_state st;
-    HANDLE pump_thread = NULL, client = INVALID_HANDLE_VALUE;
-    LARGE_INTEGER freq, t0, t1;
-    char resp[512];
-    mpj *doc;
-
-    memset(&st, 0, sizeof st);
-    _snwprintf_s(pipe_name, sizeof pipe_name / sizeof pipe_name[0], _TRUNCATE,
-                 L"\\\\.\\pipe\\snapmap-plus-livelink-test.%lu", (unsigned long)GetCurrentProcessId());
-
-    CHECK(sh_livelink_start_custom(pipe_name, "vk", 2000, test_drain_cb, &st) == 1);
-    CHECK(sh_livelink_running() == 1);
-    CHECK(wcscmp(sh_livelink_pipe_name(), pipe_name) == 0);
-
-    pump_thread = CreateThread(NULL, 0, test_endframe_pump, &st, 0, NULL);
-    CHECK(pump_thread != NULL);
-
-    QueryPerformanceFrequency(&freq);
-    QueryPerformanceCounter(&t0);
-
-    client = CreateFileW(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    CHECK(client != INVALID_HANDLE_VALUE);
-
-    /* 1. Ping */
-    CHECK(pipe_send_recv(client, "{\"op\":\"ping\"}\n", resp, sizeof resp) == 1);
-    doc = mpj_parse_decoded(resp, strlen(resp) - 1, 8);
-    CHECK(doc && doc->type == MPJ_OBJ);
-    if (doc) {
-        mpj *ok = mpj_get(doc, "ok"), *pid = mpj_get(doc, "pid"),
-            *el = mpj_get(doc, "elapsed_ms"), *ren = mpj_get(doc, "renderer");
-        CHECK(ok && ok->type == MPJ_BOOL && ok->b == 1);
-        CHECK(pid && mpj_int(pid) == (long long)GetCurrentProcessId());
-        CHECK(el && mpj_is_num(el) && mpj_num(el) == 0.0);
-        CHECK(ren && mpj_str_is(ren, "vk"));
-        mpj_free(doc);
-    }
-    CHECK(InterlockedCompareExchange(&st.calls, 0, 0) == 0);
-
-    /* 2. Reload with explicit modDir, preserveState, and domains */
-    CHECK(pipe_send_recv(
-        client,
-        "{\"op\":\"reload\",\"modDir\":\"C:\\\\mods\\\\hell_keep\",\"preserveState\":true,\"domains\":[\"decls\",\"vt\",\"sound\",\"scripts\"]}\n",
-        resp, sizeof resp) == 1);
-    doc = mpj_parse_decoded(resp, strlen(resp) - 1, 8);
-    CHECK(doc && doc->type == MPJ_OBJ);
-    if (doc) {
-        mpj *ok = mpj_get(doc, "ok"), *pid = mpj_get(doc, "pid"),
-            *el = mpj_get(doc, "elapsed_ms"), *ren = mpj_get(doc, "renderer");
-        CHECK(ok && ok->type == MPJ_BOOL && ok->b == 1);
-        CHECK(pid && mpj_int(pid) == (long long)GetCurrentProcessId());
-        CHECK(el && mpj_is_num(el) && mpj_num(el) >= 0.0 && mpj_num(el) < 20.0);
-        CHECK(ren && mpj_str_is(ren, "vk"));
-        mpj_free(doc);
-    }
-    CHECK(InterlockedCompareExchange(&st.calls, 0, 0) == 1);
-    CHECK(st.last_drain_tid == st.pump_tid && st.last_drain_tid != GetCurrentThreadId());
-    CHECK(!strcmp(st.last_req.mod_dir, "C:\\mods\\hell_keep"));
-    CHECK(st.last_req.preserve_state == 1);
-    CHECK(st.last_req.domains == (SH_LIVELINK_DOM_DECLS | SH_LIVELINK_DOM_VT | SH_LIVELINK_DOM_SOUND | SH_LIVELINK_DOM_SCRIPTS));
-
-    /* 3. Reload with preserveState:false and default domains */
-    CHECK(pipe_send_recv(client, "{\"op\":\"reload\",\"preserveState\":false}\n", resp, sizeof resp) == 1);
-    CHECK(InterlockedCompareExchange(&st.calls, 0, 0) == 2);
-    CHECK(st.last_req.preserve_state == 0);
-    CHECK(st.last_req.domains == SH_LIVELINK_DOM_ALL);
-
-    /* 4. Malformed JSON and unsupported op keep the pipe alive for subsequent valid calls */
-    CHECK(pipe_send_recv(client, "{bad json\n", resp, sizeof resp) == 1);
-    doc = mpj_parse_decoded(resp, strlen(resp) - 1, 8);
-    CHECK(doc && mpj_get(doc, "ok") && mpj_get(doc, "ok")->b == 0);
-    mpj_free(doc);
-
-    CHECK(pipe_send_recv(client, "{\"op\":\"unknown\"}\n", resp, sizeof resp) == 1);
-    doc = mpj_parse_decoded(resp, strlen(resp) - 1, 8);
-    CHECK(doc && mpj_get(doc, "ok") && mpj_get(doc, "ok")->b == 0);
-    mpj_free(doc);
-
-    CloseHandle(client);
-
-    /* 5. Reconnect a second client and verify server recycles instantaneously */
-    {
-        int tries = 0;
-        do {
-            client = CreateFileW(pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-            if (client == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY) WaitNamedPipeW(pipe_name, 50);
-            else if (client == INVALID_HANDLE_VALUE) SwitchToThread();
-        } while (client == INVALID_HANDLE_VALUE && ++tries < 50);
-    }
-    CHECK(client != INVALID_HANDLE_VALUE);
-    if (client != INVALID_HANDLE_VALUE) {
-        CHECK(pipe_send_recv(client, "{\"op\":\"ping\"}\n", resp, sizeof resp) == 1);
-        CloseHandle(client);
-    }
-
-    QueryPerformanceCounter(&t1);
-    {
-        double total_ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)freq.QuadPart;
-        CHECK(total_ms < 20.0);
-    }
-
-    InterlockedExchange(&st.stop_pump, 1);
-    WaitForSingleObject(pump_thread, 2000);
-    CloseHandle(pump_thread);
-    sh_livelink_shutdown();
-    CHECK(sh_livelink_running() == 0);
-}
-
-/* =========================================================================
- * 2. Bink2 videoMap Mod-Serving Detour & Atomic Cache Materialization Test
+ * 1. Bink2 videoMap Mod-Serving Detour & Atomic Cache Materialization Test
  * ========================================================================= */
 
 static const unsigned char FAKE_BK2[] = "KB2j\x00\x01\x02\x03SNAPMAP_PLUS_CUSTOM_WORLD_MONITOR_STREAM";
@@ -726,7 +561,6 @@ static void test_world_irradiance_rnm(void)
 
 int main(void)
 {
-    test_livelink_pipe();
     test_modvideo_detour();
     test_world_irradiance_rnm();
     if (g_failed) {

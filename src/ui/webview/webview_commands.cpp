@@ -526,8 +526,6 @@ static void cmd_mods_scripts(const std::wstring &json)
                          sh_webview_json::to_utf8(salt));
 }
 
-void ui_mods_open_doomforge(const std::wstring &folder);
-
 static void cmd_mods_action(const std::wstring &json)
 {
     /* Install always asks for its ZIPs or mod folders here, in the native picker: the
@@ -535,7 +533,6 @@ static void cmd_mods_action(const std::wstring &json)
     std::wstring act, arg;
     sh_mods_message::parse_action(json, act, arg);
     if (act == L"openFolder") ui_mods_open_folder(arg);
-    else if (act == L"openDoomforge") ui_mods_open_doomforge(arg);
     else if (act == L"openFile") ui_mods_open_file(arg);
     else {
         int code = ui_mods_action_code(act);

@@ -40,7 +40,6 @@
 #include "modswf.h"
 #include "modsound.h"
 #include "modvideo.h"
-#include "livelink.h"
 #include "modbankinfo.h"
 #include "modhud.h"
 #include "modhud_scene.h"
@@ -507,7 +506,6 @@ static void install_features(const sig_result *results, size_t db)
         (void)sh_modvideo_install(results, db, g_doom_base);
         need(sh_modsound_install(results, db, g_doom_base), "mod sound banks cannot be served",
              SH_FEATURE_MOD_SOUNDS, NULL, NULL);
-        (void)sh_livelink_init(results, db, g_doom_base);
     }
     (void)sh_modhud_install(results, db);
 

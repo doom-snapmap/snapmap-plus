@@ -825,7 +825,7 @@ Publish. Remove from map takes the danger color on hover or keyboard focus.
 conflicts between current rows for declaration fields, binary replacements, CVars and exclusive
 script hooks. Removing a row takes its entries out of this list.
 
-**Mod Details.** Open folder, Open in Doomforge (`openDoomforge`, for local mods) and Uninstall
+**Mod Details.** Open folder and Uninstall
 (Remove folder for a failed build) live in the header. Ready mods also offer Publish to the Workshop or Publish update. Subscribed Workshop
 mods offer Open folder and Unsubscribe, and shadowed subscriptions display the active local
 copy's details and files alongside a notice that the copy in mods is used. The identity row
