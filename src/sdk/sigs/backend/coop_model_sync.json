@@ -18,7 +18,10 @@
     {
       "name": "CoopEntitySerializeColdError",
       "doc": "idEntity::Serialize cold Error6 block (+0x80F from model parity check), detoured to hydrate missing render models on the main thread.",
-      "pattern": "49 8B 97 88 03 00 00 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? CC CC CC CC CC CC CC CC",
+      "pattern": [
+        "49 8B 97 88 03 00 00 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? CC CC CC CC CC",
+        "CC CC CC"
+      ],
       "rva_vk": "0x82A0E5",
       "rva_gl": "0x8292A5",
       "detours": [
