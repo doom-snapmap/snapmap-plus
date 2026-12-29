@@ -3785,9 +3785,10 @@ int sh_unit_reasons(const sh_mb_bundle *b, const char *folder, sh_unit_reason **
     static const char *const types[] = { "snapModule", "snapEditorEntityDef", "entityDef" };
     uw base;
     sh_unit_reason *r = NULL;
+    mpj *h_extra = NULL, *s_extra = NULL;
     char *fail = NULL;
     size_t i;
-    int ok = 0, oom = 0, t;
+    int ok = 0, oom = 0, t, h, k;
     if (why) *why = NULL;
     if (out) *out = NULL;
     if (!b || !folder || !out || !sh_salt_valid(b->id, strlen(b->id))) {
@@ -3796,22 +3797,55 @@ int sh_unit_reasons(const sh_mb_bundle *b, const char *folder, sh_unit_reason **
     }
     if (!uw_open(&base, b, folder, NULL, NULL)) { fail = base.fail; base.fail = NULL; oom = !fail; goto done; }
     if (!(r = (sh_unit_reason *)calloc(b->file_count + 1, sizeof *r))) { oom = 1; goto done; }
-    /* what a map places, in the order a map finds an object (uw_object_file), then what the mod gives every map */
-    for (t = 0; t < 3; t++)
+    /* what a map places, in the order a map finds an object (uw_object_file), then catalog choices, then shared content */
+    for (t = 0; t < 4; t++)
         for (i = 0; i < b->file_count; i++) {
             const sh_mb_file *f = &b->files[i];
+            const char *want = t < 2 ? types[t] : "entityDef";
             char *name;
             int walked;
-            if (f->absent || f->cls != SH_MB_CLASS_ADD || !uw_is(f, types[t])) continue;
+            if (f->absent || f->cls != SH_MB_CLASS_ADD || !uw_is(f, want)) continue;
+            if (t == 2 && !sh_mb_generated_tile(f)) continue;
+            if (t == 3 && sh_mb_generated_tile(f)) continue;
             if (!(name = uw_author_name(f))) { oom = 1; goto done; }
             walked = uw_reason_root(&base, name, r, &oom, &fail);
             free(name);
             if (!walked) goto done;
         }
+    h_extra = hud_extra(b->extra);
+    for (h = 0; h_extra && h < HUD_KINDS; h++) {
+        const mpj *list = mpj_get(h_extra, hud_catalogs[h]);
+        for (k = 0; list && list->type == MPJ_ARR && k < list->n; k++) {
+            const char *id = hud_string(list->items[k], "id");
+            char *name;
+            int walked;
+            if (!id) continue;
+            if (!(name = sh_textf(SH_UNIT_ROOT_ASSET "%s/%s", hud_catalogs[h], id))) { oom = 1; goto done; }
+            walked = uw_reason_root(&base, name, r, &oom, &fail);
+            free(name);
+            if (!walked) goto done;
+        }
+    }
+    s_extra = sh_skin_extra(b->extra);
+    if (s_extra) {
+        const mpj *list = mpj_get(s_extra, "player_skins");
+        for (k = 0; list && list->type == MPJ_ARR && k < list->n; k++) {
+            const char *id = sh_skin_string(list->items[k], "id");
+            char *name;
+            int walked;
+            if (!id) continue;
+            if (!(name = sh_textf(SH_UNIT_ROOT_ASSET SH_SKIN_PATH "%s", id))) { oom = 1; goto done; }
+            walked = uw_reason_root(&base, name, r, &oom, &fail);
+            free(name);
+            if (!walked) goto done;
+        }
+    }
     if (!sh_mb_editor_only(b) &&
         !uw_reason_root(&base, sh_mb_placeable(b) ? SH_UNIT_ROOT_SUPPORT : SH_UNIT_ROOT_MAP, r, &oom, &fail)) goto done;
     ok = 1;
 done:
+    mpj_free(h_extra);
+    mpj_free(s_extra);
     uw_close(&base);
     if (ok) *out = r;
     else {

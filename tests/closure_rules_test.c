@@ -538,12 +538,18 @@ static void test_reasons(const char *top)
     write_sounds_pack(folder);
     mt_write(folder, "scripts\\crate.lua", "api = 1\non.spawn(\"crate\", function(e) e:play_sound(\"crate/creak\") end)\n");
     mt_write(folder, "scripts\\everywhere.lua", "api = 1\non.map_start(function() uses(\"materials/loose_a\") end)\n");
+    mt_write(folder, "player\\huds\\visor.decl", "{\n    type hud\n    name \"Combat Visor\"\n    script \"scripts/huds/visor.lua\"\n}\n");
+    mt_write(folder, "scripts\\huds\\visor.lua", "api = 1\non.hud_draw(function() end)\n");
+    mt_write(folder, "player\\crosshairs\\reticle.decl", "{\n    type crosshair\n    name \"Tri Reticle\"\n    material \"materials/reticle_mat\"\n}\n");
+    mt_write(folder, "materials\\reticle_mat.decl", "{\n    type layered\n    alphatest 0.5\n}\n");
     if (!build(folder, &b)) { sh_mb_free(&b); return; }
     CHECK(sh_unit_reasons(&b, folder, &r, &why));
     if (r) {
         const sh_unit_reason *image = &r[index_of(&b, "images/crate_d.bimage")], *bank = &r[index_of(&b, "sounds/fx.bnk")];
         const sh_unit_reason *loose = &r[index_of(&b, "materials/loose_a.decl")], *none = &r[index_of(&b, "materials/other_a.decl")];
         const sh_unit_reason *row = &r[index_of(&b, "decls/snapeditorentitydef/crate_row.decl")];
+        const sh_unit_reason *visor = &r[index_of(&b, "scripts/huds/visor.lua")];
+        const sh_unit_reason *reticle = &r[index_of(&b, "materials/reticle_mat.decl")];
         /* the Toybox row is what a map places; the image follows the row's entity, its model and the material */
         CHECK(row->root && !strcmp(row->root, "decls/snapeditorentitydef/crate_row") && row->via_count == 0 && row->roots >= 1);
         CHECK(image->root && !strcmp(image->root, "decls/snapeditorentitydef/crate_row") && image->via_count == 4);
@@ -556,6 +562,9 @@ static void test_reasons(const char *top)
         CHECK(image->roots == 2);                              /* the row's unit and the entity's own */
         /* the bank came for the sound the crate's script plays */
         CHECK(bank->root && bank->via_count >= 1 && !strcmp(b.files[bank->via[bank->via_count - 1]].path, "sounds/crate/creak.decl"));
+        /* catalog HUD and crosshair choices claim their entry scripts and materials */
+        CHECK(visor->root && !strcmp(visor->root, "asset/player_huds/visor") && visor->roots == 1 && visor->via_count == 0);
+        CHECK(reticle->root && !strcmp(reticle->root, "asset/crosshairs/reticle") && reticle->roots == 1 && reticle->via_count == 0);
         /* an unowned script travels with shared support */
         CHECK(loose->root && !strcmp(loose->root, SH_UNIT_ROOT_SUPPORT) && loose->via_count == 1 &&
               !strcmp(b.files[loose->via[0]].path, "scripts/everywhere.lua"));
