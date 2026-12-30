@@ -3,6 +3,15 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.27 -- 2026-12-30 (beta)
+
+**Remove the redundant Check Map button from Entities**
+
+Declaration error checks and one-click Fix actions run automatically inside the Declaration editor, removing the separate Check Map button and its false warning toast from the Entities tab.
+
+### Fixed
+- Removed the extra Check Map button from the Entities tab, eliminating its false map-readiness warning toast while keeping automatic real-time declaration checks and one-click Fix buttons inside the Declaration editor.
+
 ## v1.0.0-beta.26 -- 2026-12-30 (beta)
 
 **Playable demons, Vulkan fixes, and map preflight checks**
