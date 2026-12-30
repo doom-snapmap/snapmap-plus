@@ -82,6 +82,14 @@ download. Declaration-language tests run directly against the module, and
 
 The declaration checker and completion menu share the reflected class hierarchy,
 the editor's serialization rules and the Properties tab's registered schema.
+It unwraps reflected `idList` fields against the entity's `inherit` chain to flag
+unpopulated list slots and orphaned items, checks all shipped `idDeclRenderParm`
+names and `Vec4` values, warns on non-editable runtime flags, and validates
+`bindParent` entity IDs against the open map and joint or tag names against the
+resolved `.md6` skeleton. Fixable diagnostics offer a one-click **Fix** button in
+the Problems bar, and **Check Map** in the Entities tab scans every placed entity
+before Play. The Description tab covers all 893 `idEntity` classes and 3,556
+`entityDef` inherits.
 Door properties illustrate why those rules matter. SnapMap also writes
 `interaction.initalState` on caps. This graph path uses the game's spelling
 and is distinct from the `props.initialState` enum. The native save path still
@@ -100,7 +108,7 @@ The header defines the complete ABI. These are the main entry points:
 |---|---|
 | Entity list and state | Count, validity, classname, inherit, display name and serialization slots. |
 | Selection | `get_selection`, `add_to_selection`, and `clear_selection`. |
-| Camera position | `get_editor_vec3` and `set_editor_vec3`. Position lock reapplies saved coordinates. |
+| Camera position | `get_editor_vec3` and `set_editor_vec3`. Position lock reapplies saved coordinates, and **Copy Vec3** in the statusbar copies `{ x, y, z }` coordinates for multi-axis paste across vector inputs. |
 | Create prefab | `serialize_selection`; the engine's copy check (PrefabPopulate) requires the hovered entity to be one of the selected ones. In one `run_on_main` call the host reads `get_selection` and `hovered_id` (`prefab_host.h`), serializes and reads the grab-frame verdict, then writes the file on its own thread. It answers `createPrefabResult` 0 nothing selected, 2 nothing hovered, 4 the hovered entity is not selected, 5 the copy check refused for its other causes (a wired or referenced entity left out, or one the editor does not copy; the backend logs its status), 6 the file was not written whole (the partial file is removed), 7 the game did not run the request in time, -1 the name is one Windows cannot hold. |
 | Load / Place | `apply_edit`, kind 2: stage the prefab and request the native paste action. The game thread decides on its next frame whether the paste was queued or the prefab only staged, and why (`prefab_watch`'s `place_seq`, `place_result`, `place_reason`); the host waits up to 2.5 s for that and posts `loadPrefabResult` with `placed`. |
 | Prefabs tab watch | `prefab_watch`: the modules selected in Blueprint, whether a Load / Place is held in the 3D view (`SH_PREFAB_HELD_OBJECTS` while EntityMode `+0x1AC` reads 4 after a queued paste, `SH_PREFAB_HELD_MODULES` from a module placement's install to Space or Esc) and the last paste decision. Guarded reads from the host's thread, nothing waits for the game. |

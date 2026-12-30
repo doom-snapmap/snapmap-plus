@@ -3,6 +3,27 @@
 Every Snapmap+ release, newest first. Beta versions are opt-in previews; the
 latest stable version is what `snapmap-plus update` installs.
 
+## v1.0.0-beta.26 -- 2026-12-30 (beta)
+
+**Playable demons, Vulkan fixes, and map preflight checks**
+
+Mods can now add custom playable demons, interactive 3D terminals, turrets, Bink videos, and multi-chapter campaign episodes while keeping DOOM's native visor on Default HUD. This release also stops Vulkan pixel corruption and HDR flashbang glitches on dense maps, restores map cvar and command changes on exit, and adds one-click declaration fixes and a Check Map scan.
+
+### New
+- Mods can introduce custom playable demons on DOOM's native possession, movement, and camera framework alongside mountable turrets, interactive 3D world terminals, Bink video screens, and multi-chapter campaign episodes with persistent save slots.
+- In the Entities tab, Check Map scans placed objects for declaration errors before Play, the declaration editor offers one-click Fix buttons for broken list counts, shader parameters, skeleton joints, and parent links, and Copy Vec3 in the statusbar copies camera coordinates.
+
+### Improved
+- Workshop Browse now matches the website with a multi-select tag Filter menu, Sort selector, search relevance ranking, and page numbers, while every entity class and inherit now shows an accurate Description and Mods skips local authoring workspace folders.
+- Running the installer or snapmap-plus migrate now checks external folders where you previously opened or saved rawmaps, accepts dropped rawmap files and folders, and offers pending content migration on startup even when Snapmap+ is already up to date.
+
+### Fixed
+- Dense maps on Vulkan no longer trigger rainbow pixel corruption, flickering environment reflections, or blinding full-screen HDR exposure flashes during Play or editing.
+- Game settings changed by a map's command or cvar target nodes now reset automatically when you leave the match, return to the editor, or restart after an interrupted session, and map nodes cannot overwrite your saved config or keybinds.
+- Placing objects in 3D keeps Toybox icons intact while mods finish loading, demon rune transformations and co-op demon spawns no longer crash or drop guests, console Tab completion unlocks reliably on warm boots, and legacy maps with empty shader slots play without crashing.
+
+_Plus 9 smaller fixes and internal changes._
+
 ## v1.0.0-beta.25 -- 2026-12-25 (beta)
 
 **Faster startup, smoother mod switches, and campaign fixes**
