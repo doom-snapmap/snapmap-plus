@@ -3607,6 +3607,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "4C 8B DC 57 48 81 EC 90 00 00 00 49 C7 43 B0 FE FF FF FF 49 89 5B 10 49 89 6B 18 49 89 73 20 48 "
       "8B 05",
       0xBA5C10u, 0xBA5120u },
+    /* idDeclEntityDef::GetTypeInfo resolves and caches decl->className's idTypeInfo * at decl + 0x120. */
+    { "VfEntityDefTypeInfo",
+      "40 53 48 83 EC 20 48 8B 81 20 01 00 00 48 8B D9",
+      0x1563800u, 0x1564AE0u },
     /* Ordinary idEntity removal method shared by idle pooled entities. */
     { "VfEntityRemove",
       "40 53 48 83 EC 20 83 B9 50 0C 00 00 00 48 8B D9",
@@ -3720,10 +3724,18 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfMd6DecodeAnim",
       "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 F8 FB FF FF",
       0x17384C0u, 0x1739310u },
+    /* idGameLocal::ResizePoolAndReturnEntity pops from this->perDefPools[decl->poolIdx] without checking pool->entityDef == decl, returning a foreign-class pooled entity when decl->poolIdx came from another world. */
+    { "VfPoolAcquire",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 44 8B 82 0C 01 00 00",
+      0x3AB140u, 0x3AA860u },
     /* Release entity pools before draining a discarded world's removal queue. */
     { "VfPoolClear",
       "48 89 5C 24 20 41 56 48 83 EC 20 48 89 6C 24 30 45 33 F6 48 63 69 20",
       0x836360u, 0x8354D0u },
+    /* idGameLocal::ResizePool trusts the process-global idDeclEntityDef::poolIdx (+0x114) without verifying that this->perDefPools[idx] belongs to the decl, colliding across overlapping or aborted worlds. */
+    { "VfPoolResize",
+      "40 53 48 83 EC 20 48 8B DA 45 85 C0 7F 0C 44 8B 82 0C 01 00 00",
+      0x3AB0B0u, 0x3AA7D0u },
     /* PVS loader "failed to open maps/game/shell_map/shell_map.pvs" (preserves bad-version error). */
     { "VfPvsOpenFailed",
       "41 56 B8 A0 40 00 00 E8 ?? ?? ?? 00 48 2B E0 48 C7 44 24 20 FE FF FF FF 48 89 9C 24 B8 40 00 00 "
@@ -3758,6 +3770,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfSoundRead",
       "40 55 53 41 56 48 8B EC 48 83 EC 40 48 8B DA 4C 8B F1",
       0x189E4F0u, 0x18948A0u },
+    /* idBreakableManager::SpawnBreakable dereferences dynamic_cast<idBreakable *>(ent) unconditionally at +0x52 when decl is NULL or resolves to a non-idBreakable entity. */
+    { "VfSpawnBreakable",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 40 48 8B F9",
+      0x7A2000u, 0x7A17F0u },
     /* Dispose remaining spawn sources before the influence command drops its lookup tables. */
     { "VfSpawnCommandDestroy",
       "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 "
@@ -4113,8 +4129,8 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
     22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
     22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
-    22, 22, 22, 22, 22, 22, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 33, 33, 33, 33, 33,
-    33, 10, 10, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 10, 10, 10, 26, 26, 26, 26,
+    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 33,
+    33, 33, 33, 33, 33, 10, 10, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 10, 10, 10, 26, 26, 26, 26,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[25] = {
@@ -4146,7 +4162,7 @@ const sh_sig_check SH_SIGNATURE_CHECKS[25] = {
 };
 const size_t SH_SIGNATURE_CHECK_COUNT = 25;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[259] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[262] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AddTemplatesForNewObjects, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/level_templates.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
@@ -4378,10 +4394,13 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[259] = {
     { SH_SIG_VfLeaderboardDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfLeaderboardRows, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfMd6DecodeAnim, 0x0u, -1, 21, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_fixes.c" },
+    { SH_SIG_VfPoolAcquire, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfPoolClear, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
+    { SH_SIG_VfPoolResize, 0x0u, -1, 14, SH_SIG_RELOCATES, 0xCu, "backend/vanilla_world.c" },
     { SH_SIG_VfQueueRemoval, 0x0u, -1, 17, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfRenderWorldDestroy, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_flares.c" },
     { SH_SIG_VfSoundRead, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfSpawnBreakable, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfSpawnCommandDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_spawn.c" },
     { SH_SIG_VfStateClear, 0x0u, -1, 17, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfSuitDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_suit.c" },
@@ -4407,4 +4426,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[259] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 259;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 262;

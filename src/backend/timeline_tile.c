@@ -70,9 +70,11 @@ int sh_tl_picker_offers(int placeable, const char *row)
     return strspn(hash, "0123456789abcdefABCDEF") != 64 || hash[64] != 0;
 }
 
+/* EntityMode owns and partitions the shared palette throughout AddEntity (3),
+ * MoveEntity (4), MoveLink (7) and AddFilter (9); defer rebind/refresh passes. */
 int sh_tl_substate_blocks_rebind(int substate)
 {
-    return substate == 4 || substate == 7;
+    return substate == 3 || substate == 4 || substate == 7 || substate == 9;
 }
 
 static __declspec(thread) uint32_t g_category_tag;

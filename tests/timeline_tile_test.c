@@ -135,9 +135,12 @@ static void test_rebind_decision(void)
     CHECK(sh_tl_wanted_sedef("snapmaps/unknown", "idTarget_Timeline", o, t, u) == NULL);
     CHECK(sh_tl_wanted_sedef("snapmaps/unknown", "idTarget_Timeline", u, NULL, u) == NULL);
     CHECK(sh_tl_wanted_sedef("snapmaps/unknown", "idEntity", t, t, NULL) == NULL);
-    /* Held placement (4) and wire drag (7) defer the pass. */
-    CHECK(sh_tl_substate_blocks_rebind(4) && sh_tl_substate_blocks_rebind(7));
-    CHECK(!sh_tl_substate_blocks_rebind(1) && !sh_tl_substate_blocks_rebind(2) && !sh_tl_substate_blocks_rebind(0));
+    /* AddObject (3), MoveEntity (4), MoveLink (7) and AddFilter (9) defer the pass. */
+    CHECK(sh_tl_substate_blocks_rebind(3) && sh_tl_substate_blocks_rebind(4) &&
+          sh_tl_substate_blocks_rebind(7) && sh_tl_substate_blocks_rebind(9));
+    CHECK(!sh_tl_substate_blocks_rebind(0) && !sh_tl_substate_blocks_rebind(1) &&
+          !sh_tl_substate_blocks_rebind(2) && !sh_tl_substate_blocks_rebind(5) &&
+          !sh_tl_substate_blocks_rebind(6) && !sh_tl_substate_blocks_rebind(8));
 }
 
 static void test_palette_built_before_install(void)

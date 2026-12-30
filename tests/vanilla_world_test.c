@@ -1109,6 +1109,110 @@ static void test_surface_transfer(void)
     enabled = 1;
 }
 
+static int pool_resize_calls, pool_resize_last_force, pool_acquire_calls;
+static void fake_pool_resize(void *g, void *d, int force)
+{
+    CHECK(g == world && d != NULL);
+    ++pool_resize_calls;
+    pool_resize_last_force = force;
+}
+static void *fake_pool_acquire(void *g, void *d)
+{
+    CHECK(g == world && d != NULL);
+    ++pool_acquire_calls;
+    return first;
+}
+static void test_decl_pool_sync(void)
+{
+    uint8_t decl_a[0x130] = {0}, decl_b[0x130] = {0}, decl_c[0x130] = {0};
+    uint8_t pool_0[0x48] = {0}, pool_1[0x48] = {0};
+    vf_object per_def[2] = { pool_0, pool_1 };
+    vf_list *l = (vf_list *)(world + WORLD_POOLS + 0x18);
+    memset(world, 0, sizeof world);
+    *(vf_object *)pool_0 = decl_b;
+    *(vf_object *)pool_1 = decl_a;
+    list(world + WORLD_POOLS + 0x18, per_def, 2);
+    pool_sync.resize = fake_pool_resize;
+    pool_sync.acquire = fake_pool_acquire;
+
+    /* Fast path: already bound to this world's matching pool or unpooled (-1). */
+    *(int *)(decl_a + DECL_POOL_INDEX) = 1;
+    CHECK(vf_sync_decl_pool(world, decl_a) == 0 && *(int *)(decl_a + DECL_POOL_INDEX) == 1);
+    *(int *)(decl_c + DECL_POOL_INDEX) = -1;
+    CHECK(vf_sync_decl_pool(world, decl_c) == 0 && *(int *)(decl_c + DECL_POOL_INDEX) == -1);
+
+    /* Stale cross-world index pointing at decl_b's slot rebounds to decl_a's real slot (1). */
+    *(int *)(decl_a + DECL_POOL_INDEX) = 0;
+    CHECK(vf_sync_decl_pool(world, decl_a) == 1 && *(int *)(decl_a + DECL_POOL_INDEX) == 1);
+
+    /* Stale cross-world index for a decl not yet pooled in this world resets to -1. */
+    *(int *)(decl_c + DECL_POOL_INDEX) = 0;
+    vf_pool_resize_hook(world, decl_c, 5);
+    CHECK(pool_resize_calls == 1 && pool_resize_last_force == 5 && *(int *)(decl_c + DECL_POOL_INDEX) == -1);
+
+    /* Out-of-range index on acquire resets to -1 before native GetOrCreatePool runs. */
+    *(int *)(decl_c + DECL_POOL_INDEX) = 19;
+    CHECK(vf_pool_acquire_hook(world, decl_c) == first && pool_acquire_calls == 1);
+    CHECK(*(int *)(decl_c + DECL_POOL_INDEX) == -1);
+
+    /* Disabled gate and malformed list guard leave poolIdx untouched. */
+    *(int *)(decl_c + DECL_POOL_INDEX) = 0;
+    enabled = 0;
+    CHECK(vf_sync_decl_pool(world, decl_c) == 0 && *(int *)(decl_c + DECL_POOL_INDEX) == 0);
+    enabled = 1;
+    l->capacity = 1;
+    CHECK(vf_sync_decl_pool(world, decl_c) == 0 && *(int *)(decl_c + DECL_POOL_INDEX) == 0);
+    memset(&pool_sync, 0, sizeof pool_sync);
+}
+
+static int breakable_spawns;
+static uintptr_t breakable_last_a9;
+static const uint8_t *fake_decl_type_info(void *decl)
+{
+    return *(const uint8_t **)((const uint8_t *)decl + 0x120);
+}
+static void *fake_breakable_spawn(void *mgr, void *decl, void *pos, void *axis,
+                                  void *a5, void *a6, void *a7, void *a8, uintptr_t a9)
+{
+    CHECK(mgr == world && pos == first && axis == second);
+    CHECK(a5 == active && a6 == other && a7 == pool && a8 == group);
+    (void)decl;
+    ++breakable_spawns;
+    breakable_last_a9 = a9;
+    return first;
+}
+static void test_breakable_guard(void)
+{
+    int bounds[2] = { 140, 148 };
+    uint8_t ti_low[0x70] = {0}, ti_ok[0x70] = {0}, ti_high[0x70] = {0};
+    uint8_t decl_null_ti[0x130] = {0}, decl_low[0x130] = {0}, decl_ok[0x130] = {0}, decl_high[0x130] = {0};
+    *(int *)(ti_low + 0x68) = 139;
+    *(int *)(ti_ok + 0x68) = 144;
+    *(int *)(ti_high + 0x68) = 149;
+    *(void **)(decl_low + 0x120) = ti_low;
+    *(void **)(decl_ok + 0x120) = ti_ok;
+    *(void **)(decl_high + 0x120) = ti_high;
+    breakable.spawn = fake_breakable_spawn;
+    breakable.type_info = fake_decl_type_info;
+    breakable.type_min = &bounds[0];
+    breakable.type_max = &bounds[1];
+
+    CHECK(vf_spawn_breakable(world, NULL, first, second, active, other, pool, group, 0x1234u) == NULL);
+    CHECK(vf_spawn_breakable(world, decl_null_ti, first, second, active, other, pool, group, 0x1234u) == NULL);
+    CHECK(vf_spawn_breakable(world, decl_low, first, second, active, other, pool, group, 0x1234u) == NULL);
+    CHECK(vf_spawn_breakable(world, decl_high, first, second, active, other, pool, group, 0x1234u) == NULL);
+    CHECK(breakable_spawns == 0);
+
+    CHECK(vf_spawn_breakable(world, decl_ok, first, second, active, other, pool, group, 0x5678u) == first);
+    CHECK(breakable_spawns == 1 && breakable_last_a9 == 0x5678u);
+
+    enabled = 0;
+    CHECK(vf_spawn_breakable(world, decl_low, first, second, active, other, pool, group, 0x9abcu) == first);
+    CHECK(breakable_spawns == 2 && breakable_last_a9 == 0x9abcu);
+    enabled = 1;
+    memset(&breakable, 0, sizeof breakable);
+}
+
 static void test_image(const char *path)
 {
     size_t size = 0, count = sig_db_count();
@@ -1135,6 +1239,10 @@ static void test_image(const char *path)
     CHECK(vf_spawn_bind(results, count));
     CHECK(vf_ik_bind(results, count));
     CHECK(vf_surface_bind(results, count));
+    memset(&breakable, 0, sizeof breakable);
+    CHECK(vf_breakable_bind(results, count));
+    CHECK(breakable.type_info && breakable.type_min && breakable.type_max == breakable.type_min + 1);
+    CHECK(sig_pointer(results, count, "VfPoolResize") && sig_pointer(results, count, "VfPoolAcquire"));
     CHECK(((uint64_t *)scoring.type)[15] == preferred + ((const uint8_t *)scoring.remove - base));
     CHECK(collision.model_type && *(uint64_t *)collision.model_type ==
           preferred + ((const uint8_t *)collision.release - base));
@@ -1173,6 +1281,8 @@ int main(int argc, char **argv)
     test_spawn_sources();
     test_rig_slots();
     test_surface_transfer();
+    test_decl_pool_sync();
+    test_breakable_guard();
     for (i = 1; i < argc; ++i) test_image(argv[i]);
     printf("vanilla_world_test: %d of %d checks passed\n", checks - failed, checks);
     return failed ? 1 : 0;

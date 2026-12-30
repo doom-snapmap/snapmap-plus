@@ -19,6 +19,7 @@ enum {
     WORLD_SYNC_GUI = 0x49c948, WORLD_STATS_GUI = 0x49c988,
     ENTITY_NUMBER = 8, ENTITY_FLAGS = 0x728, ENTITY_POOLED = 0xc50,
     ENTITY_NONE = 0x3fff, ID_NONE = 0x1fffffe, REMOVE_PENDING = 4,
+    DECL_POOL_INDEX = 0x114,
     AFTER_POOL_CLEAR = 0x26a, AFTER_STATE_CLEAR = 0x7d5
 };
 
@@ -447,6 +448,102 @@ static void vf_animation_hook(void *self)
     animation.purge(self);
 }
 
+/* idDeclEntityDef is a process-wide singleton, yet caches its per-world pool
+ * slot at +0x114. Reconcile that slot against the active world's perDefPools
+ * before ResizePool or ResizePoolAndReturnEntity indexes into another world's
+ * ordering (for example after shell_map overlap or an aborted map load). */
+typedef void (*vf_pool_resize_fn)(void *, void *, int);
+typedef void *(*vf_pool_acquire_fn)(void *, void *);
+static struct {
+    vf_pool_resize_fn resize;
+    vf_pool_acquire_fn acquire;
+} pool_sync;
+
+static int vf_sync_decl_pool(vf_object game, vf_object decl)
+{
+    vf_list *pools;
+    int idx, i;
+    if (!game || !decl || !sh_vanilla_fixes_enabled()) return 0;
+    pools = (vf_list *)(game + WORLD_POOLS + 0x18);
+    if (!vf_list_ok(pools)) return 0;
+    idx = *(int *)(decl + DECL_POOL_INDEX);
+    if (idx == -1) return 0;
+    if (idx >= 0 && idx < pools->count && pools->data[idx] &&
+        *(vf_object *)pools->data[idx] == decl) return 0;
+    for (i = 0; i < pools->count; ++i) {
+        if (pools->data[i] && *(vf_object *)pools->data[i] == decl) {
+            *(int *)(decl + DECL_POOL_INDEX) = i;
+            return 1;
+        }
+    }
+    *(int *)(decl + DECL_POOL_INDEX) = -1;
+    return -1;
+}
+
+static void vf_pool_resize_hook(void *game, void *decl, int force)
+{
+    vf_sync_decl_pool(game, decl);
+    pool_sync.resize(game, decl, force);
+}
+
+static void *vf_pool_acquire_hook(void *game, void *decl)
+{
+    vf_sync_decl_pool(game, decl);
+    return pool_sync.acquire(game, decl);
+}
+
+/* idBreakableManager::SpawnBreakable dereferences dynamic_cast<idBreakable *>
+ * unconditionally at +0x52. Verify decl and its idTypeInfo range against the
+ * hierarchy bounds read directly by dynamic_cast<idBreakable *>. */
+typedef const uint8_t *(*vf_decl_type_fn)(void *);
+typedef void *(*vf_spawn_breakable_fn)(void *, void *, void *, void *, void *, void *, void *, void *, uintptr_t);
+static struct {
+    vf_spawn_breakable_fn spawn;
+    vf_decl_type_fn type_info;
+    const int *type_min, *type_max;
+} breakable;
+
+static int vf_breakable_bind(const sig_result *results, size_t count)
+{
+    const uint8_t *spawn = sig_pointer(results, count, "VfSpawnBreakable");
+    const uint8_t *type_info = sig_pointer(results, count, "VfEntityDefTypeInfo");
+    const uint8_t *cast = vf_call(spawn, 0x47);
+    int32_t disp_min, disp_max;
+    const int *min_p, *max_p;
+    if (!spawn || !type_info || !cast) return 0;
+    if (cast[0x13] != 0x8b || cast[0x14] != 0x48 || cast[0x15] != 0x68 ||
+        cast[0x16] != 0x3b || cast[0x17] != 0x0d ||
+        cast[0x1c] != 0x7c || cast[0x1d] != 0x11 ||
+        cast[0x1e] != 0x3b || cast[0x1f] != 0x0d) return 0;
+    memcpy(&disp_min, cast + 0x18, sizeof disp_min);
+    memcpy(&disp_max, cast + 0x20, sizeof disp_max);
+    min_p = (const int *)(cast + 0x1c + disp_min);
+    max_p = (const int *)(cast + 0x24 + disp_max);
+    if (max_p != min_p + 1) return 0;
+    breakable.type_info = (vf_decl_type_fn)type_info;
+    breakable.type_min = min_p;
+    breakable.type_max = max_p;
+    return 1;
+}
+
+static void *vf_spawn_breakable(void *mgr, void *decl, void *pos, void *axis,
+                                void *a5, void *a6, void *a7, void *a8, uintptr_t a9)
+{
+    if (sh_vanilla_fixes_enabled()) {
+        if (!decl) return NULL;
+        if (breakable.type_info && breakable.type_min && breakable.type_max) {
+            const uint8_t *ti = breakable.type_info(decl);
+            int min_t = *breakable.type_min, max_t = *breakable.type_max;
+            if (!ti) return NULL;
+            if (max_t > 0) {
+                int num = *(const int *)(ti + 0x68);
+                if (num < min_t || num > max_t) return NULL;
+            }
+        }
+    }
+    return breakable.spawn(mgr, decl, pos, axis, a5, a6, a7, a8, a9);
+}
+
 #ifndef SH_VANILLA_WORLD_TEST
 static void vf_pool_hook(void *self)
 {
@@ -480,8 +577,10 @@ void sh_vanilla_world_install(const sig_result *results, size_t count, const uin
     void *pools = sig_pointer(results, count, "VfPoolClear");
     void *enqueue = sig_pointer(results, count, "VfQueueRemoval");
     void *states = sig_pointer(results, count, "VfStateClear");
-    int pool_ok = 0, state_ok = 0;
-    char line[128];
+    void *pool_resize = sig_pointer(results, count, "VfPoolResize");
+    void *pool_acquire = sig_pointer(results, count, "VfPoolAcquire");
+    int pool_ok = 0, state_ok = 0, sync_ok = 0, breakable_ok = 0;
+    char line[160];
     native.current = (vf_object *)glb_resolve(base, "game_manager_slot", NULL);
     native.destroy = sig_pointer(results, count, "VfWorldDestroy");
     native.assign = (vf_assign_fn)sig_pointer(results, count, "BossManagedAssign");
@@ -495,6 +594,17 @@ void sh_vanilla_world_install(const sig_result *results, size_t count, const uin
         animation.purge = (vf_clear_fn)hook_prepare(purge, vf_animation_hook, 15);
         if (!animation.purge || hook_commit(animation.purge) != B2_PATCH_OK)
             backend_log("VANILLA_FIXES: animation view cleanup unavailable");
+    }
+    if (pool_resize && pool_acquire) {
+        pool_sync.resize = (vf_pool_resize_fn)hook_prepare_relative_jcc(pool_resize, vf_pool_resize_hook, 14, 12);
+        pool_sync.acquire = (vf_pool_acquire_fn)hook_prepare(pool_acquire, vf_pool_acquire_hook, 15);
+        sync_ok = pool_sync.resize && hook_commit(pool_sync.resize) == B2_PATCH_OK &&
+                  pool_sync.acquire && hook_commit(pool_sync.acquire) == B2_PATCH_OK;
+    }
+    if (vf_breakable_bind(results, count)) {
+        void *spawn = sig_pointer(results, count, "VfSpawnBreakable");
+        breakable.spawn = (vf_spawn_breakable_fn)hook_prepare(spawn, vf_spawn_breakable, 15);
+        breakable_ok = breakable.spawn && hook_commit(breakable.spawn) == B2_PATCH_OK;
     }
     if (native.current && native.destroy) {
         /* The enqueue observer is inert without the scoped pool callback. */
@@ -510,8 +620,10 @@ void sh_vanilla_world_install(const sig_result *results, size_t count, const uin
             state_ok = native.states && hook_commit(native.states) == B2_PATCH_OK;
         }
     }
-    _snprintf_s(line, sizeof line, _TRUNCATE, "VANILLA_FIXES: world cleanup pools=%d transitions=%d gui=%d",
-                pool_ok, state_ok && native.transitions, state_ok && native.retire && native.gui_delete);
+    _snprintf_s(line, sizeof line, _TRUNCATE,
+                "VANILLA_FIXES: world cleanup pools=%d transitions=%d gui=%d pool_sync=%d breakable=%d",
+                pool_ok, state_ok && native.transitions, state_ok && native.retire && native.gui_delete,
+                sync_ok, breakable_ok);
     backend_log(line);
 }
 #endif

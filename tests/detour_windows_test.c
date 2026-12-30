@@ -166,7 +166,7 @@ static const struct { const char *file; int calls; } CENSUS[] = {
     { "backend\\vanilla_fixes.c", 3 },
     { "backend\\vanilla_files.c", 5 },
     { "backend\\vanilla_widgets.c", 4 },
-    { "backend\\vanilla_world.c", 4 },
+    { "backend\\vanilla_world.c", 7 },
     { "backend\\vanilla_audio.c", 1 },
     { "backend\\vanilla_flares.c", 2 },
     { "backend\\vanilla_hotbox.c", 2 },
