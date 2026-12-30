@@ -57,6 +57,16 @@ static void window(const sh_sig_detour *d, const uint8_t *bytes, const uint8_t *
     if (!v.ok) reject(d->sig, v.advice);
 }
 
+static int vk_only_sig(sh_sig_id id)
+{
+    return id == SH_SIG_VfVkClusterInit ||
+           id == SH_SIG_VfVkClusterUpload ||
+           id == SH_SIG_VfVkDynUboAlloc ||
+           id == SH_SIG_VfVkDynUboBind ||
+           id == SH_SIG_VfVkPipelineRead ||
+           id == SH_SIG_VfVkStagingFlush;
+}
+
 int main(void)
 {
     size_t windows = 0;
@@ -70,9 +80,9 @@ int main(void)
         }
         if (!e->name[0] || (i && strcmp(SH_SIGNATURES[i-1].name, e->name) >= 0))
             reject(i, "missing, unsorted or duplicate name");
-        /* Only these two renderer-specific functions lack a counterpart. */
+        /* Only explicit renderer-specific functions lack a counterpart. */
         if (!!e->rva_vk != (i != SH_SIG_NavRenderTargetGL) ||
-            !!e->rva_gl != (i != SH_SIG_VfVkPipelineRead))
+            !!e->rva_gl != !vk_only_sig((sh_sig_id)i))
             reject(i, "unexpected renderer coverage");
         for (size_t k = 0; k < SH_SIGNATURE_DETOUR_COUNT; ++k) {
             const sh_sig_detour *d = &SH_SIGNATURE_DETOURS[k];

@@ -102,14 +102,18 @@ The boot pacing sites (`boot_pacing.c`) are resolved and patched right after the
 build check, about 0.1 s after process creation, ahead of the engine's resource
 preload, which starts about two seconds after launch.
 
-Built-in vanilla repairs (`vanilla_fixes.c`) install early during `install_features()`
-ahead of resource preload and wire lowest-priority fallbacks into `overrides.c` and
-`strids.c`. The module expands `_decalsImageAtlas` to 16384x16384 with a safe clear
-detour, patches stock boot console-warning defects, and repairs missing stock decl,
-binary and string entries only when no higher layer (user override, navigation, Grid
-Room, installed mod or product built-in) claims the path. It is strictly internal
-(never listed in Mods or written to manifests) and can be disabled with
-`SNAPMAP_PLUS_NO_VANILLA_FIXES=1`.
+Built-in vanilla repairs (`vanilla_fixes.c`, `vanilla_vk.c`) install early during
+`install_features()` ahead of resource preload and wire lowest-priority fallbacks into
+`overrides.c` and `strids.c`. The module expands `_decalsImageAtlas` to 16384x16384 with
+a safe clear detour, expands Vulkan's single global dynamic uniform ring buffer from 4 MB
+to 32 MB with a staging-flush memory barrier, upgrades `OpFOrdNotEqual` to IEEE
+`OpFUnordNotEqual` and places constant operands first in `GLSL.std.450` `FMin`/`FMax`
+across stock `.bspirv` modules so DOOM's HDR `NaN`/`Inf` scrubbers fire on Vulkan, bounds
+clustered-lighting staging buffers and probe indices, patches stock boot console-warning
+defects, and repairs missing stock decl, binary and string entries only when no higher
+layer (user override, navigation, Grid Room, installed mod or product built-in) claims the
+path. It is strictly internal (never listed in Mods or written to manifests) and can be
+disabled with `SNAPMAP_PLUS_NO_VANILLA_FIXES=1`.
 
 During world teardown, `vanilla_world.c` preserves references to idle pooled
 entities until the deletion queue stops moving. It verifies ownership, pool

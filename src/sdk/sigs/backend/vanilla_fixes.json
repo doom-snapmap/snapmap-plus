@@ -962,6 +962,63 @@
       "pattern": "40 53 48 83 EC 20 48 8B 81 20 01 00 00 48 8B D9",
       "rva_vk": "0x1563800",
       "rva_gl": "0x1564AE0"
+    },
+    {
+      "name": "VfVkDynUboAlloc",
+      "doc": "Vulkan-only: allocates the single global host-mapped dynamic uniform ring buffer (DAT_146fd31f8) at 4 MB (0x400000), which wraps mid-frame on dense maps (>8,000 entities) while prior frames are still in flight.",
+      "pattern": "40 53 48 81 EC 80 00 00 00 48 C7 44 24 38 FE FF FF FF",
+      "rva_vk": "0x19052A0",
+      "rva_gl": null
+    },
+    {
+      "name": "VfVkDynUboBind",
+      "doc": "Vulkan-only: suballocates per-draw uniform blocks from DAT_146fd31f8 with a lock-free ring cursor (DAT_146fceaf0) wrapping at 0x400000.",
+      "pattern": "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC D0 06 00 00",
+      "rva_vk": "0x1898FD0",
+      "rva_gl": null
+    },
+    {
+      "name": "VfVkStagingFlush",
+      "doc": "Vulkan-only: idVulkanStagingManager::Flush submits vkCmdCopyBuffer / vkCmdCopyBufferToImage transfers without a TRANSFER_WRITE -> MEMORY_READ|MEMORY_WRITE barrier before ending the command buffer.",
+      "pattern": "48 89 5C 24 08 48 89 74 24 10 57 48 81 EC A0 00 00 00 48 63 41 08",
+      "rva_vk": "0x1A32C80",
+      "rva_gl": null,
+      "detours": [
+        { "in": "backend/vanilla_vk.c", "steal": 18 }
+      ]
+    },
+    {
+      "name": "VfVkClusterInit",
+      "doc": "Vulkan-only: allocates the clustered-lighting CPU staging arrays (8 UBO arrays or 4 SSBO arrays depending on DAT_146a3aee4) without zeroing unpopulated tail entries that full-buffer uploads send to the GPU.",
+      "pattern": [
+        "40 53 55 56 57 48 83 EC 78 48 C7 44 24 40 FE FF FF FF 80 3D ?? ?? ?? ??",
+        "00"
+      ],
+      "rva_vk": "0x1878090",
+      "rva_gl": null,
+      "detours": [
+        { "in": "backend/vanilla_vk.c", "steal": 18 }
+      ]
+    },
+    {
+      "name": "VfClusterCollectLights",
+      "doc": "Clustered light collector: packs EnvProbe indices with (candidateIndex << 24) (truncating indices >= 256) and can record > 0x400 visible lights in cluster+0x26c even though populate caps at 0x400.",
+      "pattern": "4C 8B DC 55 53 41 54 41 56 41 57 49 8D AB 38 FD FF FF",
+      "rva_vk": "0x187E330",
+      "rva_gl": "0x187C440",
+      "detours": [
+        { "in": "backend/vanilla_vk.c", "steal": 18 }
+      ]
+    },
+    {
+      "name": "VfVkClusterUpload",
+      "doc": "Vulkan-only: uploads clustered light, probe, decal, and shadow-slice tables without clamping shadowSliceCount (cluster+0x268) to the 0x333 UBO / 0x400 SSBO allocation.",
+      "pattern": "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 8B B9 6C 02 00 00",
+      "rva_vk": "0x18801D0",
+      "rva_gl": null,
+      "detours": [
+        { "in": "backend/vanilla_vk.c", "steal": 15 }
+      ]
     }
   ]
 }

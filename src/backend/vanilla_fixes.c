@@ -23,6 +23,7 @@
  *        - Stock palette/dev/shell empty .baas_* entries (valid minimal empty AAS2 v3.29 binary)
  *   5. Lowest-priority fallback strings for 34 missing stock string IDs (never overrides stock/product/mod). */
 #include "vanilla_fixes.h"
+#include "vanilla_vk.h"
 #ifndef SH_VANILLA_FIXES_PURE
 #include "vanilla_world.h"
 #include "backend_log.h"
@@ -602,6 +603,7 @@ int sh_vanilla_fixes_wants_resource(const char *name)
 
     if (strcmp(norm, "remaplist.md6remap") == 0) return 1;
     if (strcmp(norm, "vulkan_pipelines.bin") == 0) return 1;
+    if (vf_starts_with(norm, "generated/spirv/")) return 1;
     if (strcmp(norm, "fonts/zero_threes/64_df.dat") == 0) return 1;
     if (strcmp(norm, "cooked/anim/md6/objects/weapons/explosives/mp_slicer/assets/mesh/mp_slicer.md6skl/_default.bmd6anim") == 0) return 1;
     if (strcmp(norm, "generated/decls/md6def/player/tp_body.md6.decl") == 0) return 1;
@@ -629,9 +631,11 @@ int sh_vanilla_fixes_patch_resource(const char *name, const unsigned char *orig,
     if (!sh_vanilla_fixes_enabled() || !name || !orig || orig_len == 0) return 0;
     vf_norm_path(name, norm, sizeof norm);
 
-    /* 1. Vulkan pipeline cache filter. */
+    /* 1. Vulkan pipeline cache filter and .bspirv IEEE float-!= / NaN-safe FMin/FMax repair. */
     if (strcmp(norm, "vulkan_pipelines.bin") == 0)
         return vf_filter_vulkan_pipelines(orig, orig_len, out, out_len);
+    if (vf_starts_with(norm, "generated/spirv/"))
+        return sh_vanilla_vk_patch_bspirv(orig, orig_len, out, out_len);
 
     /* 2. Un-rebaked stock anim version bump (0x25 -> 0x26; remaining 216 bytes are identical to v38 _default). */
     if (strcmp(norm, "cooked/anim/md6/objects/weapons/explosives/mp_slicer/assets/mesh/mp_slicer.md6skl/_default.bmd6anim") == 0) {
@@ -1412,6 +1416,7 @@ int sh_vanilla_fixes_check_code_sites(const uint8_t *module_base, int *is_vulkan
             !vf_check_lea_call_site((const uint8_t *)r.addr, g_vf_relay_sites[i].lea_off))
             return 0;
     }
+    if (!sh_vanilla_vk_check_sites(module_base, is_vk)) return 0;
     return 1;
 }
 
@@ -1746,6 +1751,9 @@ int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const u
      *     player_0 duplicate fists, stock unknown palette dup, stock missing bfoliage, stock *_base
      *     editor defs -- all real mod and user errors remain intact). */
     clean_relays = vf_install_relays(module_base);
+
+    /* 13. Vulkan dynamic UBO 32 MB ring expansion, staging barrier, and clustered-lighting bounds. */
+    (void)sh_vanilla_vk_install_early(module_base);
 
     g_vf_early_installed = 1;
     _snprintf_s(line, sizeof line, _TRUNCATE,

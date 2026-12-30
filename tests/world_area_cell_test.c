@@ -143,7 +143,7 @@ static void check_image(const char *path)
     const sh_build_identity *identity;
     uint8_t *base = image_open(path, &identity);
     sig_result *results;
-    size_t n, cap = sig_db_count();
+    size_t cap = sig_db_count();
     const uint8_t *site;
     uintptr_t constant = 0;
     const char *why;
@@ -151,8 +151,8 @@ static void check_image(const char *path)
     if (!base) return;
     results = (sig_result *)calloc(cap, sizeof *results);
     if (!results) { g_image_fail = 1; free(base); return; }
-    n = sig_resolve_all(base, results, cap);
-    site = image_site(base, results, n, "WorldAreaCellLoad", identity->vulkan);
+    (void)sig_resolve_all(base, results, cap);
+    site = image_site(base, results, cap, "WorldAreaCellLoad", identity->vulkan);
     if (site) {
         why = sh_world_area_cell_check(site, &constant);
         printf("  WorldAreaCellLoad rva 0x%X: %s\n", (unsigned)(site - base), why ? why : "all checks hold");

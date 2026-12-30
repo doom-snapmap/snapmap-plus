@@ -3579,6 +3579,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfClipShutdown",
       "48 89 5C 24 08 57 48 83 EC 20 48 8B D9 E8 ?? ?? ?? ?? 48 8B 0B 48 85 C9 74 0A",
       0x1632930u, 0x16337B0u },
+    /* Clustered light collector: packs EnvProbe indices with (candidateIndex << 24) (truncating indices >= 256) and can record > 0x400 visible lights in cluster+0x26c even though populate caps at 0x400. */
+    { "VfClusterCollectLights",
+      "4C 8B DC 55 53 41 54 41 56 41 57 49 8D AB 38 FD FF FF",
+      0x187E330u, 0x187C440u },
     { "VfCmdExecToken",
       "40 55 56 57 41 56 41 57 B8 70 40 00 00 E8 ?? ?? ?? 01 48 2B",
       0x2985D0u, 0x298830u },
@@ -3872,11 +3876,31 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfUpgradeTouch",
       "48 85 D2 0F 84 66 01 00 00 48 89 54 24 10 53 48 83 EC 30 48 89 6C 24 40",
       0x6F0890u, 0x6EFCF0u },
+    /* Vulkan-only: allocates the clustered-lighting CPU staging arrays (8 UBO arrays or 4 SSBO arrays depending on DAT_146a3aee4) without zeroing unpopulated tail entries that full-buffer uploads send to the GPU. */
+    { "VfVkClusterInit",
+      "40 53 55 56 57 48 83 EC 78 48 C7 44 24 40 FE FF FF FF 80 3D ?? ?? ?? ?? 00",
+      0x1878090u, 0u },
+    /* Vulkan-only: uploads clustered light, probe, decal, and shadow-slice tables without clamping shadowSliceCount (cluster+0x268) to the 0x333 UBO / 0x400 SSBO allocation. */
+    { "VfVkClusterUpload",
+      "48 89 5C 24 10 48 89 74 24 18 57 48 83 EC 20 8B B9 6C 02 00 00",
+      0x18801D0u, 0u },
+    /* Vulkan-only: allocates the single global host-mapped dynamic uniform ring buffer (DAT_146fd31f8) at 4 MB (0x400000), which wraps mid-frame on dense maps (>8,000 entities) while prior frames are still in flight. */
+    { "VfVkDynUboAlloc",
+      "40 53 48 81 EC 80 00 00 00 48 C7 44 24 38 FE FF FF FF",
+      0x19052A0u, 0u },
+    /* Vulkan-only: suballocates per-draw uniform blocks from DAT_146fd31f8 with a lock-free ring cursor (DAT_146fceaf0) wrapping at 0x400000. */
+    { "VfVkDynUboBind",
+      "40 55 56 57 41 54 41 55 41 56 41 57 48 81 EC D0 06 00 00",
+      0x1898FD0u, 0u },
     /* Vulkan-only: vulkan_pipelines.bin entry loader (FUN_141897bc0). Keeps *(entry+8)=0 so the caller skips absent campaign/MP renderProgs while suppressing the 31 stale cache-entry warnings. */
     { "VfVkPipelineRead",
       "40 53 55 56 57 41 56 48 83 EC 60 48 C7 44 24 20 FE FF FF FF 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 "
       "44 24 58 41 0F B6 E8",
       0x1897BC0u, 0u },
+    /* Vulkan-only: idVulkanStagingManager::Flush submits vkCmdCopyBuffer / vkCmdCopyBufferToImage transfers without a TRANSFER_WRITE -> MEMORY_READ|MEMORY_WRITE barrier before ending the command buffer. */
+    { "VfVkStagingFlush",
+      "48 89 5C 24 08 48 89 74 24 10 57 48 81 EC A0 00 00 00 48 63 41 08",
+      0x1A32C80u, 0u },
     /* _vmtr_dlc1..5.vmtr loader loop probes unshipped _vmtr_dlc5.vmtr (iVar3 < 6 -> iVar3 < 5). */
     { "VfVmtrLoadLoop",
       "48 8B C4 57 41 56 41 57 48 83 EC 60 48 C7 40 A8 FE FF FF FF 48 89 58 10 48 89 70 18 48 8B 05 ?? "
@@ -4133,9 +4157,9 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
     22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
     22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
-    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10,
-    33, 33, 33, 33, 33, 33, 10, 10, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33, 10, 10, 10, 26, 26, 26,
-    26,
+    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 10, 10, 10, 10, 10, 10, 10,
+    10, 10, 10, 10, 10, 10, 33, 33, 33, 33, 33, 33, 10, 10, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33,
+    10, 10, 10, 26, 26, 26, 26,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[25] = {
@@ -4167,7 +4191,7 @@ const sh_sig_check SH_SIGNATURE_CHECKS[25] = {
 };
 const size_t SH_SIGNATURE_CHECK_COUNT = 25;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[263] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[267] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AddTemplatesForNewObjects, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/level_templates.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
@@ -4387,6 +4411,7 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[263] = {
     { SH_SIG_VfArcadeInit, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfAudioLogCleanup, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_audio.c" },
     { SH_SIG_VfClipShutdown, 0x0u, -1, 18, SH_SIG_RELOCATES, 0xDu, "backend/vanilla_ik.c" },
+    { SH_SIG_VfClusterCollectLights, 0x0u, -1, 18, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_vk.c" },
     { SH_SIG_VfCmdExecToken, 0x0u, -1, 18, SH_SIG_RELOCATES, 0xDu, "backend/commands.c" },
     { SH_SIG_VfEndLevelDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfEndLevelInit, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
@@ -4413,6 +4438,9 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[263] = {
     { SH_SIG_VfSurfaceCommit, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_surface.c" },
     { SH_SIG_VfSurfaceProxyDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_surface.c" },
     { SH_SIG_VfTomeLoad, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
+    { SH_SIG_VfVkClusterInit, 0x0u, -1, 18, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_vk.c" },
+    { SH_SIG_VfVkClusterUpload, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_vk.c" },
+    { SH_SIG_VfVkStagingFlush, 0x0u, -1, 18, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_vk.c" },
     { SH_SIG_VfVtQueueInit, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_vt.c" },
     { SH_SIG_VfWorldDestroy, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_collision.c" },
     { SH_SIG_VmtrFindOrCreate, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/modvt.c" },
@@ -4432,4 +4460,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[263] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 263;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 267;

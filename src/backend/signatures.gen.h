@@ -832,6 +832,7 @@ typedef enum sh_sig_id {
     SH_SIG_VfChunkDelete,
     SH_SIG_VfClipDrain,
     SH_SIG_VfClipShutdown,
+    SH_SIG_VfClusterCollectLights,
     SH_SIG_VfCmdExecToken,
     SH_SIG_VfDeleteGuiPages,
     SH_SIG_VfDupEntPalette,
@@ -898,7 +899,12 @@ typedef enum sh_sig_id {
     SH_SIG_VfTraversalInvalid,
     SH_SIG_VfUpgradeRelease,
     SH_SIG_VfUpgradeTouch,
+    SH_SIG_VfVkClusterInit,
+    SH_SIG_VfVkClusterUpload,
+    SH_SIG_VfVkDynUboAlloc,
+    SH_SIG_VfVkDynUboBind,
     SH_SIG_VfVkPipelineRead,
+    SH_SIG_VfVkStagingFlush,
     SH_SIG_VfVmtrLoadLoop,
     SH_SIG_VfVtPoolInit,
     SH_SIG_VfVtQueueInit,
@@ -1161,6 +1167,7 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_VfArcadeInit 19
 #define SH_SIG_STEAL_VfAudioLogCleanup 15
 #define SH_SIG_STEAL_VfClipShutdown 18
+#define SH_SIG_STEAL_VfClusterCollectLights 18
 #define SH_SIG_STEAL_VfCmdExecToken 18
 #define SH_SIG_STEAL_VfEndLevelDestroy 15
 #define SH_SIG_STEAL_VfEndLevelInit 19
@@ -1187,6 +1194,9 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_VfSurfaceCommit 15
 #define SH_SIG_STEAL_VfSurfaceProxyDestroy 15
 #define SH_SIG_STEAL_VfTomeLoad 15
+#define SH_SIG_STEAL_VfVkClusterInit 18
+#define SH_SIG_STEAL_VfVkClusterUpload 15
+#define SH_SIG_STEAL_VfVkStagingFlush 18
 #define SH_SIG_STEAL_VfVtQueueInit 16
 #define SH_SIG_STEAL_VfWorldDestroy 14
 #define SH_SIG_STEAL_VmtrFindOrCreate 16

@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include "../src/backend/vanilla_fixes.h"
+#include "../src/backend/vanilla_vk.h"
 #include "../src/backend/signatures.h"
 #include "../src/backend/host_image.h"
 #include "image_map.h"
@@ -34,6 +35,8 @@ static void test_toggle_and_wants(void)
     CHECK(sh_vanilla_fixes_enabled() == 1);
     CHECK(sh_vanilla_fixes_wants_resource("remaplist.md6remap") == 1);
     CHECK(sh_vanilla_fixes_wants_resource("VULKAN_PIPELINES.BIN") == 1);
+    CHECK(sh_vanilla_fixes_wants_resource("generated/spirv/autoexposure.bspirv") == 1);
+    CHECK(sh_vanilla_fixes_wants_resource("generated\\SPIRV\\computepostprocess.bspirv") == 1);
     CHECK(sh_vanilla_fixes_wants_resource("generated\\decls\\articulatedfigure\\zion\\characters\\monsters\\pinky_auto.decl") == 1);
     CHECK(sh_vanilla_fixes_wants_resource("generated/maps/classic_palette_01/classic_palette_01.baas_monster24") == 1);
     CHECK(sh_vanilla_fixes_wants_resource("generated/maps/game/shell_map/shell_map.baas_botplayer") == 1);
@@ -273,6 +276,178 @@ static void test_strings(void)
     sh_vanilla_fixes_set_enabled(1);
 }
 
+static void wr_be32_t(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)((v >> 24) & 0xffu);
+    p[1] = (unsigned char)((v >> 16) & 0xffu);
+    p[2] = (unsigned char)((v >> 8) & 0xffu);
+    p[3] = (unsigned char)(v & 0xffu);
+}
+
+static void wr_le32_t(unsigned char *p, uint32_t v)
+{
+    p[0] = (unsigned char)(v & 0xffu);
+    p[1] = (unsigned char)((v >> 8) & 0xffu);
+    p[2] = (unsigned char)((v >> 16) & 0xffu);
+    p[3] = (unsigned char)((v >> 24) & 0xffu);
+}
+
+static uint32_t rd_le32_t(const unsigned char *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static void test_vk_bspirv_and_probes(void)
+{
+    unsigned char *out = NULL;
+    size_t out_len = 0;
+
+    printf("-- Vulkan .bspirv OpFOrdNotEqual->OpFUnordNotEqual and FMin/FMax constant-first repair + EnvProbe < 256\n");
+    {
+        /* Build a minimal valid v4 .bspirv with:
+         *   5-word SPIR-V header (bound = 32)
+         *   6-word OpExtInstImport %1 "GLSL.std.450" (op=11, wc=6)
+         *   6-word OpExtInstImport %2 "Other.ext"    (op=11, wc=6)
+         *   4-word OpConstant %10 %21 0x00000000     (op=43, wc=4) -- %21 is 0.0f constant
+         *   5-word OpFOrdNotEqual %9 %3 %20 %21      (op=182 -> 183 OpFUnordNotEqual)
+         *   7-word OpExtInst %10 %4 %1 FMax(40) %20 %21 (non-const, const -> swapped to %21, %20)
+         *   7-word OpExtInst %10 %5 %1 FMin(37) %21 %20 (already const-first -> untouched)
+         *   7-word OpExtInst %10 %6 %2 40 %20 %21       (other ext set -> untouched) */
+        enum { WORDS = 5 + 6 + 6 + 4 + 5 + 7 + 7 + 7 };
+        unsigned char bspirv[16 + WORDS * 4];
+        unsigned char *spv = bspirv + 16;
+        size_t w = 0;
+        memset(bspirv, 0, sizeof bspirv);
+        wr_be32_t(bspirv + 0, 4u);            /* version 4 */
+        wr_be32_t(bspirv + 4, 0xDEADBEEFu);   /* sourceHash preserved */
+        wr_be32_t(bspirv + 8, 0u);
+        wr_be32_t(bspirv + 12, WORDS * 4u);
+
+        wr_le32_t(spv + (w++) * 4, 0x07230203u);
+        wr_le32_t(spv + (w++) * 4, 0x00010000u);
+        wr_le32_t(spv + (w++) * 4, 0x00080001u);
+        wr_le32_t(spv + (w++) * 4, 32u);
+        wr_le32_t(spv + (w++) * 4, 0u);
+
+        /* w=5: OpExtInstImport %1 "GLSL.std.450" */
+        wr_le32_t(spv + (w + 0) * 4, (6u << 16) | 11u);
+        wr_le32_t(spv + (w + 1) * 4, 1u);
+        memcpy(spv + (w + 2) * 4, "GLSL.std.450\0\0\0\0", 16);
+        w += 6;
+
+        /* w=11: OpExtInstImport %2 "Other.ext" */
+        wr_le32_t(spv + (w + 0) * 4, (6u << 16) | 11u);
+        wr_le32_t(spv + (w + 1) * 4, 2u);
+        memcpy(spv + (w + 2) * 4, "Other.ext\0\0\0\0\0\0\0", 16);
+        w += 6;
+
+        /* w=17: OpConstant %10 %21 0.0f */
+        wr_le32_t(spv + (w + 0) * 4, (4u << 16) | 43u);
+        wr_le32_t(spv + (w + 1) * 4, 10u);
+        wr_le32_t(spv + (w + 2) * 4, 21u);
+        wr_le32_t(spv + (w + 3) * 4, 0u);
+        w += 4;
+
+        /* w=21: OpFOrdNotEqual(182) -> OpFUnordNotEqual(183) */
+        wr_le32_t(spv + (w + 0) * 4, (5u << 16) | 182u);
+        wr_le32_t(spv + (w + 1) * 4, 9u);
+        wr_le32_t(spv + (w + 2) * 4, 3u);
+        wr_le32_t(spv + (w + 3) * 4, 20u);
+        wr_le32_t(spv + (w + 4) * 4, 21u);
+        w += 5;
+
+        /* w=26: FMax(40) %20(non-const), %21(const) -> swapped to %21, %20 */
+        wr_le32_t(spv + (w + 0) * 4, (7u << 16) | 12u);
+        wr_le32_t(spv + (w + 1) * 4, 10u);
+        wr_le32_t(spv + (w + 2) * 4, 4u);
+        wr_le32_t(spv + (w + 3) * 4, 1u);
+        wr_le32_t(spv + (w + 4) * 4, 40u);
+        wr_le32_t(spv + (w + 5) * 4, 20u);
+        wr_le32_t(spv + (w + 6) * 4, 21u);
+        w += 7;
+
+        /* w=33: FMin(37) %21(const), %20(non-const) -> untouched */
+        wr_le32_t(spv + (w + 0) * 4, (7u << 16) | 12u);
+        wr_le32_t(spv + (w + 1) * 4, 10u);
+        wr_le32_t(spv + (w + 2) * 4, 5u);
+        wr_le32_t(spv + (w + 3) * 4, 1u);
+        wr_le32_t(spv + (w + 4) * 4, 37u);
+        wr_le32_t(spv + (w + 5) * 4, 21u);
+        wr_le32_t(spv + (w + 6) * 4, 20u);
+        w += 7;
+
+        /* w=40: Set %2 inst 40 %20 %21 -> untouched */
+        wr_le32_t(spv + (w + 0) * 4, (7u << 16) | 12u);
+        wr_le32_t(spv + (w + 1) * 4, 10u);
+        wr_le32_t(spv + (w + 2) * 4, 6u);
+        wr_le32_t(spv + (w + 3) * 4, 2u);
+        wr_le32_t(spv + (w + 4) * 4, 40u);
+        wr_le32_t(spv + (w + 5) * 4, 20u);
+        wr_le32_t(spv + (w + 6) * 4, 21u);
+        w += 7;
+
+        CHECK(w == WORDS);
+        CHECK(sh_vanilla_fixes_patch_resource("generated/spirv/computeautoexposure.cspv",
+                                              bspirv, sizeof bspirv, &out, &out_len) == 1);
+        CHECK(out != NULL && out_len == sizeof bspirv);
+        if (out) {
+            const unsigned char *ospv = out + 16;
+            /* Header and sourceHash untouched */
+            CHECK(memcmp(out, bspirv, 16) == 0);
+            CHECK(rd_le32_t(ospv + 21 * 4) == ((5u << 16) | 183u)); /* OpFUnordNotEqual */
+            CHECK(rd_le32_t(ospv + (26 + 4) * 4) == 40u);           /* still FMax */
+            CHECK(rd_le32_t(ospv + (26 + 5) * 4) == 21u);           /* const moved first */
+            CHECK(rd_le32_t(ospv + (26 + 6) * 4) == 20u);
+            CHECK(rd_le32_t(ospv + (33 + 5) * 4) == 21u);           /* already const-first */
+            CHECK(rd_le32_t(ospv + (33 + 6) * 4) == 20u);
+            CHECK(rd_le32_t(ospv + (40 + 5) * 4) == 20u);           /* other set untouched */
+            CHECK(rd_le32_t(ospv + (40 + 6) * 4) == 21u);
+            /* Second pass over already-repaired module returns 0 (no hits). */
+            {
+                unsigned char *out2 = NULL;
+                size_t out2_len = 0;
+                CHECK(sh_vanilla_vk_patch_bspirv(out, out_len, &out2, &out2_len) == 0);
+                CHECK(out2 == NULL);
+            }
+            HeapFree(GetProcessHeap(), 0, out);
+            out = NULL;
+        }
+
+        /* Malformed word count (wc=0) must be rejected cleanly with zero allocation. */
+        wr_le32_t(spv + 40 * 4, (0u << 16) | 12u);
+        CHECK(sh_vanilla_vk_patch_bspirv(bspirv, sizeof bspirv, &out, &out_len) == 0);
+        CHECK(out == NULL);
+    }
+
+    /* EnvProbe partition moves probes from indices >= 256 into non-probe slots < 256. */
+    {
+        typedef struct fake_light {
+            uint8_t pad[0x60];
+            int     kind;
+            int     id;
+        } fake_light;
+        static fake_light lights[320];
+        static void *cands[320];
+        int i, probes_hi = 0, probes_lo = 0;
+        for (i = 0; i < 320; i++) {
+            memset(&lights[i], 0, sizeof lights[i]);
+            lights[i].kind = (i == 3 || i == 260 || i == 319) ? 3 : 1;
+            lights[i].id = i;
+            cands[i] = &lights[i];
+        }
+        sh_vanilla_vk_partition_probes(cands, 320);
+        for (i = 0; i < 256; i++)
+            if (((fake_light *)cands[i])->kind == 3) probes_lo++;
+        for (i = 256; i < 320; i++)
+            if (((fake_light *)cands[i])->kind == 3) probes_hi++;
+        CHECK(probes_lo == 3 && probes_hi == 0);
+        /* Slot 3 was already an EnvProbe and must not be displaced. */
+        CHECK(((fake_light *)cands[3])->id == 3);
+        CHECK(((fake_light *)cands[0])->id == 260);
+        CHECK(((fake_light *)cands[1])->id == 319);
+    }
+}
+
 static void test_allowlists(void)
 {
     printf("-- targeted allowlist predicates (must never swallow user/mod errors)\n");
@@ -357,6 +532,7 @@ int main(int argc, char **argv)
     test_decl_and_block_patches();
     test_binary_repairs_and_synth();
     test_strings();
+    test_vk_bspirv_and_probes();
     test_allowlists();
     if (argc < 2) printf("[skip] executables (pass DOOMx64vk.exe and DOOMx64.exe)\n");
     for (i = 1; i < argc; i++) test_image(argv[i]);
