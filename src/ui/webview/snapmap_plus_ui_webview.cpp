@@ -610,35 +610,6 @@ void ui_send_entity_peek(int id)
     g_webview->PostWebMessageAsJson(json.c_str());
 }
 
-void ui_send_map_decl_snapshot()
-{
-    if (!g_webview) return;
-    int ready = 0;
-    int n = ui_collect_timed(&ready, "map-decl-check");
-    std::wstring json;
-    json.reserve((size_t)n * 220u + 128u);
-    json += L"{\"kind\":\"mapDeclSnapshot\",\"editorReady\":";
-    json += ready ? L"true" : L"false";
-    json += L",\"entities\":[";
-    int emitted = 0;
-    std::string declText, clsText, inhText, dnmText;
-    for (int i = 0; i < n; i++) {
-        const auto &e = g_ents[i];
-        if (e.id.compare(0, 16, "snapmaps/filter/") == 0) continue;
-        if (!ui_collect_state(e.eid, declText, clsText, inhText, dnmText)) continue;
-        if (emitted++) json += L",";
-        json += L"{\"eid\":";           json += std::to_wstring(e.eid);
-        json += L",\"id\":\"";          json += sh_webview_json::escape_wide(e.id.c_str());      json += L"\"";
-        json += L",\"name\":\"";        json += sh_webview_json::escape_wide(dnmText.c_str());   json += L"\"";
-        json += L",\"hidden\":";        json += e.hidden ? L"true" : L"false";
-        json += L",\"classname\":\"";   json += sh_webview_json::escape_wide(clsText.c_str());   json += L"\"";
-        json += L",\"inherit\":\"";     json += sh_webview_json::escape_wide(inhText.c_str());   json += L"\"";
-        json += L",\"decl\":\"";        json += sh_webview_json::escape_wide(declText.c_str());  json += L"\"}";
-    }
-    json += L"]}";
-    g_webview->PostWebMessageAsJson(json.c_str());
-}
-
 /* ---- Camera origin read/write ------------------------------------------------------------------ */
 
 static void ui_cam_write()

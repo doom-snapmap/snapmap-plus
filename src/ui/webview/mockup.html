@@ -201,9 +201,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     <div class="panel left-pane">
       <div class="panel-head">
         <span class="panel-title">Entities</span><span class="badge" id="entBadge">0</span>
-        <div class="panel-actions">
-          <button type="button" class="btn st-btn" id="checkMapDeclsBtn" disabled title="Scan every entity in the open map for declaration errors and Play-crash hazards" aria-label="Check Map"><span>Check Map</span></button>
-        </div>
       </div>
       <div class="panel-toolbar">
         <div class="filter-row">
@@ -223,13 +220,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           <label class="ui-check" title="The list follows whatever you select in the SnapMap 3D editor"><input type="checkbox" id="syncEditor"><span>Follow selection</span></label>
           <label class="ui-check" title="Selecting entities here selects them in the SnapMap 3D editor"><input type="checkbox" id="selectInEditor"><span>Select in 3D</span></label>
         </div>
-      </div>
-      <div class="map-probs" id="mapProblemsPanel" hidden>
-        <div class="map-probs-head">
-          <span class="map-probs-summary" id="mapProblemsSummary"></span>
-          <button type="button" class="icon-button map-probs-close" id="mapProblemsCloseBtn" title="Dismiss map check results" aria-label="Dismiss map check results"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-x"></use></svg></button>
-        </div>
-        <div class="map-probs-list" id="mapProblemsList" role="list"></div>
       </div>
       <div class="panel-body list" id="entityList"><div class="list-empty">Waiting for the map...</div></div>
     </div>
@@ -1272,7 +1262,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     if (d.kind === 'assetResult' && typeof declIntelReceiveAsset === 'function' && declIntelReceiveAsset(d)) return;
     if (d.kind === 'assetResult' && typeof modFilePreview !== 'undefined' && modFilePreview.receive(d)) return;
     if (d.kind === 'entityDeclPeek' && typeof onEntityDeclPeek === 'function') { onEntityDeclPeek(d); return; }
-    if (d.kind === 'mapDeclSnapshot' && typeof onMapDeclSnapshot === 'function') { onMapDeclSnapshot(d); return; }
     /* The Workbench stage sees every message; assetResult is its own and goes nowhere else. */
     if (typeof abTabMount !== 'undefined' && abTabMount && abTabMount.wb) {
       abTabMount.wb.dispatch(d);
@@ -1413,7 +1402,6 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // prefabs are file-based, and camera controls use their separate live bridge.
       tlCloseEditor();
       closeEntityEditor();
-      if (typeof clearMapDeclCheck === 'function') clearMapDeclCheck();
     } else if (d.kind === 'state') {
       if (d.eid !== primaryEid) return;
       // A failed refresh cannot safely coexist with an editable stale snapshot. Close the

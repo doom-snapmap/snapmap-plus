@@ -87,8 +87,7 @@ unpopulated list slots and orphaned items, checks all shipped `idDeclRenderParm`
 names and `Vec4` values, warns on non-editable runtime flags, and validates
 `bindParent` entity IDs against the open map and joint or tag names against the
 resolved `.md6` skeleton. Fixable diagnostics offer a one-click **Fix** button in
-the Problems bar, and **Check Map** in the Entities tab scans every placed entity
-before Play. The Description tab covers all 893 `idEntity` classes and 3,556
+the Problems bar. The Description tab covers all 893 `idEntity` classes and 3,556
 `entityDef` inherits.
 Door properties illustrate why those rules matter. SnapMap also writes
 `interaction.initalState` on caps. This graph path uses the game's spelling

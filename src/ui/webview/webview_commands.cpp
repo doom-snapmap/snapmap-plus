@@ -54,11 +54,6 @@ static void cmd_peek_entity(const std::wstring &json)
     }
 }
 
-static void cmd_check_map_entities(const std::wstring &)
-{
-    ui_send_map_decl_snapshot();
-}
-
 static void cmd_set_sync(const std::wstring &json)
 {
     int on = 0;
@@ -802,7 +797,6 @@ static const CmdRoute kCmdRoutes[] = {
     { L"perfList",             cmd_perf_list },
     { L"select",               cmd_select },
     { L"peekEntity",           cmd_peek_entity },
-    { L"checkMapEntities",     cmd_check_map_entities },
     { L"setSync",              cmd_set_sync },
     { L"save",                 cmd_save },
     { L"delete",               cmd_delete },

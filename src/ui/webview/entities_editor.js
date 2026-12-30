@@ -16,18 +16,10 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
   var declInheritCtxCache = Object.create(null);
   var declRigCache = Object.create(null);
   var declEntityPeekCache = Object.create(null);
-  var pendingJumpProblem = null;
-  var mapCheckInFlight = false;
 
   function stripEntityNoModule(id) {
     var s = String(id || '');
     return (s.length >= 12 && s.slice(-12) === ' (no module)') ? s.slice(0, -12) : s;
-  }
-  function shortEntityIdLabel(id, dispName) {
-    var clean = stripEntityNoModule(id);
-    var sl = clean.lastIndexOf('/');
-    var leaf = sl >= 0 ? clean.slice(sl + 1) : clean;
-    return dispName ? (leaf + ': ' + dispName) : (leaf || clean);
   }
   function declRequestAsset(stage, action, assetKind, name, cb) {
     if (typeof post !== 'function' || !name) return;
@@ -818,18 +810,6 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
     refreshDecl();   // programmatic .value writes fire no 'input' event -- re-tokenize/lint/paint explicitly
     refreshEntityProps(true);
     updateDirty();
-    if (typeof pendingJumpProblem !== 'undefined' && pendingJumpProblem && pendingJumpProblem.eid === d.eid) {
-      var pj = pendingJumpProblem;
-      pendingJumpProblem = null;
-      setEntitySubTab('declaration');
-      var targetDiag = null;
-      for (var pji = 0; pji < declProblems.length; pji++) {
-        var cand = declProblems[pji];
-        if (cand.tok.line === pj.line && cand.cat === pj.cat) { targetDiag = cand; break; }
-      }
-      if (!targetDiag && declProblems.length) targetDiag = declProblems[0];
-      if (targetDiag) requestAnimationFrame(function () { focusProblem(targetDiag); });
-    }
     if (!inheritsRequested) { inheritsRequested = true; post({cmd:'enumInherits'}); }  // full inherit list, once
     post({cmd:'enumClasses', inherit: d.inherit || ''});                                // classes valid for THIS inherit
     requestDesc();
@@ -972,159 +952,9 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
     requestDesc();
   }
 
-  function clearMapDeclCheck() {
-    mapCheckInFlight = false;
-    var panel = document.getElementById('mapProblemsPanel');
-    var btn = document.getElementById('checkMapDeclsBtn');
-    if (panel) { panel.hidden = true; }
-    var listEl = document.getElementById('mapProblemsList');
-    if (listEl) listEl.innerHTML = '';
-    if (btn) {
-      var hasEnts = typeof allEntities !== 'undefined' && Array.isArray(allEntities) && allEntities.length > 0;
-      btn.disabled = !hasEnts;
-    }
-  }
   function syncEntityListContext() {
     declEntityPeekCache = Object.create(null);
-    var btn = document.getElementById('checkMapDeclsBtn');
-    if (btn && !mapCheckInFlight) {
-      var hasEnts = typeof allEntities !== 'undefined' && Array.isArray(allEntities) && allEntities.length > 0;
-      btn.disabled = !hasEnts;
-    }
     if (typeof loaded === 'object' && loaded) refreshDecl();
-  }
-  function jumpToMapProblem(prob) {
-    if (!prob || typeof prob.eid !== 'number') return;
-    setEntitySubTab('declaration');
-    if (loadedEid === prob.eid) {
-      var hit = null;
-      for (var i = 0; i < declProblems.length; i++) {
-        if (declProblems[i].tok.line === prob.line && declProblems[i].cat === prob.cat) { hit = declProblems[i]; break; }
-      }
-      if (!hit && declProblems.length) hit = declProblems[0];
-      if (hit) focusProblem(hit);
-      return;
-    }
-    pendingJumpProblem = prob;
-    selectedEids = {};
-    selectedEids[prob.eid] = true;
-    anchorEid = prob.eid;
-    primaryEid = prob.eid;
-    var vIdx = visibleEids.indexOf(prob.eid);
-    if (vIdx >= 0) ensureEntityIndexVisible(vIdx);
-    updateSelDom();
-    refreshEditorForSelection();
-  }
-  function runMapDeclAudit(items) {
-    var panel = document.getElementById('mapProblemsPanel');
-    var summaryEl = document.getElementById('mapProblemsSummary');
-    var listEl = document.getElementById('mapProblemsList');
-    if (!panel || !summaryEl || !listEl) return;
-    var mapEnts = [];
-    for (var m = 0; m < items.length; m++) {
-      if (items[m].id && !isFilterUtilityEntity(items[m])) mapEnts.push(stripEntityNoModule(items[m].id));
-    }
-    var showHidden = !!(document.getElementById('showHidden') && document.getElementById('showHidden').checked);
-    var rows = [], errs = 0, crashes = 0, warns = 0, checked = 0;
-    for (var i = 0; i < items.length; i++) {
-      var ent = items[i];
-      if (isFilterUtilityEntity(ent) || (!showHidden && ent.hidden)) continue;
-      checked++;
-      var decl = declLanguage.naturalize(ent.decl || '');
-      var toks = declLanguage.tokenize(decl);
-      var parsed = declLanguage.parse(toks);
-      var inhLow = String(ent.inherit || '').toLowerCase();
-      var inhEntry = declInheritCtxCache[inhLow];
-      var ctx = {
-        inheritedLists: (inhEntry && inhEntry.data && inhEntry.data.lists) || null,
-        mapEntities: mapEnts,
-        selfEntityId: stripEntityNoModule(ent.id || '')
-      };
-      declLanguage.checkSchema(parsed.rootEntries, ent.classname || '', parsed.diags, ent.inherit || '',
-                               declProperties(ent.inherit || '', decl), ctx);
-      for (var j = 0; j < parsed.diags.length; j++) {
-        var dg = parsed.diags[j];
-        if (dg.sev === 'err') { errs++; if (dg.crash) crashes++; } else warns++;
-        rows.push({
-          eid: ent.eid,
-          id: ent.id || '',
-          name: ent.displayname || '',
-          sev: dg.sev,
-          crash: !!dg.crash,
-          cat: dg.cat,
-          line: dg.tok.line,
-          msg: dg.msg
-        });
-      }
-    }
-    rows.sort(function (a, b) {
-      return (b.crash ? 1 : 0) - (a.crash ? 1 : 0) ||
-             (a.sev === 'err' ? 0 : 1) - (b.sev === 'err' ? 0 : 1) ||
-             a.eid - b.eid || a.line - b.line;
-    });
-    if (!rows.length) {
-      summaryEl.innerHTML = '<span class="n-ok">No problems across ' + checked + ' entit' + (checked === 1 ? 'y' : 'ies') + '</span>';
-      listEl.innerHTML = '';
-    } else {
-      var parts = [];
-      if (errs) {
-        if (crashes === errs) parts.push('<span class="n-err">' + crashes + ' play-crash error' + (crashes > 1 ? 's' : '') + '</span>');
-        else if (crashes > 0) parts.push('<span class="n-err">' + errs + ' errors (' + crashes + ' play-crash)</span>');
-        else parts.push('<span class="n-err">' + errs + ' error' + (errs > 1 ? 's' : '') + '</span>');
-      }
-      if (warns) parts.push('<span class="n-warn">' + warns + ' warning' + (warns > 1 ? 's' : '') + '</span>');
-      summaryEl.innerHTML = parts.join(' &middot; ') + ' across ' + checked + ' entities';
-      listEl.innerHTML = rows.map(function (r, idx) {
-        var entLbl = shortEntityIdLabel(r.id, r.name);
-        return '<div class="map-prob-row" role="button" tabindex="0" data-mp-idx="' + idx + '" title="' +
-          esc(stripEntityNoModule(r.id) + ' (Ln ' + (r.line + 1) + '): ' + r.msg) + '">' +
-          '<span class="sev ' + r.sev + '">' + iconSvg(r.sev === 'err' ? 'triangle-alert' : 'circle-info') + '</span>' +
-          '<span class="map-prob-ent">' + esc(entLbl) + '</span>' +
-          '<span class="map-prob-msg">' + esc(r.msg) + '</span></div>';
-      }).join('');
-      var domRows = listEl.querySelectorAll('.map-prob-row');
-      Array.prototype.forEach.call(domRows, function (el, idx) {
-        el.addEventListener('click', function () { jumpToMapProblem(rows[idx]); });
-        el.addEventListener('keydown', function (e) {
-          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); jumpToMapProblem(rows[idx]); }
-        });
-      });
-    }
-    panel.hidden = false;
-  }
-  function onMapDeclSnapshot(d) {
-    mapCheckInFlight = false;
-    var btn = document.getElementById('checkMapDeclsBtn');
-    if (btn) {
-      var hasEnts = typeof allEntities !== 'undefined' && Array.isArray(allEntities) && allEntities.length > 0;
-      btn.disabled = !hasEnts;
-    }
-    if (!d || !d.ok) {
-      if (typeof toast === 'function') toast('Could not read map declarations. Open a map in the SnapMap editor first.', 'warn');
-      return;
-    }
-    var items = Array.isArray(d.entities) ? d.entities : [];
-    var uniqueInherits = Object.create(null), pending = 0;
-    for (var i = 0; i < items.length; i++) {
-      var inh = String(items[i].inherit || '').trim();
-      if (!inh || isFilterUtilityEntity(items[i])) continue;
-      var low = inh.toLowerCase();
-      if (uniqueInherits[low]) continue;
-      uniqueInherits[low] = inh;
-    }
-    var keys = Object.keys(uniqueInherits);
-    for (var k = 0; k < keys.length; k++) {
-      var slug = uniqueInherits[keys[k]];
-      var cached = declInheritCtxCache[keys[k]];
-      if (!cached || cached.loading) {
-        pending++;
-        ensureInheritContext(slug, function () {
-          pending--;
-          if (pending === 0) runMapDeclAudit(items);
-        });
-      }
-    }
-    if (pending === 0) runMapDeclAudit(items);
   }
   var entityPropsInspector = null;
   var entityPropsSyncing = false;
@@ -1429,22 +1259,6 @@ if (typeof SnapmapDecl === 'undefined' && typeof require === 'function') {
     }
   }
   bindEntitySubTabs();
-  var checkMapBtn = document.getElementById('checkMapDeclsBtn');
-  if (checkMapBtn) {
-    checkMapBtn.addEventListener('click', function () {
-      if (mapCheckInFlight) return;
-      mapCheckInFlight = true;
-      checkMapBtn.disabled = true;
-      post({cmd: 'checkMapEntities'});
-    });
-  }
-  var mapProbsClose = document.getElementById('mapProblemsCloseBtn');
-  if (mapProbsClose) {
-    mapProbsClose.addEventListener('click', function () {
-      var panel = document.getElementById('mapProblemsPanel');
-      if (panel) panel.hidden = true;
-    });
-  }
 
   }
 

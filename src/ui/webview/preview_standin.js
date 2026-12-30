@@ -736,13 +736,6 @@ function previewHandle(o) {
     onMessage(ps ? {kind:'entityDeclPeek', eid:o.eid, ok:true, decl:ps.decl, classname:ps.classname, inherit:ps.inherit, displayname:ps.displayname}
                  : {kind:'entityDeclPeek', eid:o.eid, ok:false});
   }
-  else if (o.cmd === 'checkMapEntities') {
-    var snap = previewEnts.map(function (ent) {
-      var st = previewStates[ent.eid] || {decl:'edit = {}', classname:'idEntity', inherit:'snapmaps/unknown', displayname:ent.name || ''};
-      return {eid:ent.eid, id:ent.id, hidden:!!ent.hidden, classname:st.classname, inherit:st.inherit, displayname:st.displayname || ent.name || '', decl:st.decl};
-    });
-    onMessage({kind:'mapDeclSnapshot', ok:true, entities:snap});
-  }
   else if (o.cmd === 'save') {
     // preview only: fake the backend's validation so all three toast colors are demoable.
     // empty classname -> failed (red); a non-"id" classname -> refused (amber); else saved (green).
