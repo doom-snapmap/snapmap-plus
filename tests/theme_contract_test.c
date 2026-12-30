@@ -176,10 +176,13 @@ int main(int argc, char **argv)
     CHECK(strstr(html, "aria-label=\"Camera X coordinate\"") != NULL);
     CHECK(strstr(html, "aria-label=\"Camera Y coordinate\"") != NULL);
     CHECK(strstr(html, "aria-label=\"Camera Z coordinate\"") != NULL);
+    CHECK(strstr(html, "id=\"camCopyBtn\"") != NULL);
+    CHECK(strstr(html, "aria-label=\"Copy camera coordinates as Vec3\"") != NULL);
     CHECK(strstr(html, "> Lock position</label>") != NULL);
     CHECK(count_text(html, "id=\"camX\"") == 1);
     CHECK(count_text(html, "id=\"camY\"") == 1);
     CHECK(count_text(html, "id=\"camZ\"") == 1);
+    CHECK(count_text(html, "id=\"camCopyBtn\"") == 1);
     /* The status bar carries no heartbeat stamp: nothing acts on it. */
     CHECK(strstr(html, "id=\"stamp\"") == NULL && strstr(html, "Updated: ") == NULL);
     CHECK(strstr(html,
@@ -208,7 +211,7 @@ int main(int argc, char **argv)
     CHECK(strstr(html,
           ".statusbar { display: grid; grid-template-columns: minmax(0, 1fr) auto;") != NULL);
     CHECK(strstr(html,
-          "grid-template-columns: repeat(3, minmax(0, 1fr)) auto;") != NULL);
+          "grid-template-columns: repeat(3, minmax(0, 1fr)) auto auto;") != NULL);
     CHECK(strstr(html,
           ".panel-head { display: flex; align-items: center; gap: 8px; height: 40px; min-height: 40px;") != NULL);
     CHECK(strstr(html,
@@ -260,6 +263,8 @@ int main(int argc, char **argv)
     CHECK(strstr(html,
           "setCamField('camX', d.x); setCamField('camY', d.y); setCamField('camZ', d.z);") != NULL);
     CHECK(strstr(html, "function camVal(") != NULL);
+    CHECK(strstr(html, "function formatCamVec3()") != NULL);
+    CHECK(strstr(html, "function parseVec3Text(") != NULL);
     CHECK(strstr(html, "post({cmd:'camLock'") != NULL);
     CHECK(strstr(html, "post({cmd:'camSet'") != NULL);
 

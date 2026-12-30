@@ -524,6 +524,7 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       <label>X <input type="text" id="camX" value="" inputmode="decimal" aria-label="Camera X coordinate"></label>
       <label>Y <input type="text" id="camY" value="" inputmode="decimal" aria-label="Camera Y coordinate"></label>
       <label>Z <input type="text" id="camZ" value="" inputmode="decimal" aria-label="Camera Z coordinate"></label>
+      <button type="button" class="icon-button cam-copy-btn" id="camCopyBtn" title="Copy camera coordinates as Vec3" aria-label="Copy camera coordinates as Vec3"><svg class="ui-icon" aria-hidden="true" focusable="false"><use href="#icon-copy"></use></svg></button>
       <label class="cam-lock"><input type="checkbox" id="camLockChk"> Lock position</label>
     </div>
     <div class="status-group status-right">
@@ -1857,14 +1858,60 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   function fmtNum(v) { var n = Number(v); return isFinite(n) ? String(parseFloat(n.toFixed(6))) : '0'; }
   function camVal(id) { var n = parseFloat(document.getElementById(id).value); return isFinite(n) ? n : 0; }
   function setCamField(id, v) { var el = document.getElementById(id); if (document.activeElement !== el) el.value = fmtNum(v); }
+  function formatCamVec3() {
+    return '{ x = ' + fmtNum(camVal('camX')) + '; y = ' + fmtNum(camVal('camY')) + '; z = ' + fmtNum(camVal('camZ')) + '; }';
+  }
+  function parseVec3Text(raw) {
+    if (typeof raw !== 'string') return null;
+    var s = raw.trim();
+    if (!s) return null;
+    var numRe = '[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][-+]?\\d+)?';
+    var declRe = new RegExp('^\\{?\\s*["\']?x["\']?\\s*[:=]\\s*(' + numRe + ')\\s*[;,]\\s*["\']?y["\']?\\s*[:=]\\s*(' + numRe + ')\\s*[;,]\\s*["\']?z["\']?\\s*[:=]\\s*(' + numRe + ')\\s*;?\\s*\\}?\\s*;?$', 'i');
+    var m = declRe.exec(s);
+    if (!m) {
+      var tupleRe = new RegExp('^\\(?\\s*(' + numRe + ')(?:\\s*,\\s*|\\s+)(' + numRe + ')(?:\\s*,\\s*|\\s+)(' + numRe + ')\\s*\\)?$');
+      m = tupleRe.exec(s);
+    }
+    if (!m) return null;
+    var x = Number(m[1]), y = Number(m[2]), z = Number(m[3]);
+    if (!isFinite(x) || !isFinite(y) || !isFinite(z)) return null;
+    return { x: x === 0 ? 0 : x, y: y === 0 ? 0 : y, z: z === 0 ? 0 : z };
+  }
+  window.parseVec3Text = parseVec3Text;
   var flyToBtnEl = document.getElementById('flyToBtn');
   if (flyToBtnEl) flyToBtnEl.addEventListener('click', function(){ if (selCount() === 1) flyToEntity(primaryEid); });
+  var camCopyTimer = 0;
+  var camCopyBtnEl = document.getElementById('camCopyBtn');
+  if (camCopyBtnEl) camCopyBtnEl.addEventListener('click', function(){
+    var vecText = formatCamVec3();
+    copyText(vecText);
+    setIcon(camCopyBtnEl, 'check');
+    camCopyBtnEl.classList.add('copied');
+    if (camCopyTimer) clearTimeout(camCopyTimer);
+    camCopyTimer = setTimeout(function(){
+      setIcon(camCopyBtnEl, 'copy');
+      camCopyBtnEl.classList.remove('copied');
+      camCopyTimer = 0;
+    }, 1400);
+    toast('Copied camera Vec3', 'ok');
+  });
   document.getElementById('camLockChk').addEventListener('change', function(){
     if (this.checked) post({cmd:'camLock', on:1, x:camVal('camX'), y:camVal('camY'), z:camVal('camZ')});
     else post({cmd:'camLock', on:0});
   });
   ['camX','camY','camZ'].forEach(function(id){
-    document.getElementById(id).addEventListener('change', function(){
+    var camInput = document.getElementById(id);
+    camInput.addEventListener('change', function(){
+      post({cmd:'camSet', x:camVal('camX'), y:camVal('camY'), z:camVal('camZ')});
+    });
+    camInput.addEventListener('paste', function(e){
+      var clip = (e.clipboardData && e.clipboardData.getData) ? e.clipboardData.getData('text/plain') : '';
+      var parsed = parseVec3Text(clip);
+      if (!parsed) return;
+      e.preventDefault();
+      document.getElementById('camX').value = fmtNum(parsed.x);
+      document.getElementById('camY').value = fmtNum(parsed.y);
+      document.getElementById('camZ').value = fmtNum(parsed.z);
       post({cmd:'camSet', x:camVal('camX'), y:camVal('camY'), z:camVal('camZ')});
     });
   });

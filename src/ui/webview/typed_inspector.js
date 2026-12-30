@@ -1170,6 +1170,19 @@ var SnapmapTypedInspector = (function () {
             var res = commitEdit(key, readVec(), { clamp: true });
             if (res.ok) inp.value = String(res.value[axis]);
           });
+          inp.addEventListener('paste', function (e) {
+            if (field.readOnly) return;
+            var clip = (e.clipboardData && e.clipboardData.getData) ? e.clipboardData.getData('text/plain') : '';
+            var parseFn = (typeof window !== 'undefined' && typeof window.parseVec3Text === 'function') ? window.parseVec3Text : null;
+            var parsed = parseFn ? parseFn(clip) : null;
+            if (!parsed) return;
+            e.preventDefault();
+            axisInputs.x.value = String(parsed.x);
+            axisInputs.y.value = String(parsed.y);
+            axisInputs.z.value = String(parsed.z);
+            var res = commitEdit(key, readVec(), { clamp: true });
+            if (res.ok) axes.forEach(function (ax) { axisInputs[ax].value = String(res.value[ax]); });
+          });
           axisInputs[axis] = inp;
           cell.appendChild(inp);
           grid.appendChild(cell);

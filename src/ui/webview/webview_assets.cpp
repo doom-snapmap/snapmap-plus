@@ -541,16 +541,36 @@ void ui_send_arg_resclass(const char *resClass)
     ui_post_names(json, names);
 }
 
-static const ShEntDesc *ui_lookup_desc(const std::string &name)
+static std::string ui_ascii_lower(const std::string &s)
 {
-    static std::map<std::string, const ShEntDesc *> *idx = nullptr;
-    if (!idx) {
-        idx = new std::map<std::string, const ShEntDesc *>();
-        for (int i = 0; i < SH_ENTITY_DESCS_N; i++) (*idx)[SH_ENTITY_DESCS[i].name] = &SH_ENTITY_DESCS[i];
+    std::string out = s;
+    for (size_t i = 0; i < out.size(); i++) {
+        unsigned char c = (unsigned char)out[i];
+        if (c >= 'A' && c <= 'Z') out[i] = (char)(c + ('a' - 'A'));
+    }
+    return out;
+}
+
+static const ShEntDesc *ui_lookup_desc(const std::string &name, const char *kind)
+{
+    static std::map<std::string, const ShEntDesc *> *exact_idx = nullptr;
+    static std::map<std::string, const ShEntDesc *> *lower_idx = nullptr;
+    if (!exact_idx) {
+        exact_idx = new std::map<std::string, const ShEntDesc *>();
+        lower_idx = new std::map<std::string, const ShEntDesc *>();
+        for (int i = 0; i < SH_ENTITY_DESCS_N; i++) {
+            const ShEntDesc *d = &SH_ENTITY_DESCS[i];
+            std::string k = std::string(d->kind ? d->kind : "") + "\n" + (d->name ? d->name : "");
+            (*exact_idx)[k] = d;
+            (*lower_idx)[ui_ascii_lower(k)] = d;
+        }
     }
     if (name.empty()) return nullptr;
-    auto it = idx->find(name);
-    return it == idx->end() ? nullptr : it->second;
+    std::string key = std::string(kind ? kind : "") + "\n" + name;
+    auto it = exact_idx->find(key);
+    if (it != exact_idx->end()) return it->second;
+    auto lit = lower_idx->find(ui_ascii_lower(key));
+    return lit == lower_idx->end() ? nullptr : lit->second;
 }
 
 static void ui_json_desc_obj(std::wstring &json, const ShEntDesc *d)
@@ -563,9 +583,9 @@ void ui_send_desc(const char *inherit, const char *classname)
 {
     if (!g_webview) return;
     std::wstring json = L"{\"kind\":\"desc\",\"inherit\":";
-    ui_json_desc_obj(json, ui_lookup_desc(inherit ? inherit : ""));
+    ui_json_desc_obj(json, ui_lookup_desc(inherit ? inherit : "", "inherit"));
     json += L",\"class\":";
-    ui_json_desc_obj(json, ui_lookup_desc(classname ? classname : ""));
+    ui_json_desc_obj(json, ui_lookup_desc(classname ? classname : "", "class"));
     json += L"}";
     ui_post_json(json.c_str());
 }

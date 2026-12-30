@@ -146,6 +146,53 @@ async function checkExplorerChrome(page, theme, width) {
   assert.equal(result.buttons.length, 2);
   for (const button of result.buttons) assert.deepEqual(button, result.reference);
 }
+
+async function checkStatusbarCamera(page, theme, width) {
+  await page.setViewportSize({width, height: 660});
+  await page.evaluate(dark => applyTheme(dark, false), theme === 'dark');
+  const cam = await page.evaluate(() => {
+    document.getElementById('camX').value = '-2819.479';
+    document.getElementById('camY').value = '-519.53741';
+    document.getElementById('camZ').value = '164.384506';
+    const ids = ['camX', 'camY', 'camZ', 'camCopyBtn'];
+    const rects = ids.map(id => document.getElementById(id).getBoundingClientRect());
+    const heights = rects.map(r => Math.round(r.height));
+    const tops = rects.map(r => Math.round(r.top));
+    const btn = document.getElementById('camCopyBtn');
+    const bs = getComputedStyle(btn);
+    const fs = getComputedStyle(document.getElementById('camX'));
+    const bar = document.querySelector('.status-camera');
+    const fits = bar.scrollWidth <= bar.clientWidth + 1;
+    const rowTops = [...bar.children].map(el => Math.round(el.getBoundingClientRect().top));
+    let copied = null;
+    const origClip = navigator.clipboard && navigator.clipboard.writeText;
+    if (navigator.clipboard) navigator.clipboard.writeText = async txt => { copied = txt; };
+    btn.click();
+    const checkHref = btn.querySelector('use')?.getAttribute('href');
+    if (navigator.clipboard && origClip) navigator.clipboard.writeText = origClip;
+    setIcon(btn, 'copy');
+    btn.classList.remove('copied');
+    const parsedDecl = window.parseVec3Text('{ x = 12.5; y = -34; z = 56.25; }');
+    const parsedTuple = window.parseVec3Text('10, -20.5, 30');
+    const parsedSingle = window.parseVec3Text('42');
+    return {
+      heights, tops, fits, rowTops, copied, checkHref,
+      btnBorder: bs.borderStyle, btnRadius: bs.borderRadius, fieldRadius: fs.borderRadius,
+      parsedDecl, parsedTuple, parsedSingle
+    };
+  });
+  assert.deepEqual(cam.heights, [22, 22, 22, 22]);
+  assert.equal(new Set(cam.tops).size, 1);
+  assert.equal(new Set(cam.rowTops).size, 1);
+  assert.equal(cam.fits, true);
+  assert.equal(cam.btnBorder, 'solid');
+  assert.equal(cam.btnRadius, cam.fieldRadius);
+  assert.equal(cam.copied, '{ x = -2819.479; y = -519.53741; z = 164.384506; }');
+  assert.equal(cam.checkHref, '#icon-check');
+  assert.deepEqual(cam.parsedDecl, {x: 12.5, y: -34, z: 56.25});
+  assert.deepEqual(cam.parsedTuple, {x: 10, y: -20.5, z: 30});
+  assert.equal(cam.parsedSingle, null);
+}
 (async () => {
   const browser = await chromium.launch({channel: 'msedge'});
   try {
@@ -157,6 +204,7 @@ async function checkExplorerChrome(page, theme, width) {
       for (const width of [1120, 720]) {
         await check(page, theme, width);
         await checkExplorerChrome(page, theme, width);
+        await checkStatusbarCamera(page, theme, width);
       }
     }
   } finally { await browser.close(); }

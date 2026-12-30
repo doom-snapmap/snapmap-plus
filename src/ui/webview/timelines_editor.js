@@ -1359,6 +1359,24 @@
       if (e.target.id === 'tlSetTime') { e.preventDefault(); tlApplySetTime(); }
       else if (e.target.id === 'tlShiftDelta') { e.preventDefault(); tlApplyShift(); }
     });
+    bodyEl.addEventListener('paste', function(e){
+      var inp = e.target;
+      if (!inp || !inp.classList || !inp.classList.contains('ev-arg-vecn')) return;
+      if (inp.getAttribute('data-vectype') !== 'vec3') return;
+      var clip = (e.clipboardData && e.clipboardData.getData) ? e.clipboardData.getData('text/plain') : '';
+      var parsed = (typeof window !== 'undefined' && typeof window.parseVec3Text === 'function') ? window.parseVec3Text(clip) : null;
+      if (!parsed) return;
+      var wrap = inp.closest('.ev-vecn-fields');
+      if (!wrap) return;
+      var xEl = wrap.querySelector('[data-veckey="x"]');
+      var yEl = wrap.querySelector('[data-veckey="y"]');
+      var zEl = wrap.querySelector('[data-veckey="z"]');
+      if (!xEl || !yEl || !zEl) return;
+      e.preventDefault();
+      xEl.value = String(parsed.x); xEl.dispatchEvent(new Event('input', { bubbles: true }));
+      yEl.value = String(parsed.y); yEl.dispatchEvent(new Event('input', { bubbles: true }));
+      zEl.value = String(parsed.z); zEl.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     // Resizable Timeline Inspector splitter: matches .pane-splitter drag/keyboard/dblclick behavior and
     // keeps its width across tab switches and inspector close/reopen without using browser storage.
     (function initTlInspectorSplitter(){
