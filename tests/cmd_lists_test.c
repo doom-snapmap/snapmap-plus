@@ -177,11 +177,56 @@ int main(void)
     CHECK(!sh_cmd_map_target_allowed("verifiedExec", 2, 0));
     CHECK(!sh_cmd_map_target_allowed("vstr", 2, 0));
     CHECK(!sh_cmd_map_target_allowed("cvar_restart", 1, 0));
+    CHECK(!sh_cmd_map_target_allowed("writeConfig", 1, 0));
+    CHECK(!sh_cmd_map_target_allowed("bind", 3, 0));
+    CHECK(!sh_cmd_map_target_allowed("unbind", 2, 0));
+    CHECK(!sh_cmd_map_target_allowed("unbindall", 1, 0));
     CHECK(!sh_cmd_map_target_allowed("quit", 1, 0));
     CHECK(!sh_cmd_map_target_allowed("disconnect", 1, 0));
     CHECK(!sh_cmd_map_target_allowed("devmap", 2, 0));
     CHECK(!sh_cmd_map_target_allowed("sh_mods", 2, 1));
     CHECK(sh_cmd_map_target_allowed("sh_help", 1, 1));
+
+    /* Solo idTarget_Command protection: gameplay commands and CVar sets pass,
+     * while permanent config/keybind clobberers and mutating product commands
+     * are refused even in solo play. */
+    CHECK(sh_cmd_map_target_solo_allowed("givePlayerPerk", 2, 0));
+    CHECK(sh_cmd_map_target_solo_allowed("g_setting_hud_show", 2, 0));
+    CHECK(sh_cmd_map_target_solo_allowed("disconnect", 1, 0));
+    CHECK(!sh_cmd_map_target_solo_allowed("writeConfig", 1, 0));
+    CHECK(!sh_cmd_map_target_solo_allowed("cvar_restart", 1, 0));
+    CHECK(!sh_cmd_map_target_solo_allowed("bind", 3, 0));
+    CHECK(!sh_cmd_map_target_solo_allowed("unbind", 2, 0));
+    CHECK(!sh_cmd_map_target_solo_allowed("unbindall", 1, 0));
+    CHECK(!sh_cmd_map_target_solo_allowed("exec", 2, 0));
+    CHECK(!sh_cmd_map_target_solo_allowed("vstr", 2, 0));
+    CHECK(!sh_cmd_map_target_solo_allowed("sh_mods", 2, 1));
+    CHECK(sh_cmd_map_target_solo_allowed("sh_help", 1, 1));
+
+    /* Target CVar argument extraction and filesystem CVar blocking. */
+    cmds[0].name = "setviewpos";
+    cmds[0].handler = (void *)(uintptr_t)1;
+    cmds[1].name = "g_gravity";
+    cmds[1].handler = NULL;
+    CHECK(sh_cmd_map_target_cvar_allowed("g_gravity"));
+    CHECK(sh_cmd_map_target_cvar_allowed("g_setting_hud_show"));
+    CHECK(!sh_cmd_map_target_cvar_allowed("fs_savepath"));
+    CHECK(!sh_cmd_map_target_cvar_allowed("FS_BASEPATH"));
+    CHECK(!sh_cmd_map_target_cvar_allowed(""));
+    CHECK(sh_cmd_map_target_cvar_arg(sys, "setviewpos", "100", 5) == NULL);
+    CHECK(sh_cmd_map_target_cvar_arg(sys, "g_gravity", "500", 2) != NULL &&
+          !strcmp(sh_cmd_map_target_cvar_arg(sys, "g_gravity", "500", 2), "g_gravity"));
+    CHECK(sh_cmd_map_target_cvar_arg(sys, "r_fov", "95", 2) != NULL &&
+          !strcmp(sh_cmd_map_target_cvar_arg(sys, "r_fov", "95", 2), "r_fov"));
+    CHECK(sh_cmd_map_target_cvar_arg(sys, "seta", "r_gamma", 3) != NULL &&
+          !strcmp(sh_cmd_map_target_cvar_arg(sys, "seta", "r_gamma", 3), "r_gamma"));
+    CHECK(sh_cmd_map_target_cvar_arg(sys, "toggle", "g_setting_hud_show", 2) != NULL &&
+          !strcmp(sh_cmd_map_target_cvar_arg(sys, "toggle", "g_setting_hud_show", 2), "g_setting_hud_show"));
+    CHECK(sh_cmd_map_target_cvar_arg(sys, "cvarAdd", "g_fov", 3) != NULL &&
+          !strcmp(sh_cmd_map_target_cvar_arg(sys, "cvarAdd", "g_fov", 3), "g_fov"));
+    CHECK(sh_cmd_map_target_cvar_arg(sys, "reset", "g_gravity", 2) != NULL &&
+          !strcmp(sh_cmd_map_target_cvar_arg(sys, "reset", "g_gravity", 2), "g_gravity"));
+    CHECK(sh_cmd_map_target_cvar_arg(sys, "g_gravity", NULL, 1) == NULL);
 
     printf("cmd_lists_test: %d checks, %d failed\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

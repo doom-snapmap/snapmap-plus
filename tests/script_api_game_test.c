@@ -515,6 +515,46 @@ static void test_cvars(void)
     refused("api = 1\nconsole.set('g_locked', '2')\n", "\"console.set\" cannot set g_locked: the game only takes it when it starts");
     refused("api = 1\nconsole.set('logFile', '2')\n", "console.set cannot change logFile");
     refused("api = 1\nconsole.set('g_gravity', {})\n", "\"console.set\" needs the value as a number, true or false, or text, got a table");
+    sh_script_map_end();
+
+    /* Map-authored idTarget_Cvar and idTarget_Command CVar mutations on a
+     * scriptless map restore to the player's pre-map settings on mid-map exit
+     * (even when the map's own reset node later wrote a hardcoded default),
+     * preserve manual player console edits, and flush archived settings to the
+     * startup crash journal. */
+    g_archived = 1;
+    cvar_put("g_gravity", "110");
+    cvar_put("g_scale", "0.75");
+    CHECK(!sh_script_game_target_cvars_running());
+    {
+        char *b_grav = sh_script_game_cvar_read("g_gravity");
+        char *b_scale = sh_script_game_cvar_read("g_scale");
+        CHECK(b_grav && !strcmp(b_grav, "110") && b_scale && !strcmp(b_scale, "0.75"));
+        cvar_put("g_gravity", "70");
+        cvar_put("g_scale", "0.25");
+        CHECK(sh_script_game_target_cvar_note("g_gravity", b_grav, "70") == 1);
+        CHECK(sh_script_game_target_cvar_note("g_scale", b_scale, "0.25") == 1);
+        sh_map_cvars_flush();
+        free(b_grav);
+        free(b_scale);
+    }
+    CHECK(sh_script_game_target_cvars_running());
+    CHECK(strstr(g_journal, "\"name\":\"g_gravity\",\"was\":\"110\",\"set\":\"70\""));
+    /* Map's own cleanup node writes hardcoded stock default "80" instead of player's "110". */
+    cvar_put("g_gravity", "80");
+    CHECK(sh_script_game_target_cvar_note("g_gravity", "70", "80") == 1);
+    sh_map_cvars_flush();
+    CHECK(strstr(g_journal, "\"name\":\"g_gravity\",\"was\":\"110\",\"set\":\"80\""));
+    /* Player manually edits g_scale in the console mid-map; map teardown keeps player's edit
+     * while restoring g_gravity back to 110. */
+    cvar_put("g_scale", "1.25");
+    sh_script_game_map_cvars_end();
+    CHECK(!sh_script_game_target_cvars_running());
+    CHECK(!strcmp(g_cvars_fake[0].value, "110") && !strcmp(g_cvars_fake[2].value, "1.25"));
+    CHECK(!g_journal[0]);
+    g_archived = 0;
+    cvar_put("g_gravity", "1066");
+    cvar_put("g_scale", "0.5");
 }
 
 static void test_decls(void)

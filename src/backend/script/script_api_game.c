@@ -16,12 +16,18 @@
 
 static sh_script_game_ops g_ops;
 static int g_have_ops;
+static int g_target_cvars_held;
 #define OP(fn) (g_have_ops && g_ops.fn)
+
+#ifndef SH_SCRIPT_PURE
+int sh_script_player_start_tick(void);
+#endif
 
 void sh_script_api_game_set(const sh_script_game_ops *ops)
 {
     if (ops) { g_ops = *ops; g_have_ops = 1; }
     else { memset(&g_ops, 0, sizeof g_ops); g_have_ops = 0; }
+    g_target_cvars_held = 0;
     sh_map_cvars_writer(g_ops.cvar_journal);
     sh_map_cvars_journal_filter(g_ops.cvar_archived);
 }
@@ -824,9 +830,36 @@ static int set_script_cvar(void *context, const char *name, const char *value)
     return OP(cvar_set) ? g_ops.cvar_set(name, value) : -2;
 }
 
+char *sh_script_game_cvar_read(const char *name)
+{
+    return name && *name && OP(cvar_get) ? g_ops.cvar_get(name) : NULL;
+}
+
+int sh_script_game_target_cvar_note(const char *name, const char *before, const char *after)
+{
+    if (!name || !*name || !before || !after || !strcmp(before, after)) return 0;
+    if (sh_map_cvar_hold(SH_CVAR_SCRIPT, name, before, after, NULL, NULL) <= 0) return 0;
+    g_target_cvars_held = 1;
+#ifndef SH_SCRIPT_PURE
+    (void)sh_script_player_start_tick();
+#endif
+    return 1;
+}
+
+int sh_script_game_target_cvars_running(void)
+{
+    return g_target_cvars_held;
+}
+
+void sh_script_game_map_cvars_end(void)
+{
+    g_target_cvars_held = 0;
+    sh_map_cvars_end(SH_CVAR_SCRIPT, g_ops.cvar_get, set_script_cvar, NULL);
+}
+
 static void map_ended(void)
 {
-    sh_map_cvars_end(SH_CVAR_SCRIPT, g_ops.cvar_get, set_script_cvar, NULL);
+    sh_script_game_map_cvars_end();
     g_signals_wanted = 0;
 }
 

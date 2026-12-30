@@ -360,6 +360,7 @@ int sh_script_hooks_reload(void)
 #include "script_source.h"
 #include "api/ui/script_hud_text.h"
 #include "../commands.h"
+#include "../cmd_lists.h"
 #include "script_api_common.h"
 #include "api/render/script_api_combat.h"
 #include "api/weapon/weapon_objects.h"
@@ -562,12 +563,14 @@ static void map_close(int run_end_handlers)
 {
     g_script_warning = NULL;
     g_player_started = 0;
+    sh_cmd_map_target_clear();
     /* A map with built-in relays and no Lua states still owns reliable
      * queues. There is no VM closer to release those at this gate. */
     if (!g_open && (sh_skin_running() || sh_player_hud_running())) sh_script_net_reset();
     sh_skin_map_end();
     if (!g_open) {
         sh_player_hud_map_end();
+        sh_script_game_map_cvars_end();
         g_close_pending = 0;
         return;
     }
@@ -625,7 +628,8 @@ static void run_tick(void)
     if (on_main() != 1) return;
     memset(&s, 0, sizeof s);
     s.open = g_open;
-    int selections = sh_player_hud_running() || sh_skin_running();
+    int net_selections = sh_player_hud_running() || sh_skin_running();
+    int selections = net_selections || sh_script_game_target_cvars_running();
     if (!s.open && !g_script_warning && !selections) return;
     s.in_tick = g_in_tick;
     s.on_main = 1;
@@ -640,7 +644,7 @@ static void run_tick(void)
     }
     if (selections && !s.in_tick && s.loading == 0 && s.in_play == 1 && s.is_client >= 0) {
         g_in_tick = g_player_started = 1;
-        if (!s.open) sh_script_net_drain();
+        if (!s.open && net_selections) sh_script_net_drain();
         sh_skin_frame();
         if (!g_close_pending && sh_player_hud_running()) {
             sh_player_hud_frame();

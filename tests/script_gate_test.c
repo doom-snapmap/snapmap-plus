@@ -27,6 +27,10 @@ void sh_player_hud_frame(void) {}
 void sh_player_hud_map_end(void) {}
 void sh_player_hud_install(void) {}
 void sh_script_hud_tick(void) {}
+static int target_cvars_active, target_cvars_ends, target_cmd_clears;
+void sh_cmd_map_target_clear(void) { target_cmd_clears++; }
+int sh_script_game_target_cvars_running(void) { return target_cvars_active; }
+void sh_script_game_map_cvars_end(void) { target_cvars_active = 0; target_cvars_ends++; }
 static int hud_depth, hud_hits;
 void sh_hud_hit_begin(sh_hud_hit_scope *h, void *p, void *a, void *i)
 { (void)h; (void)p; (void)a; (void)i; hud_depth++; }
@@ -562,6 +566,18 @@ int main(void)
     CHECK(cancel_selection && !skin_active && net_resets == 2);
     sh_script_hooks_map_cancel(1);
     CHECK(!g_script_warning);
+    /* Vanilla map target cvars close on load screen / editor transition with zero Lua VMs and zero net drains. */
+    map(0, 0);
+    CHECK(gate(SH_SCRIPT_GATE_PLAY) && !sh_script_hooks_open());
+    target_cvars_active = 1;
+    target_cvars_ends = target_cmd_clears = 0;
+    net_drains = net_resets = 0;
+    run_tick();
+    CHECK(target_cvars_active == 1 && target_cvars_ends == 0 && net_drains == 0);
+    g_editor_bytes[EDITOR_ACTIVE_BYTE] = 1;
+    run_tick();
+    g_editor_bytes[EDITOR_ACTIVE_BYTE] = 0;
+    CHECK(target_cvars_active == 0 && target_cvars_ends == 1 && target_cmd_clears == 1 && net_resets == 0);
     sh_script_source_set_policy(NULL);
     g_pinned = 0;
     g_test_game = NULL;

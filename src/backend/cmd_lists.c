@@ -266,7 +266,8 @@ int sh_cmd_map_target_allowed(const char *name, int argc, int product)
 {
     static const char *const denied[] = {
         "exec", "verifiedExec", "vstr", "cvar_restart", "cvarRestart",
-        "writeConfig", "quit", "exit", "disconnect", "leaveGame",
+        "writeConfig", "bind", "unbind", "unbindall",
+        "quit", "exit", "disconnect", "leaveGame",
         "map", "devmap", "spmap", "connect", "reconnect"
     };
     if (!name || !*name || argc <= 0) return 0;
@@ -275,6 +276,55 @@ int sh_cmd_map_target_allowed(const char *name, int argc, int product)
     for (size_t i = 0; i < sizeof denied / sizeof denied[0]; ++i)
         if (!_stricmp(name, denied[i])) return 0;
     return 1;
+}
+
+int sh_cmd_map_target_solo_allowed(const char *name, int argc, int product)
+{
+    static const char *const denied[] = {
+        "exec", "verifiedExec", "vstr", "cvar_restart", "cvarRestart",
+        "writeConfig", "bind", "unbind", "unbindall"
+    };
+    if (!name || !*name || argc <= 0) return 0;
+    if (product) return !_stricmp(name, "sh_help") || !_stricmp(name, "sh_listres") ||
+                         !_stricmp(name, "sh_spawninfo") || !_stricmp(name, "sh_entlist");
+    for (size_t i = 0; i < sizeof denied / sizeof denied[0]; ++i)
+        if (!_stricmp(name, denied[i])) return 0;
+    return 1;
+}
+
+int sh_cmd_map_target_cvar_allowed(const char *cvar_name)
+{
+    if (!cvar_name || !*cvar_name) return 0;
+    if (!_strnicmp(cvar_name, "fs_", 3)) return 0;
+    return 1;
+}
+
+const char *sh_cmd_map_target_cvar_arg(const uint8_t *cmdsys, const char *argv0, const char *argv1, int argc)
+{
+    static const char *const setters[] = {
+        "set", "seta", "sets", "setu", "sett",
+        "toggle", "toggleCvar", "reset", "resetCvar",
+        "add", "addToCvar", "addClamp", "addWrap",
+        "cvarAdd", "cvarMultiply", "cvarRandom",
+        "inc", "dec", "cycle"
+    };
+    void **full;
+    uint32_t n, cap;
+    if (!argv0 || !*argv0 || argc < 2) return NULL;
+    for (size_t i = 0; i < sizeof setters / sizeof setters[0]; ++i) {
+        if (!_stricmp(argv0, setters[i]))
+            return (argv1 && *argv1) ? argv1 : NULL;
+    }
+    if (cmdsys && list_read(cmdsys + SH_CMD_FULL_OFF, &full, &n, &cap) && full) {
+        __try {
+            for (uint32_t i = 0; i < n; ++i) {
+                const void *const *row = (const void *const *)full[i];
+                if (row && row[0] && !_stricmp((const char *)row[0], argv0) && row[1] != NULL)
+                    return NULL;
+            }
+        } __except (EXCEPTION_EXECUTE_HANDLER) { return NULL; }
+    }
+    return argv0;
 }
 
 uint32_t sh_cmd_lists_unlock(uint8_t *cmdsys, uint32_t *left_out)

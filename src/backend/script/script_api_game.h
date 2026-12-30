@@ -47,6 +47,12 @@ void sh_script_api_game_register(void);
 /* Restore archived cvars that still hold the value a map set before quitting. */
 int sh_script_game_cvar_recover(const char *journal);
 
+/* Map-scoped rollback for idTarget_Cvar and idTarget_Command CVar mutations. */
+char *sh_script_game_cvar_read(const char *name);
+int   sh_script_game_target_cvar_note(const char *name, const char *before, const char *after);
+int   sh_script_game_target_cvars_running(void);
+void  sh_script_game_map_cvars_end(void);
+
 #ifndef SH_SCRIPT_PURE
 /* Once per process, on the main thread after the game read its settings (the frame poll): recover from the journal
  * a quit or crash left, then forget it. */

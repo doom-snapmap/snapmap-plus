@@ -31,11 +31,15 @@ int sh_cmd_online_allowed(const uint8_t *cmdsys, const char *name, int argc, int
 
 /* Authoritative host idTarget_Command::Activate queue: map-authored command
  * statements queued on the host may run gameplay commands and CVar sets in
- * shared sessions while still refusing product mutations and meta/file escapes. */
+ * shared sessions while still refusing product mutations, keybind/config
+ * clobbers, and meta/file escapes. */
 void sh_cmd_map_target_queue(const char *command_text);
 int sh_cmd_map_target_consume(const char *name);
 void sh_cmd_map_target_clear(void);
 int sh_cmd_map_target_allowed(const char *name, int argc, int product);
+int sh_cmd_map_target_solo_allowed(const char *name, int argc, int product);
+int sh_cmd_map_target_cvar_allowed(const char *cvar_name);
+const char *sh_cmd_map_target_cvar_arg(const uint8_t *cmdsys, const char *argv0, const char *argv1, int argc);
 
 /* Sets the flags and backfills the developer list without growing it.
  * Returns commands walked and counts those without room in *left_out. */

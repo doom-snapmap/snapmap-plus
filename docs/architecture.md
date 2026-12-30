@@ -646,7 +646,12 @@ queue drain does not schedule native maintenance or display engine dialogs.
 
 Console `sh` handlers run on the engine's command-execution thread. Shared
 sessions lock interactive console mutations while permitting authoritative host
-`idTarget_Command` map statements outside file, session and product escapes. Synchronous
+`idTarget_Command` map statements outside file, keybind, config, session and
+product escapes (permanent config and keybind clobberers such as `writeConfig`,
+`cvar_restart` and `bind`/`unbind*`, plus `fs_*` cvar writes, are refused from
+map target nodes in solo play as well). CVar changes made by `idTarget_Cvar` or
+`idTarget_Command` are recorded in the map cvar ledger and restored on map exit.
+Synchronous
 apply runs inline only when that thread is positively identified as DOOM's main
 thread. A known off-main caller copies its batch into the blocking marshal and
 waits for the main-thread command drain. Unknown identity, missing transport and
@@ -3953,8 +3958,10 @@ engine.
   allowed change. `console.command` registers a mod command and `console.run` submits one allowed command.
   `decl(type, name)` looks up a declaration and reads its class from the engine registry.
   `create_decl(type, name, text_or_table)` uses a name in the mod's namespace. For fields and cvars,
-  what a script sets is put back when the map ends (the runtime runs each
-  module's closer after the states close). A write into a decl (directly, or
+  what a script or a map target node (`idTarget_Cvar` / `idTarget_Command`) sets
+  is put back when the map ends (the runtime runs each module's closer after the
+  states close, and scriptless maps release target-held cvars at the map-close
+  gate). A write into a decl (directly, or
   through a pointer from an entity to a decl) is recorded by the decl's class
   and name and the field's path from it, never by address, and is put back by
   finding that decl and field again (`sh_rf_resolve_anchored`,

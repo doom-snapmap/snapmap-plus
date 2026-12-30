@@ -39,6 +39,8 @@
 #include "snapstack.h"
 #include "script/script_console.h"
 #include "script/script_runtime.h"
+#include "script/script_api_game.h"
+#include "map_cvars.h"
 #include "cvar_unlock.h"
 #include "particlemotion.h"
 #include "ribbonmotion.h"
@@ -1767,15 +1769,100 @@ typedef void (*target_cmd_activate_fn)(void *, void *);
 static target_cmd_activate_fn g_target_cmd_tramp;
 #define TARGET_CMD_TEXT_OFF 0xC98u
 
+typedef void (*target_cvar_activate_fn)(void *, void *);
+static target_cvar_activate_fn g_target_cvar_tramp;
+#define TARGET_CVAR_LIST_OFF   0xC88u
+#define TARGET_CVAR_COUNT_OFF  0xC90u
+#define TARGET_CVAR_STRIDE     0x60u
+#define TARGET_CVAR_KEY_OFF    0x10u
+#define TARGET_CVAR_MAX_ITEMS  4096
+
+typedef struct target_cvar_snap {
+    char *key;
+    char *before;
+} target_cvar_snap;
+
+static void target_cvar_detour(void *self, void *activator)
+{
+    target_cvar_snap stack_snaps[16];
+    target_cvar_snap *snaps = stack_snaps;
+    int count = 0, nsnap = 0, blocked = 0;
+    const uint8_t *list = NULL;
+
+    if (self) {
+        __try {
+            list = *(const uint8_t *const *)((const uint8_t *)self + TARGET_CVAR_LIST_OFF);
+            count = *(const int *)((const uint8_t *)self + TARGET_CVAR_COUNT_OFF);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+            list = NULL;
+            count = 0;
+        }
+    }
+    if (list && count > 0 && count <= TARGET_CVAR_MAX_ITEMS) {
+        if (count > (int)(sizeof stack_snaps / sizeof stack_snaps[0])) {
+            snaps = (target_cvar_snap *)calloc((size_t)count, sizeof *snaps);
+            if (!snaps) snaps = stack_snaps;
+        }
+        int cap = snaps == stack_snaps ? (int)(sizeof stack_snaps / sizeof stack_snaps[0]) : count;
+        for (int i = 0; i < count; ++i) {
+            const char *key = NULL;
+            __try { key = *(const char *const *)(list + (size_t)i * TARGET_CVAR_STRIDE + TARGET_CVAR_KEY_OFF); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { key = NULL; }
+            if (!key || !*key) continue;
+            if (!sh_cmd_map_target_cvar_allowed(key)) { blocked = 1; break; }
+            int dup = 0;
+            for (int k = 0; k < nsnap; ++k) {
+                if (!_stricmp(snaps[k].key, key)) { dup = 1; break; }
+            }
+            if (dup || nsnap >= cap) continue;
+            char *before = sh_script_game_cvar_read(key);
+            if (!before) continue;
+            char *kcopy = _strdup(key);
+            if (!kcopy) { free(before); continue; }
+            snaps[nsnap].key = kcopy;
+            snaps[nsnap].before = before;
+            nsnap++;
+        }
+    }
+
+    if (!blocked && g_target_cvar_tramp)
+        g_target_cvar_tramp(self, activator);
+
+    int noted = 0;
+    for (int k = 0; k < nsnap; ++k) {
+        if (!blocked) {
+            char *after = sh_script_game_cvar_read(snaps[k].key);
+            if (after) {
+                if (sh_script_game_target_cvar_note(snaps[k].key, snaps[k].before, after))
+                    noted = 1;
+                free(after);
+            }
+        }
+        free(snaps[k].key);
+        free(snaps[k].before);
+    }
+    if (snaps != stack_snaps) free(snaps);
+    if (noted) sh_map_cvars_flush();
+}
+
+static int install_target_cvar_guard(const uint8_t *base)
+{
+    sig_result r = {0};
+    if (sh_sig_resolve_id(base, SH_SIG_TargetCvarActivate, &r) != SIG_OK || !r.addr) return 0;
+    g_target_cvar_tramp = (target_cvar_activate_fn)hook_prepare((void *)r.addr, (void *)target_cvar_detour, 15);
+    if (!g_target_cvar_tramp) return 0;
+    if (hook_commit((void *)g_target_cvar_tramp) != B2_PATCH_OK && hook_unpatch((void *)g_target_cvar_tramp))
+        g_target_cvar_tramp = NULL;
+    return g_target_cvar_tramp && hook_is_installed((void *)g_target_cvar_tramp);
+}
+
 static void target_command_detour(void *self, void *activator)
 {
-    if (sh_script_dev_locked() && sh_script_realm() != SH_API_REALM_CLIENT && self) {
+    if (sh_script_realm() != SH_API_REALM_CLIENT && self) {
         const char *text = NULL;
         __try { text = *(const char *const *)((const uint8_t *)self + TARGET_CMD_TEXT_OFF); }
         __except (EXCEPTION_EXECUTE_HANDLER) { text = NULL; }
         if (text && text[0]) sh_cmd_map_target_queue(text);
-    } else if (!sh_script_dev_locked()) {
-        sh_cmd_map_target_clear();
     }
     if (g_target_cmd_tramp) g_target_cmd_tramp(self, activator);
 }
@@ -1799,13 +1886,13 @@ static void execute_checked(void *sys, idCmdArgs *a)
         g_execute(sys, a);
         return;
     }
+    const char *name = cmd_argv(a, 0);
+    int product = 0;
+    for (int i = 0; name && i < CMD_COUNT; ++i) {
+        if (!_stricmp(name, CMD_TABLE[i].name)) { product = 1; break; }
+    }
+    int from_map = sh_script_realm() != SH_API_REALM_CLIENT && sh_cmd_map_target_consume(name);
     if (sh_script_dev_locked()) {
-        const char *name = cmd_argv(a, 0);
-        int product = 0;
-        for (int i = 0; name && i < CMD_COUNT; ++i) {
-            if (!_stricmp(name, CMD_TABLE[i].name)) { product = 1; break; }
-        }
-        int from_map = sh_script_realm() != SH_API_REALM_CLIENT && sh_cmd_map_target_consume(name);
         /* Still drain jobs queued in solo. ae_run_item rechecks authority
          * and refuses the mutation while releasing the waiting caller. */
         int drain = name && argc == 1 &&
@@ -1817,8 +1904,29 @@ static void execute_checked(void *sys, idCmdArgs *a)
             sh_printf("This console action is unavailable in a shared session.\n");
             return;
         }
-    } else {
-        sh_cmd_map_target_clear();
+    } else if (from_map && !sh_cmd_map_target_solo_allowed(name, argc, product)) {
+        sh_printf("This console action is blocked from map command nodes.\n");
+        return;
+    }
+
+    if (from_map) {
+        const char *arg1 = argc >= 2 ? cmd_argv(a, 1) : NULL;
+        const char *cvar_cand = sh_cmd_map_target_cvar_arg((const uint8_t *)sys, name, arg1, argc);
+        if (cvar_cand) {
+            if (!sh_cmd_map_target_cvar_allowed(cvar_cand)) return;
+            char *cvar_name = _strdup(cvar_cand);
+            char *before = cvar_name ? sh_script_game_cvar_read(cvar_name) : NULL;
+            g_execute(sys, a);
+            if (before) {
+                char *after = sh_script_game_cvar_read(cvar_name);
+                if (after && sh_script_game_target_cvar_note(cvar_name, before, after))
+                    sh_map_cvars_flush();
+                free(after);
+                free(before);
+            }
+            free(cvar_name);
+            return;
+        }
     }
     g_execute(sys, a);
 }
@@ -1853,6 +1961,8 @@ int sh_commands_install(void *add_command, void *cmdsys, void *printf_disp, void
     }
     if (!install_target_command_guard(module_base))
         backend_log("commands: idTarget_Command detour unavailable; map commands share console permissions");
+    if (!install_target_cvar_guard(module_base))
+        backend_log("commands: idTarget_Cvar detour unavailable; map cvar nodes will not auto-restore");
     sh_cvar_unlock_start();
     if (!command_unlock_detour(add_command))
         backend_log("commands: the AddCommand detour did not install; later engine commands keep their flags");
