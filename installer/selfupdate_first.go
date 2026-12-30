@@ -30,6 +30,8 @@ var relaunchSelf = func(exe string, args []string) (int, error) {
 // Local data migration uses the running installer, including when a file is dropped onto it.
 func selfUpdateSkipsCommand(cmd string) bool {
 	switch cmd {
+	case "", "install", "update", "changelog":
+		return false
 	case "version", "--version", "-v", "help", "--help", "-h", "set-token", "url", "uninstall", "status", "migrate", "convert":
 		return true
 	}

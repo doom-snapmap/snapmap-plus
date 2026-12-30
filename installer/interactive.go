@@ -2,13 +2,19 @@ package main
 
 import (
 	"bufio"
+	"compress/zlib"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,7 +44,7 @@ func interactiveMain(installerChecked bool) {
 
 	latest := ""
 	if installed {
-		latest = latestDefaultTag()
+		latest = latestDefaultTag(strings.Contains(installedVersion, "-"))
 	}
 	enter := enterDefault(installed, installedVersion, latest)
 	legacyFix := false
@@ -161,14 +167,57 @@ func hasPendingOrPre10Content(doom, data string) bool {
 				return true
 			}
 		}
-		if !samePath(home, data) {
-			err := walkLibrary(filepath.Join(home, "prefabs"), func(file string, e fs.DirEntry, _ error) error {
-				if e.IsDir() || !strings.EqualFold(filepath.Ext(file), ".json") || strings.HasSuffix(strings.ToLower(file), ".meta.json") {
+		for _, sub := range []string{"rawmaps", "maps", "prefabs"} {
+			root := filepath.Join(home, sub)
+			if !plainPath(root) {
+				continue
+			}
+			stage := "Maps"
+			if sub == "prefabs" {
+				stage = "Prefabs"
+			}
+			err := walkLibrary(root, func(file string, e fs.DirEntry, _ error) error {
+				if e.IsDir() {
+					if sub == "rawmaps" && samePath(file, filepath.Join(root, "Updated saves", ".local")) {
+						return filepath.SkipDir
+					}
 					return nil
 				}
-				rel, err := filepath.Rel(home, file)
-				if err == nil && !earlierPathExists(filepath.Join(data, rel)) {
-					if raw, err := os.ReadFile(file); err == nil && isSnapMapDocument(raw, "Prefabs") {
+				low := strings.ToLower(file)
+				if strings.HasSuffix(low, ".meta.json") {
+					return nil
+				}
+				ext := strings.ToLower(filepath.Ext(file))
+				if ext == ".zip" {
+					if st, zerr := olderArchive(file, nil); zerr == nil && st != "" {
+						return errFound
+					}
+					return nil
+				}
+				if ext != ".json" && !(sub != "prefabs" && ext == ".rawmap") {
+					return nil
+				}
+				info, statErr := os.Stat(file)
+				if statErr != nil || info.Size() <= 0 || info.Size() > math.MaxInt32 {
+					return nil
+				}
+				var side []byte
+				if sub == "prefabs" && ext == ".json" {
+					sideFile := strings.TrimSuffix(file, filepath.Ext(file)) + ".meta.json"
+					if plainPath(sideFile) && isRegular(sideFile) {
+						side, _ = os.ReadFile(sideFile)
+					}
+				}
+				raw, readErr := os.ReadFile(file)
+				if readErr != nil {
+					return nil
+				}
+				if documentEvidence(raw, side) {
+					return errFound
+				}
+				if !samePath(home, data) {
+					rel, relErr := filepath.Rel(home, file)
+					if relErr == nil && !earlierPathExists(filepath.Join(data, rel)) && isSnapMapDocument(raw, stage) {
 						return errFound
 					}
 				}
@@ -187,8 +236,130 @@ func hasPendingOrPre10Content(doom, data string) bool {
 			}
 		}
 	}
+	for _, dir := range p.configuredRawmapDirs() {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			file := filepath.Join(dir, e.Name())
+			low := strings.ToLower(file)
+			if strings.HasSuffix(low, ".meta.json") || !plainPath(file) || !isRegular(file) {
+				continue
+			}
+			ext := strings.ToLower(filepath.Ext(file))
+			switch {
+			case ext == ".zip":
+				if st, zerr := olderArchive(file, nil); zerr == nil && st == "Maps" {
+					return true
+				}
+			case isRawmapDocExt(ext):
+				info, statErr := os.Stat(file)
+				if statErr != nil || info.Size() <= 0 || info.Size() > math.MaxInt32 {
+					continue
+				}
+				if raw, readErr := os.ReadFile(file); readErr == nil && documentEvidence(raw, nil) && exportStage(raw, nil) == "Maps" {
+					return true
+				}
+			}
+		}
+	}
 	if !keepOverrides && doom != "" && dirHasEntries(filepath.Join(doom, "base", "overrides")) {
 		return true
+	}
+	if doom != "" && hasPendingNativeSaves(p) {
+		return true
+	}
+	return false
+}
+
+func hasPendingNativeSaves(p *migrationPlan) bool {
+	saveRoot, err := nativeSaveRoot()
+	if err != nil || saveRoot == "" || !plainPath(saveRoot) {
+		return false
+	}
+	profiles, err := os.ReadDir(saveRoot)
+	if err != nil {
+		return false
+	}
+	for _, profile := range profiles {
+		dir := filepath.Join(saveRoot, profile.Name())
+		if _, err := strconv.ParseUint(profile.Name(), 10, 64); err != nil || !profile.IsDir() || !plainPath(dir) {
+			continue
+		}
+		slots, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, slot := range slots {
+			name := slot.Name()
+			if !slot.IsDir() || len(name) != 28 || !strings.EqualFold(name[:8], "SNAPMAPS") {
+				continue
+			}
+			id := name[8:]
+			if _, err := hex.DecodeString(id); err != nil {
+				continue
+			}
+			slotDir := filepath.Join(dir, name)
+			if !plainPath(slotDir) {
+				continue
+			}
+			title, err := nativeSlotTitle(slotDir, id)
+			if err != nil || title == "" {
+				continue
+			}
+			declPath := filepath.Join(slotDir, "map.decl")
+			if !plainPath(declPath) || !isRegular(declPath) {
+				continue
+			}
+			f, err := os.Open(declPath)
+			if err != nil {
+				continue
+			}
+			var scan nativeMapMarker
+			var original []byte
+			func() {
+				defer f.Close()
+				source := bufio.NewReader(f)
+				if _, err := source.Discard(4); err != nil {
+					return
+				}
+				z, err := zlib.NewReader(source)
+				if err != nil {
+					return
+				}
+				defer z.Close()
+				size, err := io.Copy(&scan, io.LimitReader(z, math.MaxInt32+1))
+				if err != nil || size > math.MaxInt32 || !scan.found {
+					return
+				}
+				if _, err := f.Seek(4, io.SeekStart); err != nil {
+					return
+				}
+				source.Reset(f)
+				if err := z.(zlib.Resetter).Reset(source, nil); err != nil {
+					return
+				}
+				raw, err := io.ReadAll(io.LimitReader(z, size+1))
+				if err == nil && int64(len(raw)) == size {
+					original = raw
+				}
+			}()
+			if len(original) == 0 || !documentEvidence(original, nil) {
+				continue
+			}
+			digest := fmt.Sprintf("%x", sha256.Sum256(original))
+			locFile, err := p.vanillaSlotFile(slotDir, digest)
+			if err != nil {
+				continue
+			}
+			if !plainPath(locFile) || !isRegular(locFile) {
+				return true
+			}
+		}
 	}
 	return false
 }
@@ -276,13 +447,13 @@ var noticeClient = &http.Client{Timeout: 5 * time.Second}
 
 // latestDefaultTag returns the default release tag, or an empty string when
 // the bounded update check fails. Failure suppresses only the notice.
-func latestDefaultTag() string {
+func latestDefaultTag(beta bool) string {
 	var list []ghRelease
 	if apiGetWith(noticeClient, releasesURL()+"?per_page=100", resolveToken(flags{}), &list) != nil {
 		return ""
 	}
 	sortReleases(list)
-	if pick := newestRelease(list, false); pick != nil {
+	if pick := newestRelease(list, beta); pick != nil {
 		return pick.TagName
 	}
 	return ""

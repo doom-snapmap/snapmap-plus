@@ -120,6 +120,9 @@ func (p *migrationPlan) describeItem(kind, name, path string) migrationItem {
 		}
 		break
 	}
+	if kind != "Prefab" && p.inRawmapDir(path) {
+		kind = "Rawmap"
+	}
 	if kind == "" {
 		kind = "Item"
 	}

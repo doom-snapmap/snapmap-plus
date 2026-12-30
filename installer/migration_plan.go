@@ -60,8 +60,10 @@ type migrationCheckpoint struct {
 
 type migrationPlan struct {
 	Roots         []string
-	Doom          string `json:",omitempty"`
+	RawmapDirs    []string `json:",omitempty"`
+	Doom          string   `json:",omitempty"`
 	Export        string
+	ExportDir     bool            `json:",omitempty"`
 	Scope         migrationScope  `json:",omitempty"`
 	BackupDir     string          `json:",omitempty"`
 	Deferred      []string        `json:",omitempty"`
@@ -112,6 +114,42 @@ func under(root, path string) bool {
 	return err == nil && rel != "." && filepath.IsLocal(rel)
 }
 
+func isAllowedExternalDocPath(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	return ext == ".json" || ext == ".rawmap" || ext == ".zip"
+}
+
+func allowsCompanionOrExportFile(export, path string) bool {
+	ext := strings.ToLower(filepath.Ext(export))
+	if ext == ".json" || ext == ".rawmap" {
+		if samePath(path, companionPath(export, 0)) {
+			return true
+		}
+		stem := strings.TrimSuffix(export, filepath.Ext(export))
+		tail, ok := strings.CutPrefix(path, stem+" (updated ")
+		if ok && strings.HasSuffix(tail, ").zip") {
+			i, err := strconv.Atoi(strings.TrimSuffix(tail, ").zip"))
+			if err == nil && i > 0 && samePath(path, companionPath(export, i)) {
+				return true
+			}
+		}
+	}
+	return samePath(path, export) || samePath(path, strings.TrimSuffix(export, filepath.Ext(export))+".meta.json")
+}
+
+func (p *migrationPlan) inRawmapDir(path string) bool {
+	if p.ExportDir && p.Export != "" && under(p.Export, path) {
+		return true
+	}
+	parent := filepath.Dir(path)
+	for _, dir := range p.RawmapDirs {
+		if samePath(parent, dir) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *migrationPlan) allows(path string) bool {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return false
@@ -120,23 +158,21 @@ func (p *migrationPlan) allows(path string) bool {
 		if under(pre10BackupsDir(p.data), path) {
 			return true
 		}
-		if strings.EqualFold(filepath.Ext(p.Export), ".json") {
-			if samePath(path, companionPath(p.Export, 0)) {
+		if p.ExportDir {
+			if under(p.Export, path) && isAllowedExternalDocPath(path) {
 				return true
 			}
-			stem := strings.TrimSuffix(p.Export, filepath.Ext(p.Export))
-			tail, ok := strings.CutPrefix(path, stem+" (updated ")
-			if ok && strings.HasSuffix(tail, ").zip") {
-				i, err := strconv.Atoi(strings.TrimSuffix(tail, ").zip"))
-				if err == nil && i > 0 && samePath(path, companionPath(p.Export, i)) {
-					return true
-				}
-			}
+			return under(filepath.Join(p.data, "cache", "content"), path)
 		}
-		if samePath(path, p.Export) || samePath(path, strings.TrimSuffix(p.Export, filepath.Ext(p.Export))+".meta.json") {
+		if allowsCompanionOrExportFile(p.Export, path) {
 			return true
 		}
 		return under(filepath.Join(p.data, "cache", "content"), path)
+	}
+	for _, dir := range p.RawmapDirs {
+		if samePath(filepath.Dir(path), dir) && isAllowedExternalDocPath(path) && !strings.HasSuffix(strings.ToLower(path), ".meta.json") {
+			return true
+		}
 	}
 	if samePath(path, filepath.Join(p.data, "cache", "legacy-placements.json")) {
 		return true

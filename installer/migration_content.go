@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -71,7 +73,26 @@ func historicalVariable(name, value string) bool {
 	return earlierCarrierName.MatchString(name) || earlierNavName.MatchString(name)
 }
 
+func isRawmapDocExt(ext string) bool {
+	return ext == ".json" || ext == ".rawmap"
+}
+
+func mayHoldEarlierDocumentMarkers(body, metadata []byte) bool {
+	if metadata != nil {
+		return true
+	}
+	for _, marker := range [][]byte{[]byte(`"snapmap-plus"`), []byte(`"snapmapPlus"`), []byte(`"smp`), []byte(`"smnav1.`)} {
+		if bytes.Contains(body, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 func documentEvidence(body, metadata []byte) bool {
+	if !mayHoldEarlierDocumentMarkers(body, metadata) {
+		return false
+	}
 	var root earlierObject
 	if json.Unmarshal(earlierJSONText(bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf})), &root) != nil {
 		return false
@@ -410,6 +431,177 @@ func (p *migrationPlan) stageDocument(src, dst, stage string, archive bool, pins
 	return nil
 }
 
+func (p *migrationPlan) configuredRawmapDirs() []string {
+	if p.data == "" || !plainPath(p.data) {
+		return nil
+	}
+	homes := p.legacyHomes()
+	var out []string
+	addCandidate := func(rawDir string) {
+		rawDir = strings.TrimSpace(rawDir)
+		if rawDir == "" || !filepath.IsAbs(rawDir) {
+			return
+		}
+		dir := filepath.Clean(rawDir)
+		if filepath.Dir(dir) == dir || !plainPath(dir) {
+			return
+		}
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			return
+		}
+		if p.Doom != "" && (samePath(dir, p.Doom) || under(p.Doom, dir)) {
+			return
+		}
+		for _, blocked := range []string{
+			backupsDir(p.data),
+			filepath.Join(p.data, "cache"),
+			filepath.Join(p.data, "mods"),
+			filepath.Join(p.data, "publishing"),
+			filepath.Join(p.data, "workshop"),
+		} {
+			if samePath(dir, blocked) || under(blocked, dir) {
+				return
+			}
+		}
+		for _, home := range homes {
+			if samePath(dir, home) {
+				return
+			}
+			for _, sub := range []string{"maps", "rawmaps", "prefabs", "mods", "overrides", "strings"} {
+				lib := filepath.Join(home, sub)
+				if samePath(dir, lib) || under(lib, dir) {
+					return
+				}
+			}
+		}
+		if slices.ContainsFunc(out, func(existing string) bool { return samePath(existing, dir) }) {
+			return
+		}
+		out = append(out, dir)
+	}
+	for _, home := range homes {
+		cfgFile := filepath.Join(home, "config.json")
+		if !plainPath(cfgFile) || !isRegular(cfgFile) {
+			continue
+		}
+		info, err := os.Stat(cfgFile)
+		if err != nil || info.Size() <= 0 || info.Size() > maxConfigBytes {
+			continue
+		}
+		raw, err := os.ReadFile(cfgFile)
+		if err != nil {
+			continue
+		}
+		var doc struct {
+			Settings map[string]any `json:"settings"`
+		}
+		if json.Unmarshal(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), &doc) != nil || doc.Settings == nil {
+			continue
+		}
+		for _, key := range []string{"dialogs.rawmap_load", "dialogs.rawmap_save"} {
+			if s, ok := doc.Settings[key].(string); ok {
+				addCandidate(s)
+			}
+		}
+	}
+	return out
+}
+
+func (p *migrationPlan) externalDocumentCandidate(file string, recursive bool, pins *earlierPins) (stage string, archive bool, ok bool) {
+	low := strings.ToLower(file)
+	if strings.HasSuffix(low, ".meta.json") || !plainPath(file) || !isRegular(file) {
+		return "", false, false
+	}
+	ext := strings.ToLower(filepath.Ext(file))
+	switch {
+	case ext == ".zip":
+		detected, needed, err := inspectMigrationArchive(file, pins)
+		if err != nil || !needed || detected == "" {
+			return "", false, false
+		}
+		if !recursive && detected != "Maps" {
+			return "", false, false
+		}
+		return detected, true, true
+	case isRawmapDocExt(ext):
+		info, err := os.Stat(file)
+		if err != nil || info.Size() <= 0 || info.Size() > math.MaxInt32 {
+			return "", false, false
+		}
+		var side []byte
+		if recursive && ext == ".json" {
+			sideFile := strings.TrimSuffix(file, filepath.Ext(file)) + ".meta.json"
+			if plainPath(sideFile) && isRegular(sideFile) {
+				side, _ = os.ReadFile(sideFile)
+			}
+		}
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			return "", false, false
+		}
+		canMentionPlacements := pins != nil && pins.placements != nil &&
+			(pins.placements.couldMention(raw) || len(pins.placements.byString) > 0 || pins.placements.preview != nil)
+		if !mayHoldEarlierDocumentMarkers(raw, side) && !canMentionPlacements {
+			return "", false, false
+		}
+		if recursive && p.ExportDir && pins != nil && pins.placements != nil && pins.placements.preview != nil && !documentEvidence(raw, side) {
+			if isSnapMapDocument(raw, exportStage(raw, side)) {
+				_ = p.previewPlacementOwners(file)
+			}
+		}
+		if !hasHistoricalEvidence(raw, side, pins) {
+			return "", false, false
+		}
+		st := exportStage(raw, side)
+		if !recursive && st != "Maps" {
+			return "", false, false
+		}
+		return st, false, true
+	default:
+		return "", false, false
+	}
+}
+
+func (p *migrationPlan) externalRawmapDir(dir string, recursive bool, pins *earlierPins) error {
+	if !plainPath(dir) {
+		return nil
+	}
+	processFile := func(file string) {
+		stage, archive, ok := p.externalDocumentCandidate(file, recursive, pins)
+		if !ok {
+			return
+		}
+		start, startEmpty := len(p.Changes), len(p.Empty)
+		if err := p.document(file, file, stage, archive, pins); err != nil {
+			p.rollbackTo(start, startEmpty)
+			kind := "Rawmap"
+			if stage == "Prefabs" {
+				kind = "Prefab"
+			}
+			p.skipKind(kind, filepath.Base(file), file, err)
+		}
+	}
+	if recursive {
+		return p.walkPlayerLibrary(dir, "Rawmap", func(file string, e fs.DirEntry, _ error) error {
+			if !e.IsDir() {
+				processFile(file)
+			}
+			return nil
+		})
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	for _, e := range entries {
+		if !e.IsDir() {
+			processFile(filepath.Join(dir, e.Name()))
+		}
+	}
+	return nil
+}
+
 func (p *migrationPlan) documents(pins *earlierPins) error {
 	scope := p.Scope.normalized()
 	var dirs []string
@@ -438,7 +630,8 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 					return nil
 				}
 				ext := strings.ToLower(filepath.Ext(file))
-				if (ext != ".json" && ext != ".zip") || strings.HasSuffix(strings.ToLower(file), ".meta.json") {
+				allowRawmapExt := sub != "prefabs" && ext == ".rawmap"
+				if (ext != ".json" && ext != ".zip" && !allowRawmapExt) || strings.HasSuffix(strings.ToLower(file), ".meta.json") {
 					return nil
 				}
 				rel, err := filepath.Rel(home, file)
@@ -464,6 +657,11 @@ func (p *migrationPlan) documents(pins *earlierPins) error {
 				p.rollback(cp)
 				p.skipItem("rawmap", filepath.Join(home, "rawmap.json"), err)
 			}
+		}
+	}
+	if scope.Rawmaps {
+		for _, dir := range p.RawmapDirs {
+			_ = p.externalRawmapDir(dir, false, pins)
 		}
 	}
 	return nil

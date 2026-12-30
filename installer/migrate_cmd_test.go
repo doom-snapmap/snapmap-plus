@@ -251,3 +251,68 @@ func TestUninstallPreservesPre10BackupsAndRestoresLegacyInstallerBackup(t *testi
 		t.Fatal("uninstall left empty installer cache or installer backups directory")
 	}
 }
+
+func TestMigrateIncludesConfiguredRawmapDialogFoldersAndDroppedFolder(t *testing.T) {
+	r := newUpdateRig(t, "v1.0.0-beta.25")
+	if err := saveRecord(&installRecord{Version: "v1.0.0-beta.25", DoomPath: r.doom, DoomBuild: build2024}); err != nil {
+		t.Fatal(err)
+	}
+	writeResourceIndex(t, r.doom,
+		testResource{"md6Def", "zion/objects/props_set/doors/bc_door_a.md6", "m1", 2, 1, 1, 0},
+	)
+	if err := os.Rename(filepath.Join(r.doom, "base", "gameresources.pindex"), filepath.Join(r.doom, "base", "snap_gameresources.pindex")); err != nil {
+		t.Fatal(err)
+	}
+	writeResourceIndex(t, r.doom,
+		testResource{"entityDef", "designsystems/door_tech_double", "e1", 1, 1, 1, 0},
+		testResource{"md6Def", "zion/objects/props_set/doors/bc_door_a.md6", "m1", 2, 1, 1, 0},
+	)
+
+	loadDir := t.TempDir()
+	saveDir := t.TempDir()
+	writeF(t, filepath.Join(r.data, "config.json"),
+		`{"schema_version":1,"settings":{"dialogs.rawmap_load":`+string(pinJSON(loadDir))+`,"dialogs.rawmap_save":`+string(pinJSON(saveDir))+`}}`)
+
+	doorsRow := `{\"id\":\"doors\",\"version\":\"0.0.0\",\"bundle\":\"` + strings.Repeat("3", 64) +
+		`\",\"size\":240257,\"names\":[\"designsystems/door_tech_double\",\"zion/objects/props_set/doors/bc_door_a.md6\"]}`
+	origExternal := `{"~type":"idSnapMap","version":111,"instances":[],"instanceEntities":{},` +
+		`"entities":[{"entityDef":{"className":"idProp_Coop","inherit":"snapmaps/props/new/barrel01","state":{"edit":{"renderModelInfo":{"model":"zion/objects/props_set/doors/bc_door_a.md6"}}},"~type":"idDeclEntityDef"},"uniqueId":4675,"~type":"idSnapEntity"}],` +
+		`"variables":{"allocCount":[0,0,0,0,1],"string":[{"info":{"name":"smpmod1.0.1","~type":"snapVarInfo_t"},"initialValue":"` + doorsRow + `"}]}}`
+	extRawmap := filepath.Join(loadDir, "Awareness_rawmap.json")
+	extDotRawmap := filepath.Join(saveDir, "Episode01.rawmap")
+	unrelatedJSON := filepath.Join(loadDir, "tsconfig.json")
+	unrelatedSubdirMap := filepath.Join(loadDir, "nested", "leave_alone.json")
+	writeF(t, extRawmap, origExternal)
+	writeF(t, extDotRawmap, `{"~type":"idSnapMap","entities":[],"instances":[],"snapmap-plus":{"format":1,"settings":{"bounds":"1;31000"}}}`)
+	writeF(t, unrelatedJSON, "// comments allowed in unrelated external JSON\n{\"compilerOptions\":{}}")
+	writeF(t, unrelatedSubdirMap, origExternal)
+
+	if err := runCommand("migrate", []string{"--rawmaps", "--yes"}, false); err != nil {
+		t.Fatalf("migrate --rawmaps with configured dialog folders: %v", err)
+	}
+	gotExternal := readF(t, extRawmap)
+	if strings.Contains(gotExternal, "smpmod1.0.1") || !strings.Contains(gotExternal, "zion/objects/props_set/doors/bc_door_a.md6") {
+		t.Fatalf("external smpmod1 campaign-door rawmap was not migrated cleanly: %s", gotExternal)
+	}
+	if !strings.Contains(readF(t, extDotRawmap), `"format":3`) {
+		t.Fatalf("external .rawmap file was not migrated: %s", readF(t, extDotRawmap))
+	}
+	if readF(t, unrelatedJSON) != "// comments allowed in unrelated external JSON\n{\"compilerOptions\":{}}" {
+		t.Fatal("unrelated external JSON was modified")
+	}
+	// Non-recursive dialog scan leaves nested subfolders untouched until explicitly migrated as a folder.
+	if readF(t, unrelatedSubdirMap) != origExternal {
+		t.Fatal("configured dialog folder scan unexpectedly recursed into nested subfolder")
+	}
+
+	// Explicit folder migration (e.g. drag-and-drop a rawmaps folder onto snapmap-plus.exe) migrates nested rawmaps too.
+	if !isMigrationFile(filepath.Join(loadDir, "nested")) {
+		t.Fatal("isMigrationFile rejected an existing rawmaps folder")
+	}
+	if err := runCommand("migrate", []string{filepath.Join(loadDir, "nested"), "--yes"}, false); err != nil {
+		t.Fatalf("migrate explicit folder: %v", err)
+	}
+	if strings.Contains(readF(t, unrelatedSubdirMap), "smpmod1.0.1") || !strings.Contains(readF(t, unrelatedSubdirMap), "zion/objects/props_set/doors/bc_door_a.md6") {
+		t.Fatalf("explicit folder migration did not convert nested rawmap: %s", readF(t, unrelatedSubdirMap))
+	}
+}

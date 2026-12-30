@@ -21,8 +21,8 @@ Usage:
   snapmap-plus update    [--doom <path>] [--release <tag>] [--beta] [--no-self] [--force] [--yes]
   snapmap-plus uninstall [--doom <path>] [--yes]
   snapmap-plus migrate   [--mods] [--maps] [--rawmaps] [--prefabs] [--doom <path>] [--yes]
-  snapmap-plus migrate   <map or prefab.json|export.zip> [--yes]
-  snapmap-plus convert   <map or prefab.json|export.zip> [--yes]
+  snapmap-plus migrate   <map or prefab.json|map.rawmap|export.zip|folder>... [--doom <path>] [--yes]
+  snapmap-plus convert   <map or prefab.json|map.rawmap|export.zip|folder>... [--doom <path>] [--yes]
   snapmap-plus changelog [<version>|latest|all]
   snapmap-plus status
   snapmap-plus version
@@ -130,18 +130,27 @@ func runCommand(cmd string, args []string, installerChecked bool) error {
 		return cmdMigrate(f, args)
 	case "convert":
 		files := []string{}
-		for _, a := range args {
-			if a != "--yes" && a != "-y" {
-				files = append(files, a)
+		for i := 0; i < len(args); i++ {
+			switch args[i] {
+			case "--doom":
+				i++
+			case "--yes", "-y", "--plain":
+			default:
+				files = append(files, args[i])
 			}
 		}
-		if len(files) != 1 {
-			return fmt.Errorf("choose one map, prefab or export file to update")
+		if len(files) < 1 {
+			return fmt.Errorf("choose a map, prefab, export file or rawmaps folder to update")
 		}
 		if checkDoomRunning() {
 			return fmt.Errorf("DOOM is running -- close it and run this again")
 		}
-		return convertWithConsent(appDataDir(), files[0], f.yes)
+		for _, target := range files {
+			if err := convertWithConsentDoom(f.doom, appDataDir(), target, f.yes); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "status":
 		return cmdStatus(f)
 	case "changelog":
@@ -172,8 +181,15 @@ func runCommand(cmd string, args []string, installerChecked bool) error {
 }
 
 func isMigrationFile(path string) bool {
-	ext := filepath.Ext(path)
-	return strings.EqualFold(ext, ".json") || strings.EqualFold(ext, ".zip")
+	ext := strings.ToLower(filepath.Ext(path))
+	if ext == ".json" || ext == ".rawmap" || ext == ".zip" {
+		return true
+	}
+	if path == "" || strings.HasPrefix(path, "-") || !plainPath(path) {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // flags holds the parsed command-line options.

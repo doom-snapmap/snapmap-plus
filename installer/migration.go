@@ -117,6 +117,13 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 		}
 		explicit = abs
 		p.Export = explicit
+		if plainPath(explicit) {
+			if info, statErr := os.Lstat(explicit); statErr == nil && info.IsDir() {
+				p.ExportDir = true
+			}
+		}
+	} else if scope.Rawmaps {
+		p.RawmapDirs = p.configuredRawmapDirs()
 	}
 	pending := migrationJournal(data)
 	if !plainPath(pending) {
@@ -154,8 +161,8 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 						return nil, func() {}, err
 					}
 				} else {
-					sameExport := (existing.Export == "" && p.Export == "") || samePath(existing.Export, p.Export)
-					if !samePathSlice(existing.Roots, p.Roots) || !sameExport || existing.Scope != p.Scope {
+					sameExport := (existing.Export == "" && p.Export == "") || (samePath(existing.Export, p.Export) && existing.ExportDir == p.ExportDir)
+					if !samePathSlice(existing.Roots, p.Roots) || !samePathSlice(existing.RawmapDirs, p.RawmapDirs) || !sameExport || existing.Scope != p.Scope {
 						return nil, func() {}, fmt.Errorf("another migration is pending; run its original command to finish")
 					}
 					return &existing, func() {}, nil
@@ -215,20 +222,26 @@ func planPlayerMigration(doom, data, explicit string, scope migrationScope, held
 	}
 	if explicit != "" {
 		progress.step("Checking selected export")
-		if !plainPath(explicit) || !isRegular(explicit) {
+		if !plainPath(explicit) {
+			err = fmt.Errorf("cannot read export %s", explicit)
+		} else if p.ExportDir {
+			pins.keepMissing = p.keepMissingPins
+			pins.placements.preview = p.stagePlacementOwners
+			err = p.externalRawmapDir(explicit, true, pins)
+		} else if !isRegular(explicit) {
 			err = fmt.Errorf("cannot read export %s", explicit)
 		} else if err = p.previewPlacementOwners(explicit); err == nil {
 			switch strings.ToLower(filepath.Ext(explicit)) {
 			case ".zip":
 				err = p.document(explicit, explicit, "", true, pins)
-			case ".json":
+			case ".json", ".rawmap":
 				if strings.HasSuffix(strings.ToLower(explicit), ".meta.json") {
 					err = fmt.Errorf("choose the prefab file beside %s", explicit)
 				} else {
 					err = p.document(explicit, explicit, "", false, pins)
 				}
 			default:
-				err = fmt.Errorf("choose a Snapmap+ JSON or ZIP file")
+				err = fmt.Errorf("choose a Snapmap+ JSON, rawmap or ZIP file")
 			}
 		}
 	} else {
@@ -459,7 +472,19 @@ func (p *migrationPlan) commit() error {
 }
 
 func convertWithConsent(data, file string, yes bool) error {
-	plan, done, err := preparePlayerMigration(earlierInstallDir(data), data, file)
+	return convertWithConsentDoom("", data, file, yes)
+}
+
+func convertWithConsentDoom(doom, data, file string, yes bool) error {
+	if doom == "" {
+		doom = earlierInstallDir(data)
+		if doom == "" && samePath(data, appDataDir()) {
+			if found, err := resolveDoom(""); err == nil {
+				doom = found
+			}
+		}
+	}
+	plan, done, err := preparePlayerMigration(doom, data, file)
 	defer done()
 	if err != nil {
 		var missing *missingEarlierPins
@@ -486,7 +511,7 @@ func convertWithConsent(data, file string, yes bool) error {
 }
 
 // cmdMigrate runs pre-1.0 data migration directly, for players already on 1.0 or wanting to
-// migrate one category (--mods, --maps, --rawmaps, --prefabs) or one file in isolation.
+// migrate one category (--mods, --maps, --rawmaps, --prefabs) or one file or folder in isolation.
 func cmdMigrate(f flags, args []string) error {
 	var files []string
 	for i := 0; i < len(args); i++ {
@@ -502,17 +527,19 @@ func cmdMigrate(f flags, args []string) error {
 		}
 	}
 	scope := migrationScope{Mods: f.mods, Maps: f.maps, Rawmaps: f.rawmaps, Prefabs: f.prefabs}
-	if len(files) > 1 {
-		return fmt.Errorf("choose at most one map, prefab or export file to migrate")
-	}
-	if len(files) == 1 {
+	if len(files) > 0 {
 		if scope.Mods || scope.Maps || scope.Rawmaps || scope.Prefabs {
-			return fmt.Errorf("cannot combine a file path with --mods, --maps, --rawmaps or --prefabs")
+			return fmt.Errorf("cannot combine a file or folder path with --mods, --maps, --rawmaps or --prefabs")
 		}
 		if checkDoomRunning() {
 			return fmt.Errorf("DOOM is running -- close it and run this again")
 		}
-		return convertWithConsent(appDataDir(), files[0], f.yes)
+		for _, target := range files {
+			if err := convertWithConsentDoom(f.doom, appDataDir(), target, f.yes); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 	if checkDoomRunning() {
 		return fmt.Errorf("DOOM is running -- close it and run this again (Snapmap+'s data can't be migrated while the game has it open)")

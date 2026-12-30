@@ -61,8 +61,8 @@ snapmap-plus install   [--doom <path>] [--local <dist-dir>] [--release <tag>] [-
 snapmap-plus update    [--doom <path>] [--release <tag>] [--beta] [--no-self] [--force] [--yes]
 snapmap-plus uninstall [--doom <path>] [--yes]
 snapmap-plus migrate   [--mods] [--maps] [--rawmaps] [--prefabs] [--doom <path>] [--yes]
-snapmap-plus migrate   <map or prefab.json|export.zip> [--yes]
-snapmap-plus convert   <map or prefab.json|export.zip> [--yes]
+snapmap-plus migrate   <map or prefab.json|map.rawmap|export.zip|folder>... [--doom <path>] [--yes]
+snapmap-plus convert   <map or prefab.json|map.rawmap|export.zip|folder>... [--doom <path>] [--yes]
 snapmap-plus changelog [<version>|latest|all]
 snapmap-plus status
 snapmap-plus version
@@ -236,7 +236,8 @@ After any install, update or migration:
   Migration moves old root files together, drops identical copies and keeps
   conflicts under `rawmap (previous)` or a numbered name. It removes an empty
   placeholder only when there is no companion. `migrate --rawmaps` includes
-  these files and the rest of `rawmaps`. The backend also handles old root
+  these files, the rest of `rawmaps`, and any external rawmap folders recorded
+  in `config.json` under `dialogs.rawmap_load` and `dialogs.rawmap_save`. The backend also handles old root
   files on startup.
   Recognized earlier `overrides` packages become mod folders during install, update or `migrate`.
   Migration matches string references to catalog keys regardless of capitalization.

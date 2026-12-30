@@ -139,6 +139,10 @@ func TestHasPendingOrPre10Content(t *testing.T) {
 			"pinned.json",
 			"rawmap.json",
 			"rawmap.zip",
+			"rawmaps/skirmish.json",
+			"rawmaps/chapter1.rawmap",
+			"maps/arena.json",
+			"prefabs/turret.json",
 		} {
 			data := t.TempDir()
 			switch rel {
@@ -149,8 +153,10 @@ func TestHasPendingOrPre10Content(t *testing.T) {
 			case "mods/assetsmod/assets/a.decl":
 				writeF(t, filepath.Join(data, "mods/assetsmod/mod.json"), `{"name":"x"}`)
 				writeF(t, filepath.Join(data, rel), "decl")
-			case "rawmap.json":
-				writeF(t, filepath.Join(data, rel), `{"snapmap-plus":{"format":1,"settings":{"bounds":"1;32000"}}}`)
+			case "rawmap.json", "rawmaps/skirmish.json", "rawmaps/chapter1.rawmap", "maps/arena.json":
+				writeF(t, filepath.Join(data, rel), `{"~type":"idSnapMap","entities":[],"snapmap-plus":{"format":1,"settings":{"bounds":"1;32000"}}}`)
+			case "prefabs/turret.json":
+				writeF(t, filepath.Join(data, rel), `{"~type":"idSnapEntityPrefab","entities":[],"snapmapPlus":{"format":1,"description":"Turret"}}`)
 			case "rawmap.zip":
 				migrationZip(t, filepath.Join(data, rel), `{"~type":"idSnapMap","snapmap-plus":{"format":1,"settings":{"bounds":"1;32000"}}}`)
 			default:
@@ -160,8 +166,27 @@ func TestHasPendingOrPre10Content(t *testing.T) {
 				t.Errorf("%s was not detected as pre-1.0 content", rel)
 			}
 		}
-		// Disabled overrides should not trigger on loose overrides alone.
+		// Configured dialogs.rawmap_load folder holding an earlier smpmod1.* rawmap triggers migrate offer.
 		data := t.TempDir()
+		extDir := t.TempDir()
+		writeF(t, filepath.Join(data, "config.json"), `{"schema_version":1,"settings":{"dialogs.rawmap_load":`+string(pinJSON(extDir))+`}}`)
+		writeF(t, filepath.Join(extDir, "Awareness_rawmap.json"),
+			`{"~type":"idSnapMap","entities":[],"instances":[],"instanceEntities":{},"version":111,"variables":{"string":[{"info":{"name":"smpmod1.0.1","~type":"snapVarInfo_t"},"initialValue":"{\"id\":\"doors\",\"version\":\"0.0.0\",\"bundle\":\"`+strings.Repeat("a", 64)+`\",\"size\":10,\"names\":[\"zion/objects/props_set/doors/bc_door_a.md6\"]}"}]}}`)
+		if !hasPendingOrPre10Content("", data) {
+			t.Fatal("earlier smpmod1 rawmap in dialogs.rawmap_load was not detected")
+		}
+		// Clean format-3 rawmaps in rawmaps/ and dialogs.rawmap_load do not falsely trigger pending migration.
+		cleanData := t.TempDir()
+		cleanExt := t.TempDir()
+		writeF(t, filepath.Join(cleanData, "config.json"), `{"schema_version":1,"settings":{"dialogs.rawmap_load":`+string(pinJSON(cleanExt))+`}}`)
+		writeF(t, filepath.Join(cleanData, "rawmaps", "clean.json"), `{"~type":"idSnapMap","entities":[],"instances":[]}`)
+		writeF(t, filepath.Join(cleanExt, "unrelated.json"), `// non-SnapMap JSON with comments`)
+		writeF(t, filepath.Join(cleanExt, "clean_rawmap.json"), `{"~type":"idSnapMap","entities":[],"instances":[]}`)
+		if hasPendingOrPre10Content("", cleanData) {
+			t.Fatal("clean rawmaps or unrelated external files falsely triggered pending migration")
+		}
+		// Disabled overrides should not trigger on loose overrides alone.
+		data = t.TempDir()
 		writeF(t, filepath.Join(data, "config.json"), `{"schema_version":1,"settings":{"overrides.user_enabled":false}}`)
 		writeF(t, filepath.Join(data, "overrides", "a.decl"), "decl")
 		if hasPendingOrPre10Content("", data) {

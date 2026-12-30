@@ -86,6 +86,15 @@ func (p *migrationPlan) collectSelfHealZips() []string {
 				}
 			}
 		}
+		for _, dir := range p.RawmapDirs {
+			if entries, err := os.ReadDir(dir); err == nil {
+				for _, e := range entries {
+					if !e.IsDir() && strings.EqualFold(filepath.Ext(e.Name()), ".zip") {
+						addZip(filepath.Join(dir, e.Name()))
+					}
+				}
+			}
+		}
 	}
 	if scope.Maps {
 		walkZips(filepath.Join(p.data, "maps"))
