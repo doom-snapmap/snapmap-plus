@@ -9,14 +9,47 @@ var SnapmapDecl = (function () {
       color: {r:'n:float', g:'n:float', b:'n:float', a:'n:float'}
     };
     var own = function (obj, key) { return Object.prototype.hasOwnProperty.call(obj, key); };
+    var renderParmsMap = Object.create(null), renderParmNames = [];
+    var superScriptsMap = Object.create(null), superScriptNames = [];
+    var baseListsMap = Object.create(null);
+    var nonEditMap = Object.create(null);
+    if (SCHEMA) {
+      if (SCHEMA.renderParms) {
+        renderParmNames = Object.keys(SCHEMA.renderParms).sort();
+        for (var rpi = 0; rpi < renderParmNames.length; rpi++) {
+          var rpk = renderParmNames[rpi], rpv = SCHEMA.renderParms[rpk];
+          renderParmsMap[rpk.toLowerCase()] = {
+            name: rpk,
+            kind: Array.isArray(rpv) ? (rpv[0] || 'Vec4') : 'Vec4',
+            defVal: Array.isArray(rpv) ? (rpv[1] || '') : ''
+          };
+        }
+      }
+      if (Array.isArray(SCHEMA.superScripts)) {
+        superScriptNames = SCHEMA.superScripts.slice();
+        for (var ssi = 0; ssi < superScriptNames.length; ssi++)
+          superScriptsMap[superScriptNames[ssi].toLowerCase()] = superScriptNames[ssi];
+      }
+      if (SCHEMA.baseLists) {
+        for (var blk in SCHEMA.baseLists) if (own(SCHEMA.baseLists, blk))
+          baseListsMap[blk.toLowerCase()] = SCHEMA.baseLists[blk];
+      }
+      if (SCHEMA.nonEditFields) {
+        for (var nek in SCHEMA.nonEditFields) if (own(SCHEMA.nonEditFields, nek)) {
+          var neSet = Object.create(null), neArr = SCHEMA.nonEditFields[nek] || [];
+          for (var nei = 0; nei < neArr.length; nei++) neSet[neArr[nei]] = true;
+          nonEditMap[nek] = neSet;
+        }
+      }
+    }
 
     // schema field specs are compact strings: "b" bool | "n:<t>" number | "s" string | "r:<t>" ref
     // (string-valued pointer) | "S:<struct>" nested block | "e:<enum>" | "A:<elem-spec>" array |
-    // "o:<label>" unchecked
+    // "L:<elem-spec>" idList (num + item[k]) | "o:<label>" unchecked
     function specArg(spec) { return spec.length > 2 ? spec.slice(2) : ''; }
     function specLabel(spec) {
       var k = spec[0], a = specArg(spec);
-      if (k === 'A') return specLabel(a) + '[]';
+      if (k === 'A' || k === 'L') return specLabel(a) + '[]';
       return k === 'b' ? 'bool' : k === 's' ? 'string' : (a || '?');
     }
     function unq(s) {
@@ -94,6 +127,7 @@ var SnapmapDecl = (function () {
         if ('{}=;(),!'.indexOf(ch) !== -1) { push('punc', i, i + 1); i++; continue; }
         push('bad', i, i + 1); i++;
       }
+      Object.defineProperty(toks, 'source', {value: text, enumerable: false});
       return toks;
     }
 
@@ -255,21 +289,25 @@ var SnapmapDecl = (function () {
         }
       }
       function parseValue(keyTok, depth) {
-        var v = peek();
-        if (v && v.text === '!') { next(); v = peek(); }   // override-block prefix: `key = ! { ... }`
+        var v = peek(), reset = false;
+        if (v && v.text === '!') { reset = true; next(); v = peek(); }   // override-block prefix: `key = ! { ... }`
         if (!v || v.text === '}' || v.isKey) { diag(keyTok, 'err', "Missing value for '" + keyTok.text + "'."); return null; }
         if (v.text === '{') {
-          next();
+          var openBrace = next();
           var blk = parseEntries(depth + 1);
-          if (!blk.closed) diag(v, 'err', "Unclosed '{' -- missing '}'.");
-          if (peek() && peek().text === ';') next();   // ';' after '}' is optional
-          return {kind:'block', entries: blk.entries};
+          if (!blk.closed) diag(openBrace, 'err', "Unclosed '{' -- missing '}'.");
+          var semi = (peek() && peek().text === ';') ? next() : null;   // ';' after '}' is optional
+          return {kind:'block', entries: blk.entries, reset: reset, openTok: openBrace, closeTok: blk.closeTok,
+                  end: semi ? semi.end : (blk.closeTok ? blk.closeTok.end : openBrace.end)};
         }
         if (v.text === '(') {
-          next();
-          var tp = parseTuple(v);
-          if (peek() && peek().text === ';') next();
-          else if (tp.closed) diag(v, 'err', "Missing ';' after ( ... ).");
+          var openParen = next();
+          var tp = parseTuple(openParen);
+          var semiTp = null;
+          if (peek() && peek().text === ';') semiTp = next();
+          else if (tp.closed) diag(openParen, 'err', "Missing ';' after ( ... ).");
+          tp.reset = reset;
+          tp.end = semiTp ? semiTp.end : (tp.closeTok ? tp.closeTok.end : openParen.end);
           return tp;
         }
         if (isScalarTok(v)) {
@@ -277,9 +315,12 @@ var SnapmapDecl = (function () {
           // bare multi-scalar: `size = 32 32 32;` -- absorb following non-key scalars into a tuple
           var items = [v];
           while (isScalarTok(peek()) && !peek().isKey) items.push(next());
-          if (peek() && peek().text === ';') next();
+          var semiSc = null;
+          if (peek() && peek().text === ';') semiSc = next();
           else diag(items[items.length - 1], 'err', "Missing ';' after this value.");
-          return items.length > 1 ? {kind:'tuple', items: items} : {kind:'scalar', val: v};
+          var endPos = semiSc ? semiSc.end : items[items.length - 1].end;
+          return items.length > 1 ? {kind:'tuple', items: items, reset: reset, end: endPos}
+                                  : {kind:'scalar', val: v, reset: reset, end: endPos};
         }
         diag(v, 'err', "Unexpected '" + v.text + "' after '" + keyTok.text + "'.");
         next();
@@ -289,10 +330,11 @@ var SnapmapDecl = (function () {
         var entries = [];
         while (true) {
           var t = peek();
-          if (!t) return {entries: entries, closed: depth === 0};
+          if (!t) return {entries: entries, closed: depth === 0, closeTok: null};
           if (t.text === '}') {
             if (depth === 0) { diag(next(), 'err', "Unmatched '}'."); continue; }
-            next(); return {entries: entries, closed: true};
+            var closeBrace = next();
+            return {entries: entries, closed: true, closeTok: closeBrace};
           }
           if (t.text === '{') {   // anonymous block (a decl file's outer { ... } wrapper)
             var open = next();
@@ -310,7 +352,8 @@ var SnapmapDecl = (function () {
             if (nx2 && (nx2.text === '=' || nx2.text === '{')) {
               if (nx2.text === '=') next();
               var val = parseValue(key, depth);
-              if (val) entries.push({key: key, kind: val.kind, entries: val.entries, items: val.items, val: val.val});
+              if (val) entries.push({key: key, kind: val.kind, entries: val.entries, items: val.items, val: val.val,
+                                     reset: !!val.reset, openTok: val.openTok || null, closeTok: val.closeTok || null, end: val.end});
               continue;
             }
             diag(key, 'err', "Expected '=' after '" + key.text + "'.");
@@ -324,6 +367,7 @@ var SnapmapDecl = (function () {
         }
       }
       var root = parseEntries(0);
+      if (typeof toks.source === 'string') Object.defineProperty(root.entries, 'source', {value: toks.source, enumerable: false});
       return {rootEntries: root.entries, diags: diags};
     }
 
@@ -331,17 +375,385 @@ var SnapmapDecl = (function () {
     var SCHEMA_SEV = { 'unknown-field': 'warn', 'type': 'warn', 'enum-value': 'warn', 'top': 'warn' };
     var DECL_META_KEYS = { inherit:1, 'class':1, expandInheritance:1, poolCount:1, poolGranularity:1,
                            editorVars:1, systemVars:1, entity:1, entityDef:1 };
+    var VEC_NUM_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?$/;
     function kindWord(spec) {
       var k = spec[0];
       return k === 'b' ? 'true or false' : k === 'n' ? 'a number (' + specArg(spec) + ')'
            : k === 's' ? 'a string' : k === 'r' ? 'a name/path (' + specArg(spec) + ')'
-           : k === 'e' ? 'a ' + specArg(spec) + ' value' : 'a value';
+           : k === 'e' ? 'a ' + specArg(spec) + ' value'
+           : k === 'L' ? 'a { num = ...; item[0] = ... } list' : 'a value';
     }
-    function sdiag(diags, tok, cat, msg) { diags.push({tok: tok, sev: SCHEMA_SEV[cat] || 'warn', cat: cat, msg: msg}); }
-    function checkEntry(e, spec, owner, diags) {
+    function sdiag(diags, tok, cat, msg, extra) {
+      var d = {tok: tok, sev: (extra && extra.sev) || SCHEMA_SEV[cat] || 'warn', cat: cat, msg: msg};
+      if (extra) {
+        if (extra.crash) d.crash = true;
+        if (extra.fix) d.fix = extra.fix;
+      }
+      diags.push(d);
+    }
+    function editDistanceBounded(a, b, maxD) {
+      var la = a.length, lb = b.length;
+      if (Math.abs(la - lb) > maxD) return maxD + 1;
+      var prev = new Array(lb + 1), cur = new Array(lb + 1);
+      for (var j = 0; j <= lb; j++) prev[j] = j;
+      for (var i = 1; i <= la; i++) {
+        cur[0] = i;
+        var rowMin = cur[0];
+        var ca = a.charCodeAt(i - 1);
+        for (var k = 1; k <= lb; k++) {
+          var cost = ca === b.charCodeAt(k - 1) ? 0 : 1;
+          var v = Math.min(prev[k] + 1, cur[k - 1] + 1, prev[k - 1] + cost);
+          if (i > 1 && k > 1 && ca === b.charCodeAt(k - 2) && a.charCodeAt(i - 2) === b.charCodeAt(k - 1))
+            v = Math.min(v, (prev2 ? prev2[k - 2] : v) + 1);
+          cur[k] = v;
+          if (v < rowMin) rowMin = v;
+        }
+        if (rowMin > maxD) return maxD + 1;
+        var prev2 = prev;
+        prev = cur;
+        cur = prev2 || new Array(lb + 1);
+      }
+      return prev[lb];
+    }
+    function bestCatalogGuess(name, candidates) {
+      if (!name || !candidates || !candidates.length) return '';
+      var q = name.toLowerCase();
+      if (q.length < 2 || q.length > 160) return '';
+      for (var i = 0; i < candidates.length; i++) {
+        if (candidates[i].toLowerCase() === q) return candidates[i];
+      }
+      var maxD = q.length >= 6 ? 2 : 1;
+      var best = '', bestD = maxD + 1, ties = 0;
+      for (var c = 0; c < candidates.length; c++) {
+        var cand = candidates[c], cl = cand.toLowerCase();
+        if (Math.abs(cl.length - q.length) > maxD) continue;
+        var d = editDistanceBounded(q, cl, maxD);
+        if (d < bestD) { bestD = d; best = cand; ties = 1; }
+        else if (d === bestD) { ties++; }
+      }
+      return (bestD <= maxD && ties === 1) ? best : '';
+    }
+    function stripNoModuleSuffix(id) {
+      var s = String(id || '');
+      return (s.length >= 12 && s.slice(-12) === ' (no module)') ? s.slice(0, -12) : s;
+    }
+    function shortEntityLabel(id) {
+      var s = stripNoModuleSuffix(id);
+      var sl = s.lastIndexOf('/');
+      return sl >= 0 ? s.slice(sl + 1) : s;
+    }
+    function resolveInheritedListsMap(inherit, context) {
+      var out = Object.create(null);
+      var base = inherit ? baseListsMap[String(inherit).toLowerCase()] : null;
+      if (base) {
+        for (var bk in base) if (own(base, bk)) out[bk] = base[bk];
+      }
+      if (context && context.inheritedLists && typeof context.inheritedLists === 'object') {
+        for (var ck in context.inheritedLists) if (own(context.inheritedLists, ck))
+          out[ck] = context.inheritedLists[ck];
+      }
+      return out;
+    }
+    function mergeEditsToSingleFix(sourceText, label, edits) {
+      if (typeof sourceText !== 'string' || !edits || !edits.length) return null;
+      var sorted = edits.slice().sort(function (a, b) { return a.from - b.from || a.to - b.to; });
+      for (var i = 1; i < sorted.length; i++) {
+        if (sorted[i].from < sorted[i - 1].to) return null;
+      }
+      var from = sorted[0].from, to = sorted[sorted.length - 1].to;
+      var out = '', pos = from;
+      for (var j = 0; j < sorted.length; j++) {
+        out += sourceText.slice(pos, sorted[j].from) + sorted[j].insert;
+        pos = sorted[j].to;
+      }
+      out += sourceText.slice(pos, to);
+      return {label: label, from: from, to: to, insert: out};
+    }
+    function buildListCompactFix(e, numEntry, explicitNum, itemEntries, baseNum, sourceText) {
+      if (typeof sourceText !== 'string' || !e.openTok || !e.closeTok) return null;
+      var dedup = Object.create(null), unique = [];
+      for (var i = 0; i < itemEntries.length; i++) {
+        var it = itemEntries[i];
+        if (!own(dedup, it.idx)) unique.push(it);
+        dedup[it.idx] = it;
+      }
+      unique.sort(function (a, b) { return a.idx - b.idx; });
+      var above = [];
+      for (var u = 0; u < unique.length; u++) {
+        if (unique[u].idx >= baseNum) above.push(unique[u]);
+      }
+      var targetNum = baseNum + above.length;
+      var edits = [], reindexed = false;
+      if (numEntry && numEntry.val) {
+        if (explicitNum !== targetNum)
+          edits.push({from: numEntry.val.start, to: numEntry.val.end, insert: String(targetNum)});
+      } else if (!numEntry && targetNum !== baseNum && e.entries.length) {
+        var firstStart = e.entries[0].key.start;
+        var ls = sourceText.lastIndexOf('\n', firstStart - 1);
+        var indent = ls >= 0 ? (/^[\t ]*/.exec(sourceText.slice(ls + 1, firstStart)) || [''])[0] : '\t';
+        edits.push({from: firstStart, to: firstStart, insert: 'num = ' + targetNum + ';\n' + indent});
+      }
+      for (var a = 0; a < above.length; a++) {
+        var wantIdx = baseNum + a;
+        if (above[a].idx !== wantIdx) {
+          var kt = above[a].entry.key;
+          var newKey = kt.type === 'str' ? JSON.stringify('item[' + wantIdx + ']') : ('item[' + wantIdx + ']');
+          edits.push({from: kt.start, to: kt.end, insert: newKey});
+          reindexed = true;
+        }
+      }
+      if (!edits.length) return null;
+      var lbl = reindexed ? ('Compact list (num = ' + targetNum + ')')
+              : (numEntry ? ('Set num = ' + targetNum) : ('Insert num = ' + targetNum));
+      return mergeEditsToSingleFix(sourceText, lbl, edits);
+    }
+    function checkRenderParmVec4Value(valTok, parmName, defVal, diags) {
+      var raw = unq(valTok.text).trim();
+      if (!raw) {
+        sdiag(diags, valTok, 'renderparm-value',
+          "Vec4 renderParm '" + parmName + "' cannot be empty (expected '{ x, y, z, w }' or a number).",
+          {sev: 'err', fix: {label: 'Insert default Vec4', from: valTok.start, to: valTok.end, insert: JSON.stringify(defVal || '{ 0, 0, 0, 0 }')}});
+        return;
+      }
+      var hasOpen = raw.charAt(0) === '{', hasClose = raw.charAt(raw.length - 1) === '}';
+      if (hasOpen || hasClose) {
+        var inner = raw.replace(/^\{/, '').replace(/\}$/, '').trim();
+        var tokens = inner ? inner.split(/[\s,]+/).filter(Boolean) : [];
+        var allNums = tokens.length >= 1 && tokens.length <= 4 && tokens.every(function (t) { return VEC_NUM_RE.test(t); });
+        var fmtFix = allNums ? {label: 'Format Vec4', from: valTok.start, to: valTok.end, insert: JSON.stringify('{ ' + tokens.join(', ') + ' }')} : null;
+        if (!hasOpen || !hasClose) {
+          sdiag(diags, valTok, 'renderparm-value',
+            "Unclosed '{ ... }' in Vec4 renderParm '" + parmName + "'.", {sev: 'err', fix: fmtFix});
+          return;
+        }
+        if (!inner) {
+          sdiag(diags, valTok, 'renderparm-value',
+            "Vec4 renderParm '" + parmName + "' has an empty '{ }' vector constant.",
+            {sev: 'err', fix: {label: 'Insert default Vec4', from: valTok.start, to: valTok.end, insert: JSON.stringify(defVal || '{ 0, 0, 0, 0 }')}});
+          return;
+        }
+        var commaParts = inner.split(',');
+        if (commaParts.length > 4 || tokens.length > 4) {
+          sdiag(diags, valTok, 'renderparm-value',
+            "Vec4 renderParm '" + parmName + "' has more than 4 components.", {sev: 'err'});
+          return;
+        }
+        for (var ci = 0; ci < commaParts.length; ci++) {
+          var part = commaParts[ci].trim();
+          if (!VEC_NUM_RE.test(part)) {
+            var missingComma = /\s/.test(part) && allNums;
+            sdiag(diags, valTok, 'renderparm-value',
+              missingComma
+                ? ("Missing comma in Vec4 renderParm '" + parmName + "' (DOOM requires '{ x, y, z, w }').")
+                : ("Invalid numeric term in Vec4 renderParm '" + parmName + "' (expected '{ x, y, z, w }')."),
+              {sev: 'err', fix: fmtFix});
+            return;
+          }
+        }
+        return;
+      }
+      if (VEC_NUM_RE.test(raw)) return;   // DOOM broadcasts a single bare float across x, y, z, w
+      var stripped = raw.replace(/^\(/, '').replace(/\)$/, '').trim();
+      var bareNums = stripped ? stripped.split(/[\s,]+/).filter(Boolean) : [];
+      if (bareNums.length >= 1 && bareNums.length <= 4 && bareNums.every(function (t) { return VEC_NUM_RE.test(t); })) {
+        sdiag(diags, valTok, 'renderparm-value',
+          "Vec4 renderParm '" + parmName + "' requires '{ ... }' braces (without braces DOOM reads only the first number).",
+          {sev: 'err', fix: {label: 'Wrap in { ... }', from: valTok.start, to: valTok.end, insert: JSON.stringify('{ ' + bareNums.join(', ') + ' }')}});
+      } else {
+        sdiag(diags, valTok, 'renderparm-value',
+          "Vec4 renderParm '" + parmName + "' expects '{ x, y, z, w }' or a numeric constant.", {sev: 'err'});
+      }
+    }
+    function checkRenderParmItem(se, idx, inheritedParmName, requiresParm, diags) {
+      if (se.kind !== 'block' || !se.entries) return;
+      var parmEntry = null, valEntry = null;
+      for (var i = 0; i < se.entries.length; i++) {
+        var k = unq(se.entries[i].key.text);
+        if (k === 'parm') parmEntry = se.entries[i];
+        else if (k === 'value') valEntry = se.entries[i];
+      }
+      var effectiveParm = '';
+      if (parmEntry) {
+        if (parmEntry.kind === 'scalar' && parmEntry.val && (parmEntry.val.type === 'str' || parmEntry.val.type === 'ident')) {
+          var rawParm = unq(parmEntry.val.text).trim();
+          if (!rawParm) {
+            sdiag(diags, parmEntry.val, 'renderparm',
+              "Play crash: empty renderParm 'parm' resolves to NULL and crashes DOOM on Play.",
+              {sev: 'err', crash: true});
+          } else if (renderParmNames.length) {
+            var info = renderParmsMap[rawParm.toLowerCase()];
+            if (!info) {
+              var guess = bestCatalogGuess(rawParm, renderParmNames);
+              var fix = guess ? {label: "Use '" + guess + "'", from: parmEntry.val.start, to: parmEntry.val.end, insert: JSON.stringify(guess)} : null;
+              sdiag(diags, parmEntry.val, 'renderparm',
+                "Play crash: '" + rawParm + "' is not a known DOOM 2016 renderParm (resolves to NULL on Play)." +
+                (guess ? " Did you mean '" + guess + "'?" : ''),
+                {sev: 'err', crash: true, fix: fix});
+            } else {
+              effectiveParm = info.name;
+            }
+          }
+        }
+      } else if (requiresParm) {
+        sdiag(diags, se.key, 'renderparm',
+          "Play crash: '" + unq(se.key.text) + "' omits 'parm', leaving a NULL renderParm slot on Play.",
+          {sev: 'err', crash: true});
+      } else if (inheritedParmName) {
+        effectiveParm = inheritedParmName;
+      }
+      if (effectiveParm && valEntry && valEntry.kind === 'scalar' && valEntry.val && valEntry.val.type === 'str') {
+        var rpMeta = renderParmsMap[effectiveParm.toLowerCase()];
+        if (rpMeta && rpMeta.kind === 'Vec4') {
+          checkRenderParmVec4Value(valEntry.val, rpMeta.name, rpMeta.defVal, diags);
+        }
+      }
+    }
+    function isJointFieldPath(path, owner) {
+      if (!path) return null;
+      if (path === 'bindInfo.bindToJoint' || /\.bindInfo\.bindToJoint$/.test(path)) return {target: 'parent', kind: 'joint'};
+      if (path === 'bindInfo.bindToTag' || /\.bindInfo\.bindToTag$/.test(path)) return {target: 'parent', kind: 'tag'};
+      if (/(?:^|\.)aimPointJoints\.item\[\d+\]\.name$/.test(path) || owner === 'idActor_idActorConstant_aimPointJoint_t')
+        return {target: 'self', kind: 'joint'};
+      if (/(?:^|\.)radiusDamageJoints\.item\[\d+\]$/.test(path)) return {target: 'self', kind: 'joint'};
+      return null;
+    }
+    function checkJointOrEntityValue(e, spec, owner, diags, path, rctx) {
+      if (!rctx || e.kind !== 'scalar' || !e.val || !(e.val.type === 'str' || e.val.type === 'ident')) return;
+      var raw = unq(e.val.text).trim();
+      if (!raw) return;
+      if (spec === 'r:idSSObject*' && superScriptNames.length) {
+        if (!own(superScriptsMap, raw.toLowerCase())) {
+          var ssGuess = bestCatalogGuess(raw, superScriptNames);
+          var ssFix = ssGuess ? {label: "Use '" + ssGuess + "'", from: e.val.start, to: e.val.end, insert: JSON.stringify(ssGuess)} : null;
+          sdiag(diags, e.val, 'superscript',
+            "'" + raw + "' is not a known DOOM 2016 SuperScript (idSSObject) class." +
+            (ssGuess ? " Did you mean '" + ssGuess + "'?" : ''),
+            {sev: 'warn', fix: ssFix});
+        }
+        return;
+      }
+      if (spec === 'r:idEntity*' && rctx.mapEntitySet && rctx.mapEntities && rctx.mapEntities.length) {
+        var normRef = stripNoModuleSuffix(raw);
+        if (!own(rctx.mapEntitySet, raw) && !own(rctx.mapEntitySet, normRef)) {
+          var entPool = rctx.selfEntityId
+            ? rctx.mapEntities.filter(function (id) { return id !== rctx.selfEntityId; })
+            : rctx.mapEntities;
+          var entGuess = bestCatalogGuess(normRef, entPool);
+          var entFix = entGuess ? {label: "Use '" + shortEntityLabel(entGuess) + "'", from: e.val.start, to: e.val.end, insert: JSON.stringify(entGuess)} : null;
+          sdiag(diags, e.val, 'entity-ref',
+            "Target entity '" + raw + "' does not exist in the open map." +
+            (entGuess ? " Did you mean '" + entGuess + "'?" : ''),
+            {sev: 'warn', fix: entFix});
+        }
+        return;
+      }
+      var jf = isJointFieldPath(path, owner);
+      if (jf && !(jf.target === 'self' && unq(e.key.text) === 'type')) {
+        var rig = jf.target === 'parent' ? rctx.parentRig : rctx.selfRig;
+        if (!rig) return;
+        if (rig.skinned === false) {
+          sdiag(diags, e.val, 'static-joint',
+            "Model '" + (rig.name || 'static mesh') + "' has no .md6 skeleton; " + jf.kind + " '" + raw + "' is ignored.",
+            {sev: 'warn', fix: {label: 'Clear ' + jf.kind, from: e.val.start, to: e.val.end, insert: '""'}});
+          return;
+        }
+        var names = jf.kind === 'tag' ? rig.tags : rig.joints;
+        if (rig.skinned && Array.isArray(names) && names.length) {
+          var low = raw.toLowerCase(), found = false;
+          for (var ji = 0; ji < names.length; ji++) {
+            if (names[ji].toLowerCase() === low) { found = true; break; }
+          }
+          if (!found) {
+            var jGuess = bestCatalogGuess(raw, names);
+            var jFix = jGuess ? {label: "Use '" + jGuess + "'", from: e.val.start, to: e.val.end, insert: JSON.stringify(jGuess)} : null;
+            sdiag(diags, e.val, 'unknown-joint',
+              (jf.kind === 'tag' ? "Tag '" : "Joint '") + raw + "' does not exist on skeleton '" + (rig.skeleton || rig.name || 'model') + "'." +
+              (jGuess ? " Did you mean '" + jGuess + "'?" : ''),
+              {sev: 'warn', fix: jFix});
+          }
+        }
+      }
+    }
+    function checkEntry(e, spec, owner, diags, path, rctx) {
       var k = spec[0];
       if (spec === 'o:idTypeInfoGraphPath') { spec = 'r:idTypeInfoGraphPath'; k = 'r'; }
-      if (k === 'o') return;   // lists/templates/unmapped types: unchecked by design
+      if (k === 'o') return;   // unmapped types: unchecked by design
+      if (k === 'L') {
+        var listElem = specArg(spec);
+        if (e.kind !== 'block') {
+          sdiag(diags, e.key, 'type', "'" + e.key.text + "' expects a { num = ...; item[0] = ... } list block.");
+          return;
+        }
+        var baseInfo = (rctx && rctx.inhLists && path && own(rctx.inhLists, path)) ? rctx.inhLists[path] : null;
+        var baseNum = (e.reset || !baseInfo) ? 0 : (baseInfo.num || 0);
+        var numEntry = null, explicitNum = null, byIndex = Object.create(null), itemEntries = [];
+        for (var li = 0; li < e.entries.length; li++) {
+          var le = e.entries[li], lk = unq(le.key.text);
+          if (lk === 'num') {
+            numEntry = le;
+            checkEntry(le, 'n:int', owner, diags, path ? (path + '.num') : 'num', rctx);
+            if (le.kind === 'scalar' && le.val && le.val.type === 'num' && /^-?\d+$/.test(le.val.text)) {
+              var pn = parseInt(le.val.text, 10);
+              if (pn < 0) sdiag(diags, le.val, 'type', "'num' cannot be negative.", {sev: 'err'});
+              else explicitNum = pn;
+            }
+            continue;
+          }
+          var im = /^item\[(\d+)\]$/.exec(lk);
+          if (im) {
+            var idx = parseInt(im[1], 10);
+            if (own(byIndex, idx)) {
+              sdiag(diags, le.key, 'list-duplicate', "Duplicate list slot 'item[" + idx + "]' overwrites the earlier entry.");
+            }
+            byIndex[idx] = le;
+            itemEntries.push({idx: idx, entry: le});
+            var itemPath = path ? (path + '.item[' + idx + ']') : ('item[' + idx + ']');
+            if (listElem === 'S:idSSObjectPtr' && le.kind === 'scalar') {
+              checkEntry(le, 'r:idSSObject*', owner, diags, itemPath, rctx);
+            } else {
+              checkEntry(le, listElem, owner, diags, itemPath, rctx);
+            }
+            if (listElem === 'S:idRenderParm') {
+              var inhParm = (!e.reset && baseInfo && baseInfo.items && idx < baseNum) ? (baseInfo.items[idx] || '') : '';
+              checkRenderParmItem(le, idx, inhParm, e.reset || idx >= baseNum, diags);
+            }
+            continue;
+          }
+          unknownField(diags, le, unq(e.key.text) + ' list', ['num', 'item[0]']);
+        }
+        var effectiveNum = explicitNum !== null ? explicitNum : baseNum;
+        var holes = [], orphans = [];
+        for (var hi = baseNum; hi < effectiveNum; hi++) {
+          if (!own(byIndex, hi)) holes.push(hi);
+        }
+        for (var oi = 0; oi < itemEntries.length; oi++) {
+          if (itemEntries[oi].idx >= effectiveNum) orphans.push(itemEntries[oi]);
+        }
+        if (holes.length || orphans.length) {
+          var compactFix = buildListCompactFix(e, numEntry, explicitNum, itemEntries, baseNum, rctx && rctx.source);
+          if (holes.length) {
+            var isCrashList = (listElem === 'S:idRenderParm' || listElem === 'S:idSSObjectPtr');
+            var holeTarget = numEntry ? (numEntry.val || numEntry.key) : e.key;
+            var baseNote = baseNum > 0 ? (' (inherits 0..' + (baseNum - 1) + ')') : '';
+            var holeRange = holes.length === 1
+              ? ('item[' + holes[0] + ']')
+              : ('item[' + holes[0] + ']..item[' + holes[holes.length - 1] + '] (' + holes.length + ' slots)');
+            var holeMsg = (isCrashList ? 'Play crash: ' : '') + "'" + unq(e.key.text) + "' sets num = " + effectiveNum +
+              baseNote + ' without ' + holeRange + (isCrashList ? ', leaving NULL slot(s) on Play.' : '.');
+            sdiag(diags, holeTarget, 'list-hole', holeMsg,
+              {sev: isCrashList ? 'err' : 'warn', crash: isCrashList, fix: compactFix});
+          }
+          for (var orpIdx = 0; orpIdx < orphans.length; orpIdx++) {
+            var orp = orphans[orpIdx];
+            var orpMsg = numEntry === null
+              ? ("'" + unq(orp.entry.key.text) + "' is ignored by DOOM because 'num' is omitted (effective num = " + effectiveNum + ").")
+              : ("'" + unq(orp.entry.key.text) + "' is ignored by DOOM because num = " + effectiveNum +
+                 (effectiveNum > 0 ? (' only reads 0..' + (effectiveNum - 1)) : ' reads 0 items') + '.');
+            sdiag(diags, orp.entry.key, 'list-orphan', orpMsg, {sev: 'warn', fix: compactFix});
+          }
+        }
+        return;
+      }
       if (k === 'A') {
         var elem = specArg(spec);
         if (e.kind === 'block') {
@@ -350,8 +762,8 @@ var SnapmapDecl = (function () {
           var base = stripIdx(unq(e.key.text));
           for (var j = 0; j < e.entries.length; j++) {
             var se = e.entries[j], sk = unq(se.key.text);
-            if (stripIdx(sk) === base && sk !== base) checkEntry(se, elem, owner, diags);
-            else if (sk === 'num') checkEntry(se, 'n:int', owner, diags);
+            if (stripIdx(sk) === base && sk !== base) checkEntry(se, elem, owner, diags, path ? (path + '.' + sk) : sk, rctx);
+            else if (sk === 'num') checkEntry(se, 'n:int', owner, diags, path ? (path + '.num') : 'num', rctx);
             else if (sk !== stripIdx(sk)) unknownField(diags, se, base, [base]);
           }
         } else if (e.kind === 'tuple') {
@@ -360,12 +772,12 @@ var SnapmapDecl = (function () {
               if (e.items[m].type !== 'num') sdiag(diags, e.items[m], 'type', "'" + e.key.text + "' ( ... ) components should be numbers.");
           }
         } else if (e.kind === 'scalar') {
-          checkEntry({key: e.key, kind: 'scalar', val: e.val}, elem, owner, diags);
+          checkEntry({key: e.key, kind: 'scalar', val: e.val}, elem, owner, diags, path, rctx);
         }
         return;
       }
       if (k === 'S') {
-        if (e.kind === 'block') { var sub = fieldsFor(specArg(spec)); if (sub) checkBlock(e.entries, sub, specArg(spec), diags); }
+        if (e.kind === 'block') { var sub = fieldsFor(specArg(spec)); if (sub) checkBlock(e.entries, sub, specArg(spec), diags, false, false, null, path, rctx); }
         else if (e.kind === 'tuple') {
           for (var j2 = 0; j2 < e.items.length; j2++)
             if (e.items[j2].type !== 'num') sdiag(diags, e.items[j2], 'type', "'" + e.key.text + "' ( ... ) components should be numbers (" + specArg(spec) + ').');
@@ -381,6 +793,9 @@ var SnapmapDecl = (function () {
       }
       else if (k === 'n' && v.type !== 'num') sdiag(diags, v, 'type', "'" + e.key.text + "' expects a number (" + specArg(spec) + ').');
       else if ((k === 's' || k === 'r') && !(v.type === 'str' || v.type === 'ident')) sdiag(diags, v, 'type', "'" + e.key.text + "' expects " + kindWord(spec) + '.');
+      else if (k === 's' || k === 'r') {
+        checkJointOrEntityValue(e, spec, owner, diags, path, rctx);
+      }
       else if (k === 'e' && v.type !== 'num') {
         var vals = SCHEMA.enums[specArg(spec)];
         if (vals && vals.length) {
@@ -449,6 +864,7 @@ var SnapmapDecl = (function () {
     function fieldSpec(table, name) {
       if (!table) return null;
       if (own(table, name)) return table[name];
+      if (table.__listElem && /^item\[\d+\]$/.test(name)) return table.__listElem;
       var base = stripIdx(name);
       if (base !== name && own(table, base) && table[base][0] === 'A') return specArg(table[base]);
       return null;
@@ -505,7 +921,7 @@ var SnapmapDecl = (function () {
         }
       });
     }
-    function checkBlock(entries, table, owner, diags, suppressUnknown, node, props) {
+    function checkBlock(entries, table, owner, diags, suppressUnknown, node, props, prefixPath, rctx) {
       for (var i = 0; i < entries.length; i++) {
         var e = entries[i], keyName = unq(e.key.text), spec = fieldSpec(table, keyName);
         if (!spec && (node || props) && keyName === 'sh_props') {
@@ -519,7 +935,12 @@ var SnapmapDecl = (function () {
           if (!suppressUnknown && !isAlias) unknownField(diags, e, owner, Object.keys(table));
           continue;
         }
-        checkEntry(e, spec, owner, diags);
+        if (own(nonEditMap, owner) && own(nonEditMap[owner], keyName)) {
+          sdiag(diags, e.key, 'non-edit-field',
+            "'" + keyName + "' on " + owner + " is a runtime-only flag without __edit serialization; SnapMap ignores it on save.");
+        }
+        var childPath = prefixPath ? (prefixPath + '.' + keyName) : keyName;
+        checkEntry(e, spec, owner, diags, childPath, rctx);
       }
     }
     function explicitClass(entries) {
@@ -530,15 +951,89 @@ var SnapmapDecl = (function () {
       }
       return '';
     }
+    function explicitInherit(entries) {
+      for (var i = 0; i < entries.length; ++i) {
+        var e = entries[i], key = unq(e.key.text);
+        if (key === 'inherit' && e.val) return unq(e.val.text);
+        if ((key === 'entityDef' || key === 'entity') && e.entries) return explicitInherit(e.entries);
+      }
+      return '';
+    }
     function boundProperties(extra, node, inherit) {
       return node || (extra && inherit && extra.boundTo === inherit) ? schemaFieldsFromExtra(extra) : null;
     }
+    function buildRelationalContext(rootEntries, inherit, context) {
+      var inhLists = SCHEMA ? resolveInheritedListsMap(inherit, context) : Object.create(null);
+      var mapEnts = [], mapSet = null;
+      if (context && Array.isArray(context.mapEntities) && context.mapEntities.length) {
+        mapSet = Object.create(null);
+        for (var i = 0; i < context.mapEntities.length; i++) {
+          var raw = String(context.mapEntities[i] || '');
+          if (!raw) continue;
+          var clean = stripNoModuleSuffix(raw);
+          if (!own(mapSet, clean)) mapEnts.push(clean);
+          mapSet[raw] = true;
+          mapSet[clean] = true;
+        }
+      }
+      return {
+        source: rootEntries && typeof rootEntries.source === 'string' ? rootEntries.source : (context && context.source) || null,
+        inhLists: inhLists,
+        mapEntities: mapEnts,
+        mapEntitySet: mapSet,
+        selfEntityId: (context && context.selfEntityId) ? stripNoModuleSuffix(context.selfEntityId) : '',
+        selfRig: (context && context.selfRig) || null,
+        parentRig: (context && context.parentRig) || null
+      };
+    }
+    function inheritedListsSummary(inherit, rootEntries, context) {
+      if (!SCHEMA) return [];
+      var effInherit = inherit || (rootEntries ? explicitInherit(rootEntries) : '');
+      var map = resolveInheritedListsMap(effInherit, context);
+      var keys = Object.keys(map).sort();
+      if (!keys.length) return [];
+      var editState = Object.create(null);
+      function scanEdit(entries, prefix) {
+        if (!entries) return;
+        for (var i = 0; i < entries.length; i++) {
+          var e = entries[i], k = unq(e.key.text);
+          var p = prefix ? (prefix + '.' + k) : k;
+          if (own(map, p)) editState[p] = {overridden: true, reset: !!e.reset};
+          if (e.kind === 'block') scanEdit(e.entries, p);
+        }
+      }
+      function findEdit(entries) {
+        if (!entries) return;
+        for (var i = 0; i < entries.length; i++) {
+          var e = entries[i], k = unq(e.key.text);
+          if ((k === 'entity' || k === 'entityDef') && e.kind === 'block') findEdit(e.entries);
+          else if (k === 'edit' && e.kind === 'block') scanEdit(e.entries, '');
+        }
+      }
+      findEdit(rootEntries);
+      var out = [];
+      for (var j = 0; j < keys.length; j++) {
+        var pk = keys[j], info = map[pk], st = editState[pk];
+        if (!info || !info.num) continue;
+        out.push({
+          path: pk,
+          num: info.num,
+          items: Array.isArray(info.items) ? info.items.slice() : [],
+          overridden: !!(st && st.overridden),
+          reset: !!(st && st.reset)
+        });
+      }
+      return out;
+    }
     // Returns 'exact' (class in the schema), 'base' (unknown class -> checked against the idEntity
     // base fields, unknown-key warnings suppressed since we can't know its own fields), or false.
-    function schemaCheck(rootEntries, className, diags, inherit, extraSchema) {
+    function schemaCheck(rootEntries, className, diags, inherit, extraSchema, context) {
+      if (!SCHEMA) return false;
       className = className || explicitClass(rootEntries);
+      inherit = inherit || explicitInherit(rootEntries);
       var node = logicNode(rootEntries, className, inherit);
       var props = boundProperties(extraSchema, node, inherit);
+      var rctx = buildRelationalContext(rootEntries, inherit, context);
       var mode = 'exact';
       var clsFields = fieldsFor(className);
       if (!clsFields) { clsFields = fieldsFor('idEntity'); mode = clsFields ? 'base' : false; }
@@ -548,7 +1043,7 @@ var SnapmapDecl = (function () {
           if ((key === 'entity' || key === 'entityDef') && e.kind === 'block') { walk(e.entries); continue; }
           if (key === 'edit') {
             if (e.kind !== 'block') diags.push({tok: e.key, sev: 'err', cat: 'structural', msg: "'edit' expects a { ... } block."});
-            else if (clsFields) checkBlock(e.entries, clsFields, mode === 'base' ? 'idEntity (base)' : className, diags, mode === 'base', node, props);
+            else if (clsFields) checkBlock(e.entries, clsFields, mode === 'base' ? 'idEntity (base)' : className, diags, mode === 'base', node, props, '', rctx);
             continue;
           }
           if (own(DECL_META_KEYS, key)) continue;
@@ -644,7 +1139,53 @@ var SnapmapDecl = (function () {
       while (s.length && (s[0] === 'entity' || s[0] === 'entityDef' || s[0] === null)) s.shift();
       return s;
     }
-    function tableForStack(stack, cls, node, props) {
+    function listWrapperTable(elemSpec, listPath, rctx) {
+      var tbl = Object.create(null);
+      Object.defineProperty(tbl, '__listElem', {value: elemSpec, enumerable: false});
+      tbl.num = 'n:int';
+      var baseInfo = (rctx && rctx.inhLists && listPath && own(rctx.inhLists, listPath)) ? rctx.inhLists[listPath] : null;
+      var slotCount = Math.min(12, Math.max(1, (baseInfo && baseInfo.num ? baseInfo.num + 1 : 1)));
+      for (var s = 0; s < slotCount; s++) tbl['item[' + s + ']'] = elemSpec;
+      return tbl;
+    }
+    function findSiblingFieldInOpenBlock(tokens, cursor, targetKey) {
+      var openIdx = -1, depth = 0;
+      for (var i = 0; i < tokens.length; i++) {
+        if (tokens[i].start >= cursor) break;
+        if (tokens[i].type === 'cmt') continue;
+        if (tokens[i].text === '{') { openIdx = i; }
+      }
+      // Walk backward properly respecting nested closed blocks before cursor
+      openIdx = -1; depth = 0;
+      for (var b = tokens.length - 1; b >= 0; b--) {
+        var tb = tokens[b];
+        if (tb.start >= cursor || tb.type === 'cmt') continue;
+        if (tb.text === '}') depth++;
+        else if (tb.text === '{') {
+          if (depth === 0) { openIdx = b; break; }
+          depth--;
+        }
+      }
+      if (openIdx < 0) return '';
+      var d2 = 0;
+      for (var j = openIdx + 1; j < tokens.length; j++) {
+        var tk = tokens[j];
+        if (tk.type === 'cmt') continue;
+        if (tk.text === '{') { d2++; continue; }
+        if (tk.text === '}') {
+          if (d2 === 0) break;
+          d2--;
+          continue;
+        }
+        if (d2 === 0 && (tk.type === 'ident' || tk.type === 'str') && unq(tk.text) === targetKey) {
+          var eq = tokens[j + 1], val = tokens[j + 2];
+          if (eq && eq.text === '=' && val && (val.type === 'str' || val.type === 'ident'))
+            return unq(val.text).trim();
+        }
+      }
+      return '';
+    }
+    function tableForStack(stack, cls, node, props, rctx) {
       if (!SCHEMA) return null;
       if (!stack.length) return {edit: 'o:the editable block'};
       if (stack[0] !== 'edit') return null;
@@ -666,6 +1207,14 @@ var SnapmapDecl = (function () {
           // same name, e.g. mat = { mat[0] = { x = 1; } }.
           if (i + 1 < stack.length && stripIdx(stack[i+1]) === key) i++;
           spec = specArg(spec);
+        } else if (spec[0] === 'L') {
+          var elemSpec = specArg(spec);
+          if (i === stack.length - 1) {
+            return listWrapperTable(elemSpec, stack.slice(1).join('.'), rctx);
+          }
+          if (!/^item\[\d+\]$/.test(stack[i + 1])) return null;
+          i++;
+          spec = elemSpec;
         }
         if (spec[0] !== 'S') return null;
         table = fieldsFor(specArg(spec));
@@ -695,15 +1244,17 @@ var SnapmapDecl = (function () {
       }
       return first.concat(contains).slice(0, 60);
     }
-    function complete(declTokens, cursor, className, forced, extraSchema, inherit, catalog) {
+    function complete(declTokens, cursor, className, forced, extraSchema, inherit, catalog, context) {
       var ctx = acContext(declTokens, cursor), none = {items: [], from: cursor, to: cursor};
       if (!ctx || !SCHEMA || (!forced && !ctx.prefix && !ctx.quoted)) return none;
       var stack = normalizedEditStack(ctx.stack);
       var root = className ? [] : parseDecl(declTokens).rootEntries;
       className = className || explicitClass(root);
+      var effInherit = inherit || (root.length ? explicitInherit(root) : '');
       var node = logicNode(root, className, inherit);
       var props = boundProperties(extraSchema, node, inherit);
-      var table = tableForStack(stack, className, node, props);
+      var rctx = buildRelationalContext(root, effInherit, context);
+      var table = tableForStack(stack, className, node, props, rctx);
       if (!table) return none;
       var out = [], query = ctx.prefix.toLowerCase(), close = ctx.quoted && ctx.token.unterminated ? '"' : '';
       function add(label, type, raw) {
@@ -711,44 +1262,101 @@ var SnapmapDecl = (function () {
         out.push({label: label, type: type});
       }
       if (ctx.state === 'key') {
-        for (var k in table) add(k + close, specLabel(table[k]), k);
+        var nonEditOwner = null;
+        if (stack.length >= 2 && stack[stack.length - 1] === 'flags') nonEditOwner = nonEditMap.idEntity_entityFlags_t;
+        for (var k in table) {
+          if (nonEditOwner && own(nonEditOwner, k)) continue;
+          add(k + close, specLabel(table[k]), k);
+        }
         if (forced && !out.length && query) {
           var guess = correction(query, Object.keys(table));
           if (guess) out.push({label: guess + close, type: specLabel(table[guess])});
         }
-        out.sort(function (a, b) { return a.label < b.label ? -1 : 1; });
+        out.sort(function (a, b) {
+          if (table.__listElem) {
+            if (a.label.indexOf('num') === 0 && b.label.indexOf('num') !== 0) return -1;
+            if (b.label.indexOf('num') === 0 && a.label.indexOf('num') !== 0) return 1;
+          }
+          return a.label < b.label ? -1 : 1;
+        });
       } else {
         var spec = fieldSpec(table, ctx.pending);
         if (!spec) return none;
-        var custom = props && stack.length === 2 && stack[1] === 'sh_props' && props[ctx.pending];
-        var kind = custom && custom.field.assetKind || ASSET_TYPES[specArg(spec)];
-        if (catalog && kind && (forced || query.length >= 2)) {
-          var names = catalog(kind);
-          if (!names) return {items: [], from: ctx.from, to: ctx.to, pending: kind};
-          out = referenceItems(names, kind, query, ctx.quoted, close);
-        } else if (spec === 'b' && !ctx.quoted) {
-          ['true', 'false'].forEach(function (v) { add(v, 'bool', v); });
-        } else if (spec[0] === 'e' || (custom && spec === 'o:enum')) {
-          var vals = custom ? optionValues(custom.field) : (SCHEMA.enums[specArg(spec)] || []);
-          var used = [];
-          if (!custom && ctx.quoted) {
-            // Flags share one quoted string. Replace only the flag under the caret.
-            var right = ctx.token.text.slice(cursor - ctx.token.start, ctx.to - ctx.token.start);
-            var left = ctx.prefix.slice(0, ctx.prefix.search(/\S*$/));
-            var tail = right.replace(/^\S*/, '');
-            query = ctx.prefix.slice(left.length).toLowerCase();
-            ctx.from += left.length; ctx.to -= tail.length;
-            used = (left + ' ' + tail).split(/\s+/);
-          }
-          var available = vals.filter(function (v) { return used.indexOf(v) < 0; });
-          if (forced && query && !available.some(function (v) { return v.toLowerCase().indexOf(query) === 0; })) {
-            var corrected = correction(query, available);
-            if (corrected) { query = ''; available = [corrected]; }
-          }
-          available.forEach(function (v) {
-            var literal = JSON.stringify(v);
-            add(ctx.quoted ? literal.slice(1, -1) + close : literal, custom ? 'enum' : specArg(spec), v);
+        var valPath = stack.length > 1 ? (stack.slice(1).join('.') + '.' + ctx.pending) : ctx.pending;
+        var jf = isJointFieldPath(valPath, '');
+        if (spec === 'r:idDeclRenderParm*' && renderParmNames.length) {
+          out = referenceItems(renderParmNames, 'renderParm', query, ctx.quoted, close).map(function (it) {
+            var meta = renderParmsMap[it.label.toLowerCase()];
+            return {label: it.label, type: meta ? meta.kind : 'renderParm', insert: it.insert};
           });
+        } else if (ctx.pending === 'value' && stack.length >= 3 && own(table, 'parm') && own(table, 'value')) {
+          var activeParm = findSiblingFieldInOpenBlock(declTokens, cursor, 'parm');
+          if (!activeParm) {
+            var lp = stack.slice(1, -1).join('.'), itemMatch = /^item\[(\d+)\]$/.exec(stack[stack.length - 1]);
+            var bInfo = lp && own(rctx.inhLists, lp) ? rctx.inhLists[lp] : null;
+            if (bInfo && bInfo.items && itemMatch) activeParm = bInfo.items[parseInt(itemMatch[1], 10)] || '';
+          }
+          var rpMeta = activeParm ? renderParmsMap[activeParm.toLowerCase()] : null;
+          if (rpMeta) {
+            if ((rpMeta.kind === 'Tex2D' || rpMeta.kind === 'TexCube' || rpMeta.kind === 'Tex3D') && catalog && (forced || query.length >= 2)) {
+              var imgNames = catalog('image');
+              if (!imgNames) return {items: [], from: ctx.from, to: ctx.to, pending: 'image'};
+              out = referenceItems(imgNames, 'image', query, ctx.quoted, close);
+            } else if (rpMeta.defVal) {
+              out = referenceItems([rpMeta.defVal], rpMeta.kind, query, ctx.quoted, close);
+            }
+          }
+        } else if (spec === 'r:idSSObject*' && superScriptNames.length) {
+          out = referenceItems(superScriptNames, 'idSSObject', query, ctx.quoted, close);
+        } else if (spec === 'r:idEntity*' && rctx.mapEntities && rctx.mapEntities.length) {
+          var selfMod = '';
+          if (rctx.selfEntityId && rctx.selfEntityId.indexOf('/') > 0)
+            selfMod = rctx.selfEntityId.slice(0, rctx.selfEntityId.indexOf('/') + 1);
+          var sameMod = [], otherMod = [];
+          for (var ei = 0; ei < rctx.mapEntities.length; ei++) {
+            var me = rctx.mapEntities[ei];
+            if (me === rctx.selfEntityId) continue;
+            if (selfMod && me.indexOf(selfMod) === 0) sameMod.push(me);
+            else otherMod.push(me);
+          }
+          out = referenceItems(sameMod.concat(otherMod), 'entity', query, ctx.quoted, close);
+        } else if (jf) {
+          var rig = jf.target === 'parent' ? rctx.parentRig : rctx.selfRig;
+          var rigList = rig && rig.skinned ? (jf.kind === 'tag' ? rig.tags : rig.joints) : null;
+          if (Array.isArray(rigList) && rigList.length) {
+            out = referenceItems(rigList, jf.kind, query, ctx.quoted, close);
+          }
+        } else {
+          var custom = props && stack.length === 2 && stack[1] === 'sh_props' && props[ctx.pending];
+          var kind = custom && custom.field.assetKind || ASSET_TYPES[specArg(spec)];
+          if (catalog && kind && (forced || query.length >= 2)) {
+            var names = catalog(kind);
+            if (!names) return {items: [], from: ctx.from, to: ctx.to, pending: kind};
+            out = referenceItems(names, kind, query, ctx.quoted, close);
+          } else if (spec === 'b' && !ctx.quoted) {
+            ['true', 'false'].forEach(function (v) { add(v, 'bool', v); });
+          } else if (spec[0] === 'e' || (custom && spec === 'o:enum')) {
+            var vals = custom ? optionValues(custom.field) : (SCHEMA.enums[specArg(spec)] || []);
+            var used = [];
+            if (!custom && ctx.quoted) {
+              // Flags share one quoted string. Replace only the flag under the caret.
+              var right = ctx.token.text.slice(cursor - ctx.token.start, ctx.to - ctx.token.start);
+              var left = ctx.prefix.slice(0, ctx.prefix.search(/\S*$/));
+              var tail = right.replace(/^\S*/, '');
+              query = ctx.prefix.slice(left.length).toLowerCase();
+              ctx.from += left.length; ctx.to -= tail.length;
+              used = (left + ' ' + tail).split(/\s+/);
+            }
+            var available = vals.filter(function (v) { return used.indexOf(v) < 0; });
+            if (forced && query && !available.some(function (v) { return v.toLowerCase().indexOf(query) === 0; })) {
+              var corrected = correction(query, available);
+              if (corrected) { query = ''; available = [corrected]; }
+            }
+            available.forEach(function (v) {
+              var literal = JSON.stringify(v);
+              add(ctx.quoted ? literal.slice(1, -1) + close : literal, custom ? 'enum' : specArg(spec), v);
+            });
+          }
         }
       }
       return {items: out.slice(0, 60), from: ctx.from, to: ctx.to};
@@ -1006,6 +1614,7 @@ var SnapmapDecl = (function () {
       tokenize: tokenizeDecl,
       parse: parseDecl,
       checkSchema: schemaCheck,
+      inheritedLists: inheritedListsSummary,
       naturalize: naturalizeIndexedDecl,
       highlight: renderHl,
       complete: complete,

@@ -46,6 +46,19 @@ static void cmd_select(const std::wstring &json)
     }
 }
 
+static void cmd_peek_entity(const std::wstring &json)
+{
+    int eid = -1;
+    if (sh_webview_json::get_int(json, L"eid", &eid) && eid >= 0) {
+        ui_send_entity_peek(eid);
+    }
+}
+
+static void cmd_check_map_entities(const std::wstring &)
+{
+    ui_send_map_decl_snapshot();
+}
+
 static void cmd_set_sync(const std::wstring &json)
 {
     int on = 0;
@@ -788,6 +801,8 @@ static const CmdRoute kCmdRoutes[] = {
     /* Entities, inspector, selection, stack, camera and sync */
     { L"perfList",             cmd_perf_list },
     { L"select",               cmd_select },
+    { L"peekEntity",           cmd_peek_entity },
+    { L"checkMapEntities",     cmd_check_map_entities },
     { L"setSync",              cmd_set_sync },
     { L"save",                 cmd_save },
     { L"delete",               cmd_delete },

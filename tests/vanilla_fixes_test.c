@@ -510,9 +510,21 @@ static void test_image(const char *path)
     {
         int is_vk = -1;
         const sig_result *decals = sig_lookup(results, total, "VfSnapRenderSlotDecals");
+        const sig_result *rp_parse = sig_lookup(results, total, "VfRenderParmParseValue");
+        const sig_result *pb_set = sig_lookup(results, total, "VfParmBlockSetParm");
+        const sig_result *inst_rm = sig_lookup(results, total, "VfInstantiateRenderModel");
         CHECK(sh_vanilla_fixes_check_code_sites(base, &is_vk) == 1);
         CHECK(is_vk == (id->vulkan ? 1 : 0));
         CHECK(decals && decals->status == SIG_OK && decals->addr != 0);
+        CHECK(rp_parse && rp_parse->status == SIG_OK && rp_parse->addr != 0);
+        CHECK(pb_set && pb_set->status == SIG_OK && pb_set->addr != 0);
+        CHECK(inst_rm && inst_rm->status == SIG_OK && inst_rm->addr != 0);
+        if (rp_parse && rp_parse->addr)
+            CHECK((uintptr_t)((const uint8_t *)rp_parse->addr - base) == (id->vulkan ? 0x1756970u : 0x1757AD0u));
+        if (pb_set && pb_set->addr)
+            CHECK((uintptr_t)((const uint8_t *)pb_set->addr - base) == (id->vulkan ? 0x15B9560u : 0x15BA410u));
+        if (inst_rm && inst_rm->addr)
+            CHECK((uintptr_t)((const uint8_t *)inst_rm->addr - base) == (id->vulkan ? 0x6C4690u : 0x6C3A20u));
         if (decals && decals->addr) {
             const uint8_t *site = (const uint8_t *)decals->addr;
             uintptr_t rva = (uintptr_t)(site - base);

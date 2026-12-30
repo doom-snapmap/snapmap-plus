@@ -74,6 +74,8 @@ int   ui_is_entity_mode_seh();
 
 void ui_send_list(const char *reason);
 void ui_send_state(int id, bool autoflag);
+void ui_send_entity_peek(int id);
+void ui_send_map_decl_snapshot();
 
 /* Command dispatch table (webview_commands.cpp). */
 void ui_dispatch_command(const std::wstring &cmd, const std::wstring &json);

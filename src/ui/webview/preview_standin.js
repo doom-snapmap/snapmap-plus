@@ -59,6 +59,7 @@ var previewStack0Count = 0;   // fake backend-owned stack 0 count, so Push/Clear
 var previewReportSigs = {};   // fake dedup memory for the feedback dialog demo (category|title -> seen)
 var previewEnts = [
   {eid:65, id:'0_ind_totally_blank_room_4x/snapmaps/volume/blocking', name:'Block Box', hidden:false},
+  {eid:66, id:'0_ind_totally_blank_room_4x/snapmaps/volume/blocking_66', name:'Facade Trim', hidden:false},
   {eid:61, id:'0_ind_totally_blank_room_4x/player/coop/player_start', name:'My Player Start', hidden:false},
   {eid:62, id:'0_ind_totally_blank_room_4x/snapmaps/variable/string', name:'', hidden:false},
   {eid:63, id:'0_ind_totally_blank_room_4x/snapmaps/variable/integer', name:'', hidden:false},
@@ -149,7 +150,8 @@ var previewDescs = {
 };
 var previewStates = {
   65: {decl:'edit = {\n\trenderModelInfo = {\n\t\tmodel = "models/mapobjects/snapmaps/box_trigger.lwo";\n\t\tscale = { x = 16; y = 128; z = 64; }\n\t}\n\tblockDemons = false;\n\tisVisible = true;\n\tisNetworkStatic = true;\n}', classname:'idVolume_Blocking', inherit:'snapmaps/volume/blocking', displayname:'Block Box'},
-  61: {decl:'edit = {\n\tteam = "coop";\n\tisVisible = true;\n}', classname:'idPlayerStart_Coop', inherit:'player/coop', displayname:'My Player Start'},
+  66: {decl:'edit = {\n\trenderModelInfo = {\n\t\tmodel = "models/mapobjects/snapmaps/dynamic_block_textured.lwo";\n\t\tcustomMaterial = "material/snapmap/dynamic_block_textured_hell_cave_facade";\n\t\trenderParms = {\n\t\t\tnum = 7;\n\t\t\titem[6] = {\n\t\t\t\tparm = "virtualmapping";\n\t\t\t\tvalue = "{ 22.08333, 34.5599976, 0.96, 0.96 }";\n\t\t\t}\n\t\t}\n\t\tscale = { x = 0.083333; y = 15.833334; z = 1; }\n\t}\n\tbindInfo = {\n\t\tbindParent = "0_ind_totally_blank_room_4x/player/coop/player_star";\n\t}\n\tblockDemons = false;\n\tisVisible = true;\n\tisNetworkStatic = true;\n}', classname:'idVolume_Blocking', inherit:'snapmaps/volume/blocking', displayname:'Facade Trim'},
+  61: {decl:'edit = {\n\tteam = "TEAM_ONE";\n\tisVisible = true;\n}', classname:'idPlayerStart_Coop', inherit:'player/coop', displayname:'My Player Start'},
   74: {decl:'edit = {\n\taiType = "heavy";\n\thealth = 300;\n}', classname:'idAI_Snapmap', inherit:'snapmaps/ai', displayname:'Heavy Gunner'},
   82: {decl:'edit = {\n\tonlyFireOnce = false;\n\tsh_props = {\n\t\tenabled = true;\n\t\twaveCount = 3;\n\t\tmoveSpeed = 1.5;\n\t\tlabel = "Airlock";\n\t\tmode = "auto";\n\t\toffset = {\n\t\t\tx = 0;\n\t\t\ty = 64;\n\t\t\tz = 12;\n\t\t}\n\t\tglowColor = {\n\t\t\tr = 0.2;\n\t\t\tg = 0.7;\n\t\t\tb = 1;\n\t\t\ta = 1;\n\t\t}\n\t\tsoundAsset = "sound/doors/airlock_open";\n\t}\n\tspawnPosition = {\n\t\tx = 128;\n\t\ty = 256;\n\t\tz = 64;\n\t}\n}', classname:'idSnapMapLogic_Relay', inherit:'snapmaps/logic/relay', displayname:'Door Controller'}
 };
@@ -672,6 +674,14 @@ function previewHandle(o) {
       arReply.data = Object.assign(arRecord, {bytes:arText.length, stored:arText.length, binary:false, encoding:'utf-8', text:arText});
     } else if (o.op === 'inspect' && o.stage === 'core' && o.action === 'hex') {
       arReply.data = {offset:0, length:16, hex:'0053455200000000000000000000000a'};
+    } else if (o.op === 'inspect' && o.stage === 'core' && o.action === 'inherit_context') {
+      var baseMap = (typeof DECL_SCHEMA !== 'undefined' && DECL_SCHEMA && DECL_SCHEMA.baseLists) ? DECL_SCHEMA.baseLists[o.name] : null;
+      arReply.data = {name:o.name, found:!!baseMap, className:'', model:'', af:'', lists:baseMap || {}};
+    } else if (o.op === 'inspect' && o.stage === 'model' && o.action === 'rig_joints') {
+      var isLwo = /\.lwo$/i.test(o.name || '');
+      arReply.data = isLwo
+        ? {name:o.name, type:'lwo', skinned:false, skeleton:'', joints:[], tags:[]}
+        : {name:o.name, type:'md6', skinned:true, skeleton:o.name, joints:['origin','pelvis','spine1','spine2','spine3','head','LeftUpLeg','LeftLeg','RightUpLeg','RightLeg'], tags:['fx_head','left_hand_weapon_attach']};
     } else if (o.op === 'stages') {
       arReply.data = {stages:[{id:'core', actions:['info', 'hex']}]};
     } else {
@@ -721,6 +731,18 @@ function previewHandle(o) {
     onMessage({kind:'saveTimelineResult', eid:o.eid, result: ok ? 1 : 0});
   }
   else if (o.cmd === 'select') { var s = previewStates[o.eid] || {decl:'(no sample decl for this entity)', classname:'', inherit:'', displayname:''}; onMessage({kind:'state', auto:false, eid:o.eid, ok:true, decl:s.decl, classname:s.classname, inherit:s.inherit, displayname:s.displayname}); }
+  else if (o.cmd === 'peekEntity') {
+    var ps = previewStates[o.eid];
+    onMessage(ps ? {kind:'entityDeclPeek', eid:o.eid, ok:true, decl:ps.decl, classname:ps.classname, inherit:ps.inherit, displayname:ps.displayname}
+                 : {kind:'entityDeclPeek', eid:o.eid, ok:false});
+  }
+  else if (o.cmd === 'checkMapEntities') {
+    var snap = previewEnts.map(function (ent) {
+      var st = previewStates[ent.eid] || {decl:'edit = {}', classname:'idEntity', inherit:'snapmaps/unknown', displayname:ent.name || ''};
+      return {eid:ent.eid, id:ent.id, hidden:!!ent.hidden, classname:st.classname, inherit:st.inherit, displayname:st.displayname || ent.name || '', decl:st.decl};
+    });
+    onMessage({kind:'mapDeclSnapshot', ok:true, entities:snap});
+  }
   else if (o.cmd === 'save') {
     // preview only: fake the backend's validation so all three toast colors are demoable.
     // empty classname -> failed (red); a non-"id" classname -> refused (amber); else saved (green).

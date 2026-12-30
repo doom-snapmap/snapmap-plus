@@ -845,6 +845,14 @@
   .prob-count .n-err { color: var(--dangerText); } .prob-count .n-warn { color: var(--warnText); }
 
   /* decl code editor: token-colored <pre> behind a transparent <textarea> */
+  .decl-inherited-bar { flex-shrink: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 4px 8px;
+    background: var(--panel2); border: 1px solid var(--border2); border-bottom: 0; border-radius: 5px 5px 0 0;
+    color: var(--muted); font-size: 10.5px; line-height: 1.4; }
+  .decl-inherited-bar[hidden] { display: none; }
+  .decl-inherited-bar .inh-lead { color: var(--muted); }
+  .decl-inherited-bar .inh-slot { font-family: Consolas, "Courier New", monospace; color: var(--text); }
+  .decl-inherited-bar .inh-items { font-family: Consolas, "Courier New", monospace; color: var(--muted); }
+  .decl-inherited-bar:not([hidden]) + .code-editor { border-top-left-radius: 0; border-top-right-radius: 0; }
   .code-editor { position: relative; flex: 1; min-height: 120px; border: 1px solid var(--border2); border-radius: 5px; background: var(--field); overflow: hidden; }
   .code-editor pre, .code-editor textarea {
     position: absolute; top: 0; right: 0; bottom: 0; left: var(--ceGutterW, 30px); margin: 0; padding: 6px 8px; border: none; border-radius: 0;
@@ -877,13 +885,43 @@
   .ac-item .ac-type { margin-left: auto; color: var(--muted); font-size: 10px; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
   .ac-item.active { background: var(--sel); color: var(--selText); }
 
-  .problems { flex-shrink: 0; display: none; max-height: 84px; overflow-y: auto; margin-top: 6px; padding: 4px 8px; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; }
+  .problems { flex-shrink: 0; display: none; max-height: 108px; overflow-y: auto; margin-top: 6px; padding: 4px 8px; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; }
   .problems.has { display: block; }
   .prob { display: flex; gap: 7px; padding: 1px 0; border-radius: 3px; cursor: pointer; }
-  .prob .sev { width: 14px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; }
+  .prob .sev { width: 14px; flex-shrink: 0; align-self: center; display: inline-flex; align-items: center; justify-content: center; font-weight: 600; }
   .prob .sev .ui-icon { width: 13px; height: 13px; }
   .prob .sev.err { color: var(--dangerText); } .prob .sev.warn { color: var(--warnText); }
-  .prob .loc { color: var(--muted); flex-shrink: 0; }
+  .prob .loc { color: var(--muted); flex-shrink: 0; align-self: center; font-variant-numeric: tabular-nums; }
+  .prob .prob-msg { flex: 1 1 auto; min-width: 0; align-self: center; overflow-wrap: anywhere; }
+  .prob .prob-fix-btn { flex: none; margin-left: auto; align-self: center; height: 20px; padding: 0 7px; font-size: 10px; line-height: 18px; border-radius: 4px; white-space: nowrap; }
+
+  /* Map-wide declaration preflight drawer inside Entities left pane (flush hairline hierarchy). */
+  .map-probs { flex-shrink: 0; display: flex; flex-direction: column; max-height: 192px; margin-inline: var(--pane-inline, 10px);
+    background: var(--panel2); border-bottom: 1px solid var(--border); overflow: hidden; }
+  .map-probs[hidden] { display: none; }
+  .map-probs-head { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 6px; border-bottom: 1px solid var(--border); font-size: 11px; }
+  .map-probs-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .map-probs-summary .n-err { color: var(--dangerText); font-weight: 600; }
+  .map-probs-summary .n-warn { color: var(--warnText); font-weight: 600; }
+  .map-probs-summary .n-ok { color: var(--okText); font-weight: 600; }
+  .map-probs-close { flex: none; width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 4px;
+    background: transparent; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+  .map-probs-close:hover { background: var(--panel); border-color: var(--border2); color: var(--text); }
+  .map-probs-close .ui-icon { width: 13px; height: 13px; }
+  .map-probs-list { flex: 1 1 auto; overflow-y: auto; padding: 2px 0; }
+  .map-probs-list:empty { display: none; }
+  .map-prob-row { display: flex; align-items: center; gap: 6px; padding: 3px 6px; cursor: pointer; font-size: 11px; min-width: 0; border-radius: 3px; }
+  .map-prob-row:hover, .map-prob-row:focus-visible { background: var(--sel); color: var(--selText); outline: none; }
+  .map-prob-row .sev { width: 14px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+  .map-prob-row .sev .ui-icon { width: 13px; height: 13px; }
+  .map-prob-row .sev.err { color: var(--dangerText); }
+  .map-prob-row .sev.warn { color: var(--warnText); }
+  .map-prob-row:hover .sev, .map-prob-row:focus-visible .sev { color: var(--selText); }
+  .map-prob-ent { flex: 0 1 42%; min-width: 72px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: Consolas, "Courier New", monospace; font-size: 10.5px; color: var(--text); }
+  .map-prob-msg { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .map-prob-row:hover .map-prob-ent, .map-prob-row:hover .map-prob-msg,
+  .map-prob-row:focus-visible .map-prob-ent, .map-prob-row:focus-visible .map-prob-msg { color: var(--selText); }
 
   /* Collapsible descriptions from the generated entity table. */
   .desc-panel { flex-shrink: 0; border: 1px solid var(--border); border-radius: 6px; background: var(--panel); }

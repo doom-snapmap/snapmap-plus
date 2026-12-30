@@ -1264,7 +1264,10 @@ static const vf_lea_call_site g_vf_nop_call_sites[] = {
 /* idMD6Anim R1 frame decoder writes padding slots [skel->numJoints .. (skel->numJoints+7)&~7) without
  * clamping to maxJoints, overflowing the 9-slot prev_origin buffers when called with maxJoints=8 on >8-joint
  * skeletons (for example 9-joint rigs overwrite prev_origin_trans with scale=(1,1,1), causing (-1,-1,-1)/tick drift). */
-#define VF_SIG_MD6_DECODE_ANIM SH_SIGNATURES[SH_SIG_VfMd6DecodeAnim]   /* src/sdk/sigs/backend/vanilla_fixes.json */
+#define VF_SIG_MD6_DECODE_ANIM          SH_SIGNATURES[SH_SIG_VfMd6DecodeAnim]          /* src/sdk/sigs/backend/vanilla_fixes.json */
+#define VF_SIG_RENDERPARM_PARSE_VALUE   SH_SIGNATURES[SH_SIG_VfRenderParmParseValue]   /* src/sdk/sigs/backend/vanilla_fixes.json */
+#define VF_SIG_PARMBLOCK_SET_PARM       SH_SIGNATURES[SH_SIG_VfParmBlockSetParm]       /* src/sdk/sigs/backend/vanilla_fixes.json */
+#define VF_SIG_INSTANTIATE_RENDER_MODEL SH_SIGNATURES[SH_SIG_VfInstantiateRenderModel] /* src/sdk/sigs/backend/vanilla_fixes.json */
 
 typedef void (*vf_md6_decode_fn)(const void *skel, uint64_t max_joints, const void *anim, const void *frameset,
                                  int frame_offset, float frame_lerp,
@@ -1298,6 +1301,85 @@ static void vf_md6_decode_detour(const void *skel, uint64_t max_joints, const vo
         }
     }
 }
+
+#ifndef SH_VANILLA_FIXES_PURE
+typedef void (*vf_rp_parse_val_fn)(const void *parm, void *lexer, uint64_t *out_val);
+typedef void (*vf_pb_set_parm_fn)(void *block, const void *parm, const void *val);
+typedef void (*vf_instantiate_rm_fn)(void *info, const void *scale, const void *axis,
+                                     const char *ent_name, void *world);
+
+static vf_rp_parse_val_fn   g_vf_rp_parse_val_orig;
+static vf_pb_set_parm_fn    g_vf_pb_set_parm_orig;
+static vf_instantiate_rm_fn g_vf_instantiate_rm_orig;
+static volatile LONG        g_vf_null_rp_logged = 0;
+
+static void vf_rp_parse_val_detour(const void *parm, void *lexer, uint64_t *out_val)
+{
+    if (!parm && sh_vanilla_fixes_enabled()) {
+        if (out_val) {
+            out_val[0] = 0;
+            out_val[1] = 0;
+        }
+        return;
+    }
+    g_vf_rp_parse_val_orig(parm, lexer, out_val);
+}
+
+static void vf_pb_set_parm_detour(void *block, const void *parm, const void *val)
+{
+    if (!parm && sh_vanilla_fixes_enabled()) return;
+    g_vf_pb_set_parm_orig(block, parm, val);
+}
+
+static void vf_scan_null_renderparms_seh(const void *info, int *out_count, int *out_first)
+{
+    int count = 0, first = -1;
+    __try {
+        if (info && *(const void *const *)info != NULL) {
+            const uint8_t *list = *(const uint8_t *const *)((const uint8_t *)info + 0x50u);
+            int num = *(const int *)((const uint8_t *)info + 0x58u);
+            if (list && num > 0 && num <= 4096) {
+                int i;
+                for (i = 0; i < num; i++) {
+                    const void *p = *(const void *const *)(list + (size_t)i * 0x38u);
+                    if (!p) {
+                        if (first < 0) first = i;
+                        count++;
+                    }
+                }
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        count = 0;
+        first = -1;
+    }
+    *out_count = count;
+    *out_first = first;
+}
+
+static void vf_instantiate_rm_detour(void *info, const void *scale, const void *axis,
+                                     const char *ent_name, void *world)
+{
+    if (info && sh_vanilla_fixes_enabled()) {
+        int null_count = 0, first_idx = -1;
+        vf_scan_null_renderparms_seh(info, &null_count, &first_idx);
+        if (null_count > 0 && InterlockedIncrement(&g_vf_null_rp_logged) <= 32) {
+            char msg[256];
+            const char *who = "<unnamed>";
+            __try {
+                if (ent_name && ent_name[0]) who = ent_name;
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                who = "<unnamed>";
+            }
+            _snprintf_s(msg, sizeof msg, _TRUNCATE,
+                        "RENDERPARM: skipped %d NULL renderParm slot(s) (first item[%d]) on entity '%s'",
+                        null_count, first_idx, who);
+            backend_log(msg);
+        }
+    }
+    g_vf_instantiate_rm_orig(info, scale, axis, ent_name, world);
+}
+#endif
 
 /* Allowlist-guarded near-relay print call sites (silences only exact stock entries, never mod/user errors). */
 enum {
@@ -1405,6 +1487,9 @@ int sh_vanilla_fixes_check_code_sites(const uint8_t *module_base, int *is_vulkan
         !vf_check_vmtr_loop_site((const uint8_t *)r.addr)) return 0;
     if (sig_resolve_one(module_base, &VF_SIG_SNAP_RENDER_SLOT_DECALS, &r) != SIG_OK ||
         !vf_check_snap_render_slot_decals_site((const uint8_t *)r.addr)) return 0;
+    if (sig_resolve_one(module_base, &VF_SIG_RENDERPARM_PARSE_VALUE, &r) != SIG_OK) return 0;
+    if (sig_resolve_one(module_base, &VF_SIG_PARMBLOCK_SET_PARM, &r) != SIG_OK) return 0;
+    if (sig_resolve_one(module_base, &VF_SIG_INSTANTIATE_RENDER_MODEL, &r) != SIG_OK) return 0;
 
     for (i = 0; i < sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]; i++) {
         if (sig_resolve_one(module_base, &SH_SIGNATURES[g_vf_nop_call_sites[i].sig], &r) != SIG_OK ||
@@ -1565,6 +1650,7 @@ int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const u
 {
     int atlas_ok = 0, gm_ok = 0, vk_pipe_ok = 0, upg_ok = 0, dump_ok = 0, swf_ok = 0, threat_ok = 0, font_ok = 0;
     int clean_nops = 0, clean_relays = 0, vmtr_ok = 0, restart_ok = 0, decals_null_ok = 0, md6_decode_ok = 0;
+    int rp_null_ok = 0;
     char line[320];
     sig_result r;
     size_t i;
@@ -1735,6 +1821,39 @@ int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const u
         }
     }
 
+    /* 10d. Sparse / unresolved entity renderParms NULL-dereference guard (ParseValue + SetParm + entity log). */
+    {
+        int pv_ok = 0, sp_ok = 0, irm_ok = 0;
+        if (sig_resolve_one(module_base, &VF_SIG_RENDERPARM_PARSE_VALUE, &r) == SIG_OK) {
+            void *tramp = hook_prepare((void *)r.addr, (void *)vf_rp_parse_val_detour,
+                                       SH_SIG_STEAL_VfRenderParmParseValue);
+            if (tramp) {
+                g_vf_rp_parse_val_orig = (vf_rp_parse_val_fn)tramp;
+                if (hook_commit(tramp) == B2_PATCH_OK) pv_ok = 1;
+                else g_vf_rp_parse_val_orig = NULL;
+            }
+        }
+        if (sig_resolve_one(module_base, &VF_SIG_PARMBLOCK_SET_PARM, &r) == SIG_OK) {
+            void *tramp = hook_prepare((void *)r.addr, (void *)vf_pb_set_parm_detour,
+                                       SH_SIG_STEAL_VfParmBlockSetParm);
+            if (tramp) {
+                g_vf_pb_set_parm_orig = (vf_pb_set_parm_fn)tramp;
+                if (hook_commit(tramp) == B2_PATCH_OK) sp_ok = 1;
+                else g_vf_pb_set_parm_orig = NULL;
+            }
+        }
+        if (pv_ok && sp_ok && sig_resolve_one(module_base, &VF_SIG_INSTANTIATE_RENDER_MODEL, &r) == SIG_OK) {
+            void *tramp = hook_prepare((void *)r.addr, (void *)vf_instantiate_rm_detour,
+                                       SH_SIG_STEAL_VfInstantiateRenderModel);
+            if (tramp) {
+                g_vf_instantiate_rm_orig = (vf_instantiate_rm_fn)tramp;
+                if (hook_commit(tramp) == B2_PATCH_OK) irm_ok = 1;
+                else g_vf_instantiate_rm_orig = NULL;
+            }
+        }
+        rp_null_ok = (pv_ok && sp_ok && irm_ok);
+    }
+
     /* 11. Pure stock dev/noise single-call NOPs (Chroma "Found DLL methods!", Bink staticResource
      *     dtor, FX client ahead, shell_map envSuit/PVS, SnapMap ambientsh/influence/demonSpawner,
      *     hands reset null, scoreboard SWF no sound world, empty traversal entity). */
@@ -1757,9 +1876,9 @@ int sh_vanilla_fixes_install_early(const sig_result *results, size_t db, const u
 
     g_vf_early_installed = 1;
     _snprintf_s(line, sizeof line, _TRUNCATE,
-                "VANILLA_FIXES: early armed (atlas16k=%d, vk_pipe=%d, gm=%d, upg=%d, dumpmem=%d, swf=%d, threat=%d, font=%d, restart=%d, vmtr=%d, decals_null=%d, md6_decode=%d, clean_nops=%d/%u, relays=%d/%u)",
+                "VANILLA_FIXES: early armed (atlas16k=%d, vk_pipe=%d, gm=%d, upg=%d, dumpmem=%d, swf=%d, threat=%d, font=%d, restart=%d, vmtr=%d, decals_null=%d, md6_decode=%d, rp_null=%d, clean_nops=%d/%u, relays=%d/%u)",
                 atlas_ok, vk_pipe_ok, gm_ok, upg_ok, dump_ok, swf_ok, threat_ok, font_ok,
-                restart_ok, vmtr_ok, decals_null_ok, md6_decode_ok, clean_nops,
+                restart_ok, vmtr_ok, decals_null_ok, md6_decode_ok, rp_null_ok, clean_nops,
                 (unsigned)(sizeof g_vf_nop_call_sites / sizeof g_vf_nop_call_sites[0]),
                 clean_relays, (unsigned)VF_RELAY_COUNT);
     backend_log(line);

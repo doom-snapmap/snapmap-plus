@@ -209,4 +209,145 @@ const restoredFallback = editor.applyComments(keyRemoved, extracted);
 assert(restoredFallback.includes('// Triggers boss wave'));
 assert(restoredFallback.includes('// fire repeatedly'));
 
-console.log('decl_language_test: parser, schema isolation, completion, comments and browser export passed');
+// ---- Semantic idList<T>, renderParm, SuperScript, non-edit flags & relational checks ----
+function inspectCtx(className, text, inherit = '', context = null) {
+  const toks = editor.tokenize(text);
+  const parsed = editor.parse(toks);
+  assert.equal(editor.checkSchema(parsed.rootEntries, className, parsed.diags, inherit, null, context), 'exact');
+  return parsed.diags;
+}
+function applyFix(text, fix) {
+  assert(fix, 'expected diagnostic quick-fix');
+  return text.slice(0, fix.from) + fix.insert + text.slice(fix.to);
+}
+
+// 1. KZ58VK7G sparse inherited renderParms holes (snapmaps/volume/blocking inherits 0..2).
+const kzHoleNoItems = 'edit = {\n\trenderModelInfo = {\n\t\trenderParms = {\n\t\t\tnum = 6;\n\t\t}\n\t}\n}';
+const kzHoleNoItemsDiags = inspectCtx('idVolume_Blocking', kzHoleNoItems, 'snapmaps/volume/blocking');
+assert.equal(kzHoleNoItemsDiags.length, 1);
+assert.equal(kzHoleNoItemsDiags[0].cat, 'list-hole');
+assert.equal(kzHoleNoItemsDiags[0].crash, true);
+assert.equal(inspectCtx('idVolume_Blocking', applyFix(kzHoleNoItems, kzHoleNoItemsDiags[0].fix), 'snapmaps/volume/blocking').length, 0);
+
+const kzHoleItem6 = [
+  'edit = {',
+  '\trenderModelInfo = {',
+  '\t\trenderParms = {',
+  '\t\t\tnum = 7;',
+  '\t\t\titem[6] = {',
+  '\t\t\t\tparm = "virtualmapping";',
+  '\t\t\t\tvalue = "{ 22.08333, 34.5599976, 0.96, 0.96 }";',
+  '\t\t\t}',
+  '\t\t}',
+  '\t}',
+  '}'
+].join('\n');
+const kzHoleItem6Diags = inspectCtx('idVolume_Blocking', kzHoleItem6, 'snapmaps/volume/blocking');
+assert.equal(kzHoleItem6Diags.length, 1);
+assert.equal(kzHoleItem6Diags[0].cat, 'list-hole');
+assert.equal(kzHoleItem6Diags[0].crash, true);
+const kzCompacted = applyFix(kzHoleItem6, kzHoleItem6Diags[0].fix);
+assert(kzCompacted.includes('num = 4;'));
+assert(kzCompacted.includes('item[3] = {'));
+assert.deepEqual(inspectCtx('idVolume_Blocking', kzCompacted, 'snapmaps/volume/blocking'), []);
+
+// 2. Inherited slot override without repeating num or parm (item[0] inherits custompatternalbedo0 Vec4).
+const validInheritedOverride = 'edit = { renderModelInfo = { renderParms = { item[0] = { value = "{ 0.2, 0.4, 0.8, 1 }"; } } } }';
+assert.deepEqual(inspectCtx('idVolume_Blocking', validInheritedOverride, 'snapmaps/volume/blocking'), []);
+const badInheritedVec4 = 'edit = { renderModelInfo = { renderParms = { item[0] = { value = "0.2 0.4 0.8 1"; } } } }';
+const badInhDiags = inspectCtx('idVolume_Blocking', badInheritedVec4, 'snapmaps/volume/blocking');
+assert.equal(badInhDiags.length, 1);
+assert.equal(badInhDiags[0].cat, 'renderparm-value');
+assert.deepEqual(inspectCtx('idVolume_Blocking', applyFix(badInheritedVec4, badInhDiags[0].fix), 'snapmaps/volume/blocking'), []);
+
+// 3. Reset prefix `!` clears base list slots (baseNum becomes 0).
+const resetClean = 'edit = { renderModelInfo = { renderParms = ! { num = 1; item[0] = { parm = "color"; value = "{ 1, 1, 1, 1 }"; } } } }';
+assert.deepEqual(inspectCtx('idVolume_Blocking', resetClean, 'snapmaps/volume/blocking'), []);
+const resetHole = 'edit = { renderModelInfo = { renderParms = ! { num = 2; item[1] = { parm = "color"; value = "1"; } } } }';
+assert(inspectCtx('idVolume_Blocking', resetHole, 'snapmaps/volume/blocking').some(d => d.cat === 'list-hole' && d.crash));
+
+// 4. Orphan item[k] when num is omitted or too small, plus quick-fix.
+const orphanDecl = 'edit = {\n\trenderModelInfo = {\n\t\trenderParms = {\n\t\t\titem[3] = {\n\t\t\t\tparm = "virtualmapping";\n\t\t\t\tvalue = "{ 0, 0, 1, 1 }";\n\t\t\t}\n\t\t}\n\t}\n}';
+const orphanDiags = inspectCtx('idVolume_Blocking', orphanDecl, 'snapmaps/volume/blocking');
+assert.equal(orphanDiags.length, 1);
+assert.equal(orphanDiags[0].cat, 'list-orphan');
+const orphanFixed = applyFix(orphanDecl, orphanDiags[0].fix);
+assert(orphanFixed.includes('num = 4;'));
+assert.deepEqual(inspectCtx('idVolume_Blocking', orphanFixed, 'snapmaps/volume/blocking'), []);
+
+// 5. renderParm typo, missing parm on non-inherited slot, and Vec4 missing-comma quick-fixes.
+const rpTypo = 'edit = { renderModelInfo = { renderParms = { num = 4; item[3] = { parm = "virtulmapping"; value = "{ 1 2 3 4 }"; } } } }';
+const rpTypoDiags = inspectCtx('idVolume_Blocking', rpTypo, 'snapmaps/volume/blocking');
+assert(rpTypoDiags.some(d => d.cat === 'renderparm' && d.crash && d.fix));
+const afterRpNameFix = applyFix(rpTypo, rpTypoDiags.find(d => d.cat === 'renderparm').fix);
+const commaDiags = inspectCtx('idVolume_Blocking', afterRpNameFix, 'snapmaps/volume/blocking');
+assert.equal(commaDiags.length, 1);
+assert.equal(commaDiags[0].cat, 'renderparm-value');
+assert.deepEqual(inspectCtx('idVolume_Blocking', applyFix(afterRpNameFix, commaDiags[0].fix), 'snapmaps/volume/blocking'), []);
+
+const missingParmOnNewSlot = 'edit = { renderModelInfo = { renderParms = { num = 4; item[3] = { value = "{ 1, 1, 1, 1 }"; } } } }';
+assert(inspectCtx('idVolume_Blocking', missingParmOnNewSlot, 'snapmaps/volume/blocking').some(d => d.cat === 'renderparm' && d.crash));
+
+// 6. Autocomplete inside idList<T> and idRenderParm.
+const listKeyComp = editor.complete(
+  editor.tokenize('edit = { renderModelInfo = { renderParms = { '),
+  'edit = { renderModelInfo = { renderParms = { '.length,
+  'idVolume_Blocking', true, null, 'snapmaps/volume/blocking'
+);
+assert(listKeyComp.items.some(it => it.label === 'num'));
+assert(listKeyComp.items.some(it => it.label === 'item[3]'));
+
+const innerRpKeys = suggest('edit = { renderModelInfo = { renderParms = { item[3] = { |', 'idVolume_Blocking');
+assert.deepEqual(innerRpKeys.labels, ['parm', 'value']);
+const rpNameSugg = suggest('edit = { renderModelInfo = { renderParms = { item[3] = { parm = "virtualm|"; } } } }', 'idVolume_Blocking');
+assert(rpNameSugg.labels.includes('virtualmapping'));
+const rpValSugg = suggest('edit = { renderModelInfo = { renderParms = { item[3] = { parm = "tiling"; value = "|"; } } } }', 'idVolume_Blocking');
+assert(rpValSugg.labels.includes('{ 1, 1, 0, 0 }'));
+
+// 7. SuperScript validation + completion & non-editable flags check.
+const badSS = 'edit = { superScriptObjects = { num = 1; item[0] = { object = "horde_enemy_trackng"; } } }';
+const ssDiags = inspectCtx('idAI2', badSS);
+assert.equal(ssDiags.length, 1);
+assert.equal(ssDiags[0].cat, 'superscript');
+assert.deepEqual(inspectCtx('idAI2', applyFix(badSS, ssDiags[0].fix)), []);
+assert(suggest('edit = { superScriptObjects = { item[0] = { object = "horde_enemy|"; } } }', 'idAI2').labels.includes('horde_enemy_tracking'));
+
+const nonEditDecl = 'edit = { flags = { allowSounds = false; hide = true; } }';
+const nonEditDiags = inspectCtx('idAI2', nonEditDecl);
+assert.equal(nonEditDiags.length, 1);
+assert.equal(nonEditDiags[0].cat, 'non-edit-field');
+assert(!suggest('edit = { flags = { |', 'idAI2').labels.includes('allowSounds'));
+
+// 8. Relational world entity & skeleton joint checks.
+const relCtx = {
+  mapEntities: ['0_room/snapmaps/unknown_61', '0_room/player/coop/player_start', '1_other/snapmaps/unknown_90'],
+  selfEntityId: '0_room/snapmaps/volume/blocking_65',
+  parentRig: {
+    name: 'models/characters/doommarine/doommarine.md6',
+    skinned: true,
+    skeleton: 'doommarine.md6skl',
+    joints: ['origin', 'pelvis', 'spine1', 'spine3', 'LeftUpLeg', 'LeftLeg', 'RightUpLeg']
+  },
+  selfRig: {
+    name: 'models/monsters/zombie/zombie.md6',
+    skinned: true,
+    skeleton: 'zombie.md6skl',
+    joints: ['origin', 'spine2', 'spine3', 'head', 'LeftForeArm', 'RightForeArm']
+  }
+};
+const badBind = 'edit = { bindInfo = { bindParent = "0_room/snapmaps/unknown_62"; bindToJoint = "Lefttupleg"; } }';
+const bindDiags = inspectCtx('idVolume_Blocking', badBind, 'snapmaps/volume/blocking', relCtx);
+assert.equal(bindDiags.length, 2);
+assert(bindDiags.some(d => d.cat === 'entity-ref' && d.fix && d.fix.insert === '"0_room/snapmaps/unknown_61"'));
+assert(bindDiags.some(d => d.cat === 'unknown-joint' && d.fix && d.fix.insert === '"LeftUpLeg"'));
+// Case-insensitive joint match (DOOM FindJoint uses Icmp) is valid.
+assert.deepEqual(inspectCtx('idAI2', 'edit = { actorEditable = { radiusDamageJoints = { num = 1; item[0] = "leftforearm"; } } }', '', relCtx), []);
+// Static .lwo parent warns on bindToJoint.
+const staticCtx = Object.assign({}, relCtx, { parentRig: { name: 'box.lwo', skinned: false, joints: [] } });
+assert(inspectCtx('idVolume_Blocking', 'edit = { bindInfo = { bindToJoint = "origin"; } }', '', staticCtx).some(d => d.cat === 'static-joint'));
+
+// Inherited lists summary API for the Declaration context strip.
+const inhSummary = editor.inheritedLists('snapmaps/volume/blocking', editor.parse(editor.tokenize(kzCompacted)).rootEntries);
+assert(inhSummary.some(s => s.path === 'renderModelInfo.renderParms' && s.num === 3 && s.overridden));
+
+console.log('decl_language_test: parser, schema isolation, idList solver, renderParms, relational checks, completion, comments and browser export passed');

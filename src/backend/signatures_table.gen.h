@@ -3714,6 +3714,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 48 48 89 6C 24 50 48 89 74 24 58 48 8B "
       "F1 B9 70 00 00 00",
       0xEAF730u, 0xEAECB0u },
+    /* idRenderModelInfo::InstantiateRenderModel(info, scale, axis, entityName, world): iterates info->renderParms (+0x50/+0x58, stride 0x38) and passes NULL renderParm entries into ParseValueString + SetParm. */
+    { "VfInstantiateRenderModel",
+      "40 55 56 57 41 56 41 57 48 81 EC 80 00 00 00 48 C7 44 24 30 FE FF FF FF 48 89 9C 24 B8 00 00 00",
+      0x6C4690u, 0x6C3A20u },
     /* Release the detached leaderboard indicator. */
     { "VfLeaderboardDestroy",
       "40 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 40 48 8B D9 48 8D 05 ?? ?? ?? ?? 48 89 "
@@ -3732,6 +3736,12 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
     { "VfMd6DecodeAnim",
       "40 55 53 56 57 41 54 41 55 41 56 41 57 48 8D AC 24 F8 FB FF FF",
       0x17384C0u, 0x1739310u },
+    /* idParmBlock::SetParm(block, parm, val): dereferences parm+0x68 and parm+0x6C without a NULL check when an entity or effect passes a NULL idDeclRenderParm*. */
+    { "VfParmBlockSetParm",
+      "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 41 56 41 57 48 83 EC 20 44 8B 59 08 45 32 F6 4D "
+      "8B F8 48 8B EA 48 8B D9 45 8D 4B FF 45 85 C9 78 28 48 8B 39 44 8B 52 68 49 63 C9 4C 8D 47 02 4D "
+      "8D 04 C8 41 0F BF 00 41 3B C2 74 1E 41 FF C9 49 83 E8 08 48 83 E9 01 79 EA 80 7B 13 00 74 28",
+      0x15B9560u, 0x15BA410u },
     /* idGameLocal::ResizePoolAndReturnEntity pops from this->perDefPools[decl->poolIdx] without checking pool->entityDef == decl, returning a foreign-class pooled entity when decl->poolIdx came from another world. */
     { "VfPoolAcquire",
       "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 44 8B 82 0C 01 00 00",
@@ -3755,6 +3765,10 @@ const sig_entry SH_SIGNATURES[SH_SIG_COUNT + 1] = {
       "40 55 48 8B EC 48 83 EC 50 48 C7 45 D0 FE FF FF FF 48 89 5C 24 60 48 89 74 24 70 48 89 7C 24 78 "
       "48 8B F9 8B 82 28 07 00 00 C1 E8 02",
       0x817F40u, 0x817070u },
+    /* idDeclRenderParm::ParseValue(parm, lexer, outVal): dereferences parm+0x6C without a NULL check when an entity carries a sparse or unresolved renderParms slot. */
+    { "VfRenderParmParseValue",
+      "40 55 56 57 41 56 41 57 48 8D AC 24 20 FF FF FF 48 81 EC E0 01 00 00 48 C7 44 24 28 FE FF FF FF",
+      0x1756970u, 0x1757AD0u },
     /* Return from native world destruction after the renderer has retired the model list. */
     { "VfRenderWorldDestroy",
       "40 57 41 54 41 55 41 56 41 57 48 83 EC 30 48 C7 44 24 20 FE FF FF FF 48 89 5C 24 60 48 89 6C 24 "
@@ -4157,9 +4171,9 @@ const unsigned char SH_SIGNATURE_FILE[SH_SIG_COUNT] = {
     22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
     22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
     22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22,
-    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 10, 10, 10, 10, 10, 10, 10,
-    10, 10, 10, 10, 10, 10, 33, 33, 33, 33, 33, 33, 10, 10, 33, 33, 33, 33, 33, 33, 33, 33, 33, 33,
-    10, 10, 10, 26, 26, 26, 26,
+    22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 22, 10, 10, 10, 10,
+    10, 10, 10, 10, 10, 10, 10, 10, 10, 33, 33, 33, 33, 33, 33, 10, 10, 33, 33, 33, 33, 33, 33, 33,
+    33, 33, 33, 10, 10, 10, 26, 26, 26, 26,
 };
 
 const sh_sig_check SH_SIGNATURE_CHECKS[25] = {
@@ -4191,7 +4205,7 @@ const sh_sig_check SH_SIGNATURE_CHECKS[25] = {
 };
 const size_t SH_SIGNATURE_CHECK_COUNT = 25;
 
-const sh_sig_detour SH_SIGNATURE_DETOURS[267] = {
+const sh_sig_detour SH_SIGNATURE_DETOURS[270] = {
     { SH_SIG_AddCommand, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/commands.c" },
     { SH_SIG_AddTemplatesForNewObjects, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/level_templates.c" },
     { SH_SIG_AiSpawn, 0x0u, -1, 19, SH_SIG_REPLAYS, 0x0u, "backend/ai_gore.c" },
@@ -4422,13 +4436,16 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[267] = {
     { SH_SIG_VfHotBoxDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_hotbox.c" },
     { SH_SIG_VfIkCreate, 0x0u, -1, 18, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_ik.c" },
     { SH_SIG_VfIkDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_ik.c" },
+    { SH_SIG_VfInstantiateRenderModel, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_fixes.c" },
     { SH_SIG_VfLeaderboardDestroy, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfLeaderboardRows, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_widgets.c" },
     { SH_SIG_VfMd6DecodeAnim, 0x0u, -1, 21, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_fixes.c" },
+    { SH_SIG_VfParmBlockSetParm, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_fixes.c" },
     { SH_SIG_VfPoolAcquire, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfPoolClear, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
     { SH_SIG_VfPoolResize, 0x0u, -1, 14, SH_SIG_RELOCATES, 0xCu, "backend/vanilla_world.c" },
     { SH_SIG_VfQueueRemoval, 0x0u, -1, 17, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
+    { SH_SIG_VfRenderParmParseValue, 0x0u, -1, 16, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_fixes.c" },
     { SH_SIG_VfRenderWorldDestroy, 0x0u, -1, 14, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_flares.c" },
     { SH_SIG_VfSoundRead, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_files.c" },
     { SH_SIG_VfSpawnBreakable, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/vanilla_world.c" },
@@ -4460,4 +4477,4 @@ const sh_sig_detour SH_SIGNATURE_DETOURS[267] = {
     { SH_SIG_WireConnectCreator1, 0x0u, -1, 15, SH_SIG_REPLAYS, 0x0u, "backend/wiring_cleandirect.c" },
     { SH_SIG_WriteLocalSavedMapText, 0x0u, -1, 20, SH_SIG_REPLAYS, 0x0u, "backend/modpublish.c" },
 };
-const size_t SH_SIGNATURE_DETOUR_COUNT = 267;
+const size_t SH_SIGNATURE_DETOUR_COUNT = 270;

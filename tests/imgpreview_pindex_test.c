@@ -404,9 +404,9 @@ static void check_assets_slot(void)
     sh_iface_text_free(out);
 
     out = slot(SH_ASSETS_STAGES, 0, NULL, NULL, NULL, NULL, &ok);
-    CHECK(ok && out && strstr(out, "{\"id\":\"core\",\"actions\":[\"info\",\"hex\"]}") &&
+    CHECK(ok && out && strstr(out, "{\"id\":\"core\",\"actions\":[\"info\",\"hex\",\"inherit_context\"]}") &&
           strstr(out, "{\"id\":\"material\",\"actions\":[") &&
-          strstr(out, "{\"id\":\"model\",\"actions\":[") &&
+          strstr(out, "{\"id\":\"model\",\"actions\":[") && strstr(out, "\"rig_joints\"") &&
           strstr(out, "{\"id\":\"audio\",\"actions\":[") &&
           strstr(out, "{\"id\":\"fx\",\"actions\":[") &&
           strstr(out, "{\"id\":\"env\",\"actions\":[") &&

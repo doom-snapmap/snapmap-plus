@@ -4133,6 +4133,42 @@ static int model_material_dims(const sh_asset_request *req, sh_text_buf *out, ch
     return 1;
 }
 
+static int model_rig_joints(const sh_asset_request *req, sh_text_buf *out, char *why, size_t why_cap)
+{
+    target t;
+    skel k;
+    int have_skel = 0;
+    if (!req || !req->name || !req->name[0])
+        return sh_asset_fail(why, why_cap, "Choose a model to inspect.");
+    if (!resolve(req, &t, why, why_cap)) return 0;
+    fill_rig(&t);
+    memset(&k, 0, sizeof k);
+    if (t.skeleton[0]) have_skel = read_skel(t.skeleton, &k);
+    sh_text_append(out, "{", 1);
+    sh_asset_json_key(out, "name", 0); sh_asset_json_string(out, t.rec.name ? t.rec.name : req->name);
+    j_str(out, "type", t.type);
+    j_bool(out, "skinned", have_skel && k.nj > 0);
+    j_str(out, "skeleton", t.skeleton);
+    j_key(out, "joints"); sh_text_append(out, "[", 1);
+    if (have_skel) {
+        for (unsigned j = 0; j < k.nj; ++j) {
+            if (j) sh_text_append(out, ",", 1);
+            sh_asset_json_string(out, k.names[j]);
+        }
+    }
+    sh_text_append(out, "]", 1);
+    j_key(out, "tags"); sh_text_append(out, "[", 1);
+    for (unsigned i = 0; i < t.def.ntags; ++i) {
+        if (i) sh_text_append(out, ",", 1);
+        sh_asset_json_string(out, t.def.tags[i].name);
+    }
+    sh_text_append(out, "]", 1);
+    sh_text_append(out, "}", 1);
+    skel_free(&k);
+    target_free(&t);
+    return 1;
+}
+
 static const sh_asset_action g_model_actions[] = {
     { "mesh",           model_mesh },
     { "anims",          model_anims },
@@ -4140,6 +4176,7 @@ static const sh_asset_action g_model_actions[] = {
     { "material_tex",   model_material_tex },
     { "placement_info", model_placement_info },
     { "material_dims",  model_material_dims },
+    { "rig_joints",     model_rig_joints },
     { NULL, NULL }
 };
 

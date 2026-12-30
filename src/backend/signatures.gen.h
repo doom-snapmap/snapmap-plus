@@ -862,15 +862,18 @@ typedef enum sh_sig_id {
     SH_SIG_VfInfluenceMissing,
     SH_SIG_VfInitStatsGui,
     SH_SIG_VfInitSyncGui,
+    SH_SIG_VfInstantiateRenderModel,
     SH_SIG_VfLeaderboardDestroy,
     SH_SIG_VfLeaderboardRows,
     SH_SIG_VfLoadMapDumpMem,
     SH_SIG_VfMd6DecodeAnim,
+    SH_SIG_VfParmBlockSetParm,
     SH_SIG_VfPoolAcquire,
     SH_SIG_VfPoolClear,
     SH_SIG_VfPoolResize,
     SH_SIG_VfPvsOpenFailed,
     SH_SIG_VfQueueRemoval,
+    SH_SIG_VfRenderParmParseValue,
     SH_SIG_VfRenderWorldDestroy,
     SH_SIG_VfRestartRenderUnsync,
     SH_SIG_VfSnapRenderSlotDecals,
@@ -1178,13 +1181,16 @@ typedef enum sh_sig_id {
 #define SH_SIG_STEAL_VfHotBoxDestroy 15
 #define SH_SIG_STEAL_VfIkCreate 18
 #define SH_SIG_STEAL_VfIkDestroy 15
+#define SH_SIG_STEAL_VfInstantiateRenderModel 15
 #define SH_SIG_STEAL_VfLeaderboardDestroy 15
 #define SH_SIG_STEAL_VfLeaderboardRows 16
 #define SH_SIG_STEAL_VfMd6DecodeAnim 21
+#define SH_SIG_STEAL_VfParmBlockSetParm 15
 #define SH_SIG_STEAL_VfPoolAcquire 15
 #define SH_SIG_STEAL_VfPoolClear 16
 #define SH_SIG_STEAL_VfPoolResize 14
 #define SH_SIG_STEAL_VfQueueRemoval 17
+#define SH_SIG_STEAL_VfRenderParmParseValue 16
 #define SH_SIG_STEAL_VfRenderWorldDestroy 14
 #define SH_SIG_STEAL_VfSoundRead 15
 #define SH_SIG_STEAL_VfSpawnBreakable 15
